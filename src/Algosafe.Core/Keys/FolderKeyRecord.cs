@@ -1,0 +1,286 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Algosafe.Core.Crypto;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Keys;
+
+/// <summary>Rôles dans la liste d'accès d'un dossier.</summary>
+public enum Role { Owner, CoAdmin, Writer, Reader }
+
+public static class RoleExtensions
+{
+    public static bool IsAdmin(this Role r) => r is Role.Owner or Role.CoAdmin;
+    public static bool CanWrite(this Role r) => r is not Role.Reader;
+
+    public static string ToFrench(this Role r) => r switch
+    {
+        Role.Owner => "propriétaire", Role.CoAdmin => "co-administrateur",
+        Role.Writer => "rédacteur", _ => "lecteur",
+    };
+}
+
+/// <summary>Un membre : son rôle, sa clé publique de signature et la clé de dossier emballée pour son seul compte.</summary>
+public sealed record MemberEntry(string Sid, Role Role, byte[] SigningPublicKey, byte[] Envelope)
+{
+    [JsonIgnore] public byte[] Fingerprint => Signing.SigningPublicKey.FingerprintOf(SigningPublicKey);
+}
+
+/// <summary>Une enveloppe de récupération (RSA-OAEP) de la clé de dossier courante.</summary>
+public sealed record RecoveryEntry(string Label, byte[] PublicKey, byte[] Envelope);
+
+/// <summary>Clé de dossier de la version <see cref="Version"/>, chiffrée par la clé de la version suivante.</summary>
+public sealed record HistoryEntry(uint Version, byte[] SealedKey);
+
+/// <summary>
+/// Une entrée du journal de clé de dossier. Seule la dernière version de clé porte les enveloppes ;
+/// les versions précédentes sont accessibles par la chaîne <see cref="History"/>.
+/// Chaque entrée est signée par un administrateur et cite l'empreinte de l'entrée précédente.
+/// </summary>
+public sealed record FolderKeyRecord(
+    int Format,
+    Guid FolderId,
+    string? Service,
+    long Sequence,
+    uint KeyVersion,
+    IReadOnlyList<MemberEntry> Members,
+    IReadOnlyList<RecoveryEntry> Recovery,
+    IReadOnlyList<HistoryEntry> History,
+    byte[]? PreviousHash,
+    string AuthorSid,
+    DateTimeOffset Timestamp,
+    byte[]? Signature = null)
+{
+    public MemberEntry? Member(string sid) => Members.FirstOrDefault(m => m.Sid == sid);
+    [JsonIgnore] public MemberEntry Owner => Members.Single(m => m.Role == Role.Owner);
+
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
+    public static FolderKeyRecord FromJson(byte[] json) =>
+        JsonSerializer.Deserialize<FolderKeyRecord>(json, Json.Options) ?? throw new InvalidDataException("Fichier de clé vide.");
+
+    /// <summary>Octets signés : l'entrée sérialisée sans sa signature.</summary>
+    public byte[] SignedBytes() => Primitives.Concat("ALGS-cle-dossier-v1"u8.ToArray(), (this with { Signature = null }).ToJson());
+
+    /// <summary>Empreinte de l'entrée complète, citée par l'entrée suivante.</summary>
+    public byte[] Hash() => Primitives.Sha256(ToJson());
+}
+
+/// <summary>Clés de dossier déverrouillées, par numéro de version.</summary>
+public sealed class FolderKeyRing : IDisposable
+{
+    private readonly Dictionary<uint, byte[]> _keys;
+
+    internal FolderKeyRing(Dictionary<uint, byte[]> keys, uint current) { _keys = keys; CurrentVersion = current; }
+
+    public uint CurrentVersion { get; }
+    public byte[] Current => _keys[CurrentVersion];
+    public byte[]? ForVersion(uint version) => _keys.GetValueOrDefault(version);
+
+    public void Dispose()
+    {
+        foreach (var k in _keys.Values) CryptographicOperations.ZeroMemory(k);
+        _keys.Clear();
+    }
+}
+
+/// <summary>Création, modification, déverrouillage et vérification des entrées du journal de clé.</summary>
+public static class FolderKeys
+{
+    public const int CurrentFormat = 1;
+
+    /// <summary>Crée un dossier : le compte courant en est le propriétaire.</summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring) Create(IMemberKeyProtector protector, SigningKey ownerKey,
+        IReadOnlyList<RecoveryPublicKey> recovery, string? service = null)
+    {
+        if (recovery.Count == 0) throw new ArgumentException("Au moins une clé de récupération est obligatoire.");
+        var key = Primitives.RandomKey();
+        var sid = protector.CurrentUserSid;
+        var owner = new MemberEntry(sid, Role.Owner, ownerKey.PublicKey, protector.Protect(sid, key));
+        var record = new FolderKeyRecord(CurrentFormat, Guid.NewGuid(), service, 1, 1, [owner],
+            WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), key), [], null, sid, DateTimeOffset.UtcNow);
+        return (Sign(record, ownerKey), new FolderKeyRing(new() { [1] = key }, 1));
+    }
+
+    /// <summary>Ajoute un membre (ou change son rôle s'il est déjà présent). Réservé aux administrateurs.</summary>
+    public static FolderKeyRecord AddMember(FolderKeyRecord current, FolderKeyRing ring, string sid, Role role,
+        byte[] memberSigningPublicKey, IMemberKeyProtector protector, SigningKey author)
+    {
+        if (role == Role.Owner) throw new ArgumentException("Utilisez TransferOwnership pour changer de propriétaire.");
+        if (current.Member(sid) is not null) return SetRole(current, sid, role, protector, author);
+        var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current));
+        return Next(current, author, protector, current.Members.Append(entry).ToList(), current.Recovery, current.History, current.KeyVersion);
+    }
+
+    /// <summary>Change le rôle d'un membre existant (hors propriétaire).</summary>
+    public static FolderKeyRecord SetRole(FolderKeyRecord current, string sid, Role role, IMemberKeyProtector protector, SigningKey author)
+    {
+        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
+        if (target.Role == Role.Owner || role == Role.Owner)
+            throw new InvalidOperationException("Le rôle de propriétaire se change uniquement par une transmission de propriété.");
+        var members = current.Members.Select(m => m.Sid == sid ? m with { Role = role } : m).ToList();
+        return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
+    }
+
+    /// <summary>Le propriétaire transmet la propriété ; il devient co-administrateur.</summary>
+    public static FolderKeyRecord TransferOwnership(FolderKeyRecord current, string newOwnerSid, IMemberKeyProtector protector, SigningKey author)
+    {
+        if (current.Member(newOwnerSid) is null) throw new ArgumentException("Le nouveau propriétaire doit déjà être membre.");
+        var oldOwner = current.Owner.Sid;
+        var members = current.Members.Select(m =>
+            m.Sid == newOwnerSid ? m with { Role = Role.Owner } :
+            m.Sid == oldOwner ? m with { Role = Role.CoAdmin } : m).ToList();
+        return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
+    }
+
+    /// <summary>
+    /// Retire un membre et crée une nouvelle version de clé : les nouveaux fichiers et les prochaines
+    /// modifications lui seront illisibles (pas de re-chiffrement des fichiers existants, choix de conception).
+    /// </summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring) RemoveMember(FolderKeyRecord current, FolderKeyRing ring,
+        string sid, IMemberKeyProtector protector, SigningKey author)
+    {
+        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
+        if (target.Role == Role.Owner) throw new InvalidOperationException("Le propriétaire ne peut pas être retiré.");
+        var remaining = current.Members.Where(m => m.Sid != sid).ToList();
+        return Rotate(current, ring, remaining, protector, author);
+    }
+
+    /// <summary>Nouvelle version de clé pour les membres donnés ; la clé précédente est chiffrée par la nouvelle.</summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring) Rotate(FolderKeyRecord current, FolderKeyRing ring,
+        IReadOnlyList<MemberEntry> members, IMemberKeyProtector protector, SigningKey author)
+    {
+        var newVersion = current.KeyVersion + 1;
+        var newKey = Primitives.RandomKey();
+        var history = current.History.Append(new HistoryEntry(current.KeyVersion,
+            Primitives.Seal(newKey, ring.Current, HistoryAad(current.FolderId, current.KeyVersion)))).ToList();
+        var rewrapped = members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey) }).ToList();
+        var recovery = WrapRecovery(current.Recovery.Select(r => (r.Label, r.PublicKey)), newKey);
+        var record = Next(current, author, protector, rewrapped, recovery, history, newVersion);
+        return (record, Unlock(record, newKey));
+    }
+
+    /// <summary>Déverrouille avec l'enveloppe DPAPI-NG du compte courant.</summary>
+    public static FolderKeyRing Unlock(FolderKeyRecord record, IMemberKeyProtector protector)
+    {
+        var me = record.Member(protector.CurrentUserSid)
+            ?? throw new UnauthorizedAccessException("Vous n'êtes pas dans la liste d'accès de ce dossier.");
+        var key = protector.TryUnprotect(me.Envelope)
+            ?? throw new UnauthorizedAccessException("Votre enveloppe n'a pas pu être ouverte (DPAPI-NG).");
+        return Unlock(record, key);
+    }
+
+    /// <summary>Déverrouille avec une clé de récupération déjà ouverte par son code papier.</summary>
+    public static FolderKeyRing UnlockWithRecovery(FolderKeyRecord record, RSA recoveryPrivateKey)
+    {
+        var pub = recoveryPrivateKey.ExportSubjectPublicKeyInfo();
+        var entry = record.Recovery.FirstOrDefault(r => r.PublicKey.AsSpan().SequenceEqual(pub))
+            ?? throw new UnauthorizedAccessException("Cette clé de récupération ne concerne pas ce dossier.");
+        return Unlock(record, RecoveryKeys.Unwrap(recoveryPrivateKey, entry.Envelope));
+    }
+
+    private static FolderKeyRing Unlock(FolderKeyRecord record, byte[] currentKey)
+    {
+        var keys = new Dictionary<uint, byte[]> { [record.KeyVersion] = currentKey };
+        var k = currentKey;
+        foreach (var h in record.History.OrderByDescending(h => h.Version))
+        {
+            k = Primitives.Open(k, h.SealedKey, HistoryAad(record.FolderId, h.Version));
+            keys[h.Version] = k;
+        }
+        return new FolderKeyRing(keys, record.KeyVersion);
+    }
+
+    /// <summary>Vérifie la première entrée : signée par son propriétaire, sans précédent.</summary>
+    public static void VerifyGenesis(FolderKeyRecord first)
+    {
+        Require(first.Format == CurrentFormat, "Format de fichier de clé non pris en charge.");
+        Require(first.Sequence == 1 && first.PreviousHash is null && first.KeyVersion == 1 && first.History.Count == 0,
+            "Première entrée du journal invalide.");
+        Require(first.Members.Count(m => m.Role == Role.Owner) == 1 && first.AuthorSid == first.Owner.Sid,
+            "La première entrée doit être signée par le propriétaire.");
+        Require(first.Recovery.Count > 0, "Aucune clé de récupération.");
+        VerifySignature(first, first.Owner.SigningPublicKey);
+    }
+
+    /// <summary>
+    /// Vérifie qu'une entrée suit légitimement la précédente : signée par un administrateur de la précédente,
+    /// chaînée, un seul propriétaire, propriété changée par le seul propriétaire, clés de récupération inchangées.
+    /// </summary>
+    public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next)
+    {
+        Require(next.Format == CurrentFormat, "Format de fichier de clé non pris en charge.");
+        Require(next.FolderId == previous.FolderId, "L'entrée concerne un autre dossier.");
+        Require(next.Sequence == previous.Sequence + 1, "Numéro d'entrée inattendu.");
+        Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
+            "L'entrée ne cite pas la précédente : journal falsifié ou incomplet.");
+        var author = previous.Member(next.AuthorSid);
+        Require(author is not null && author.Role.IsAdmin(), "L'auteur n'était pas administrateur du dossier.");
+        VerifySignature(next, author!.SigningPublicKey);
+
+        Require(next.Members.Count(m => m.Role == Role.Owner) == 1, "Le dossier doit avoir exactement un propriétaire.");
+        Require(next.Members.Select(m => m.Sid).Distinct().Count() == next.Members.Count, "Membre en double.");
+        if (next.Owner.Sid != previous.Owner.Sid)
+            Require(author.Role == Role.Owner && previous.Member(next.Owner.Sid) is not null,
+                "Seul le propriétaire peut transmettre la propriété.");
+        Require(next.Service == previous.Service, "Le service d'un dossier ne change pas par cette voie.");
+        Require(next.Recovery.Select(r => Convert.ToBase64String(r.PublicKey)).Order()
+                .SequenceEqual(previous.Recovery.Select(r => Convert.ToBase64String(r.PublicKey)).Order()),
+            "Les clés de récupération ne peuvent pas être changées ici.");
+
+        if (next.KeyVersion == previous.KeyVersion)
+        {
+            Require(next.History.Count == previous.History.Count, "Historique de clés modifié.");
+            // Sans nouvelle version de clé, on ne peut pas retirer quelqu'un (il garderait la clé).
+            Require(previous.Members.All(p => next.Member(p.Sid) is not null), "Retrait d'un membre sans nouvelle version de clé.");
+        }
+        else
+        {
+            Require(next.KeyVersion == previous.KeyVersion + 1 && next.History.Count == previous.History.Count + 1
+                && next.History[^1].Version == previous.KeyVersion, "Changement de version de clé invalide.");
+        }
+    }
+
+    /// <summary>
+    /// Vérifie que les enveloppes sont cohérentes avec la clé connue (utile après déverrouillage) :
+    /// l'enveloppe de récupération ouvre bien la même clé que celle des membres.
+    /// </summary>
+    public static bool RecoveryMatches(FolderKeyRecord record, RSA recoveryPrivateKey, FolderKeyRing ring)
+    {
+        using var other = UnlockWithRecovery(record, recoveryPrivateKey);
+        return CryptographicOperations.FixedTimeEquals(other.Current, ring.Current);
+    }
+
+    private static FolderKeyRecord Next(FolderKeyRecord current, SigningKey author, IMemberKeyProtector protector,
+        IReadOnlyList<MemberEntry> members, IReadOnlyList<RecoveryEntry> recovery, IReadOnlyList<HistoryEntry> history, uint keyVersion)
+    {
+        var me = current.Member(protector.CurrentUserSid);
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.");
+        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException("Clé de signature inattendue pour ce compte.");
+        var record = current with
+        {
+            Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
+            History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
+        };
+        return Sign(record, author);
+    }
+
+    private static FolderKeyRecord Sign(FolderKeyRecord record, SigningKey author) =>
+        record with { Signature = author.Sign(record.SignedBytes()) };
+
+    private static void VerifySignature(FolderKeyRecord record, byte[] publicKey) =>
+        Require(record.Signature is not null && SigningPublicKey.Verify(publicKey, record.SignedBytes(), record.Signature),
+            "Signature du fichier de clé invalide.");
+
+    private static List<RecoveryEntry> WrapRecovery(IEnumerable<(string Label, byte[] PublicKey)> recovery, byte[] key) =>
+        recovery.Select(r => new RecoveryEntry(r.Label, r.PublicKey, RecoveryKeys.Wrap(r.PublicKey, key))).ToList();
+
+    private static byte[] HistoryAad(Guid folderId, uint version) =>
+        Primitives.Concat("ALGS-historique-v1"u8.ToArray(), folderId.ToByteArray(), Primitives.UInt32BE(version));
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+}

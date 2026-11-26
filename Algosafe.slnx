@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Algosafe.Cli/Algosafe.Cli.csproj" />
+    <Project Path="src/Algosafe.Core/Algosafe.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Algosafe.Tests/Algosafe.Tests.csproj" />
+  </Folder>
+</Solution>

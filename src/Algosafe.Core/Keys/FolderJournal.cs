@@ -1,0 +1,111 @@
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Keys;
+
+/// <summary>
+/// Journal de clé d'un dossier, stocké sur le partage dans <c>.algosafe/journal/000001.json</c>, <c>000002.json</c>…
+/// Toutes les entrées sont conservées : un poste resté hors ligne peut vérifier toute la chaîne
+/// depuis la dernière entrée qu'il connaît.
+/// </summary>
+public sealed class FolderJournal
+{
+    public const string MetaDirectory = ".algosafe";
+    private readonly List<FolderKeyRecord> _entries;
+
+    private FolderJournal(string folder, List<FolderKeyRecord> entries) { Folder = folder; _entries = entries; }
+
+    public string Folder { get; }
+    public IReadOnlyList<FolderKeyRecord> Entries => _entries;
+    public FolderKeyRecord Current => _entries[^1];
+
+    public static string JournalDirectory(string folder) => Path.Combine(folder, MetaDirectory, "journal");
+    public static bool Exists(string folder) => Directory.Exists(JournalDirectory(folder));
+
+    /// <summary>Crée le journal avec sa première entrée.</summary>
+    public static FolderJournal Create(string folder, FolderKeyRecord genesis)
+    {
+        FolderKeys.VerifyGenesis(genesis);
+        var dir = JournalDirectory(folder);
+        if (Directory.Exists(dir) && Directory.EnumerateFiles(dir).Any())
+            throw new InvalidOperationException("Ce dossier est déjà un dossier Algosafe.");
+        Directory.CreateDirectory(dir);
+        WriteEntry(dir, genesis);
+        return new FolderJournal(folder, [genesis]);
+    }
+
+    /// <summary>
+    /// Charge et vérifie toute la chaîne. <paramref name="pinnedGenesisHash"/> : empreinte de la première
+    /// entrée mémorisée par le poste à la première ouverture (refus si le journal a été remplacé).
+    /// </summary>
+    public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null)
+    {
+        var dir = JournalDirectory(folder);
+        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException("Ce dossier n'est pas un dossier Algosafe.");
+        var files = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).ToList();
+        if (files.Count == 0) throw new InvalidDataException("Journal de clé vide.");
+        var entries = new List<FolderKeyRecord>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            if (Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Entrée {i + 1} manquante dans le journal.");
+            var record = FolderKeyRecord.FromJson(File.ReadAllBytes(files[i]));
+            if (i == 0) FolderKeys.VerifyGenesis(record);
+            else FolderKeys.VerifySuccessor(entries[^1], record);
+            entries.Add(record);
+        }
+        if (pinnedGenesisHash is not null && !entries[0].Hash().AsSpan().SequenceEqual(pinnedGenesisHash))
+            throw new InvalidDataException("Le journal de ce dossier ne correspond pas à celui mémorisé par ce poste.");
+        return new FolderJournal(folder, entries);
+    }
+
+    /// <summary>Ajoute une entrée après vérification ; échoue si un autre poste a écrit entre-temps.</summary>
+    public void Append(FolderKeyRecord next)
+    {
+        FolderKeys.VerifySuccessor(Current, next);
+        var dir = JournalDirectory(Folder);
+        WriteEntry(dir, next);
+        _entries.Add(next);
+    }
+
+    /// <summary>
+    /// Clé publique de l'auteur d'un fichier chiffré avec la version de clé <paramref name="keyVersion"/>,
+    /// s'il avait le droit d'écrire pendant que cette version était en vigueur.
+    /// </summary>
+    public byte[]? WriterKey(byte[] fingerprint, uint keyVersion) =>
+        _entries.Where(e => e.KeyVersion == keyVersion)
+            .SelectMany(e => e.Members)
+            .FirstOrDefault(m => m.Role.CanWrite() && m.Fingerprint.AsSpan().SequenceEqual(fingerprint))
+            ?.SigningPublicKey;
+
+    /// <summary>Nom (SID) de l'auteur correspondant à une empreinte, pour l'affichage.</summary>
+    public string? AuthorSid(byte[] fingerprint) =>
+        _entries.SelectMany(e => e.Members).FirstOrDefault(m => m.Fingerprint.AsSpan().SequenceEqual(fingerprint))?.Sid;
+
+    private static string FileName(long sequence) => $"{sequence:D6}.json";
+
+    private static void WriteEntry(string dir, FolderKeyRecord record)
+    {
+        var path = Path.Combine(dir, FileName(record.Sequence));
+        // CreateNew : si deux administrateurs écrivent en même temps, le second échoue au lieu d'écraser.
+        using var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        fs.Write(record.ToJson());
+    }
+}
+
+/// <summary>Épinglage local (poste) de la première entrée de chaque dossier ouvert.</summary>
+public sealed class PinStore(string directory)
+{
+    public byte[]? Get(Guid folderId)
+    {
+        var p = Path.Combine(directory, folderId + ".pin");
+        return File.Exists(p) ? Convert.FromHexString(File.ReadAllText(p).Trim()) : null;
+    }
+
+    public void Set(Guid folderId, byte[] genesisHash)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, folderId + ".pin"), Convert.ToHexString(genesisHash));
+    }
+
+    public static PinStore Default() => new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "epingles"));
+}

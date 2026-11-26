@@ -1,0 +1,258 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using Algosafe.Core.Crypto;
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Files;
+
+/// <summary>Métadonnées chiffrées d'un fichier : nom réel, taille, date de modification.</summary>
+public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modified);
+
+/// <summary>Informations lisibles d'un fichier .sec, une fois l'en-tête déchiffré.</summary>
+public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] AuthorFingerprint, FileMetadata Metadata);
+
+/// <summary>
+/// Format de fichier chiffré Algosafe (.sec), version 1.
+///
+/// Structure (entiers en gros-boutiste) :
+/// <code>
+///   0  "ALGS"                       4
+///   4  version du format (1)        2
+///   6  drapeaux (0)                 2
+///   8  identifiant du fichier       16   (UUID stable, sert de nom sur le partage)
+///  24  version de la clé de dossier 4
+///  28  taille des blocs             4    (65 536)
+///  32  préfixe de nonce             8    (aléatoire, propre à chaque version du fichier)
+///  40  FEK emballée                 60   (AES-GCM par la clé de dossier : nonce 12 + 32 + tag 16)
+/// 100  empreinte de l'auteur        32   (SHA-256 de sa clé publique de signature)
+/// 132  taille des métadonnées       4
+/// 136  métadonnées chiffrées        n    (AES-GCM par la FEK, nom complété à un multiple de 256 octets)
+///      blocs                             (chacun : chiffré + tag 16)
+///      signature de l'auteur        64   (ECDSA P-256 sur l'empreinte de l'en-tête et du corps)
+/// </code>
+/// Chaque bloc est authentifié avec l'empreinte de l'en-tête, son numéro et un indicateur de
+/// dernier bloc : on ne peut ni modifier l'en-tête, ni réordonner, ni tronquer sans être détecté.
+/// </summary>
+public static class EncryptedFile
+{
+    public const int ChunkSize = 64 * 1024;
+    public const ushort FormatVersion = 1;
+    public const int SignatureSize = SigningKey.SignatureSize;
+    private static readonly byte[] Magic = "ALGS"u8.ToArray();
+    private const int FixedHeaderSize = 136;
+    private const int NamePadding = 256;
+    private const uint MetadataIndex = uint.MaxValue;
+
+    /// <summary>Chiffre <paramref name="plaintext"/> vers <paramref name="output"/> et renvoie l'identifiant utilisé.</summary>
+    /// <param name="fileId">Identifiant à conserver d'une version à l'autre ; nouveau si null.</param>
+    public static Guid Encrypt(Stream plaintext, Stream output, FileMetadata metadata,
+        byte[] folderKey, uint folderKeyVersion, SigningKey author, Guid? fileId = null)
+    {
+        var id = fileId ?? Guid.NewGuid();
+        var fek = Primitives.RandomKey();
+        try
+        {
+            var header = new byte[FixedHeaderSize];
+            Magic.CopyTo(header, 0);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), FormatVersion);
+            id.TryWriteBytes(header.AsSpan(8, 16), bigEndian: true, out _);
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(24), folderKeyVersion);
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(28), ChunkSize);
+            RandomNumberGenerator.Fill(header.AsSpan(32, 8));
+
+            var wrappedFek = Primitives.Seal(folderKey, fek, header.AsSpan(0, 40));
+            wrappedFek.CopyTo(header, 40);
+            author.Fingerprint.CopyTo(header, 100);
+
+            var encMeta = SealMetadata(fek, header, metadata);
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(132), (uint)encMeta.Length);
+            var fullHeader = Primitives.Concat(header, encMeta);
+            var headerHash = Primitives.Sha256(fullHeader);
+            output.Write(fullHeader);
+
+            using var bodyHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var aes = new AesGcm(fek, Primitives.TagSize);
+            var noncePrefix = header.AsSpan(32, 8).ToArray();
+            var current = new byte[ChunkSize];
+            var next = new byte[ChunkSize];
+            int currentLen = ReadFull(plaintext, current);
+            uint index = 0;
+            while (true)
+            {
+                int nextLen = currentLen == ChunkSize ? ReadFull(plaintext, next) : 0;
+                bool isFinal = nextLen == 0;
+                var chunk = new byte[currentLen + Primitives.TagSize];
+                aes.Encrypt(ChunkNonce(noncePrefix, index), current.AsSpan(0, currentLen),
+                    chunk.AsSpan(0, currentLen), chunk.AsSpan(currentLen), ChunkAad(headerHash, index, isFinal));
+                output.Write(chunk);
+                bodyHash.AppendData(chunk);
+                if (isFinal) break;
+                (current, next) = (next, current);
+                currentLen = nextLen;
+                index = checked(index + 1);
+            }
+
+            output.Write(author.Sign(SignedData(headerHash, bodyHash.GetHashAndReset())));
+            return id;
+        }
+        finally { CryptographicOperations.ZeroMemory(fek); }
+    }
+
+    /// <summary>Lit l'en-tête et déchiffre les métadonnées (nom réel) sans toucher au contenu.</summary>
+    public static FileInfoSec ReadInfo(Stream input, Func<uint, byte[]?> folderKeyForVersion)
+    {
+        var (_, info, fek) = ReadHeader(input, folderKeyForVersion);
+        CryptographicOperations.ZeroMemory(fek);
+        return info;
+    }
+
+    /// <summary>
+    /// Vérifie la signature puis déchiffre. <paramref name="authorPublicKey"/> renvoie la clé publique
+    /// de l'auteur si celui-ci a le droit d'écrire dans le dossier, sinon null (fichier refusé).
+    /// Le flux d'entrée doit permettre le déplacement (deux passages : vérification, puis déchiffrement).
+    /// </summary>
+    public static FileInfoSec Decrypt(Stream input, Stream output, Func<uint, byte[]?> folderKeyForVersion,
+        Func<byte[], byte[]?> authorPublicKey)
+    {
+        if (!input.CanSeek) throw new ArgumentException("Le flux d'entrée doit permettre le déplacement.", nameof(input));
+        var (header, info, fek) = ReadHeader(input, folderKeyForVersion);
+        try
+        {
+            long bodyStart = input.Position;
+            long bodyLength = input.Length - bodyStart - SignatureSize;
+            if (bodyLength < Primitives.TagSize) throw new InvalidDataException("Fichier tronqué.");
+            var headerHash = Primitives.Sha256(header);
+
+            // 1er passage : signature de l'auteur, avant de livrer le moindre octet en clair.
+            var pub = authorPublicKey(info.AuthorFingerprint)
+                ?? throw new UnauthorizedAccessException("Auteur inconnu ou sans droit d'écriture dans ce dossier.");
+            if (!SigningPublicKey.FingerprintOf(pub).AsSpan().SequenceEqual(info.AuthorFingerprint))
+                throw new UnauthorizedAccessException("La clé publique fournie ne correspond pas à l'auteur.");
+            using (var bodyHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                var buffer = new byte[81920];
+                long remaining = bodyLength;
+                while (remaining > 0)
+                {
+                    int n = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                    if (n == 0) throw new InvalidDataException("Fichier tronqué.");
+                    bodyHash.AppendData(buffer, 0, n);
+                    remaining -= n;
+                }
+                var signature = new byte[SignatureSize];
+                input.ReadExactly(signature);
+                if (!SigningPublicKey.Verify(pub, SignedData(headerHash, bodyHash.GetHashAndReset()), signature))
+                    throw new CryptographicException("Signature de l'auteur invalide : fichier modifié ou falsifié.");
+            }
+
+            // 2e passage : déchiffrement bloc par bloc.
+            input.Position = bodyStart;
+            var noncePrefix = header.AsSpan(32, 8).ToArray();
+            using var aes = new AesGcm(fek, Primitives.TagSize);
+            var chunk = new byte[ChunkSize + Primitives.TagSize];
+            var plain = new byte[ChunkSize];
+            long left = bodyLength, written = 0;
+            uint index = 0;
+            while (left > 0)
+            {
+                int len = (int)Math.Min(chunk.Length, left);
+                if (len < Primitives.TagSize) throw new InvalidDataException("Bloc tronqué.");
+                input.ReadExactly(chunk, 0, len);
+                left -= len;
+                bool isFinal = left == 0;
+                int plainLen = len - Primitives.TagSize;
+                aes.Decrypt(ChunkNonce(noncePrefix, index), chunk.AsSpan(0, plainLen),
+                    chunk.AsSpan(plainLen, Primitives.TagSize), plain.AsSpan(0, plainLen),
+                    ChunkAad(headerHash, index, isFinal));
+                output.Write(plain, 0, plainLen);
+                written += plainLen;
+                index++;
+            }
+            if (written != info.Metadata.Length) throw new InvalidDataException("Taille déchiffrée incohérente.");
+            return info;
+        }
+        finally { CryptographicOperations.ZeroMemory(fek); }
+    }
+
+    private static (byte[] Header, FileInfoSec Info, byte[] Fek) ReadHeader(Stream input, Func<uint, byte[]?> folderKeyForVersion)
+    {
+        var fixedPart = new byte[FixedHeaderSize];
+        input.ReadExactly(fixedPart);
+        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException("Ce n'est pas un fichier Algosafe.");
+        var version = BinaryPrimitives.ReadUInt16BigEndian(fixedPart.AsSpan(4));
+        if (version != FormatVersion) throw new InvalidDataException($"Version de format non prise en charge : {version}.");
+        if (BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(28)) != ChunkSize)
+            throw new InvalidDataException("Taille de bloc non prise en charge.");
+        var fileId = new Guid(fixedPart.AsSpan(8, 16), bigEndian: true);
+        var keyVersion = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(24));
+        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
+        if (metaLen > 64 * 1024) throw new InvalidDataException("Métadonnées trop grandes.");
+        var encMeta = new byte[metaLen];
+        input.ReadExactly(encMeta);
+
+        var folderKey = folderKeyForVersion(keyVersion)
+            ?? throw new UnauthorizedAccessException($"Clé de dossier version {keyVersion} indisponible.");
+        var fek = Primitives.Open(folderKey, fixedPart.AsSpan(40, 60), fixedPart.AsSpan(0, 40));
+        var metadata = OpenMetadata(fek, fixedPart, encMeta);
+        var info = new FileInfoSec(fileId, keyVersion, fixedPart.AsSpan(100, 32).ToArray(), metadata);
+        return (Primitives.Concat(fixedPart, encMeta), info, fek);
+    }
+
+    private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, FileMetadata m)
+    {
+        var name = Encoding.UTF8.GetBytes(m.Name);
+        if (name.Length > ushort.MaxValue) throw new ArgumentException("Nom de fichier trop long.");
+        int raw = 8 + 8 + 2 + name.Length;
+        int padded = (raw + NamePadding - 1) / NamePadding * NamePadding;
+        var plain = new byte[padded];
+        BinaryPrimitives.WriteInt64BigEndian(plain.AsSpan(0), m.Length);
+        BinaryPrimitives.WriteInt64BigEndian(plain.AsSpan(8), m.Modified.ToUnixTimeMilliseconds());
+        BinaryPrimitives.WriteUInt16BigEndian(plain.AsSpan(16), (ushort)name.Length);
+        name.CopyTo(plain, 18);
+
+        var ct = new byte[padded + Primitives.TagSize];
+        using var aes = new AesGcm(fek, Primitives.TagSize);
+        aes.Encrypt(ChunkNonce(fixedHeader.AsSpan(32, 8).ToArray(), MetadataIndex), plain,
+            ct.AsSpan(0, padded), ct.AsSpan(padded), MetadataAad(fixedHeader));
+        return ct;
+    }
+
+    private static FileMetadata OpenMetadata(byte[] fek, byte[] fixedHeader, byte[] encMeta)
+    {
+        if (encMeta.Length < Primitives.TagSize + 18) throw new InvalidDataException("Métadonnées tronquées.");
+        int len = encMeta.Length - Primitives.TagSize;
+        var plain = new byte[len];
+        using var aes = new AesGcm(fek, Primitives.TagSize);
+        aes.Decrypt(ChunkNonce(fixedHeader.AsSpan(32, 8).ToArray(), MetadataIndex), encMeta.AsSpan(0, len),
+            encMeta.AsSpan(len), plain, MetadataAad(fixedHeader));
+        var length = BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(0));
+        var modified = DateTimeOffset.FromUnixTimeMilliseconds(BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(8)));
+        int nameLen = BinaryPrimitives.ReadUInt16BigEndian(plain.AsSpan(16));
+        if (18 + nameLen > len) throw new InvalidDataException("Nom de fichier corrompu.");
+        return new FileMetadata(Encoding.UTF8.GetString(plain, 18, nameLen), length, modified);
+    }
+
+    // Les métadonnées sont liées à la partie fixe de l'en-tête, hors champ « taille » (écrit après).
+    private static byte[] MetadataAad(byte[] fixedHeader) => Primitives.Concat(fixedHeader.AsSpan(0, 132).ToArray(), "meta"u8.ToArray());
+
+    private static byte[] ChunkNonce(byte[] prefix, uint index) => Primitives.Concat(prefix, Primitives.UInt32BE(index));
+
+    private static byte[] ChunkAad(byte[] headerHash, uint index, bool isFinal) =>
+        Primitives.Concat(headerHash, Primitives.UInt32BE(index), [isFinal ? (byte)1 : (byte)0]);
+
+    private static byte[] SignedData(byte[] headerHash, byte[] bodyHash) =>
+        Primitives.Concat("ALGS-signature-v1"u8.ToArray(), headerHash, bodyHash);
+
+    private static int ReadFull(Stream s, byte[] buffer)
+    {
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int n = s.Read(buffer, total, buffer.Length - total);
+            if (n == 0) break;
+            total += n;
+        }
+        return total;
+    }
+}
