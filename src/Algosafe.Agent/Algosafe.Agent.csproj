@@ -11,6 +11,8 @@
     <AssemblyName>algosafe-agent</AssemblyName>
     <RootNamespace>Algosafe.Agent</RootNamespace>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!-- Cloud Files exige Windows 10 1709 : déclaré au niveau de l'assemblage (Program.cs). -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

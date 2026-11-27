@@ -69,5 +69,23 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         _agent.SyncNow();
         output.WriteLine("Statut : " + _agent.LastStatus);
         Assert.Equal("modifié localement", File.ReadAllText(local)); // se rouvre à la demande
+
+        // Renommage dans l'Explorateur : répercuté sur le partage (même identifiant).
+        var renamed = Path.Combine(_base, "local", "Essai", "Renommé.txt");
+        File.Move(local, renamed);
+        _agent.SyncNow();
+        Assert.Equal(2, Directory.GetFiles(folderPath, "*.sec").Length);
+        using (var check = new SecureFolder(folderPath, FolderJournal.Load(folderPath),
+                   FolderKeys.Unlock(FolderJournal.Load(folderPath).Current, protector), identities.OpenOwn(protector), protector.CurrentUserSid))
+        {
+            var names = check.List().Select(e => e.Name).Order().ToList();
+            Assert.Equal(["Nouveau.txt", "Renommé.txt"], names);
+        }
+
+        // Suppression : le fichier part dans la corbeille du dossier.
+        File.Delete(renamed);
+        _agent.SyncNow();
+        Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
+        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille")));
     }
 }
