@@ -334,6 +334,23 @@ public sealed class SecureFolder : IDisposable
         return Read(dest, FolderPaths.Parent(newPath), parentId);
     }
 
+    /// <summary>
+    /// Identifiants des fichiers et sous-dossiers passés par la corbeille du dossier (suppression faite par Algosafe),
+    /// y compris ceux rangés dans un sous-dossier supprimé.
+    /// </summary>
+    public HashSet<Guid> TrashedIds()
+    {
+        var ids = new HashSet<Guid>();
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return ids;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(trash, "*", SearchOption.AllDirectories))
+        {
+            var name = System.IO.Path.GetFileName(entry);
+            if (name.Length >= 36 && Guid.TryParse(name.AsSpan(0, 36), out var id)) ids.Add(id);
+        }
+        return ids;
+    }
+
     /// <summary>Déplace un fichier vers la corbeille du dossier (si encore à la version attendue).</summary>
     public void Delete(Guid fileId, string? expectedTag = null)
     {
