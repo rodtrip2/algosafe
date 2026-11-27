@@ -6,7 +6,13 @@ using Algosafe.Core.Sync;
 namespace Algosafe.Agent;
 
 /// <summary>Un dossier du partage relié à un dossier local de l'utilisateur.</summary>
-public sealed record FolderLink(string SharePath, string LocalName);
+public sealed record FolderLink(string SharePath, string LocalName)
+{
+    /// <summary>Identifiant du dossier, retenu pour pouvoir démarrer sans le partage (hors ligne).</summary>
+    public Guid? FolderId { get; set; }
+    /// <summary>Disponible hors ligne : tous les fichiers restent déchiffrés sur le poste (7 jours au plus sans partage).</summary>
+    public bool Offline { get; set; }
+}
 
 /// <summary>Réglages de l'agent, dans %LOCALAPPDATA%\Algosafe\agent.json.</summary>
 public sealed class AgentConfig
@@ -37,45 +43,59 @@ public sealed class AgentConfig
 /// <summary>
 /// Fait vivre un dossier : racine Cloud Files, moteur de synchronisation, passages périodiques
 /// (toutes les minutes) et déclenchés par les changements locaux ou sur le partage.
+/// Si le partage est injoignable, les fichiers disponibles hors ligne restent utilisables ; l'agent réessaie
+/// chaque minute et efface les copies en clair après 7 jours sans partage.
 /// </summary>
 internal sealed class FolderAgent : IDisposable
 {
     private readonly FolderLink _link;
-    private readonly SecureFolder _folder;
-    private readonly SyncEngine _engine;
+    private readonly AgentConfig _config;
+    private readonly IMemberKeyProtector _protector;
+    private readonly IdentityStore _identities;
+    private readonly CloudFilesView _view;
+    private readonly SyncState _state;
     private readonly SyncRoot _root;
     private readonly string _statePath;
     private readonly Action<string> _log;
     private readonly System.Threading.Timer _timer;
     private readonly System.Threading.Timer _debounce;
     private readonly FileSystemWatcher _localWatcher;
-    private readonly FileSystemWatcher? _shareWatcher;
     private readonly object _syncLock = new();
+    private SecureFolder? _folder;
+    private SyncEngine? _engine;
+    private FileSystemWatcher? _shareWatcher;
 
     public string LocalPath { get; }
     public string Name => _link.LocalName;
     public DateTimeOffset? LastSync { get; private set; }
     public string LastStatus { get; private set; } = "démarrage";
+    /// <summary>Un problème mérite l'attention (icône d'alerte).</summary>
+    public bool HasProblem { get; private set; }
     public event Action? StatusChanged;
     public event Action<string, string>? Notify;
 
     public FolderAgent(FolderLink link, AgentConfig config, IMemberKeyProtector protector, Action<string> log)
     {
         _link = link;
+        _config = config;
+        _protector = protector;
         _log = msg => log($"[{link.LocalName}] {msg}");
         LocalPath = Path.Combine(config.Root, link.LocalName);
-        var identities = new IdentityStore(config.Directory
+        _identities = new IdentityStore(config.Directory
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
-        _log("Ouverture du dossier chiffré : " + link.SharePath);
-        _folder = SecureFolder.Open(link.SharePath, protector, identities, PinStore.Default());
-        var folderId = _folder.Journal.Current.FolderId;
-        _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
+        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);
 
-        var user = Environment.UserName;
-        _engine = new SyncEngine(_folder, new CloudFilesView(LocalPath, () => !_folder.CanWrite, _log), SyncState.Load(_statePath), user)
+        try { OpenFolder(); }
+        catch (Exception ex) when (ex is IOException && link.FolderId is not null)
         {
-            PurgeDelay = TimeSpan.FromMinutes(config.PurgeMinutes),
-        };
+            _log("Partage injoignable au démarrage : fichiers disponibles hors ligne seulement (" + ex.Message + ")");
+        }
+        var folderId = _folder?.Journal.Current.FolderId ?? link.FolderId!.Value;
+        link.FolderId = folderId;
+        _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
+        _state = SyncState.Load(_statePath);
+        if (_folder is not null) CreateEngine();
+
         _root = new SyncRoot(LocalPath, Hydrate, () => Trigger(), _log);
         _log("Déclaration de la racine Cloud Files : " + LocalPath);
         _root.Register(folderId, typeof(FolderAgent).Assembly.GetName().Version?.ToString() ?? "0.1");
@@ -86,23 +106,63 @@ internal sealed class FolderAgent : IDisposable
         _debounce = new System.Threading.Timer(_ => SyncFromTimer(), null, Timeout.Infinite, Timeout.Infinite);
         _timer = new System.Threading.Timer(_ => SyncFromTimer(), null, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
 
-        _localWatcher = new FileSystemWatcher(LocalPath) { IncludeSubdirectories = false, EnableRaisingEvents = true };
+        _localWatcher = new FileSystemWatcher(LocalPath) { IncludeSubdirectories = true, EnableRaisingEvents = true };
         _localWatcher.Changed += (_, _) => Trigger();
         _localWatcher.Created += (_, _) => Trigger();
         _localWatcher.Deleted += (_, _) => Trigger();
         _localWatcher.Renamed += (_, _) => Trigger();
+        if (_folder is not null) WatchShare();
+    }
+
+    /// <summary>Dossier disponible hors ligne (réglage enregistré par l'appelant).</summary>
+    public bool KeepOffline
+    {
+        get => _link.Offline;
+        set { _link.Offline = value; if (_engine is not null) _engine.KeepOffline = value; }
+    }
+
+    private void OpenFolder()
+    {
+        _log("Ouverture du dossier chiffré : " + _link.SharePath);
+        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default());
+        if (_link.FolderId is { } known && known != _folder.Journal.Current.FolderId)
+        {
+            _folder.Dispose();
+            _folder = null;
+            throw new InvalidDataException("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.");
+        }
+    }
+
+    private void CreateEngine()
+    {
+        _engine = new SyncEngine(_folder!, _view, _state, Environment.UserName)
+        {
+            PurgeDelay = TimeSpan.FromMinutes(_config.PurgeMinutes),
+            KeepOffline = _link.Offline,
+        };
+    }
+
+    private void WatchShare()
+    {
         try
         {
             // Les partages SMB transmettent les notifications de changement : les autres postes voient vite les nouveautés.
-            _shareWatcher = new FileSystemWatcher(link.SharePath, "*.sec") { EnableRaisingEvents = true };
-            _shareWatcher.Changed += (_, _) => Trigger();
-            _shareWatcher.Created += (_, _) => Trigger();
-            _shareWatcher.Deleted += (_, _) => Trigger();
+            _shareWatcher = new FileSystemWatcher(_link.SharePath) { IncludeSubdirectories = true, EnableRaisingEvents = true };
+            FileSystemEventHandler onChange = (_, e) => { if (!IsMeta(e.FullPath)) Trigger(); };
+            _shareWatcher.Changed += onChange;
+            _shareWatcher.Created += onChange;
+            _shareWatcher.Deleted += onChange;
+            _shareWatcher.Renamed += (_, e) => Trigger();
         }
         catch (Exception ex) when (ex is IOException or ArgumentException) { _log("Surveillance du partage indisponible : " + ex.Message); }
     }
 
-    private long Hydrate(Guid fileId, Stream output) => _engine.Hydrate(fileId, output).Length;
+    /// <summary>Versions, corbeille et fichiers temporaires de l'agent : pas un changement à synchroniser.</summary>
+    private bool IsMeta(string path) =>
+        path.Contains(Path.DirectorySeparatorChar + Algosafe.Core.Keys.FolderJournal.MetaDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private long Hydrate(Guid fileId, Stream output) =>
+        (_engine ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
 
     /// <summary>Regroupe les rafales de changements (enregistrement Office…) en un seul passage.</summary>
     private void Trigger() => _debounce.Change(TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
@@ -124,7 +184,14 @@ internal sealed class FolderAgent : IDisposable
     {
         try
         {
-            var actions = _engine.Reconcile();
+            if (_engine is null)
+            {
+                OpenFolder();
+                CreateEngine();
+                WatchShare();
+                _log("Partage de nouveau joignable.");
+            }
+            var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
@@ -132,11 +199,21 @@ internal sealed class FolderAgent : IDisposable
                 Notify?.Invoke("Conflit de modification", $"{c.Name} : {c.Detail}");
             int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
-            LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente" : "à jour";
+            HasProblem = errors > 0;
+            LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente"
+                : KeepOffline ? "à jour, disponible hors ligne" : "à jour";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            HasProblem = true;
+            LastStatus = "partage injoignable";
+            _log("Synchronisation impossible : " + ex);
+            ApplyOfflineLimit();
         }
         catch (Exception ex)
         {
-            LastStatus = "partage injoignable";
+            HasProblem = true;
+            LastStatus = "erreur";
             _log("Synchronisation impossible : " + ex);
         }
         finally
@@ -146,6 +223,16 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    /// <summary>Plus de 7 jours sans partage : les copies en clair non modifiées sont effacées.</summary>
+    private void ApplyOfflineLimit()
+    {
+        if (_state.LastOnline is not { } last || DateTimeOffset.UtcNow - last < SyncEngine.OfflineLimit) return;
+        var actions = SyncEngine.PurgeOfflineCopies(_view, _state);
+        foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
+        if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
+        LastStatus = $"hors ligne depuis le {last.ToLocalTime():dd/MM}";
+    }
+
     public void Dispose()
     {
         _timer.Dispose();
@@ -153,7 +240,7 @@ internal sealed class FolderAgent : IDisposable
         _localWatcher.Dispose();
         _shareWatcher?.Dispose();
         _root.Dispose();
-        try { _engine.SaveState(_statePath); } catch (IOException) { }
-        _folder.Dispose();
+        try { if (_engine is not null) _engine.SaveState(_statePath); else _state.Save(_statePath); } catch (IOException) { }
+        _folder?.Dispose();
     }
 }

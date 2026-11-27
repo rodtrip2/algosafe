@@ -11,8 +11,9 @@ namespace Algosafe.Agent;
 /// Agent Algosafe : icône dans la zone de notification, un dossier local par dossier chiffré du partage.
 ///
 ///   algosafe-agent                                  démarre l'agent (icône près de l'horloge)
-///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local]
+///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
 ///   algosafe-agent retirer "nom local"
+///   algosafe-agent hors-ligne "nom local" oui|non
 ///   algosafe-agent liste
 ///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
 /// </summary>
@@ -117,14 +118,18 @@ internal static class Program
                 {
                     var share = Path.GetFullPath(args[1]);
                     if (!FolderJournal.Exists(share)) throw new InvalidOperationException("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.");
-                    var name = args.Length >= 3 ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
+                    var name = args.Length >= 3 && !args[2].StartsWith("--") ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
                     if (config.Folders.Any(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException($"Un dossier local « {name} » existe déjà.");
                     // Vérifie tout de suite que le compte peut ouvrir le dossier.
+                    Guid folderId;
                     using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, new DpapiNgProtector(),
                                new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire")), PinStore.Default()))
+                    {
                         Console.WriteLine($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).");
-                    config.Folders.Add(new FolderLink(share, name));
+                        folderId = test.Journal.Current.FolderId;
+                    }
+                    config.Folders.Add(new FolderLink(share, name) { FolderId = folderId, Offline = args.Contains("--hors-ligne") });
                     config.Save();
                     EnableAutostart();
                     Console.WriteLine($"Dossier ajouté : {Path.Combine(config.Root, name)}");
@@ -141,14 +146,23 @@ internal static class Program
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
                     return 0;
                 }
+                case "hors-ligne" when args.Length >= 3:
+                {
+                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                    link.Offline = args[2] is "oui" or "on" or "1";
+                    config.Save();
+                    Console.WriteLine($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
+                    return 0;
+                }
                 case "diagnostic":
                     return Diagnose(config);
                 case "liste":
-                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}");
+                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? "  (hors ligne)" : "")}");
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] | retirer <nom local> | liste]");
+                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | liste | diagnostic]");
                     return 2;
             }
         }
@@ -192,10 +206,12 @@ internal sealed class TrayApp : IDisposable
     private readonly List<FolderAgent> _agents = [];
     private readonly Action<string> _log;
     private readonly SynchronizationContext _ui;
+    private readonly AgentConfig _config;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
         _log = log;
+        _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "Algosafe", Visible = true };
         var protector = new DpapiNgProtector();
@@ -216,6 +232,7 @@ internal sealed class TrayApp : IDisposable
             }
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
+        SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
@@ -223,14 +240,29 @@ internal sealed class TrayApp : IDisposable
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
+    private void SaveConfig()
+    {
+        try { _config.Save(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglages non enregistrés : " + ex.Message); }
+    }
+
     private void Refresh()
     {
         var menu = new ContextMenuStrip();
         foreach (var a in _agents)
         {
-            var item = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
-            item.Click += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
-            menu.Items.Add(item);
+            var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
+            folder.DropDownItems.Add("Ouvrir dans l'Explorateur", null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
+            var offline = new ToolStripMenuItem("Disponible hors ligne (7 jours)") { Checked = a.KeepOffline, CheckOnClick = true };
+            offline.Click += (_, _) =>
+            {
+                a.KeepOffline = offline.Checked;
+                SaveConfig();
+                _log($"[{a.Name}] Disponible hors ligne : {(offline.Checked ? "oui" : "non")}");
+                Task.Run(a.SyncNow);
+            };
+            folder.DropDownItems.Add(offline);
+            folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
+            menu.Items.Add(folder);
         }
         if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier (algosafe-agent ajouter …)") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
@@ -240,6 +272,8 @@ internal sealed class TrayApp : IDisposable
         var old = _icon.ContextMenuStrip;
         _icon.ContextMenuStrip = menu;
         old?.Dispose();
+        // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
+        _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
         var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
     }

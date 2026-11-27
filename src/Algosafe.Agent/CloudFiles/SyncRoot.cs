@@ -28,6 +28,15 @@ internal sealed unsafe class SyncRoot : IDisposable
 
     public string Path { get; }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> SelfFetchAllowed = new();
+
+    /// <summary>Autorise (ou non) l'agent à demander lui-même le contenu d'un fichier : mise hors ligne voulue.</summary>
+    internal static void AllowSelfFetch(Guid fileId, bool allow)
+    {
+        if (allow) SelfFetchAllowed.AddOrUpdate(fileId, 1, (_, n) => n + 1);
+        else if (SelfFetchAllowed.AddOrUpdate(fileId, 0, (_, n) => n - 1) <= 0) SelfFetchAllowed.TryRemove(fileId, out _);
+    }
+
     /// <summary>Essais seulement : le processus d'essai est à la fois le fournisseur et l'application qui lit.</summary>
     internal static bool AllowOwnProcessReads { get; set; }
 
@@ -113,7 +122,8 @@ internal sealed unsafe class SyncRoot : IDisposable
         {
             // L'agent ne lit que des fichiers déjà présents : s'il demande lui-même un contenu, c'est une erreur de
             // sa part, et déchiffrer laisserait une copie en clair que personne n'a ouverte. On refuse.
-            if (self && !AllowOwnProcessReads) throw new InvalidOperationException("lecture par l'agent lui-même refusée");
+            if (self && !AllowOwnProcessReads && !(info->FileIdentityLength == 16
+                    && SelfFetchAllowed.ContainsKey(new Guid(new ReadOnlySpan<byte>(info->FileIdentity, 16))))) throw new InvalidOperationException("lecture par l'agent lui-même refusée");
             if (info->FileIdentityLength != 16) throw new InvalidDataException("Identité de fichier inattendue.");
             var fileId = new Guid(new ReadOnlySpan<byte>(info->FileIdentity, 16));
             using var plain = new MemoryStream();

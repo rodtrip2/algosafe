@@ -95,4 +95,81 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
         Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille")));
     }
+
+    [Fact]
+    public void SubfoldersAndOfflineModeWorkInExplorer()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            FolderJournal.Create(folderPath, record);
+            using var folder = new SecureFolder(folderPath, FolderJournal.Load(folderPath), ring, identities.OpenOwn(protector), protector.CurrentUserSid);
+            folder.CreateDirectory("Comptes rendus");
+            folder.Write("Comptes rendus/Janvier.txt", new MemoryStream(Encoding.UTF8.GetBytes("réunion fictive")), DateTimeOffset.UtcNow);
+        }
+        SecureFolder Check() => new(folderPath, FolderJournal.Load(folderPath),
+            FolderKeys.Unlock(FolderJournal.Load(folderPath).Current, protector), identities.OpenOwn(protector), protector.CurrentUserSid);
+
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+        var root = Path.Combine(_base, "local", "Essai");
+        _agent = new FolderAgent(new FolderLink(folderPath, "Essai"), new AgentConfig { LocalRoot = Path.Combine(_base, "local"), PurgeMinutes = 0 },
+            protector, output.WriteLine);
+        _agent.SyncNow();
+        var view = new CloudFiles.CloudFilesView(root, () => false);
+        Assert.Equal(["Comptes rendus"], view.EnumerateDirectories().Select(d => d.Path));
+        Assert.NotNull(view.EnumerateDirectories().Single().DirId);
+        Assert.False(view.Enumerate().Single().IsHydrated);
+        Assert.Equal("réunion fictive", File.ReadAllText(Path.Combine(root, "Comptes rendus", "Janvier.txt")));
+
+        // Nouveau dossier créé dans l'Explorateur, avec un fichier.
+        Directory.CreateDirectory(Path.Combine(root, "Nouveau dossier"));
+        File.WriteAllText(Path.Combine(root, "Nouveau dossier", "Note.txt"), "créée localement");
+        _agent.SyncNow();
+        using (var f = Check())
+        {
+            Assert.Equal(["Comptes rendus", "Nouveau dossier"], f.ListDirectories().Select(d => d.Path).Order());
+            Assert.Contains(f.List(), e => e.Name == "Nouveau dossier/Note.txt");
+        }
+        Assert.DoesNotContain(Directory.GetDirectories(folderPath), d => Path.GetFileName(d).Contains("Nouveau"));
+
+        // Renommage du dossier, puis déplacement d'un fichier d'un dossier à l'autre.
+        Directory.Move(Path.Combine(root, "Nouveau dossier"), Path.Combine(root, "Notes"));
+        _agent.SyncNow();
+        File.Move(Path.Combine(root, "Comptes rendus", "Janvier.txt"), Path.Combine(root, "Notes", "Janvier.txt"));
+        _agent.SyncNow();
+        using (var f = Check())
+        {
+            Assert.Equal(["Comptes rendus", "Notes"], f.ListDirectories().Select(d => d.Path).Order());
+            Assert.Equal(["Notes/Janvier.txt", "Notes/Note.txt"], f.List().Select(e => e.Name).Order());
+        }
+
+        // Disponible hors ligne : tout est déchiffré sur le poste et y reste.
+        _agent.SyncNow(); // efface les copies en clair (délai 0)
+        Assert.All(view.Enumerate(), x => Assert.False(x.IsHydrated));
+        _agent.KeepOffline = true;
+        _agent.SyncNow();
+        Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated, x.Name + " devrait être disponible hors ligne"));
+        _agent.SyncNow();
+        Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated));
+        _agent.KeepOffline = false;
+
+        // Suppression d'un dossier : il part dans la corbeille avec son contenu.
+        Directory.Delete(Path.Combine(root, "Notes"), recursive: true);
+        _agent.SyncNow();
+        using (var f = Check())
+        {
+            Assert.Equal(["Comptes rendus"], f.ListDirectories().Select(d => d.Path));
+            Assert.Empty(f.List());
+        }
+        output.WriteLine("Statut : " + _agent.LastStatus);
+    }
 }
