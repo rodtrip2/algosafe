@@ -40,6 +40,21 @@ internal static class DiagnosticReport
             states.Add((link, state));
         }
 
+        // États des dossiers retirés de ce poste : leurs noms figurent encore dans le journal.
+        var etat = Path.Combine(AgentConfig.AppData, "etat");
+        var linked = config.Folders.Select(f => f.FolderId).Where(i => i is not null).Select(i => i!.Value + ".json").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(etat))
+            foreach (var f in Directory.GetFiles(etat, "*.json").Where(f => Guid.TryParse(Path.GetFileNameWithoutExtension(f), out _) && !linked.Contains(Path.GetFileName(f))))
+            {
+                try
+                {
+                    var old = SyncState.Load(f);
+                    foreach (var d in old.Directories.Values) masker.AddDirectory(d.Path);
+                    foreach (var i in old.Items.Values) masker.AddFile(i.Name);
+                }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { }
+            }
+
         var text = new StringBuilder();
         text.AppendLine($"Rapport de diagnostic Algosafe, {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         text.AppendLine($"Agent {Program.Version}, {Environment.ProcessPath}");
