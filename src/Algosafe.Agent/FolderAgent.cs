@@ -133,7 +133,7 @@ internal sealed class FolderAgent : IDisposable
         catch (Exception ex)
         {
             LastStatus = "partage injoignable";
-            _log("Synchronisation impossible : " + ex.Message);
+            _log("Synchronisation impossible : " + ex);
         }
         finally
         {

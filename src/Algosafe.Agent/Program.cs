@@ -14,6 +14,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local]
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent liste
+///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
 /// </summary>
 internal static class Program
 {
@@ -25,12 +26,71 @@ internal static class Program
     {
         if (args.Length > 0) return RunCommand(args);
 
-        using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
-        if (!first) return 0; // déjà lancé
-        ApplicationConfiguration.Initialize();
-        using var tray = new TrayApp(AgentConfig.Load(), Log);
-        Application.Run();
-        return 0;
+        // Toute erreur au démarrage doit laisser une trace : journal et message à l'écran.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Fatal(e.ExceptionObject as Exception);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Fatal(e.Exception);
+        try
+        {
+            Log($"Démarrage de l'agent {Version} (Windows {Environment.OSVersion.Version}, {Environment.ProcessPath}).");
+            using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
+            if (!first) { Log("Un agent est déjà lancé dans cette session : arrêt."); return 0; }
+            ApplicationConfiguration.Initialize();
+            using var tray = new TrayApp(AgentConfig.Load(), Log);
+            Application.Run();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Fatal(ex);
+            return 1;
+        }
+    }
+
+    internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
+
+    private static void Fatal(Exception? ex)
+    {
+        try { Log("ERREUR FATALE : " + ex); } catch { }
+        try
+        {
+            MessageBox.Show($"L'agent Algosafe s'est arrêté sur une erreur :\n\n{ex?.Message}\n\nDétail dans {LogPath}",
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Ouvre chaque dossier relié comme le ferait l'agent, synchronise une fois et affiche le résultat dans la console.
+    /// À lancer agent arrêté (une seule connexion par racine Cloud Files).
+    /// </summary>
+    private static int Diagnose(AgentConfig config)
+    {
+        Console.WriteLine($"Agent {Version}, Windows {Environment.OSVersion.Version}, dossier local racine : {config.Root}");
+        if (config.Folders.Count == 0) { Console.WriteLine("Aucun dossier relié."); return 1; }
+        int failures = 0;
+        var protector = new DpapiNgProtector();
+        foreach (var link in config.Folders)
+        {
+            Console.WriteLine($"--- {link.LocalName} ({link.SharePath})");
+            try
+            {
+                using var agent = new FolderAgent(link, config, protector, m => { Console.WriteLine("  " + m); Log(m); });
+                Console.WriteLine("  Racine Cloud Files enregistrée et connectée : " + agent.LocalPath);
+                agent.SyncNow();
+                Console.WriteLine("  Statut : " + agent.LastStatus);
+                foreach (var f in new DirectoryInfo(agent.LocalPath).EnumerateFileSystemInfos())
+                    Console.WriteLine($"  local : {f.Name}  [{f.Attributes}]");
+                if (agent.LastStatus != "à jour") failures++;
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.WriteLine("  ÉCHEC : " + ex);
+                Log($"[{link.LocalName}] Diagnostic : {ex}");
+            }
+        }
+        return failures == 0 ? 0 : 1;
     }
 
     private static int RunCommand(string[] args)
@@ -70,6 +130,8 @@ internal static class Program
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
                     return 0;
                 }
+                case "diagnostic":
+                    return Diagnose(config);
                 case "liste":
                     foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}");
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
@@ -79,9 +141,10 @@ internal static class Program
                     return 2;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+        catch (Exception ex)
         {
             Console.Error.WriteLine("Erreur : " + ex.Message);
+            Log($"Commande {args[0]} : {ex}");
             return 1;
         }
     }
@@ -125,6 +188,7 @@ internal sealed class TrayApp : IDisposable
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "Algosafe", Visible = true };
         var protector = new DpapiNgProtector();
+        var failed = new List<string>();
         foreach (var link in config.Folders)
         {
             try
@@ -136,12 +200,16 @@ internal sealed class TrayApp : IDisposable
             }
             catch (Exception ex)
             {
-                log($"[{link.LocalName}] Ouverture impossible : {ex.Message}");
-                _icon.ShowBalloonTip(10000, "Algosafe", $"{link.LocalName} : {ex.Message}", ToolTipIcon.Error);
+                log($"[{link.LocalName}] Ouverture impossible : {ex}");
+                failed.Add($"{link.LocalName} : {ex.Message}");
             }
         }
-        log($"Agent démarré, {_agents.Count} dossier(s).");
+        log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         Refresh();
+        // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
+        if (failed.Count > 0)
+            MessageBox.Show("Ces dossiers n'ont pas pu être ouverts :\n\n" + string.Join("\n", failed) + "\n\nDétail dans le journal (menu de l'icône).",
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private void Refresh()
