@@ -80,7 +80,7 @@ internal sealed unsafe class SyncRoot : IDisposable
             new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION, Callback = _closeCompletion },
             new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_NONE },
         ];
-        Check(PInvoke.CfConnectSyncRoot(Path, table, null, CF_CONNECT_FLAGS.CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH, out _key), "CfConnectSyncRoot");
+        Check(PInvoke.CfConnectSyncRoot(Path, table, null, CF_CONNECT_FLAGS.CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH | CF_CONNECT_FLAGS.CF_CONNECT_FLAG_REQUIRE_PROCESS_INFO, out _key), "CfConnectSyncRoot");
         _connected = true;
     }
 
@@ -93,6 +93,14 @@ internal sealed unsafe class SyncRoot : IDisposable
         var transferKey = info->TransferKey;
         var requestKey = info->RequestKey;
         string path = info->NormalizedPath.ToString();
+        // Programme qui a demandé le contenu (Word, Explorateur, antivirus…) : utile pour savoir pourquoi un fichier est déchiffré.
+        string by = "";
+        try
+        {
+            if (info->ProcessInfo != null && info->ProcessInfo->ImagePath.Value != null)
+                by = $" (par {System.IO.Path.GetFileName(info->ProcessInfo->ImagePath.ToString())}, PID {info->ProcessInfo->ProcessId})";
+        }
+        catch { }
         try
         {
             if (info->FileIdentityLength != 16) throw new InvalidDataException("Identité de fichier inattendue.");
@@ -109,7 +117,7 @@ internal sealed unsafe class SyncRoot : IDisposable
                     Transfer(connectionKey, transferKey, requestKey, p + offset, offset, n, new NTSTATUS(0));
                 offset += n;
             } while (offset < length);
-            _log($"Ouvert : {System.IO.Path.GetFileName(path)}");
+            _log($"Ouvert : {System.IO.Path.GetFileName(path)}{by}");
         }
         catch (Exception ex)
         {
