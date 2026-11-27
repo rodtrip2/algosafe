@@ -22,6 +22,8 @@ public static class Program
                                                          Crée une clé de récupération et affiche son code papier
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
           algosafe dossier creer <dossier> --recuperation <x.pub.json> [...] [--service <nom>]   (sans liste des services)
+          algosafe dossier creer <dossier> --personnel       Dossier personnel : aucun service, code papier personnel
+          algosafe dossier code-personnel <dossier>      Nouveau code personnel (l'ancien ne servira plus)
           algosafe dossier service <dossier> [--service <nom>]
                                                          Applique la liste des services (nouveau cadre, autre service)
           algosafe dossier afficher <dossier>
@@ -32,7 +34,7 @@ public static class Program
                                                          Dépose des fichiers chiffrés (<UUID>.sec)
           algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
           algosafe dechiffrer <dossier> <chemin ou UUID> --sortie <dossier>
-                      [--recuperation <x.prive.json> [--motif <texte>]]
+                      [--recuperation <x.prive.json>|personnelle [--motif <texte>]]
                                                          Avec une clé de récupération (code demandé) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
@@ -71,6 +73,7 @@ public static class Program
                 case ("dossier", "transmettre"): return Transfer(a);
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
+                case ("dossier", "code-personnel"): return NewPersonalCode(a);
                 case ("services", "creer"): return CreateServices(a);
                 case ("services", "afficher"): return ShowServices(a);
                 case ("services", "ajouter"): return EditServices(a, (l, me) => ServiceRules.AddService(l, a.Require("nom"), a.Require("cadre"),
@@ -136,7 +139,18 @@ public static class Program
         var recovery = a.Options("recuperation").Select(ReadPublic).ToList();
         var service = a.Option("service");
         long? listSequence = null;
-        if (recovery.Count == 0)
+        string? personalCode = null;
+        RecoveryPrivateFile? personalPrivate = null;
+        if (a.Flag("personnel"))
+        {
+            if (service is not null || recovery.Count > 0) throw new ArgumentException("Un dossier personnel n'a ni service ni clé de récupération de cadre.");
+            var lastResort = LoadServices(a, folder)?.Current.LastResort;
+            var (pub, priv, code) = PersonalFolder.NewKey(Environment.UserName);
+            recovery = PersonalFolder.Recovery(pub, lastResort).ToList();
+            personalCode = code;
+            personalPrivate = priv;
+        }
+        else if (recovery.Count == 0)
         {
             // Clés de récupération du service, prises dans la liste signée par le cadre de pôle.
             var services = LoadServices(a, folder) ?? throw new ArgumentException(
@@ -163,6 +177,43 @@ public static class Program
         var journal = FolderJournal.Create(folder, record);
         PinStore.Default().Set(record.FolderId, journal.Entries[0].Hash());
         Console.WriteLine($"Dossier Algosafe créé ({record.FolderId}). Vous en êtes le propriétaire.");
+        if (personalPrivate is not null)
+        {
+            PersonalFolder.SavePrivate(folder, personalPrivate);
+            PrintPersonalCode(personalCode!, recovery.Count > 1);
+        }
+        return 0;
+    }
+
+    private static void PrintPersonalCode(string code, bool lastResort)
+    {
+        Console.WriteLine();
+        Console.WriteLine("  CODE PERSONNEL : " + code);
+        Console.WriteLine();
+        Console.WriteLine("Recopiez ce code sur papier et gardez-le chez vous : lui seul vous rendra vos fichiers si votre compte");
+        Console.WriteLine("est perdu. Il ne sera plus jamais affiché." + (lastResort
+            ? " La clé de dernier recours du directeur des soins peut aussi l'ouvrir, sur une procédure écrite (vous en seriez averti)."
+            : ""));
+    }
+
+    /// <summary>Nouveau code personnel : nouvelle version de clé, l'ancien code n'ouvre plus les fichiers écrits ensuite.</summary>
+    private static int NewPersonalCode(Args a)
+    {
+        var folder = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(folder);
+        if (journal.Current.Service is not null) throw new InvalidOperationException("Ce dossier est rattaché à un service : ses clés de récupération viennent de la liste des services.");
+        if (journal.Current.Member(protector.CurrentUserSid)?.Role != Role.Owner) throw new UnauthorizedAccessException("Seul le propriétaire change le code personnel.");
+        var lastResort = LoadServices(a, folder)?.Current.LastResort;
+        var (pub, priv, code) = PersonalFolder.NewKey(Environment.UserName);
+        using var key = Identities(a, folder).OpenOwn(protector);
+        using var ring = FolderKeys.Unlock(journal.Current, protector);
+        var recovery = PersonalFolder.Recovery(pub, lastResort);
+        var (record, newRing) = FolderKeys.Rewrap(journal.Current, ring, recovery, null, null, protector, key);
+        newRing.Dispose();
+        journal.Append(record);
+        PersonalFolder.SavePrivate(folder, priv);
+        PrintPersonalCode(code, lastResort is not null);
         return 0;
     }
 
@@ -284,7 +335,8 @@ public static class Program
         var recoveryPath = a.Option("recuperation");
         if (recoveryPath is not null)
         {
-            var priv = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(recoveryPath), JsonOptions)!;
+            var priv = recoveryPath == "personnelle" ? PersonalFolder.LoadPrivate(path)
+                : JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(recoveryPath), JsonOptions)!;
             Console.Write($"Code de récupération « {priv.Label} » : ");
             var code = a.Option("code") ?? Console.ReadLine() ?? "";
             Console.WriteLine();
@@ -523,12 +575,16 @@ internal sealed class Args
 {
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string Value)> _options = [];
+    private readonly HashSet<string> _flags = [];
+    /// <summary>Options sans valeur.</summary>
+    private static readonly HashSet<string> FlagNames = ["personnel"];
 
     public Args(string[] args)
     {
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i].StartsWith("--", StringComparison.Ordinal))
+            if (args[i].StartsWith("--", StringComparison.Ordinal) && FlagNames.Contains(args[i][2..])) _flags.Add(args[i][2..]);
+            else if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
                 if (i + 1 >= args.Length) throw new ArgumentException($"Valeur manquante pour {args[i]}.");
                 _options.Add((args[i][2..], args[++i]));
@@ -543,4 +599,5 @@ internal sealed class Args
     public string? Option(string name) => _options.LastOrDefault(o => o.Name == name).Value;
     public IEnumerable<string> Options(string name) => _options.Where(o => o.Name == name).Select(o => o.Value);
     public string Require(string name) => Option(name) ?? throw new ArgumentException($"Option manquante : --{name}.");
+    public bool Flag(string name) => _flags.Contains(name);
 }
