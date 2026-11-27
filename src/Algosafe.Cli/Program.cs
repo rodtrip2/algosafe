@@ -155,52 +155,16 @@ public static class Program
     {
         var folder = a.RequirePositional(2, "dossier");
         var protector = Protector(a);
-        var recovery = a.Options("recuperation").Select(ReadPublic).ToList();
-        var service = a.Option("service");
-        long? listSequence = null;
-        string? personalCode = null;
-        RecoveryPrivateFile? personalPrivate = null;
-        if (a.Flag("personnel"))
-        {
-            if (service is not null || recovery.Count > 0) throw new ArgumentException("Un dossier personnel n'a ni service ni clé de récupération de cadre.");
-            var lastResort = LoadServices(a, folder)?.Current.LastResort;
-            var (pub, priv, code) = PersonalFolder.NewKey(Environment.UserName);
-            recovery = PersonalFolder.Recovery(pub, lastResort).ToList();
-            personalCode = code;
-            personalPrivate = priv;
-        }
-        else if (recovery.Count == 0)
-        {
-            // Clés de récupération du service, prises dans la liste signée par le cadre de pôle.
-            var services = LoadServices(a, folder) ?? throw new ArgumentException(
-                "Aucune liste des services trouvée : précisez --services, ou donnez les clés de récupération avec --recuperation.");
-            var list = services.Current;
-            if (service is null)
-            {
-                var mine = list.ServicesOf(protector.CurrentUserSid).ToList();
-                service = mine.Count == 1 ? mine[0].Name : throw new ArgumentException(mine.Count == 0
-                    ? "Vous n'êtes membre d'aucun service : précisez --service."
-                    : "Vous êtes dans plusieurs services : précisez --service (" + string.Join(", ", mine.Select(m => m.Name)) + ").");
-            }
-            recovery = list.RecoveryFor(service)?.ToList() ?? throw new ArgumentException($"Service inconnu : {service}.");
-            service = list.Service(service)!.Name;
-            listSequence = list.Sequence;
-            Console.WriteLine($"Service {service} : récupération par {string.Join(", ", recovery.Select(r => r.Label))}.");
-        }
-        using var key = Identities(a, folder).OpenOwn(protector);
-        Directory.CreateDirectory(folder);
-        var (record, ring) = FolderKeys.Create(protector, key, recovery, service);
-        if (listSequence is not null)
-            record = FolderKeys.WithServiceList(record, listSequence.Value, key);
-        ring.Dispose();
-        var journal = FolderJournal.Create(folder, record);
-        PinStore.Default().Set(record.FolderId, journal.Entries[0].Hash());
-        Console.WriteLine($"Dossier Algosafe créé ({record.FolderId}). Vous en êtes le propriétaire.");
-        if (personalPrivate is not null)
-        {
-            PersonalFolder.SavePrivate(folder, personalPrivate);
-            PrintPersonalCode(personalCode!, recovery.Count > 1);
-        }
+        var explicitRecovery = a.Options("recuperation").Select(ReadPublic).ToList();
+        var services = explicitRecovery.Count == 0 || a.Flag("personnel") ? LoadServices(a, folder) : null;
+        if (!a.Flag("personnel") && explicitRecovery.Count == 0 && services is null)
+            throw new ArgumentException("Aucune liste des services trouvée : précisez --services, ou donnez les clés de récupération avec --recuperation.");
+        var created = FolderCreation.Create(folder, protector, Identities(a, folder), PinStore.Default(), services,
+            a.Option("service"), a.Flag("personnel"), explicitRecovery);
+        if (created.Service is not null && explicitRecovery.Count == 0)
+            Console.WriteLine($"Service {created.Service} : récupération par {string.Join(", ", created.Recovery.Select(r => r.Label))}.");
+        Console.WriteLine($"Dossier Algosafe créé ({created.FolderId}). Vous en êtes le propriétaire.");
+        if (created.PersonalCode is not null) PrintPersonalCode(created.PersonalCode, created.Recovery.Count > 1);
         return 0;
     }
 
