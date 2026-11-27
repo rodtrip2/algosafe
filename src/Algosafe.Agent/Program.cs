@@ -223,6 +223,7 @@ internal sealed class TrayApp : IDisposable
                 var agent = new FolderAgent(link, config, protector, log);
                 agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
                 agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
+                agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
                 _agents.Add(agent);
             }
             catch (Exception ex)
@@ -261,6 +262,8 @@ internal sealed class TrayApp : IDisposable
                 Task.Run(a.SyncNow);
             };
             folder.DropDownItems.Add(offline);
+            if (a.IsAdmin)
+                folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
@@ -276,6 +279,24 @@ internal sealed class TrayApp : IDisposable
         _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
         var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
+    }
+
+    /// <summary>
+    /// Une utilisation de clé de récupération mérite une fenêtre, pas seulement une bulle (qui peut passer inaperçue).
+    /// </summary>
+    private void ShowNotices(FolderAgent a, IReadOnlyList<Algosafe.Core.Recovery.NoticeReport> notices, bool isNew)
+    {
+        if (notices.Count == 0) { MessageBox.Show($"Aucune clé de récupération n'a été utilisée sur « {a.Name} ».", "Algosafe"); return; }
+        var lines = notices.TakeLast(15).Select(r => "• " + r.Describe());
+        var header = isNew
+            ? $"Une clé de récupération a été utilisée sur le dossier « {a.Name} », dont vous êtes administrateur :"
+            : $"Utilisations des clés de récupération sur « {a.Name} » :";
+        var footer = notices.Any(r => !r.Valid)
+            ? "\n\nUn avis non vérifiable peut signaler une tentative de falsification : prévenez le cadre de santé."
+            : "\n\nSi cette utilisation n'était pas prévue, contactez le détenteur de la clé.";
+        MessageBox.Show(header + "\n\n" + string.Join("\n", lines) + footer, "Algosafe — clé de récupération",
+            MessageBoxButtons.OK, isNew ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        Refresh();
     }
 
     public void Dispose()

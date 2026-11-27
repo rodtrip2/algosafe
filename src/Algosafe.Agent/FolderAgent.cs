@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Algosafe.Agent.CloudFiles;
 using Algosafe.Core.Keys;
+using Algosafe.Core.Recovery;
 using Algosafe.Core.Sync;
 
 namespace Algosafe.Agent;
@@ -71,6 +72,9 @@ internal sealed class FolderAgent : IDisposable
     public string LastStatus { get; private set; } = "démarrage";
     /// <summary>Un problème mérite l'attention (icône d'alerte).</summary>
     public bool HasProblem { get; private set; }
+    /// <summary>Avis d'utilisation des clés de récupération (administrateurs seulement), du plus ancien au plus récent.</summary>
+    public IReadOnlyList<NoticeReport> Notices { get; private set; } = [];
+    public bool IsAdmin => _folder?.Journal.Current.Member(_folder.MySid)?.Role.IsAdmin() == true;
     public event Action? StatusChanged;
     public event Action<string, string>? Notify;
 
@@ -193,6 +197,7 @@ internal sealed class FolderAgent : IDisposable
             }
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
+            CheckNotices();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
@@ -222,6 +227,30 @@ internal sealed class FolderAgent : IDisposable
             StatusChanged?.Invoke();
         }
     }
+
+    /// <summary>
+    /// Les administrateurs du dossier sont avertis de chaque utilisation d'une clé de récupération (décision du 25/11).
+    /// Les avis déjà signalés sont retenus sur le poste, dans etat\&lt;dossier&gt;.avis.json.
+    /// </summary>
+    private void CheckNotices()
+    {
+        if (_folder is null || !IsAdmin) return;
+        try { RecoveryNotices.FlushQueue(); } catch (IOException) { }
+        var reports = RecoveryNotices.Read(_link.SharePath, _folder.Journal);
+        Notices = reports;
+        if (reports.Count == 0) return;
+        var seenPath = Path.ChangeExtension(_statePath, ".avis.json");
+        var seen = File.Exists(seenPath) ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(seenPath)) ?? [] : new HashSet<string>();
+        var fresh = reports.Where(r => !seen.Contains(RecoveryNotices.KeyOf(r))).ToList();
+        if (fresh.Count == 0) return;
+        foreach (var r in fresh) _log("AVIS DE RÉCUPÉRATION : " + r.Describe());
+        NoticeRaised?.Invoke(this, fresh);
+        foreach (var r in fresh) seen.Add(RecoveryNotices.KeyOf(r));
+        File.WriteAllText(seenPath, JsonSerializer.Serialize(seen));
+    }
+
+    /// <summary>Nouveaux avis de récupération à montrer à l'administrateur.</summary>
+    public event Action<FolderAgent, IReadOnlyList<NoticeReport>>? NoticeRaised;
 
     /// <summary>Plus de 7 jours sans partage : les copies en clair non modifiées sont effacées.</summary>
     private void ApplyOfflineLimit()
