@@ -1,0 +1,175 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Algosafe.Core.Keys;
+using Microsoft.Win32;
+
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows10.0.16299")]
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Agent Algosafe : icône dans la zone de notification, un dossier local par dossier chiffré du partage.
+///
+///   algosafe-agent                                  démarre l'agent (icône près de l'horloge)
+///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local]
+///   algosafe-agent retirer "nom local"
+///   algosafe-agent liste
+/// </summary>
+internal static class Program
+{
+    private static readonly string LogPath = Path.Combine(AgentConfig.AppData, "agent.log");
+    private static readonly object LogGate = new();
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.Length > 0) return RunCommand(args);
+
+        using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
+        if (!first) return 0; // déjà lancé
+        ApplicationConfiguration.Initialize();
+        using var tray = new TrayApp(AgentConfig.Load(), Log);
+        Application.Run();
+        return 0;
+    }
+
+    private static int RunCommand(string[] args)
+    {
+        AttachConsole(-1);
+        Console.WriteLine();
+        var config = AgentConfig.Load();
+        try
+        {
+            switch (args[0])
+            {
+                case "ajouter" when args.Length >= 2:
+                {
+                    var share = Path.GetFullPath(args[1]);
+                    if (!FolderJournal.Exists(share)) throw new InvalidOperationException("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.");
+                    var name = args.Length >= 3 ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
+                    if (config.Folders.Any(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException($"Un dossier local « {name} » existe déjà.");
+                    // Vérifie tout de suite que le compte peut ouvrir le dossier.
+                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, new DpapiNgProtector(),
+                               new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire")), PinStore.Default()))
+                        Console.WriteLine($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).");
+                    config.Folders.Add(new FolderLink(share, name));
+                    config.Save();
+                    EnableAutostart();
+                    Console.WriteLine($"Dossier ajouté : {Path.Combine(config.Root, name)}");
+                    Console.WriteLine("Relancez l'agent (icône près de l'horloge, Quitter, puis algosafe-agent) pour l'activer.");
+                    return 0;
+                }
+                case "retirer" when args.Length >= 2:
+                {
+                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                    config.Folders.Remove(link);
+                    config.Save();
+                    try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
+                    Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
+                    return 0;
+                }
+                case "liste":
+                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}");
+                    if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
+                    return 0;
+                default:
+                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] | retirer <nom local> | liste]");
+                    return 2;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+        {
+            Console.Error.WriteLine("Erreur : " + ex.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>Lancement à l'ouverture de session (clé HKCU\...\Run : aucun droit administrateur).</summary>
+    private static void EnableAutostart()
+    {
+        using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+        run?.SetValue("Algosafe", $"\"{Environment.ProcessPath}\"");
+    }
+
+    internal static void Log(string message)
+    {
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}";
+        lock (LogGate)
+        {
+            Directory.CreateDirectory(AgentConfig.AppData);
+            if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 5_000_000)
+                File.Move(LogPath, LogPath + ".1", overwrite: true);
+            File.AppendAllText(LogPath, line + Environment.NewLine);
+        }
+    }
+
+    internal static void OpenLog() { if (File.Exists(LogPath)) Process.Start(new ProcessStartInfo(LogPath) { UseShellExecute = true }); }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int processId);
+}
+
+/// <summary>Icône de la zone de notification et ses menus.</summary>
+internal sealed class TrayApp : IDisposable
+{
+    private readonly NotifyIcon _icon;
+    private readonly List<FolderAgent> _agents = [];
+    private readonly Action<string> _log;
+    private readonly SynchronizationContext _ui;
+
+    public TrayApp(AgentConfig config, Action<string> log)
+    {
+        _log = log;
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "Algosafe", Visible = true };
+        var protector = new DpapiNgProtector();
+        foreach (var link in config.Folders)
+        {
+            try
+            {
+                var agent = new FolderAgent(link, config, protector, log);
+                agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
+                agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
+                _agents.Add(agent);
+            }
+            catch (Exception ex)
+            {
+                log($"[{link.LocalName}] Ouverture impossible : {ex.Message}");
+                _icon.ShowBalloonTip(10000, "Algosafe", $"{link.LocalName} : {ex.Message}", ToolTipIcon.Error);
+            }
+        }
+        log($"Agent démarré, {_agents.Count} dossier(s).");
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var a in _agents)
+        {
+            var item = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
+            item.Click += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
+            menu.Items.Add(item);
+        }
+        if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier (algosafe-agent ajouter …)") { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
+        menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
+        menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
+        var old = _icon.ContextMenuStrip;
+        _icon.ContextMenuStrip = menu;
+        old?.Dispose();
+        var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
+        _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
+    }
+
+    public void Dispose()
+    {
+        foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
+        _agents.Clear();
+        _icon.Visible = false;
+        _icon.Dispose();
+    }
+}

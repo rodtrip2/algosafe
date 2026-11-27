@@ -1,0 +1,154 @@
+using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.CloudFilters;
+
+namespace Algosafe.Agent.CloudFiles;
+
+/// <summary>
+/// Racine de synchronisation Cloud Files (comme OneDrive) : un dossier local dont les fichiers sont des
+/// espaces réservés. Windows nous rappelle (FETCH_DATA) quand une application lit un fichier non présent :
+/// on le déchiffre alors depuis le partage. Fonctionne en session ordinaire, sans droits d'administrateur.
+/// </summary>
+internal sealed unsafe class SyncRoot : IDisposable
+{
+    /// <summary>Identifiant fixe du fournisseur Algosafe.</summary>
+    public static readonly Guid ProviderId = new("6b0f3f2e-6c1d-4f7a-9a51-a1905afe0001");
+    private const int ChunkSize = 1 << 20; // 1 Mio, multiple de 4 Ko comme l'exige TRANSFER_DATA
+
+    private readonly Func<Guid, Stream, long> _hydrate;
+    private readonly Action<string> _log;
+    private readonly Action _onClose;
+    // Les délégués doivent rester vivants tant que la racine est connectée.
+    private readonly CF_CALLBACK _fetchData;
+    private readonly CF_CALLBACK _cancelFetch;
+    private readonly CF_CALLBACK _closeCompletion;
+    private CF_CONNECTION_KEY _key;
+    private bool _connected;
+
+    public string Path { get; }
+
+    /// <param name="hydrate">Écrit le contenu en clair du fichier dans le flux et renvoie sa taille.</param>
+    public SyncRoot(string path, Func<Guid, Stream, long> hydrate, Action onClose, Action<string> log)
+    {
+        Path = System.IO.Path.GetFullPath(path);
+        _hydrate = hydrate;
+        _onClose = onClose;
+        _log = log;
+        _fetchData = OnFetchData;
+        _cancelFetch = (_, _) => { };
+        _closeCompletion = (_, _) => { try { _onClose(); } catch { } };
+    }
+
+    /// <summary>Déclare le dossier comme racine de synchronisation (ou met à jour la déclaration).</summary>
+    public void Register(Guid folderId, string displayVersion)
+    {
+        Directory.CreateDirectory(Path);
+        var identity = folderId.ToByteArray();
+        fixed (char* name = "Algosafe")
+        fixed (char* version = displayVersion)
+        fixed (byte* id = identity)
+        {
+            var registration = new CF_SYNC_REGISTRATION
+            {
+                StructSize = (uint)sizeof(CF_SYNC_REGISTRATION),
+                ProviderName = name,
+                ProviderVersion = version,
+                SyncRootIdentity = id,
+                SyncRootIdentityLength = (uint)identity.Length,
+                ProviderId = ProviderId,
+            };
+            var policies = new CF_SYNC_POLICIES
+            {
+                StructSize = (uint)sizeof(CF_SYNC_POLICIES),
+                Hydration = new CF_HYDRATION_POLICY { Primary = CF_HYDRATION_POLICY_PRIMARY.CF_HYDRATION_POLICY_FULL },
+                Population = new CF_POPULATION_POLICY { Primary = CF_POPULATION_POLICY_PRIMARY.CF_POPULATION_POLICY_ALWAYS_FULL },
+                InSync = CF_INSYNC_POLICY.CF_INSYNC_POLICY_TRACK_ALL,
+                HardLink = CF_HARDLINK_POLICY.CF_HARDLINK_POLICY_NONE,
+                PlaceholderManagement = CF_PLACEHOLDER_MANAGEMENT_POLICY.CF_PLACEHOLDER_MANAGEMENT_POLICY_DEFAULT,
+            };
+            Check(PInvoke.CfRegisterSyncRoot(Path, registration, policies, CF_REGISTER_FLAGS.CF_REGISTER_FLAG_UPDATE), "CfRegisterSyncRoot");
+        }
+    }
+
+    public void Connect()
+    {
+        CF_CALLBACK_REGISTRATION[] table =
+        [
+            new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_FETCH_DATA, Callback = _fetchData },
+            new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_CANCEL_FETCH_DATA, Callback = _cancelFetch },
+            new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION, Callback = _closeCompletion },
+            new() { Type = CF_CALLBACK_TYPE.CF_CALLBACK_TYPE_NONE },
+        ];
+        Check(PInvoke.CfConnectSyncRoot(Path, table, null, CF_CONNECT_FLAGS.CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH, out _key), "CfConnectSyncRoot");
+        _connected = true;
+    }
+
+    public static void Unregister(string path) => Check(PInvoke.CfUnregisterSyncRoot(System.IO.Path.GetFullPath(path)), "CfUnregisterSyncRoot");
+
+    /// <summary>Rappel de Windows : une application lit un fichier dont le contenu n'est pas sur le disque.</summary>
+    private void OnFetchData(CF_CALLBACK_INFO* info, CF_CALLBACK_PARAMETERS* parameters)
+    {
+        var connectionKey = info->ConnectionKey;
+        var transferKey = info->TransferKey;
+        var requestKey = info->RequestKey;
+        string path = info->NormalizedPath.ToString();
+        try
+        {
+            if (info->FileIdentityLength != 16) throw new InvalidDataException("Identité de fichier inattendue.");
+            var fileId = new Guid(new ReadOnlySpan<byte>(info->FileIdentity, 16));
+            using var plain = new MemoryStream();
+            long length = _hydrate(fileId, plain);
+            var data = plain.GetBuffer();
+            // On transfère tout le fichier depuis le début, par blocs alignés sur 4 Ko.
+            long offset = 0;
+            do
+            {
+                int n = (int)Math.Min(ChunkSize, length - offset);
+                fixed (byte* p = data)
+                    Transfer(connectionKey, transferKey, requestKey, p + offset, offset, n, new NTSTATUS(0));
+                offset += n;
+            } while (offset < length);
+            _log($"Ouvert : {System.IO.Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            _log($"Échec d'ouverture de {System.IO.Path.GetFileName(path)} : {ex.Message}");
+            // STATUS_CLOUD_FILE_UNSUCCESSFUL : l'application reçoit une erreur au lieu d'un contenu non vérifié.
+            Transfer(connectionKey, transferKey, requestKey, null,
+                parameters->FetchData.RequiredFileOffset, parameters->FetchData.RequiredLength, new NTSTATUS(unchecked((int)0xC000CF0B)));
+        }
+    }
+
+    private static void Transfer(CF_CONNECTION_KEY key, long transferKey, long requestKey, byte* buffer, long offset, long length, NTSTATUS status)
+    {
+        var opInfo = new CF_OPERATION_INFO
+        {
+            StructSize = (uint)sizeof(CF_OPERATION_INFO),
+            Type = CF_OPERATION_TYPE.CF_OPERATION_TYPE_TRANSFER_DATA,
+            ConnectionKey = key,
+            TransferKey = transferKey,
+            RequestKey = requestKey,
+        };
+        var opParams = new CF_OPERATION_PARAMETERS
+        {
+            ParamSize = (uint)(Marshal.OffsetOf<CF_OPERATION_PARAMETERS>(nameof(CF_OPERATION_PARAMETERS.Anonymous))
+                               + sizeof(CF_OPERATION_PARAMETERS._Anonymous_e__Union._TransferData_e__Struct)),
+        };
+        opParams.TransferData.CompletionStatus = status;
+        opParams.TransferData.Buffer = buffer;
+        opParams.TransferData.Offset = offset;
+        opParams.TransferData.Length = length;
+        Check(PInvoke.CfExecute(opInfo, ref opParams), "CfExecute(TRANSFER_DATA)");
+    }
+
+    internal static void Check(HRESULT hr, string what)
+    {
+        if (hr.Failed) throw new IOException($"{what} : {hr}", hr.Value);
+    }
+
+    public void Dispose()
+    {
+        if (_connected) { PInvoke.CfDisconnectSyncRoot(_key); _connected = false; }
+    }
+}

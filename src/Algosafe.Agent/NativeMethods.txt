@@ -1,0 +1,14 @@
+CfRegisterSyncRoot
+CfUnregisterSyncRoot
+CfConnectSyncRoot
+CfDisconnectSyncRoot
+CfCreatePlaceholders
+CfExecute
+CfDehydratePlaceholder
+CfConvertToPlaceholder
+CfSetInSyncState
+CfUpdatePlaceholder
+CfGetPlaceholderInfo
+CfGetPlaceholderStateFromAttributeTag
+CF_PLACEHOLDER_STANDARD_INFO
+CF_CALLBACK_REGISTRATION
