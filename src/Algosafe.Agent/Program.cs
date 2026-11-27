@@ -347,6 +347,8 @@ internal sealed class TrayApp : IDisposable
             folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
+            if (a.Conflicts.Count > 0)
+                folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", null, (_, _) => ShowPlainFiles(a));
             folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
