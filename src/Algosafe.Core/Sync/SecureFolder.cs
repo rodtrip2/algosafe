@@ -81,6 +81,80 @@ public sealed class SecureFolder : IDisposable
         return new SecureFolder(path, journal, ring, me, protector.CurrentUserSid);
     }
 
+    /// <summary>Un fichier déposé en clair sur le partage, sans passer par Algosafe.</summary>
+    public sealed record PlainFile(string PhysicalPath, string LogicalPath, long Length);
+
+    private static readonly HashSet<string> ShellNoise = new(StringComparer.OrdinalIgnoreCase) { "desktop.ini", "thumbs.db", ".ds_store" };
+
+    /// <summary>
+    /// Fichiers en clair dans le dossier du partage (déposés directement, par exemple par l'Explorateur sur le serveur) :
+    /// ils sont lisibles par quiconque a les droits du serveur. <see cref="EncryptPlainFile"/> les chiffre et les retire.
+    /// </summary>
+    public List<PlainFile> FindPlainFiles()
+    {
+        var found = new List<PlainFile>();
+        var (dirs, _) = Scan();
+        var roots = new List<(string Phys, string Logical)> { (Path, "") };
+        roots.AddRange(dirs.Select(d => (d.PhysicalPath, d.Path)));
+        foreach (var (phys, logical) in roots) Collect(phys, logical, encryptedDir: true, found);
+        return found;
+    }
+
+    private static void Collect(string phys, string logical, bool encryptedDir, List<PlainFile> found)
+    {
+        if (!Directory.Exists(phys)) return;
+        foreach (var f in Directory.GetFiles(phys))
+        {
+            var name = System.IO.Path.GetFileName(f);
+            if (encryptedDir && (name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) || name == DirectoryMetaFile)) continue;
+            if (ShellNoise.Contains(name)) continue;
+            found.Add(new PlainFile(f, FolderPaths.Combine(logical, name), new FileInfo(f).Length));
+        }
+        foreach (var sub in Directory.GetDirectories(phys))
+        {
+            var name = System.IO.Path.GetFileName(sub);
+            if (encryptedDir && (Guid.TryParse(name, out _) || name == FolderJournal.MetaDirectory)) continue; // parcourus à part, ou métadonnées
+            Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found);
+        }
+    }
+
+    /// <summary>Chiffre un fichier déposé en clair à son emplacement logique, puis efface la copie en clair du partage.</summary>
+    public RemoteEntry EncryptPlainFile(PlainFile plain)
+    {
+        var parent = "";
+        foreach (var part in FolderPaths.Parent(plain.LogicalPath).Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            parent = FolderPaths.Combine(parent, part);
+            if (FindDirectory(parent) is null) CreateDirectory(parent);
+        }
+        var existing = List().FirstOrDefault(e => FolderPaths.Same(e.Name, plain.LogicalPath));
+        RemoteEntry entry;
+        using (var input = File.OpenRead(plain.PhysicalPath))
+            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), input, File.GetLastWriteTimeUtc(plain.PhysicalPath));
+        File.Delete(plain.PhysicalPath);
+        // Répertoire en clair devenu vide : retiré aussi.
+        var dir = System.IO.Path.GetDirectoryName(plain.PhysicalPath)!;
+        while (!string.Equals(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar), Path.TrimEnd(System.IO.Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+               && !Guid.TryParse(System.IO.Path.GetFileName(dir), out _) && Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+        {
+            Directory.Delete(dir);
+            dir = System.IO.Path.GetDirectoryName(dir)!;
+        }
+        return entry;
+    }
+
+    private string ConflictFree(string path)
+    {
+        var parent = FolderPaths.Parent(path);
+        var stem = System.IO.Path.GetFileNameWithoutExtension(FolderPaths.Leaf(path));
+        var ext = System.IO.Path.GetExtension(path);
+        for (int i = 2; ; i++)
+        {
+            var candidate = FolderPaths.Combine(parent, $"{stem} (déposé en clair {i}){ext}");
+            if (!List().Any(e => FolderPaths.Same(e.Name, candidate))) return candidate;
+        }
+    }
+
     /// <summary>Charge le journal en épinglant sa première entrée à la première ouverture.</summary>
     public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null)
     {
