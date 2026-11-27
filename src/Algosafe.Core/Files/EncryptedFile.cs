@@ -99,6 +99,22 @@ public static class EncryptedFile
         finally { CryptographicOperations.ZeroMemory(fek); }
     }
 
+    /// <summary>
+    /// Étiquette de version d'un fichier .sec, sans aucune clé : empreinte SHA-256 de son en-tête.
+    /// Chaque écriture tire une nouvelle FEK et un nouveau nonce, donc chaque version a une étiquette unique.
+    /// </summary>
+    public static string VersionTag(Stream input)
+    {
+        var fixedPart = new byte[FixedHeaderSize];
+        input.ReadExactly(fixedPart);
+        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException("Ce n'est pas un fichier Algosafe.");
+        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
+        if (metaLen > 64 * 1024) throw new InvalidDataException("Métadonnées trop grandes.");
+        var encMeta = new byte[metaLen];
+        input.ReadExactly(encMeta);
+        return Convert.ToHexString(Primitives.Sha256(Primitives.Concat(fixedPart, encMeta)));
+    }
+
     /// <summary>Lit l'en-tête et déchiffre les métadonnées (nom réel) sans toucher au contenu.</summary>
     public static FileInfoSec ReadInfo(Stream input, Func<uint, byte[]?> folderKeyForVersion)
     {

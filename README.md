@@ -4,9 +4,14 @@ Chiffrement transparent des dossiers partagés sous Windows, sans serveur ni dro
 Chaque fichier est chiffré sur le poste avant d'arriver sur le partage réseau : une erreur de droits
 sur le partage n'expose plus que des fichiers illisibles, aux noms masqués.
 
-Ce dépôt contient pour l'instant le **prototype du noyau** : format de fichier, liste d'accès,
-clés de récupération et un outil en ligne de commande. L'agent avec intégration à l'Explorateur
-(API Cloud Files, comme OneDrive) viendra ensuite sur cette base.
+Ce dépôt contient :
+
+- le **noyau** : format de fichier, liste d'accès, clés de récupération ;
+- l'outil en ligne de commande `algosafe` (création de dossiers, gestion des membres, essais) ;
+- l'**agent** `algosafe-agent` : chaque dossier chiffré du partage apparaît dans
+  `%USERPROFILE%\Algosafe\<nom>` comme avec OneDrive. Les fichiers y sont des espaces réservés
+  (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
+  après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
 
 ## Principes
 
@@ -68,6 +73,29 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
+## Agent dans l'Explorateur
+
+```
+algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
+algosafe-agent                                         démarre l'agent (icône près de l'horloge)
+algosafe-agent liste | retirer <nom>
+algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
+```
+
+`ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
+d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
+
+Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
+
+| Situation | Résultat |
+| --- | --- |
+| Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées) |
+| Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext » |
+| Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage |
+| Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
+| Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
+| Lecteur seul | fichiers en lecture seule, aucune modification envoyée |
+
 ## Limites connues du prototype
 
 - Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
@@ -78,4 +106,6 @@ Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulati
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
   l'administrateur doit vérifier son empreinte de vive voix.
 - Pas encore d'avis automatique aux administrateurs quand une clé de récupération est utilisée.
-- Clé de dernier recours, dossiers personnels, sous-dossiers, sauvegarde et synchronisation : à venir.
+- Agent : pas encore de sous-dossiers, ni d'icônes d'état dans l'Explorateur, ni de mode hors ligne
+  (7 jours) ; l'ajout d'un dossier se fait en ligne de commande.
+- Clé de dernier recours, dossiers personnels, sauvegarde : à venir.
