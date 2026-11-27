@@ -11,6 +11,9 @@ namespace Algosafe.Agent;
 /// Agent Algosafe : icône dans la zone de notification, un dossier local par dossier chiffré du partage.
 ///
 ///   algosafe-agent                                  démarre l'agent (icône près de l'horloge)
+///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--forcer]
+///                                                   installe dans %LOCALAPPDATA%\Algosafe\programme et lance à l'ouverture de session
+///   algosafe-agent desinstaller                     retire le programme et le lancement automatique (garde identité, clés et partage)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
@@ -168,6 +171,10 @@ internal static class Program
                 }
                 case "diagnostic":
                     return Diagnose(config);
+                case "installer":
+                    return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
+                case "desinstaller":
+                    return Installer.Uninstall(config, Console.WriteLine);
                 case "sauvegarde" when args.Length >= 2:
                 {
                     config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
@@ -181,7 +188,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic]");
                     return 2;
             }
         }
@@ -193,12 +200,14 @@ internal static class Program
         }
     }
 
-    /// <summary>Lancement à l'ouverture de session (clé HKCU\...\Run : aucun droit administrateur).</summary>
-    internal static void EnableAutostart()
+    private static string? OptionValue(string[] args, string name)
     {
-        using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
-        run?.SetValue("Algosafe", $"\"{Environment.ProcessPath}\"");
+        var i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
+
+    /// <summary>Lancement à l'ouverture de session (clé HKCU\...\Run : aucun droit administrateur).</summary>
+    internal static void EnableAutostart() => Installer.SetAutostart();
 
     internal static void Log(string message)
     {

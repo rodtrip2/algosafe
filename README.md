@@ -13,6 +13,9 @@ Ce dépôt contient :
   (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
   après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
 
+Déploiement pas à pas (clés de récupération, liste des services, installation des postes) :
+[docs/INSTALLATION.md](docs/INSTALLATION.md).
+
 ## Principes
 
 | Élément | Choix |
@@ -153,7 +156,10 @@ personne (compte du domaine + empreinte qu'elle lit de vive voix), de changer un
 quelqu'un (nouvelle version de clé) et de transmettre la propriété. « Mon empreinte… » affiche
 l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
 
-`ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
+`algosafe-agent installer [--services <liste> --empreinte <hex>]` copie l'agent dans
+`%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
+ouverture de session et peut épingler la liste des services ; `desinstaller` l'enlève sans toucher à
+l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
 d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
 
 Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
