@@ -160,7 +160,10 @@ l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore
 `%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
 ouverture de session et peut épingler la liste des services ; `desinstaller` l'enlève sans toucher à
 l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
-d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
+d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`. Menu « Créer un rapport de diagnostic »
+(ou `algosafe-agent rapport`) : un zip sur le Bureau avec la version, l'état des dossiers et la fin du
+journal, où noms de fichiers et de dossiers, chemins, serveur, poste, utilisateur, SID et codes sont
+masqués ; aucun contenu ni aucune clé.
 
 Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 

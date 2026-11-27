@@ -19,11 +19,13 @@ namespace Algosafe.Agent;
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
+///   algosafe-agent rapport [dossier]                rapport de diagnostic masqué (zip, Bureau par défaut)
 ///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
 /// </summary>
 internal static class Program
 {
     private static readonly string LogPath = Path.Combine(AgentConfig.AppData, "agent.log");
+    internal static string LogFile => LogPath;
     private static readonly object LogGate = new();
 
     [STAThread]
@@ -171,6 +173,12 @@ internal static class Program
                 }
                 case "diagnostic":
                     return Diagnose(config);
+                case "rapport":
+                {
+                    var zip = DiagnosticReport.Create(config, LogPath, args.Length >= 2 ? args[1] : null);
+                    Console.WriteLine($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}");
+                    return 0;
+                }
                 case "installer":
                     return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
                 case "desinstaller":
@@ -188,7 +196,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -388,6 +396,7 @@ internal sealed class TrayApp : IDisposable
             });
         menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
+        menu.Items.Add("Créer un rapport de diagnostic", null, (_, _) => CreateReport());
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
         var old = _icon.ContextMenuStrip;
         _icon.ContextMenuStrip = menu;
@@ -424,6 +433,20 @@ internal sealed class TrayApp : IDisposable
                 _ui.Post(_ => MessageBox.Show("Chiffrement impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
         });
+    }
+
+    private void CreateReport()
+    {
+        try
+        {
+            var zip = DiagnosticReport.Create(_config, Program.LogFile);
+            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
+            _icon.ShowBalloonTip(8000, "Algosafe", "Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", ToolTipIcon.Info);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show("Rapport impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     /// <summary>Garde-fou : des éléments ont disparu du partage sans passer par la corbeille d'Algosafe.</summary>
