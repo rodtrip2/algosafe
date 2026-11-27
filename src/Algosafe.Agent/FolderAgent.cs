@@ -14,6 +14,13 @@ public sealed record FolderLink(string SharePath, string LocalName)
     public Guid? FolderId { get; set; }
     /// <summary>Disponible hors ligne : tous les fichiers restent déchiffrés sur le poste (7 jours au plus sans partage).</summary>
     public bool Offline { get; set; }
+    /// <summary>Durée sans contact avec le partage avant d'effacer les copies en clair : 7 jours par défaut, 14 ou 30 ; 0 = sans limite.</summary>
+    public int? OfflineDays { get; set; }
+
+    /// <summary>Limite effective (null : sans limite).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public TimeSpan? OfflineLimit => OfflineDays switch { null => SyncEngine.OfflineLimit, 0 => null, var d => TimeSpan.FromDays(d.Value) };
+
+    [System.Text.Json.Serialization.JsonIgnore] public string OfflineLabel => OfflineDays switch { null or 7 => "7 jours", 0 => "sans limite", var d => $"{d} jours" };
 }
 
 /// <summary>Réglages de l'agent, dans %LOCALAPPDATA%\Algosafe\agent.json.</summary>
@@ -207,6 +214,8 @@ internal sealed class FolderAgent : IDisposable
         _localWatcher.Renamed += (_, _) => Trigger();
         if (_folder is not null) WatchShare();
     }
+
+    public FolderLink Link => _link;
 
     /// <summary>Dossier disponible hors ligne (réglage enregistré par l'appelant).</summary>
     public bool KeepOffline
@@ -441,7 +450,8 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Plus de 7 jours sans partage : les copies en clair non modifiées sont effacées.</summary>
     private void ApplyOfflineLimit()
     {
-        if (_state.LastOnline is not { } last || DateTimeOffset.UtcNow - last < SyncEngine.OfflineLimit) return;
+        if (_link.OfflineLimit is not { } limit) return; // « sans limite », choisi en connaissance de cause
+        if (_state.LastOnline is not { } last || DateTimeOffset.UtcNow - last < limit) return;
         var actions = SyncEngine.PurgeOfflineCopies(_view, _state);
         foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
         if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }

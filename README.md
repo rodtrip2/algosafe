@@ -137,7 +137,8 @@ En ligne de commande : `algosafe dossier avis <dossier>`.
 algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
 algosafe-agent                                         démarre l'agent (icône près de l'horloge)
 algosafe-agent liste | retirer <nom>
-algosafe-agent hors-ligne <nom> oui|non                 dossier disponible hors ligne (aussi dans le menu de l'icône)
+algosafe-agent hors-ligne <nom> oui|non [--jours 7|14|30|illimite]
+                                                       dossier disponible hors ligne (aussi dans le menu de l'icône)
 algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
@@ -169,7 +170,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
 | Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
-| Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours, les copies non modifiées sont effacées |
+| Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours (14, 30 ou sans limite au choix, menu du dossier), les copies non modifiées sont effacées |
 
 ## Sauvegarde sur disque USB
 
