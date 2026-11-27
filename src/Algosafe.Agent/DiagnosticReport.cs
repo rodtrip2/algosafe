@@ -75,6 +75,9 @@ internal static class DiagnosticReport
         foreach (var line in Tail(logPath, LogLines)) text.AppendLine(line);
 
         var masked = masker.Mask(text.ToString());
+        // Lignes « [nom du dossier] … » d'un dossier qui n'est plus relié (son nom n'est plus connu).
+        masked = System.Text.RegularExpressions.Regex.Replace(masked,
+            @"(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )\[(?!\[)[^\]\r\n]+\]", "$1[dossier retiré]");
         outputDir ??= Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         Directory.CreateDirectory(outputDir);
         var zip = Path.Combine(outputDir, $"algosafe-rapport-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
