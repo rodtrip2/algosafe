@@ -20,6 +20,7 @@ public static class Program
         Algosafe, prototype en ligne de commande
 
           algosafe identite creer                        Crée votre clé de signature dans l'annuaire
+          algosafe identite afficher                     Affiche votre SID et l'empreinte de votre clé
           algosafe recuperation creer --nom <nom> --sortie <dossier>
                                                          Crée une clé de récupération et affiche son code papier
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
@@ -79,6 +80,7 @@ public static class Program
             switch (a.Positional(0), a.Positional(1))
             {
                 case ("identite", "creer"): return CreateIdentity(a);
+                case ("identite", "afficher"): return ShowIdentity(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
@@ -127,6 +129,16 @@ public static class Program
         Console.WriteLine($"Clé de signature créée pour {record.Sid}.");
         Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
         Console.WriteLine("Faites vérifier cette empreinte de vive voix par les administrateurs qui vous ajoutent.");
+        return 0;
+    }
+
+    private static int ShowIdentity(Args a)
+    {
+        var protector = Protector(a);
+        var record = new IdentityStore(a.Require("annuaire")).Find(protector.CurrentUserSid)
+            ?? throw new InvalidOperationException("Aucune clé de signature pour ce compte dans cet annuaire.");
+        Console.WriteLine($"Compte : {record.Sid}");
+        Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
         return 0;
     }
 
@@ -417,7 +429,7 @@ public static class Program
         using var key = ServiceIdentities(a).OpenOwn(protector);
         var lastResort = a.Option("dernier-recours") is { } lr ? ReadPublic(lr) : null;
         var directory = ServiceDirectory.Create(path, ServiceRules.Create(key, protector.CurrentUserSid, ReadPublic(a.Require("pole-recuperation")), lastResort));
-        PinStore.Default().SetNamed("services", directory.Versions[0].Hash());
+        PinStore.Default().SetNamed(ServiceDirectory.PinName(path), directory.Versions[0].Hash());
         Console.WriteLine($"Liste des services créée dans {path}. Vous êtes cadre de pôle.");
         Console.WriteLine($"Empreinte à épingler sur chaque poste : {Convert.ToHexString(directory.Versions[0].Hash())}");
         return 0;

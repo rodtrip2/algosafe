@@ -249,10 +249,14 @@ public sealed class ServiceDirectory
     public static ServiceDirectory LoadPinned(string path, PinStore pins)
     {
         var first = Load(path);
-        var pinned = pins.GetNamed("services");
-        if (pinned is null) { pins.SetNamed("services", first.Versions[0].Hash()); return first; }
+        var pinned = pins.GetNamed(PinName(path));
+        if (pinned is null) { pins.SetNamed(PinName(path), first.Versions[0].Hash()); return first; }
         return Load(path, pinned);
     }
+
+    /// <summary>Nom de l'épingle d'une liste, propre à son emplacement (une liste remplacée au même endroit est refusée).</summary>
+    public static string PinName(string path) =>
+        "services-" + Convert.ToHexString(Primitives.Sha256(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).TrimEnd('\\', '/').ToUpperInvariant())))[..16];
 
     public void Append(ServiceListRecord next)
     {

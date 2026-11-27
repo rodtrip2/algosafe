@@ -90,7 +90,7 @@ internal sealed class FolderAgent : IDisposable
     public event Action? StatusChanged;
 
     /// <summary>Modifications de la liste d'accès (fenêtre « Partager »), toujours sur le journal relu du partage.</summary>
-    public FolderAccess Access() => new(() => SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), _services is null ? null : _services.At),
+    public FolderAccess Access() => new(() => SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion),
         _protector, _identities);
 
     public string MySid => _protector.CurrentUserSid;
@@ -98,7 +98,7 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
     public Algosafe.Core.Backup.BackupResult BackupTo(string disk)
     {
-        var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), _services is null ? null : _services.At);
+        var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion);
         var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
         var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
         return Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal);
@@ -159,7 +159,7 @@ internal sealed class FolderAgent : IDisposable
     {
         _log("Ouverture du dossier chiffré : " + _link.SharePath);
         LoadServices();
-        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), _services is null ? null : _services.At);
+        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), ServiceVersion);
         if (_link.FolderId is { } known && known != _folder.Journal.Current.FolderId)
         {
             _folder.Dispose();
@@ -167,6 +167,9 @@ internal sealed class FolderAgent : IDisposable
             throw new InvalidDataException("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.");
         }
     }
+
+    /// <summary>Version de la liste des services, lue dans la liste la plus récente chargée (elle est relue à chaque passage).</summary>
+    private ServiceListRecord? ServiceVersion(long sequence) => _services?.At(sequence);
 
     /// <summary>Liste des services (facultative) : sert à vérifier et appliquer les clés de récupération des cadres.</summary>
     private void LoadServices()
@@ -234,6 +237,7 @@ internal sealed class FolderAgent : IDisposable
             RefreshIfJournalChanged();
         }
         catch (IOException ex) { _log("Ré-emballage différé (un autre administrateur l'a peut-être déjà fait) : " + ex.Message); }
+        catch (InvalidDataException ex) { Warn("Ré-emballage refusé : " + ex.Message); }
     }
 
     private void Warn(string message)
