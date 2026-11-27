@@ -33,6 +33,9 @@ Cardiologie\
   .algosafe\journal\000001.json     liste d'accès, version 1 (signée par le propriétaire)
   .algosafe\journal\000002.json     chaque modification ajoute une entrée signée
   0b6f…e1.sec                        fichiers chiffrés
+  5c21…9a\                           sous-dossier (même liste d'accès)
+    .algosafe-dossier                son nom réel, chiffré et signé
+    77d0…4f.sec
 .algosafe-annuaire\S-1-5-21-….json  clés de signature des utilisateurs
 ```
 
@@ -79,6 +82,7 @@ Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulati
 algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
 algosafe-agent                                         démarre l'agent (icône près de l'horloge)
 algosafe-agent liste | retirer <nom>
+algosafe-agent hors-ligne <nom> oui|non                 dossier disponible hors ligne (aussi dans le menu de l'icône)
 algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
@@ -95,6 +99,10 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
 | Lecteur seul | fichiers en lecture seule, aucune modification envoyée |
+| Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
+| Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
+| Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
+| Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours, les copies non modifiées sont effacées |
 
 ## Limites connues du prototype
 
@@ -106,6 +114,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
   l'administrateur doit vérifier son empreinte de vive voix.
 - Pas encore d'avis automatique aux administrateurs quand une clé de récupération est utilisée.
-- Agent : pas encore de sous-dossiers, ni d'icônes d'état dans l'Explorateur, ni de mode hors ligne
-  (7 jours) ; l'ajout d'un dossier se fait en ligne de commande.
+- Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
+  sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
+  autre sans pouvoir en changer le contenu ni le nom.
 - Clé de dernier recours, dossiers personnels, sauvegarde : à venir.
