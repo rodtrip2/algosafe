@@ -79,6 +79,7 @@ Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulati
 algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
 algosafe-agent                                         démarre l'agent (icône près de l'horloge)
 algosafe-agent liste | retirer <nom>
+algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
 `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
