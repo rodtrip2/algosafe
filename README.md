@@ -169,7 +169,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 
 | Situation | Résultat |
 | --- | --- |
-| Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées) |
+| Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées). Menu du dossier « Versions précédentes d'un fichier… » (ou `algosafe versions lister/restaurer`) : un rédacteur remet une version, celle qu'elle remplace reste dans l'historique |
 | Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext ». Menu du dossier « Conflits à résoudre » : garder les deux, la vôtre (elle remplace le fichier, même identifiant) ou celle du partage (la copie va dans la corbeille) |
 | Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage, avec son emplacement d'origine et qui l'a supprimé. Menu du dossier « Corbeille du dossier… » (ou `algosafe corbeille lister/restaurer`) : un rédacteur le remet à sa place (« nom (restauré) » si le nom est repris). L'agent d'un administrateur vide la corbeille après 90 jours |
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |

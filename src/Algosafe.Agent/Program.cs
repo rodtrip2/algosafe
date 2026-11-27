@@ -367,6 +367,7 @@ internal sealed class TrayApp : IDisposable
             if (a.Conflicts.Count > 0)
                 folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
             folder.DropDownItems.Add("Corbeille du dossier…", null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
+            folder.DropDownItems.Add("Versions précédentes d'un fichier…", null, (_, _) => ShowVersions(a));
             if (a.HeldDeletions > 0)
                 folder.DropDownItems.Add($"Suppressions suspectes ({a.HeldDeletions})…", null, (_, _) => ConfirmHeld(a));
             if (a.PlainFiles.Count > 0)
@@ -448,6 +449,25 @@ internal sealed class TrayApp : IDisposable
         {
             MessageBox.Show("Rapport impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    /// <summary>Choix d'un fichier du dossier local, puis ses versions précédentes.</summary>
+    private void ShowVersions(FolderAgent a)
+    {
+        using var pick = new OpenFileDialog
+        {
+            Title = $"Fichier de « {a.Name} » dont voir les versions",
+            InitialDirectory = a.LocalPath, RestoreDirectory = true, CheckFileExists = true, DereferenceLinks = false,
+        };
+        if (pick.ShowDialog() != DialogResult.OK) return;
+        var id = a.FileIdOf(pick.FileName);
+        if (id is null)
+        {
+            MessageBox.Show($"Ce fichier n'appartient pas à « {a.Name} », ou n'est pas encore envoyé sur le partage.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var f = new VersionsForm(a, id.Value, Path.GetFileName(pick.FileName));
+        f.ShowDialog();
     }
 
     /// <summary>Garde-fou : des éléments ont disparu du partage sans passer par la corbeille d'Algosafe.</summary>
