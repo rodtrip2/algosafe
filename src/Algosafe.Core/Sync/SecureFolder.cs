@@ -71,20 +71,24 @@ public sealed class SecureFolder : IDisposable
     public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true;
 
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
-    public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null)
+    /// <param name="services">Versions de la liste des services, pour vérifier les changements de clés de récupération.</param>
+    public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null,
+        Func<long, Services.ServiceListRecord?>? services = null)
     {
-        FolderJournal journal;
-        if (pins is null) journal = FolderJournal.Load(path);
-        else
-        {
-            var first = FolderJournal.Load(path);
-            var pinned = pins.Get(first.Current.FolderId);
-            if (pinned is null) { pins.Set(first.Current.FolderId, first.Entries[0].Hash()); journal = first; }
-            else journal = FolderJournal.Load(path, pinned);
-        }
+        var journal = LoadJournal(path, pins, services);
         var ring = FolderKeys.Unlock(journal.Current, protector);
         var me = identities.OpenOwn(protector);
         return new SecureFolder(path, journal, ring, me, protector.CurrentUserSid);
+    }
+
+    /// <summary>Charge le journal en épinglant sa première entrée à la première ouverture.</summary>
+    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null)
+    {
+        if (pins is null) return FolderJournal.Load(path, null, services);
+        var first = FolderJournal.Load(path, null, services);
+        var pinned = pins.Get(first.Current.FolderId);
+        if (pinned is null) { pins.Set(first.Current.FolderId, first.Entries[0].Hash()); return first; }
+        return FolderJournal.Load(path, pinned, services);
     }
 
     // ---------- Lecture ----------

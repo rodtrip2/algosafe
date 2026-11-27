@@ -2,6 +2,7 @@ using System.Text.Json;
 using Algosafe.Agent.CloudFiles;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
+using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
 
 namespace Algosafe.Agent;
@@ -23,6 +24,8 @@ public sealed class AgentConfig
     public string? LocalRoot { get; set; }
     /// <summary>Annuaire des clés de signature, s'il n'est pas à côté des dossiers.</summary>
     public string? Directory { get; set; }
+    /// <summary>Liste des services signée par le cadre de pôle, si elle n'est pas à côté des dossiers.</summary>
+    public string? Services { get; set; }
     public int PurgeMinutes { get; set; } = 60;
 
     public static string AppData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe");
@@ -62,6 +65,9 @@ internal sealed class FolderAgent : IDisposable
     private readonly System.Threading.Timer _debounce;
     private readonly FileSystemWatcher _localWatcher;
     private readonly object _syncLock = new();
+    private readonly string _servicesPath;
+    private ServiceDirectory? _services;
+    private string? _servicesWarning;
     private SecureFolder? _folder;
     private SyncEngine? _engine;
     private FileSystemWatcher? _shareWatcher;
@@ -87,6 +93,8 @@ internal sealed class FolderAgent : IDisposable
         LocalPath = Path.Combine(config.Root, link.LocalName);
         _identities = new IdentityStore(config.Directory
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
+        _servicesPath = config.Services
+            ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
         _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);
 
         try { OpenFolder(); }
@@ -128,13 +136,73 @@ internal sealed class FolderAgent : IDisposable
     private void OpenFolder()
     {
         _log("Ouverture du dossier chiffré : " + _link.SharePath);
-        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default());
+        LoadServices();
+        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), _services is null ? null : _services.At);
         if (_link.FolderId is { } known && known != _folder.Journal.Current.FolderId)
         {
             _folder.Dispose();
             _folder = null;
             throw new InvalidDataException("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.");
         }
+    }
+
+    /// <summary>Liste des services (facultative) : sert à vérifier et appliquer les clés de récupération des cadres.</summary>
+    private void LoadServices()
+    {
+        if (!ServiceDirectory.Exists(_servicesPath)) { _services = null; return; }
+        _services = ServiceDirectory.LoadPinned(_servicesPath, PinStore.Default());
+    }
+
+    /// <summary>
+    /// La liste d'accès a été modifiée par un autre poste (membre ajouté, retiré, nouvelle version de clé) :
+    /// le dossier est rouvert pour en tenir compte, sans redémarrer l'agent.
+    /// </summary>
+    private void RefreshIfJournalChanged()
+    {
+        if (_folder is null || FolderJournal.CountOnDisk(_link.SharePath) == _folder.Journal.Entries.Count) return;
+        var old = _folder;
+        _log("Liste d'accès modifiée : réouverture du dossier.");
+        OpenFolder();
+        CreateEngine();
+        old.Dispose();
+    }
+
+    /// <summary>
+    /// Agent d'un administrateur : si la liste des services a changé (nouveau cadre de santé ou de pôle, clé de dernier
+    /// recours), les clés de récupération du dossier sont ré-emballées (nouvelle version de clé).
+    /// </summary>
+    private void ApplyServiceList()
+    {
+        if (_folder is null || !IsAdmin || _folder.Journal.Current.Service is not { } service) return;
+        try { LoadServices(); }
+        catch (InvalidDataException ex) { Warn("Liste des services refusée : " + ex.Message); return; }
+        if (_services is null) return;
+        var list = _services.Current;
+        var expected = list.RecoveryFor(service);
+        if (expected is null) { Warn($"Le service « {service} » n'est pas dans la liste des services."); return; }
+        var current = _folder.Journal.Current;
+        if (FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), current.Recovery.Select(r => r.PublicKey))) return;
+        try
+        {
+            using var key = _identities.OpenOwn(_protector);
+            using var ring = FolderKeys.Unlock(current, _protector);
+            var (record, newRing) = FolderKeys.Rewrap(current, ring, expected, list.Service(service)!.Name, list.Sequence, _protector, key);
+            newRing.Dispose();
+            _folder.Journal.Append(record);
+            var text = $"Récupération par {string.Join(", ", expected.Select(r => r.Label))} (liste des services v{list.Sequence}).";
+            _log("Clés de récupération mises à jour : " + text);
+            Notify?.Invoke("Clés de récupération mises à jour", $"{Name} : {text}");
+            RefreshIfJournalChanged();
+        }
+        catch (IOException ex) { _log("Ré-emballage différé (un autre administrateur l'a peut-être déjà fait) : " + ex.Message); }
+    }
+
+    private void Warn(string message)
+    {
+        if (_servicesWarning == message) return;
+        _servicesWarning = message;
+        _log(message);
+        Notify?.Invoke("Liste des services", $"{Name} : {message}");
     }
 
     private void CreateEngine()
@@ -195,6 +263,8 @@ internal sealed class FolderAgent : IDisposable
                 WatchShare();
                 _log("Partage de nouveau joignable.");
             }
+            RefreshIfJournalChanged();
+            ApplyServiceList();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             CheckNotices();

@@ -53,6 +53,13 @@ public sealed record FolderKeyRecord(
     DateTimeOffset Timestamp,
     byte[]? Signature = null)
 {
+    /// <summary>
+    /// Version de la liste des services qui justifie les clés de récupération actuelles (absent tant qu'elles
+    /// n'ont jamais changé : les anciennes entrées restent identiques octet pour octet).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ServiceListSequence { get; init; }
+
     public MemberEntry? Member(string sid) => Members.FirstOrDefault(m => m.Sid == sid);
     [JsonIgnore] public MemberEntry Owner => Members.Single(m => m.Role == Role.Owner);
 
@@ -101,6 +108,13 @@ public static class FolderKeys
         var record = new FolderKeyRecord(CurrentFormat, Guid.NewGuid(), service, 1, 1, [owner],
             WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), key), [], null, sid, DateTimeOffset.UtcNow);
         return (Sign(record, ownerKey), new FolderKeyRing(new() { [1] = key }, 1));
+    }
+
+    /// <summary>Première entrée créée d'après la liste des services : on retient la version de la liste utilisée.</summary>
+    public static FolderKeyRecord WithServiceList(FolderKeyRecord genesis, long serviceListSequence, SigningKey ownerKey)
+    {
+        if (genesis.Sequence != 1) throw new InvalidOperationException("Réservé à la première entrée.");
+        return Sign(genesis with { ServiceListSequence = serviceListSequence, Signature = null }, ownerKey);
     }
 
     /// <summary>Ajoute un membre (ou change son rôle s'il est déjà présent). Réservé aux administrateurs.</summary>
@@ -161,6 +175,37 @@ public static class FolderKeys
         return (record, Unlock(record, newKey));
     }
 
+    /// <summary>
+    /// Change les clés de récupération (nouveau cadre, nouveau service, nouveau code personnel) : nouvelle version
+    /// de clé, pour qu'une clé de récupération retirée n'ouvre pas les fichiers écrits ensuite.
+    /// </summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring) Rewrap(FolderKeyRecord current, FolderKeyRing ring,
+        IReadOnlyList<RecoveryPublicKey> recovery, string? service, long? serviceListSequence, IMemberKeyProtector protector, SigningKey author)
+    {
+        if (recovery.Count == 0) throw new ArgumentException("Au moins une clé de récupération est obligatoire.");
+        var me = current.Member(protector.CurrentUserSid);
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent changer ses clés de récupération.");
+        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException("Clé de signature inattendue pour ce compte.");
+        var newVersion = current.KeyVersion + 1;
+        var newKey = Primitives.RandomKey();
+        var history = current.History.Append(new HistoryEntry(current.KeyVersion,
+            Primitives.Seal(newKey, ring.Current, HistoryAad(current.FolderId, current.KeyVersion)))).ToList();
+        var record = current with
+        {
+            Service = service, ServiceListSequence = serviceListSequence ?? current.ServiceListSequence,
+            Sequence = current.Sequence + 1, KeyVersion = newVersion,
+            Members = current.Members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey) }).ToList(),
+            Recovery = WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), newKey),
+            History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
+        };
+        record = Sign(record, author);
+        return (record, Unlock(record, newKey));
+    }
+
+    /// <summary>Les clés de récupération d'un dossier sont-elles exactement celles attendues ?</summary>
+    public static bool SameRecovery(IEnumerable<byte[]> a, IEnumerable<byte[]> b) =>
+        a.Select(Convert.ToBase64String).Order().SequenceEqual(b.Select(Convert.ToBase64String).Order());
+
     /// <summary>Déverrouille avec l'enveloppe DPAPI-NG du compte courant.</summary>
     public static FolderKeyRing Unlock(FolderKeyRecord record, IMemberKeyProtector protector)
     {
@@ -206,9 +251,12 @@ public static class FolderKeys
 
     /// <summary>
     /// Vérifie qu'une entrée suit légitimement la précédente : signée par un administrateur de la précédente,
-    /// chaînée, un seul propriétaire, propriété changée par le seul propriétaire, clés de récupération inchangées.
+    /// chaînée, un seul propriétaire, propriété changée par le seul propriétaire, clés de récupération changées
+    /// seulement selon la liste des services (ou par le propriétaire d'un dossier personnel).
     /// </summary>
-    public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next)
+    /// <param name="services">Versions de la liste des services, pour vérifier un changement de clés de récupération
+    /// (null : la liste n'est pas disponible, la cohérence sera vérifiée par l'agent d'un administrateur).</param>
+    public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next, Func<long, Services.ServiceListRecord?>? services = null)
     {
         Require(next.Format == CurrentFormat, "Format de fichier de clé non pris en charge.");
         Require(next.FolderId == previous.FolderId, "L'entrée concerne un autre dossier.");
@@ -224,10 +272,30 @@ public static class FolderKeys
         if (next.Owner.Sid != previous.Owner.Sid)
             Require(author.Role == Role.Owner && previous.Member(next.Owner.Sid) is not null,
                 "Seul le propriétaire peut transmettre la propriété.");
-        Require(next.Service == previous.Service, "Le service d'un dossier ne change pas par cette voie.");
-        Require(next.Recovery.Select(r => Convert.ToBase64String(r.PublicKey)).Order()
-                .SequenceEqual(previous.Recovery.Select(r => Convert.ToBase64String(r.PublicKey)).Order()),
-            "Les clés de récupération ne peuvent pas être changées ici.");
+        Require((next.ServiceListSequence ?? 0) >= (previous.ServiceListSequence ?? 0), "Référence à la liste des services en recul.");
+        bool recoveryChanged = !SameRecovery(next.Recovery.Select(r => r.PublicKey), previous.Recovery.Select(r => r.PublicKey));
+        if (recoveryChanged || next.Service != previous.Service)
+        {
+            Require(next.KeyVersion == previous.KeyVersion + 1, "Changement de clés de récupération sans nouvelle version de clé.");
+            if (previous.Service is null)
+                // Dossier personnel : seul son propriétaire change son code personnel ; il reste personnel.
+                Require(next.Service is null && author.Role == Role.Owner, "Seul le propriétaire d'un dossier personnel change sa clé de récupération.");
+            else
+            {
+                Require(next.Service is not null, "Un dossier de service ne devient pas personnel.");
+                Require(next.ServiceListSequence is { } seq && seq > (previous.ServiceListSequence ?? 0),
+                    "Changement de clés de récupération sans référence à une nouvelle version de la liste des services.");
+                if (next.Service != previous.Service) Require(author.Role == Role.Owner, "Seul le propriétaire change le service du dossier.");
+                if (services is not null)
+                {
+                    var list = services(next.ServiceListSequence!.Value)
+                        ?? throw new InvalidDataException("Version de la liste des services inconnue.");
+                    var expected = list.RecoveryFor(next.Service!) ?? throw new InvalidDataException($"Service « {next.Service} » absent de la liste des services.");
+                    Require(SameRecovery(expected.Select(r => r.PublicKey), next.Recovery.Select(r => r.PublicKey)),
+                        "Les clés de récupération ne correspondent pas à la liste des services.");
+                }
+            }
+        }
 
         if (next.KeyVersion == previous.KeyVersion)
         {
