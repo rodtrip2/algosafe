@@ -15,6 +15,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent hors-ligne "nom local" oui|non
 ///   algosafe-agent liste
+///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
 ///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
 /// </summary>
 internal static class Program
@@ -163,12 +164,20 @@ internal static class Program
                 }
                 case "diagnostic":
                     return Diagnose(config);
+                case "sauvegarde" when args.Length >= 2:
+                {
+                    config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
+                    config.Save();
+                    Console.WriteLine(config.Backup is null ? "Sauvegarde automatique désactivée."
+                        : $"Sauvegarde quotidienne sur {config.Backup} dès que le disque est branché. Relancez l'agent pour l'appliquer.");
+                    return 0;
+                }
                 case "liste":
                     foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? "  (hors ligne)" : "")}");
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | liste | diagnostic]");
+                    Console.WriteLine("Usage : algosafe-agent [ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic]");
                     return 2;
             }
         }
@@ -214,6 +223,7 @@ internal sealed class TrayApp : IDisposable
     private readonly SynchronizationContext _ui;
     private readonly AgentConfig _config;
     private readonly UpdateService _updates;
+    private readonly BackupService _backup;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -242,6 +252,8 @@ internal sealed class TrayApp : IDisposable
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
+        _backup = new BackupService(config, () => _agents.ToList(), log,
+            (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
@@ -280,6 +292,10 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
+        var last = BackupService.LastSuccess;
+        menu.Items.Add(_config.Backup is null ? "Sauvegarder maintenant (aucun disque réglé)"
+            : $"Sauvegarder maintenant sur {_config.Backup}" + (last is null ? "" : $" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})"),
+            null, (_, _) => Task.Run(() => _backup.RunNow()));
         menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
@@ -370,6 +386,7 @@ internal sealed class TrayApp : IDisposable
     public void Dispose()
     {
         _updates.Dispose();
+        _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
         _icon.Visible = false;

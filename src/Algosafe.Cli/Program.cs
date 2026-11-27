@@ -1,5 +1,6 @@
 ﻿using System.Security.Cryptography;
 using System.Text.Json;
+using Algosafe.Core.Backup;
 using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
@@ -51,6 +52,12 @@ public static class Program
           algosafe services dernier-recours --recuperation <x.pub.json>
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
+        Sauvegarde chiffrée et versionnée (disque USB) :
+          algosafe sauvegarde faire <disque> <dossier> [...]   Instantané des dossiers (déjà chiffrés)
+          algosafe sauvegarde lister <disque> [...]
+          algosafe sauvegarde restaurer <disque> [...] --vers <dossier> [--dossier <UUID>] [--date <aaaa-mm-jj>]
+                      [--code personnel]                 Combine plusieurs disques ; prend l'instantané le plus récent
+
         Mises à jour (sur le poste de l'éditeur uniquement, jamais dans la CI) :
           algosafe publication cle --nom <nom> --sortie <dossier>
                                                          Crée la clé de publication (phrase secrète demandée)
@@ -91,6 +98,9 @@ public static class Program
                     a.Option("retirer") is not ("oui" or "1")));
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
+                case ("sauvegarde", "faire"): return BackupFolders(a);
+                case ("sauvegarde", "lister"): return ListBackups(a);
+                case ("sauvegarde", "restaurer"): return RestoreBackups(a);
                 case ("publication", "cle"): return CreatePublisherKey(a);
                 case ("publier", _): return Publish(a);
                 case ("chiffrer", _): return EncryptFiles(a);
@@ -531,6 +541,90 @@ public static class Program
         journal.Append(record);
         Console.WriteLine($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).");
         return 0;
+    }
+
+    // ---------- Sauvegarde ----------
+
+    private static int BackupFolders(Args a)
+    {
+        var disk = a.RequirePositional(2, "disque");
+        var folders = a.PositionalFrom(3);
+        if (folders.Count == 0) throw new ArgumentException("Aucun dossier à sauvegarder.");
+        var protector = Protector(a);
+        int failures = 0;
+        foreach (var folder in folders)
+        {
+            try
+            {
+                var journal = LoadJournal(folder);
+                if (journal.Current.Member(protector.CurrentUserSid) is null)
+                    throw new UnauthorizedAccessException("vous n'êtes pas membre de ce dossier");
+                var lastResorts = LoadServices(a, folder)?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
+                var personal = BackupStore.PersonalKeysOf(journal.Current, lastResorts);
+                var r = BackupStore.Backup(disk, folder, journal, protector, personal);
+                Console.WriteLine($"{folder} : {r.Files} fichier(s), {r.NewObjects} nouveau(x) ({r.NewBytes:N0} o){(personal is null ? "" : ", dossier personnel")}.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                failures++;
+                Console.Error.WriteLine($"{folder} : ÉCHEC ({ex.Message})");
+            }
+        }
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static int ListBackups(Args a)
+    {
+        foreach (var disk in a.PositionalFrom(2))
+            foreach (var id in BackupStore.Folders(disk))
+            {
+                var snaps = BackupStore.Snapshots(disk, id);
+                if (snaps.Count == 0) continue;
+                var last = snaps[^1].Snapshot;
+                Console.WriteLine($"{disk}  dossier {id}{(last.Personal ? " (personnel)" : "")} : {snaps.Count} instantané(s), dernier le "
+                    + $"{last.Taken.ToLocalTime():dd/MM/yyyy HH:mm} par {last.Account} sur {last.Machine}");
+            }
+        return 0;
+    }
+
+    private static int RestoreBackups(Args a)
+    {
+        var disks = a.PositionalFrom(2);
+        if (disks.Count == 0) throw new ArgumentException("Indiquez au moins un disque de sauvegarde.");
+        var dest = a.Require("vers");
+        DateTimeOffset? until = a.Option("date") is { } d ? DateTimeOffset.Parse(d).AddDays(1) : null;
+        var ids = a.Option("dossier") is { } one ? [Guid.Parse(one)] : disks.SelectMany(BackupStore.Folders).Distinct().ToList();
+        int restored = 0;
+        foreach (var id in ids)
+        {
+            var latest = BackupStore.Latest(disks, id, until);
+            if (latest is null) { Console.WriteLine($"{id} : aucun instantané."); continue; }
+            var (disk, snap) = latest.Value;
+            var target = Path.Combine(dest, id.ToString());
+            RSA? code = null;
+            if (snap.Personal && a.Option("code") is "personnel")
+            {
+                var priv = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(BackupStore.PersonalPrivateCopy(disk, id)), JsonOptions)!;
+                Console.Write($"Code « {priv.Label} » : ");
+                code = RecoveryKeys.Open(priv, Console.ReadLine() ?? "");
+            }
+            using (code)
+            {
+                try
+                {
+                    int n = BackupStore.Restore(disk, snap, target, snap.Personal && code is null ? Protector(a) : null, code);
+                    Console.WriteLine($"{id} : {n} fichier(s) restauré(s) depuis {disk} (instantané du {snap.Taken.ToLocalTime():dd/MM/yyyy HH:mm}) dans {target}");
+                    restored++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                               or CryptographicException)
+                {
+                    Console.Error.WriteLine($"{id} : ÉCHEC ({ex.Message})");
+                }
+            }
+        }
+        Console.WriteLine("Les dossiers restaurés sont chiffrés : replacez-les sur le partage (ou reliez-les à l'agent) pour les ouvrir.");
+        return restored > 0 ? 0 : 1;
     }
 
     // ---------- Mises à jour signées ----------

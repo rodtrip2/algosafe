@@ -29,6 +29,8 @@ public sealed class AgentConfig
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }
+    /// <summary>Disque de sauvegarde (par ex. « E:\\ ») : sauvegarde quotidienne dès qu'il est branché.</summary>
+    public string? Backup { get; set; }
     /// <summary>Clé publique de publication (base64), si elle n'est pas intégrée à l'agent.</summary>
     public string? PublisherKey { get; set; }
 
@@ -92,6 +94,15 @@ internal sealed class FolderAgent : IDisposable
         _protector, _identities);
 
     public string MySid => _protector.CurrentUserSid;
+
+    /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
+    public Algosafe.Core.Backup.BackupResult BackupTo(string disk)
+    {
+        var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), _services is null ? null : _services.At);
+        var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
+        var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
+        return Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal);
+    }
     public IdentityStore Identities => _identities;
     public event Action<string, string>? Notify;
 

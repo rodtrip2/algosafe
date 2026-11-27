@@ -1,0 +1,96 @@
+using System.Text.Json;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Sauvegarde quotidienne sur le disque USB personnel : dès que le disque est branché et que la dernière sauvegarde a plus
+/// de 20 heures, chaque dossier est copié (déjà chiffré) dans un nouvel instantané. Rappel si rien n'a été sauvegardé depuis 3 jours.
+/// </summary>
+internal sealed class BackupService : IDisposable
+{
+    private readonly AgentConfig _config;
+    private readonly Func<IReadOnlyList<FolderAgent>> _agents;
+    private readonly Action<string> _log;
+    private readonly Action<string, string, ToolTipIcon> _notify;
+    private readonly System.Threading.Timer _timer;
+    private int _running;
+    private DateTimeOffset _lastReminder = DateTimeOffset.MinValue;
+
+    private static string StatePath => Path.Combine(AgentConfig.AppData, "sauvegarde.json");
+    private sealed record BackupState(DateTimeOffset LastSuccess);
+
+    public BackupService(AgentConfig config, Func<IReadOnlyList<FolderAgent>> agents, Action<string> log, Action<string, string, ToolTipIcon> notify)
+    {
+        _config = config;
+        _agents = agents;
+        _log = m => log("[Sauvegarde] " + m);
+        _notify = notify;
+        _timer = new System.Threading.Timer(_ => Tick(), null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(15));
+    }
+
+    public static DateTimeOffset? LastSuccess
+    {
+        get
+        {
+            try { return File.Exists(StatePath) ? JsonSerializer.Deserialize<BackupState>(File.ReadAllText(StatePath))?.LastSuccess : null; }
+            catch (Exception ex) when (ex is IOException or JsonException) { return null; }
+        }
+    }
+
+    private void Tick()
+    {
+        if (_config.Backup is not { } disk) return;
+        var last = LastSuccess;
+        if (Directory.Exists(disk))
+        {
+            if (last is null || DateTimeOffset.UtcNow - last > TimeSpan.FromHours(20)) RunNow(silent: true);
+        }
+        else if ((last is null || DateTimeOffset.UtcNow - last > TimeSpan.FromDays(3)) && DateTimeOffset.UtcNow - _lastReminder > TimeSpan.FromDays(1))
+        {
+            _lastReminder = DateTimeOffset.UtcNow;
+            _notify("Sauvegarde Algosafe", last is null ? "Aucune sauvegarde encore : branchez votre disque de sauvegarde."
+                : $"Dernière sauvegarde le {last.Value.ToLocalTime():dd/MM} : branchez votre disque de sauvegarde.", ToolTipIcon.Warning);
+        }
+    }
+
+    /// <summary>Sauvegarde tous les dossiers maintenant (menu de l'icône).</summary>
+    public void RunNow(bool silent = false)
+    {
+        if (_config.Backup is not { } disk)
+        {
+            if (!silent) _notify("Sauvegarde Algosafe", "Aucun disque de sauvegarde réglé : algosafe-agent sauvegarde <lecteur>, par exemple E:\\", ToolTipIcon.Info);
+            return;
+        }
+        if (!Directory.Exists(disk)) { if (!silent) _notify("Sauvegarde Algosafe", $"Le disque {disk} n'est pas branché.", ToolTipIcon.Warning); return; }
+        if (Interlocked.Exchange(ref _running, 1) == 1) return;
+        try
+        {
+            int ok = 0, failed = 0;
+            foreach (var a in _agents())
+            {
+                try
+                {
+                    var r = a.BackupTo(disk);
+                    _log($"{a.Name} : {r.Files} fichier(s), {r.NewObjects} nouveau(x), {r.NewBytes:N0} o.");
+                    ok++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                {
+                    _log($"{a.Name} : échec ({ex.Message})");
+                    failed++;
+                }
+            }
+            if (failed == 0 && ok > 0)
+            {
+                Directory.CreateDirectory(AgentConfig.AppData);
+                File.WriteAllText(StatePath, JsonSerializer.Serialize(new BackupState(DateTimeOffset.UtcNow)));
+            }
+            if (!silent || failed > 0)
+                _notify("Sauvegarde Algosafe", failed == 0 ? $"{ok} dossier(s) sauvegardé(s) sur {disk}." : $"{failed} dossier(s) non sauvegardé(s) : voir le journal.",
+                    failed == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        finally { Interlocked.Exchange(ref _running, 0); }
+    }
+
+    public void Dispose() => _timer.Dispose();
+}

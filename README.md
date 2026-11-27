@@ -158,6 +158,28 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
 | Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours, les copies non modifiées sont effacées |
 
+## Sauvegarde sur disque USB
+
+```
+algosafe-agent sauvegarde E:\                          sauvegarde quotidienne dès que le disque est branché
+algosafe sauvegarde faire E:\ \\serveur\partage\Cardio     instantané à la main
+algosafe sauvegarde lister E:\ F:\
+algosafe sauvegarde restaurer E:\ F:\ --vers D:\restauration [--dossier <UUID>] [--date 2026-11-20] [--code personnel]
+```
+
+Le disque reçoit `Algosafe-sauvegardes\<dossier>\objets` (contenu dédoublonné : seul ce qui a changé est
+copié) et `instantanes\<date>.json` (30 gardés). Les fichiers sont déjà chiffrés et copiés avec le
+journal : le disque ne révèle ni noms ni contenus, et chacun ne sauvegarde que les dossiers dont il est
+membre. La restauration combine les disques de plusieurs personnes, faits à des dates différentes : pour
+chaque dossier, l'instantané le plus récent (ou le plus récent avant `--date`) ; chaque fichier est
+vérifié par son empreinte, puis le journal du dossier restauré. Le dossier restauré est chiffré : il
+suffit de le replacer sur le partage.
+
+Dossier personnel : chaque objet est en plus chiffré par une clé de sauvegarde emballée pour le code
+personnel et le compte de l'utilisateur, **pas** pour la clé de dernier recours (décision du 26/11) :
+seul l'utilisateur ou son code rouvrent la copie. L'agent rappelle de brancher le disque après 3 jours
+sans sauvegarde.
+
 ## Mises à jour signées
 
 Seul l'éditeur signe les versions, avec une clé de publication créée **sur son poste** (jamais dans la CI) :
@@ -197,4 +219,5 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 - Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.
-- Sauvegarde sur disque USB (copies du dossier personnel sans l'enveloppe de dernier recours) : à venir.
+- Sauvegarde : un fichier est lu entièrement en mémoire pour être copié (prototype) ; seuls les
+  30 derniers instantanés sont gardés par dossier et par disque.
