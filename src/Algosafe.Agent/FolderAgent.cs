@@ -82,6 +82,13 @@ internal sealed class FolderAgent : IDisposable
     public IReadOnlyList<NoticeReport> Notices { get; private set; } = [];
     public bool IsAdmin => _folder?.Journal.Current.Member(_folder.MySid)?.Role.IsAdmin() == true;
     public event Action? StatusChanged;
+
+    /// <summary>Modifications de la liste d'accès (fenêtre « Partager »), toujours sur le journal relu du partage.</summary>
+    public FolderAccess Access() => new(() => SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), _services is null ? null : _services.At),
+        _protector, _identities);
+
+    public string MySid => _protector.CurrentUserSid;
+    public IdentityStore Identities => _identities;
     public event Action<string, string>? Notify;
 
     public FolderAgent(FolderLink link, AgentConfig config, IMemberKeyProtector protector, Action<string> log)
@@ -294,6 +301,13 @@ internal sealed class FolderAgent : IDisposable
             HasProblem = errors > 0;
             LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente"
                 : KeepOffline ? "à jour, disponible hors ligne" : "à jour";
+        }
+        catch (UnauthorizedAccessException ex) when (ex.Message.Contains("liste d'accès"))
+        {
+            // Retiré du dossier par un administrateur : plus rien n'est synchronisé.
+            HasProblem = true;
+            LastStatus = "vous n'êtes plus membre";
+            _log("Synchronisation impossible : " + ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

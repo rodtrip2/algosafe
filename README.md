@@ -134,6 +134,12 @@ algosafe-agent hors-ligne <nom> oui|non                 dossier disponible hors 
 algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
+Menu de l'icône, pour chaque dossier : « Partager… » (administrateurs ; « Membres du dossier… » pour
+les autres) affiche les membres, leurs rôles et l'empreinte de leur clé, et permet d'ajouter une
+personne (compte du domaine + empreinte qu'elle lit de vive voix), de changer un rôle, de retirer
+quelqu'un (nouvelle version de clé) et de transmettre la propriété. « Mon empreinte… » affiche
+l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
+
 `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
 d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
 
@@ -161,8 +167,9 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
   `services creer`, à vérifier au déploiement). Sans liste des services à côté des dossiers, un changement
   de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
   il est vérifié dès que la liste est disponible.
-- La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
-  l'administrateur doit vérifier son empreinte de vive voix.
+- La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout : la fenêtre
+  « Partager » exige l'empreinte lue par la personne (8 caractères au moins) ; en ligne de commande,
+  `--empreinte` est conseillé.
 - L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans
   l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
   qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur

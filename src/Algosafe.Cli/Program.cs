@@ -27,7 +27,7 @@ public static class Program
           algosafe dossier service <dossier> [--service <nom>]
                                                          Applique la liste des services (nouveau cadre, autre service)
           algosafe dossier afficher <dossier>
-          algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin
+          algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex lu par la personne>]
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
           algosafe chiffrer <dossier> <fichier> [...] [--dans <sous-dossier>]
@@ -239,6 +239,8 @@ public static class Program
         var protector = Protector(a);
         var identities = Identities(a, folder);
         var member = identities.Find(sid) ?? throw new InvalidOperationException($"{sid} n'a pas encore de clé de signature dans l'annuaire.");
+        if (a.Option("empreinte") is { } spoken && !FolderAccess.FingerprintMatches(member.PublicKey, spoken))
+            throw new UnauthorizedAccessException($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(member.PublicKey)} : elle ne correspond pas. Ne l'ajoutez pas.");
         var journal = LoadJournal(folder);
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);

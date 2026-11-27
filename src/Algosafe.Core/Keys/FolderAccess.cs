@@ -1,0 +1,68 @@
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Keys;
+
+/// <summary>
+/// Modifications de la liste d'accès d'un dossier, telles que les fait l'outil ou la fenêtre « Partager » de l'agent.
+/// Chaque opération relit le journal sur le partage, l'ouvre avec l'enveloppe du compte courant et y ajoute une entrée signée.
+/// </summary>
+public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProtector protector, IdentityStore identities)
+{
+    public FolderKeyRecord Current => loadJournal().Current;
+
+    /// <summary>Empreinte lisible (8 groupes de 4 caractères hexadécimaux) d'une clé publique de signature.</summary>
+    public static string Fingerprint(byte[] publicKey)
+    {
+        var hex = Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey));
+        return string.Join(" ", Enumerable.Range(0, 8).Select(i => hex.Substring(i * 4, 4)));
+    }
+
+    /// <summary>
+    /// L'empreinte lue à voix haute par la personne (8 caractères au moins) correspond-elle à la clé trouvée dans l'annuaire ?
+    /// Sans cette vérification, quelqu'un qui peut écrire dans l'annuaire pourrait y substituer sa propre clé.
+    /// </summary>
+    public static bool FingerprintMatches(byte[] publicKey, string spoken)
+    {
+        var given = new string(spoken.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        return given.Length >= 8 && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
+    }
+
+    /// <summary>Clé publique de signature d'un compte, lue dans l'annuaire (null s'il n'a pas encore d'identité Algosafe).</summary>
+    public byte[]? PublicKeyOf(string sid) => identities.Find(sid)?.PublicKey;
+
+    public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint)
+    {
+        var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.");
+        if (!FingerprintMatches(publicKey, spokenFingerprint))
+            throw new UnauthorizedAccessException("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le cadre de santé.");
+        return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key));
+    }
+
+    public FolderKeyRecord SetRole(string sid, Role role) =>
+        Change((journal, _, key) => FolderKeys.SetRole(journal.Current, sid, role, protector, key));
+
+    /// <summary>Retrait : nouvelle version de clé (la personne garde l'accès aux versions qu'elle a pu lire).</summary>
+    public FolderKeyRecord Remove(string sid) =>
+        Change((journal, ring, key) =>
+        {
+            var (record, newRing) = FolderKeys.RemoveMember(journal.Current, ring, sid, protector, key);
+            newRing.Dispose();
+            return record;
+        });
+
+    public FolderKeyRecord TransferOwnership(string sid) =>
+        Change((journal, _, key) => FolderKeys.TransferOwnership(journal.Current, sid, protector, key));
+
+    private FolderKeyRecord Change(Func<FolderJournal, FolderKeyRing, SigningKey, FolderKeyRecord> edit)
+    {
+        var journal = loadJournal();
+        var me = journal.Current.Member(protector.CurrentUserSid);
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.");
+        using var key = identities.OpenOwn(protector);
+        using var ring = FolderKeys.Unlock(journal.Current, protector);
+        var next = edit(journal, ring, key);
+        try { journal.Append(next); }
+        catch (IOException) { throw new IOException("Un autre administrateur vient de modifier la liste d'accès : recommencez."); }
+        return next;
+    }
+}
