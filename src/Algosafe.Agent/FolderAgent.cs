@@ -27,6 +27,10 @@ public sealed class AgentConfig
     /// <summary>Liste des services signée par le cadre de pôle, si elle n'est pas à côté des dossiers.</summary>
     public string? Services { get; set; }
     public int PurgeMinutes { get; set; } = 60;
+    /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
+    public string? Updates { get; set; }
+    /// <summary>Clé publique de publication (base64), si elle n'est pas intégrée à l'agent.</summary>
+    public string? PublisherKey { get; set; }
 
     public static string AppData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe");
     public static string ConfigPath => Path.Combine(AppData, "agent.json");

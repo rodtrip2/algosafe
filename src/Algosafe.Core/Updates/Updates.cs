@@ -1,0 +1,210 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Algosafe.Core.Crypto;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Signing;
+using Konscious.Security.Cryptography;
+
+namespace Algosafe.Core.Updates;
+
+/// <summary>Clé publique de publication, épinglée dans l'agent (fichier publication.pub.json à côté du projet, ou agent.json).</summary>
+public sealed record PublisherPublicKey(string Name, byte[] PublicKey)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public byte[] Fingerprint => SigningPublicKey.FingerprintOf(PublicKey);
+}
+
+/// <summary>Clé privée de publication, chiffrée par une phrase secrète (Argon2id puis AES-256-GCM). Elle ne quitte pas le poste de l'éditeur.</summary>
+public sealed record PublisherPrivateFile(string Name, byte[] PublicKey, byte[] Salt, Argon2Parameters Argon2, byte[] EncryptedPrivateKey);
+
+public sealed record UpdateFile(string Name, long Size, byte[] Sha256);
+
+/// <summary>Manifeste d'une version publiée : fichiers et empreintes, signé par la clé de publication.</summary>
+public sealed record UpdateManifest(
+    int Format,
+    string Product,
+    string Version,
+    IReadOnlyList<UpdateFile> Files,
+    string Notes,
+    DateTimeOffset Timestamp,
+    byte[] PublisherKey,
+    byte[]? Signature = null)
+{
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
+    public static UpdateManifest FromJson(byte[] json) =>
+        JsonSerializer.Deserialize<UpdateManifest>(json, Json.Options) ?? throw new InvalidDataException("Manifeste vide.");
+    public byte[] SignedBytes() => Primitives.Concat("ALGS-mise-a-jour-v1"u8.ToArray(), (this with { Signature = null }).ToJson());
+    public Version ParsedVersion => System.Version.Parse(Version);
+}
+
+/// <summary>
+/// Publication des versions (sur le poste de l'éditeur, avec sa clé) : <c>algosafe publier</c>.
+/// Arborescence du dossier des mises à jour : <c>&lt;version&gt;\fichiers + manifeste.json</c> et <c>derniere.json</c>.
+/// </summary>
+public static class Publisher
+{
+    public const int CurrentFormat = 1;
+    public const string Product = "algosafe";
+    public const string LatestFile = "derniere.json";
+    public const string ManifestFile = "manifeste.json";
+    public const int MinPassphrase = 12;
+
+    public static (PublisherPublicKey Public, PublisherPrivateFile Private) Generate(string name, string passphrase, Argon2Parameters? argon2 = null)
+    {
+        if (passphrase.Length < MinPassphrase) throw new ArgumentException($"La phrase secrète doit comporter au moins {MinPassphrase} caractères.");
+        argon2 ??= Argon2Parameters.Default;
+        using var key = SigningKey.Generate();
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var pkcs8 = key.ExportPrivate();
+        var kek = Derive(passphrase, salt, argon2);
+        try
+        {
+            return (new PublisherPublicKey(name, key.PublicKey),
+                new PublisherPrivateFile(name, key.PublicKey, salt, argon2, Primitives.Seal(kek, pkcs8, Aad(name, key.PublicKey))));
+        }
+        finally { CryptographicOperations.ZeroMemory(pkcs8); CryptographicOperations.ZeroMemory(kek); }
+    }
+
+    public static SigningKey Open(PublisherPrivateFile file, string passphrase)
+    {
+        var kek = Derive(passphrase, file.Salt, file.Argon2);
+        byte[] pkcs8;
+        try { pkcs8 = Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Name, file.PublicKey)); }
+        catch (CryptographicException) { throw new UnauthorizedAccessException("Phrase secrète incorrecte."); }
+        finally { CryptographicOperations.ZeroMemory(kek); }
+        try { return SigningKey.ImportPrivate(pkcs8); }
+        finally { CryptographicOperations.ZeroMemory(pkcs8); }
+    }
+
+    /// <summary>Copie les fichiers dans &lt;dossier&gt;\&lt;version&gt;, écrit le manifeste signé, puis désigne cette version comme la dernière.</summary>
+    public static UpdateManifest Publish(string updatesDir, string version, IReadOnlyList<string> files, string notes, SigningKey key)
+    {
+        var v = System.Version.Parse(version).ToString();
+        if (files.Count == 0) throw new ArgumentException("Aucun fichier à publier.");
+        if (TryReadLatest(updatesDir) is { } latest && System.Version.Parse(latest.Version) >= System.Version.Parse(v))
+            throw new InvalidOperationException($"La version {latest.Version} est déjà publiée : choisissez un numéro plus grand.");
+        var target = Path.Combine(updatesDir, v);
+        if (Directory.Exists(target)) throw new InvalidOperationException($"Le dossier {target} existe déjà.");
+        var staging = target + ".envoi";
+        Directory.CreateDirectory(staging);
+        var entries = new List<UpdateFile>();
+        foreach (var f in files)
+        {
+            var name = Path.GetFileName(f);
+            Updater.CheckName(name);
+            var dest = Path.Combine(staging, name);
+            File.Copy(f, dest);
+            entries.Add(new UpdateFile(name, new FileInfo(dest).Length, Hash(dest)));
+        }
+        var manifest = new UpdateManifest(CurrentFormat, Product, v, entries, notes, DateTimeOffset.UtcNow, key.PublicKey);
+        manifest = manifest with { Signature = key.Sign(manifest.SignedBytes()) };
+        File.WriteAllBytes(Path.Combine(staging, ManifestFile), manifest.ToJson());
+        Directory.Move(staging, target);
+        var tmp = Path.Combine(updatesDir, LatestFile + ".tmp");
+        File.WriteAllBytes(tmp, manifest.ToJson());
+        File.Move(tmp, Path.Combine(updatesDir, LatestFile), overwrite: true);
+        return manifest;
+    }
+
+    private static UpdateManifest? TryReadLatest(string dir)
+    {
+        var p = Path.Combine(dir, LatestFile);
+        return File.Exists(p) ? UpdateManifest.FromJson(File.ReadAllBytes(p)) : null;
+    }
+
+    internal static byte[] Hash(string path)
+    {
+        using var s = File.OpenRead(path);
+        return SHA256.HashData(s);
+    }
+
+    private static byte[] Derive(string passphrase, byte[] salt, Argon2Parameters p)
+    {
+        var bytes = Encoding.UTF8.GetBytes(passphrase);
+        try
+        {
+            using var argon = new Argon2id(bytes) { Salt = salt, MemorySize = p.MemoryKiB, Iterations = p.Iterations, DegreeOfParallelism = p.Parallelism };
+            return argon.GetBytes(Primitives.KeySize);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static byte[] Aad(string name, byte[] publicKey) =>
+        Primitives.Concat("ALGS-publication-v1"u8.ToArray(), Encoding.UTF8.GetBytes(name), publicKey);
+}
+
+/// <summary>
+/// Côté agent : vérifie la dernière version publiée (signature de la clé épinglée, numéro jamais inférieur à la version
+/// installée), la copie sur le poste en vérifiant chaque empreinte, puis l'installe à côté de l'agent.
+/// </summary>
+public static class Updater
+{
+    /// <summary>Dernière version publiée, si elle est valide et plus récente que <paramref name="installed"/> ; null sinon.</summary>
+    public static UpdateManifest? Check(string updatesDir, byte[] pinnedPublisherKey, Version installed, Action<string>? log = null)
+    {
+        var latest = Path.Combine(updatesDir, Publisher.LatestFile);
+        if (!File.Exists(latest)) return null;
+        var manifest = UpdateManifest.FromJson(File.ReadAllBytes(latest));
+        var problem = Problem(manifest, pinnedPublisherKey);
+        if (problem is not null) { log?.Invoke("Mise à jour refusée : " + problem); return null; }
+        if (manifest.ParsedVersion <= installed) return null; // jamais de retour en arrière
+        // Le manifeste du dossier de la version doit être identique à derniere.json.
+        var own = Path.Combine(updatesDir, manifest.Version, Publisher.ManifestFile);
+        if (!File.Exists(own) || !File.ReadAllBytes(own).AsSpan().SequenceEqual(File.ReadAllBytes(latest)))
+        { log?.Invoke("Mise à jour refusée : manifeste incohérent."); return null; }
+        return manifest;
+    }
+
+    public static string? Problem(UpdateManifest m, byte[] pinnedPublisherKey)
+    {
+        if (m.Format != Publisher.CurrentFormat || m.Product != Publisher.Product) return "format ou produit inconnu";
+        if (!m.PublisherKey.AsSpan().SequenceEqual(pinnedPublisherKey)) return "clé de publication inconnue";
+        if (m.Signature is null || !SigningPublicKey.Verify(pinnedPublisherKey, m.SignedBytes(), m.Signature)) return "signature invalide";
+        if (!System.Version.TryParse(m.Version, out _)) return "numéro de version invalide";
+        try { foreach (var f in m.Files) CheckName(f.Name); } catch (InvalidDataException ex) { return ex.Message; }
+        if (m.Files.Count == 0 || m.Files.Select(f => f.Name.ToUpperInvariant()).Distinct().Count() != m.Files.Count) return "liste de fichiers invalide";
+        return null;
+    }
+
+    /// <summary>Copie les fichiers de la version sur le poste et vérifie leurs empreintes ; renvoie le dossier local.</summary>
+    public static string Stage(string updatesDir, UpdateManifest manifest, string stagingRoot)
+    {
+        var staging = Path.Combine(stagingRoot, manifest.Version);
+        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        Directory.CreateDirectory(staging);
+        foreach (var f in manifest.Files)
+        {
+            var dest = Path.Combine(staging, f.Name);
+            File.Copy(Path.Combine(updatesDir, manifest.Version, f.Name), dest);
+            if (new FileInfo(dest).Length != f.Size || !Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256))
+            {
+                Directory.Delete(staging, recursive: true);
+                throw new InvalidDataException($"Mise à jour refusée : {f.Name} ne correspond pas au manifeste signé.");
+            }
+        }
+        return staging;
+    }
+
+    /// <summary>
+    /// Installe les fichiers vérifiés dans le dossier de l'agent. Un exécutable en cours d'utilisation ne peut pas être
+    /// remplacé mais peut être renommé : l'ancien devient « .ancien » et sera effacé à la mise à jour suivante.
+    /// </summary>
+    public static void Install(string stagedDir, UpdateManifest manifest, string installDir)
+    {
+        foreach (var f in manifest.Files)
+        {
+            var dest = Path.Combine(installDir, f.Name);
+            var old = dest + ".ancien";
+            if (File.Exists(old)) File.Delete(old);
+            if (File.Exists(dest)) File.Move(dest, old);
+            File.Copy(Path.Combine(stagedDir, f.Name), dest);
+        }
+    }
+
+    internal static void CheckName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(['/', '\\', ':']) >= 0 || name is "." or ".."
+            || name.Equals(Publisher.ManifestFile, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Nom de fichier interdit dans une mise à jour : {name}");
+    }
+}
