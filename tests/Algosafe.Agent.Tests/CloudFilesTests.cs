@@ -42,12 +42,19 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
             folder.Write("Bonjour été.txt", new MemoryStream(Encoding.UTF8.GetBytes("contenu fictif")), DateTimeOffset.UtcNow);
         }
 
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true; // ici, c'est l'essai lui-même qui ouvre les fichiers
         var config = new AgentConfig { LocalRoot = Path.Combine(_base, "local"), PurgeMinutes = 0 };
         _agent = new FolderAgent(new FolderLink(folderPath, "Essai"), config, protector, output.WriteLine);
         _agent.SyncNow();
         var local = Path.Combine(_base, "local", "Essai", "Bonjour été.txt");
         Assert.True(File.Exists(local), "l'espace réservé doit apparaître");
         Assert.Equal(14, new FileInfo(local).Length);
+
+        // Plusieurs passages de synchronisation ne doivent pas déchiffrer un fichier que personne n'a ouvert.
+        _agent.SyncNow();
+        _agent.SyncNow();
+        var view = new CloudFiles.CloudFilesView(Path.Combine(_base, "local", "Essai"), () => false);
+        Assert.False(view.Enumerate().Single().IsHydrated, "l'agent a déchiffré un fichier que personne n'a ouvert");
 
         // Lecture : Windows appelle FETCH_DATA, l'agent déchiffre.
         Assert.Equal("contenu fictif", File.ReadAllText(local));

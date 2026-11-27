@@ -28,6 +28,9 @@ internal sealed unsafe class SyncRoot : IDisposable
 
     public string Path { get; }
 
+    /// <summary>Essais seulement : le processus d'essai est à la fois le fournisseur et l'application qui lit.</summary>
+    internal static bool AllowOwnProcessReads { get; set; }
+
     /// <param name="hydrate">Écrit le contenu en clair du fichier dans le flux et renvoie sa taille.</param>
     public SyncRoot(string path, Func<Guid, Stream, long> hydrate, Action onClose, Action<string> log)
     {
@@ -95,14 +98,22 @@ internal sealed unsafe class SyncRoot : IDisposable
         string path = info->NormalizedPath.ToString();
         // Programme qui a demandé le contenu (Word, Explorateur, antivirus…) : utile pour savoir pourquoi un fichier est déchiffré.
         string by = "";
+        bool self = false;
         try
         {
-            if (info->ProcessInfo != null && info->ProcessInfo->ImagePath.Value != null)
-                by = $" (par {System.IO.Path.GetFileName(info->ProcessInfo->ImagePath.ToString())}, PID {info->ProcessInfo->ProcessId})";
+            if (info->ProcessInfo != null)
+            {
+                self = info->ProcessInfo->ProcessId == (uint)Environment.ProcessId;
+                if (info->ProcessInfo->ImagePath.Value != null)
+                    by = $" (par {System.IO.Path.GetFileName(info->ProcessInfo->ImagePath.ToString())}, PID {info->ProcessInfo->ProcessId})";
+            }
         }
         catch { }
         try
         {
+            // L'agent ne lit que des fichiers déjà présents : s'il demande lui-même un contenu, c'est une erreur de
+            // sa part, et déchiffrer laisserait une copie en clair que personne n'a ouverte. On refuse.
+            if (self && !AllowOwnProcessReads) throw new InvalidOperationException("lecture par l'agent lui-même refusée");
             if (info->FileIdentityLength != 16) throw new InvalidDataException("Identité de fichier inattendue.");
             var fileId = new Guid(new ReadOnlySpan<byte>(info->FileIdentity, 16));
             using var plain = new MemoryStream();

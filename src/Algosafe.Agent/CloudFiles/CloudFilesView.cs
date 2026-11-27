@@ -121,7 +121,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     {
         try
         {
-            using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var h = OpenNoRecall(path, FILE_READ_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
             Span<byte> buffer = stackalloc byte[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + 64];
             var hr = PInvoke.CfGetPlaceholderInfo(h, CF_PLACEHOLDER_INFO_CLASS.CF_PLACEHOLDER_INFO_STANDARD, buffer, out _);
             if (hr.Value == ErrorNotACloudFile) return (Kind.Plain, null, 0);
@@ -145,14 +145,46 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
         }
     }
 
+    /// <summary>Ouvert par une application ? (ouverture exclusive qui ne déclenche jamais le téléchargement)</summary>
     private static bool IsInUse(string path)
     {
         try
         {
-            using var _ = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var _ = OpenNoRecall(path, FILE_READ_DATA, FileShare.None);
             return false;
         }
         catch (IOException) { return true; }
         catch (UnauthorizedAccessException) { return false; }
     }
+
+    private const uint FILE_READ_DATA = 0x0001;
+    private const uint FILE_READ_ATTRIBUTES = 0x0080;
+    private const uint OPEN_EXISTING = 3;
+    /// <summary>FILE_FLAG_OPEN_NO_RECALL : l'ouverture ne fait pas venir le contenu d'un espace réservé.</summary>
+    private const uint FILE_FLAG_OPEN_NO_RECALL = 0x00100000;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+    /// <summary>
+    /// Ouvre un fichier sans jamais déclencher son téléchargement : l'agent ne doit pas déchiffrer un fichier
+    /// en inspectant le dossier (la copie en clair resterait sur le disque sans que personne l'ait ouvert).
+    /// </summary>
+    private static SafeFileHandle OpenNoRecall(string path, uint access, FileShare share)
+    {
+        var h = CreateFileW(path, access, (uint)share, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        if (h.IsInvalid)
+        {
+            int err = System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+            h.Dispose();
+            throw err switch
+            {
+                2 or 3 => new FileNotFoundException("Fichier introuvable.", path),
+                5 => new UnauthorizedAccessException("Accès refusé : " + path),
+                _ => new IOException($"Ouverture de {Path.GetFileName(path)} impossible (erreur {err}).", unchecked((int)0x80070000 | err)),
+            };
+        }
+        return h;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
 }
