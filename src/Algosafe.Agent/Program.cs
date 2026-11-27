@@ -366,6 +366,7 @@ internal sealed class TrayApp : IDisposable
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.Conflicts.Count > 0)
                 folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
+            folder.DropDownItems.Add("Corbeille du dossier…", null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
             if (a.HeldDeletions > 0)
                 folder.DropDownItems.Add($"Suppressions suspectes ({a.HeldDeletions})…", null, (_, _) => ConfirmHeld(a));
             if (a.PlainFiles.Count > 0)

@@ -14,6 +14,10 @@ public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTime
 }
 
 /// <summary>Un sous-dossier chiffré du partage : un répertoire &lt;UUID&gt; dont le nom réel est chiffré.</summary>
+/// <summary>Élément de la corbeille d'un dossier : fichier ou sous-dossier supprimé, avec son contenu.</summary>
+public sealed record TrashItem(string Key, bool IsDirectory, string Name, long Length, int Files, DateTimeOffset DeletedAt,
+    string? DeletedBy, Guid? OriginalParent, string PhysicalPath);
+
 public sealed record RemoteDirectory(Guid DirId, string Path, Guid? ParentId, string VersionTag, string PhysicalPath)
 {
     public string Leaf => FolderPaths.Leaf(Path);
@@ -359,7 +363,10 @@ public sealed class SecureFolder : IDisposable
         if (sec is null) return;
         if (expectedTag is not null && TagOf(sec) != expectedTag)
             throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
-        File.Move(sec, System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec"));
+        var parent = DirectoryOf(sec).Id;
+        var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec");
+        File.Move(sec, trashed);
+        WriteOrigin(trashed, parent);
         lock (_indexGate) _files.Remove(fileId);
     }
 
@@ -422,13 +429,151 @@ public sealed class SecureFolder : IDisposable
         if (d is null) return;
         if (expectedTag is not null && TagOf(System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile)) != expectedTag)
             throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été modifié sur le partage entre-temps.");
-        Directory.Move(d.PhysicalPath, System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}"));
+        var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}");
+        Directory.Move(d.PhysicalPath, trashed);
+        WriteOrigin(trashed, d.ParentId);
         Scan();
     }
 
     public RemoteDirectory? FindDirectory(string path)
     {
         lock (_indexGate) return _dirs.Values.FirstOrDefault(d => FolderPaths.Same(d.Path, path));
+    }
+
+    // ---------- Corbeille ----------
+
+    private sealed record TrashOrigin(Guid? Parent, string? DeletedBy, DateTimeOffset DeletedAt);
+    private const string OriginSuffix = ".origine.json";
+    /// <summary>Durée de conservation par défaut de la corbeille, avant que l'agent d'un administrateur ne la vide.</summary>
+    public static readonly TimeSpan DefaultTrashRetention = TimeSpan.FromDays(90);
+
+    /// <summary>Emplacement d'origine (identifiant du sous-dossier, rien de nominatif), auteur et date de la suppression.</summary>
+    private void WriteOrigin(string trashed, Guid? parent)
+    {
+        try { File.WriteAllBytes(trashed + OriginSuffix, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new TrashOrigin(parent, MySid, DateTimeOffset.UtcNow), Json.Options)); }
+        catch (IOException) { } // sans origine, l'élément sera restauré à la racine du dossier
+    }
+
+    private static TrashOrigin? ReadOrigin(string trashed)
+    {
+        try { return File.Exists(trashed + OriginSuffix) ? System.Text.Json.JsonSerializer.Deserialize<TrashOrigin>(File.ReadAllBytes(trashed + OriginSuffix), Json.Options) : null; }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { return null; }
+    }
+
+    private static DateTimeOffset StampOf(string trashed)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(trashed.EndsWith(".sec") ? trashed : trashed + ".x");
+        return name.Length >= 54 && DateTime.TryParseExact(name.AsSpan(37, 17), "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
+            ? new DateTimeOffset(t, TimeSpan.Zero) : File.GetLastWriteTimeUtc(trashed);
+    }
+
+    /// <summary>Contenu de la corbeille, le plus récent d'abord. Les éléments illisibles (altérés) sont ignorés.</summary>
+    public List<TrashItem> ListTrash()
+    {
+        var items = new List<TrashItem>();
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return items;
+        foreach (var f in Directory.GetFiles(trash, "*.sec"))
+        {
+            try
+            {
+                var e = Read(f, "", null);
+                var o = ReadOrigin(f);
+                items.Add(new TrashItem(System.IO.Path.GetFileName(f), false, e.Leaf, e.Length, 1, o?.DeletedAt ?? StampOf(f), o?.DeletedBy, o?.Parent, f));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        foreach (var d in Directory.GetDirectories(trash))
+        {
+            var meta = System.IO.Path.Combine(d, DirectoryMetaFile);
+            if (!File.Exists(meta)) continue;
+            try
+            {
+                var rd = ReadDirectory(meta, "", null);
+                var secs = Directory.GetFiles(d, "*.sec", SearchOption.AllDirectories);
+                var o = ReadOrigin(d);
+                items.Add(new TrashItem(System.IO.Path.GetFileName(d), true, rd.Leaf, secs.Sum(x => new FileInfo(x).Length), secs.Length,
+                    o?.DeletedAt ?? StampOf(d), o?.DeletedBy, o?.Parent, d));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        return items.OrderByDescending(i => i.DeletedAt).ToList();
+    }
+
+    /// <summary>
+    /// Remet un élément de la corbeille à son emplacement d'origine (à la racine si son sous-dossier n'existe plus).
+    /// Un fichier dont le nom est déjà pris revient sous « nom (restauré).ext » ; un sous-dossier dont le nom est pris est refusé.
+    /// </summary>
+    /// <returns>Chemin réel de l'élément restauré.</returns>
+    public string RestoreFromTrash(TrashItem item)
+    {
+        RequireWrite();
+        if (!Guid.TryParse(item.Key.AsSpan(0, Math.Min(36, item.Key.Length)), out var id)) throw new InvalidDataException("Élément de corbeille inconnu.");
+        Guid? parent = item.OriginalParent is { } p && DirectoryById(p) is not null ? p : null;
+        var parentPath = parent is { } pp ? DirectoryById(pp)!.Path : "";
+        var target = FolderPaths.Combine(parentPath, item.Name);
+        if (item.IsDirectory)
+        {
+            if (DirectoryById(id) is not null) throw new InvalidOperationException("Ce sous-dossier est déjà sur le partage.");
+            if (FindDirectory(target) is not null)
+                throw new InvalidOperationException($"Un sous-dossier « {item.Name} » existe déjà à cet endroit : renommez-le, puis recommencez.");
+            Directory.Move(item.PhysicalPath, System.IO.Path.Combine(PhysicalDirectory(parent), id.ToString()));
+        }
+        else
+        {
+            if (Locate(id) is not null) throw new InvalidOperationException("Ce fichier est déjà sur le partage.");
+            if (!List().Any(e => FolderPaths.Same(e.Name, target)))
+                File.Move(item.PhysicalPath, System.IO.Path.Combine(PhysicalDirectory(parent), $"{id}.sec"));
+            else
+            {
+                // Le nom est chiffré dans l'en-tête : un autre nom demande de rechiffrer (même identifiant).
+                var stem = System.IO.Path.GetFileNameWithoutExtension(item.Name);
+                var ext = System.IO.Path.GetExtension(item.Name);
+                string candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré){ext}");
+                for (int i = 2; List().Any(e => FolderPaths.Same(e.Name, candidate)); i++)
+                    candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré {i}){ext}");
+                var plain = new MemoryStream();
+                RemoteEntry old;
+                using (var input = new FileStream(item.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var keyVersion = KeyVersionOf(input);
+                    input.Position = 0;
+                    var info = EncryptedFile.Decrypt(input, plain, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    old = ToEntry(info, "", item.PhysicalPath, "", null);
+                }
+                plain.Position = 0;
+                Write(candidate, plain, old.Modified, id);
+                File.Delete(item.PhysicalPath);
+                target = candidate;
+            }
+        }
+        try { File.Delete(item.PhysicalPath + OriginSuffix); } catch (IOException) { }
+        Scan();
+        return target;
+    }
+
+    /// <summary>Vide la corbeille des éléments supprimés depuis plus de <paramref name="olderThan"/>. Renvoie leur nombre.</summary>
+    public int PurgeTrash(TimeSpan olderThan, DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        var limit = (now ?? DateTimeOffset.UtcNow) - olderThan;
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return 0;
+        int count = 0;
+        foreach (var entry in Directory.GetFileSystemEntries(trash).Where(e => !e.EndsWith(OriginSuffix, StringComparison.OrdinalIgnoreCase)))
+        {
+            var at = ReadOrigin(entry)?.DeletedAt ?? StampOf(entry);
+            if (at >= limit) continue;
+            try
+            {
+                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry);
+                if (File.Exists(entry + OriginSuffix)) File.Delete(entry + OriginSuffix);
+                count++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return count;
     }
 
     // ---------- Outils ----------

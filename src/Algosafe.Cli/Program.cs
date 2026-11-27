@@ -41,6 +41,9 @@ public static class Program
                                                          Avec une clé de récupération (code demandé) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
+          algosafe corbeille lister|vider <dossier> [--jours 90]
+          algosafe corbeille restaurer <dossier> <numéro ou nom>
+                                                         Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
           algosafe dossier en-clair <dossier> [--chiffrer oui]
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
 
@@ -95,6 +98,7 @@ public static class Program
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
+                case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
                 case ("services", "creer"): return CreateServices(a);
                 case ("services", "afficher"): return ShowServices(a);
@@ -404,6 +408,40 @@ public static class Program
             else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
         }
         return encrypt ? 0 : 1;
+    }
+
+    private static int Trash(Args a)
+    {
+        var verb = a.Positional(1)!;
+        var path = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(path);
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
+            verb == "lister" ? null : Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
+        if (verb == "vider")
+        {
+            var days = int.TryParse(a.Option("jours"), out var d) ? d : (int)SecureFolder.DefaultTrashRetention.TotalDays;
+            Console.WriteLine($"{folder.PurgeTrash(TimeSpan.FromDays(days))} élément(s) supprimé(s) depuis plus de {days} jours retiré(s) de la corbeille.");
+            return 0;
+        }
+        var items = folder.ListTrash();
+        if (verb == "lister")
+        {
+            if (items.Count == 0) { Console.WriteLine("Corbeille vide."); return 0; }
+            for (int i = 0; i < items.Count; i++)
+            {
+                var t = items[i];
+                var what = t.IsDirectory ? $"[dossier, {t.Files} fichier(s)]" : $"{t.Length:N0} o";
+                Console.WriteLine($"{i + 1,3}. {t.Name}  {what}  supprimé le {t.DeletedAt.ToLocalTime():dd/MM/yyyy HH:mm}{(t.DeletedBy is null ? "" : " par " + t.DeletedBy)}");
+            }
+            return 0;
+        }
+        var which = a.RequirePositional(3, "numéro ou nom");
+        var item = int.TryParse(which, out var n) && n >= 1 && n <= items.Count ? items[n - 1]
+            : items.FirstOrDefault(t => string.Equals(t.Name, which, StringComparison.OrdinalIgnoreCase))
+              ?? throw new ArgumentException($"« {which} » n'est pas dans la corbeille (voir : algosafe corbeille lister).");
+        Console.WriteLine($"Restauré : {folder.RestoreFromTrash(item)}");
+        return 0;
     }
 
     private static int ShowNotices(Args a)

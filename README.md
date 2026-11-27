@@ -171,7 +171,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | --- | --- |
 | Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées) |
 | Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext ». Menu du dossier « Conflits à résoudre » : garder les deux, la vôtre (elle remplace le fichier, même identifiant) ou celle du partage (la copie va dans la corbeille) |
-| Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage |
+| Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage, avec son emplacement d'origine et qui l'a supprimé. Menu du dossier « Corbeille du dossier… » (ou `algosafe corbeille lister/restaurer`) : un rédacteur le remet à sa place (« nom (restauré) » si le nom est repris). L'agent d'un administrateur vide la corbeille après 90 jours |
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
 | Lecteur seul | fichiers en lecture seule, aucune modification envoyée ; sur le partage, l'agent d'un administrateur pose en plus un refus NTFS d'écrire et de supprimer pour chaque lecteur (s'il a le droit de modifier les autorisations du dossier), retiré quand le lecteur devient rédacteur |
