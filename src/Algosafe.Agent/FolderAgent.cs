@@ -66,6 +66,7 @@ internal sealed class FolderAgent : IDisposable
         LocalPath = Path.Combine(config.Root, link.LocalName);
         var identities = new IdentityStore(config.Directory
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
+        _log("Ouverture du dossier chiffré : " + link.SharePath);
         _folder = SecureFolder.Open(link.SharePath, protector, identities, PinStore.Default());
         var folderId = _folder.Journal.Current.FolderId;
         _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
@@ -76,8 +77,11 @@ internal sealed class FolderAgent : IDisposable
             PurgeDelay = TimeSpan.FromMinutes(config.PurgeMinutes),
         };
         _root = new SyncRoot(LocalPath, Hydrate, () => Trigger(), _log);
+        _log("Déclaration de la racine Cloud Files : " + LocalPath);
         _root.Register(folderId, typeof(FolderAgent).Assembly.GetName().Version?.ToString() ?? "0.1");
+        _log("Connexion de la racine Cloud Files");
         _root.Connect();
+        _log("Racine connectée");
 
         _debounce = new System.Threading.Timer(_ => SyncFromTimer(), null, Timeout.Infinite, Timeout.Infinite);
         _timer = new System.Threading.Timer(_ => SyncFromTimer(), null, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));

@@ -36,6 +36,7 @@ internal static class Program
             using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
             if (!first) { Log("Un agent est déjà lancé dans cette session : arrêt."); return 0; }
             ApplicationConfiguration.Initialize();
+            Log("Interface initialisée, ouverture des dossiers.");
             using var tray = new TrayApp(AgentConfig.Load(), Log);
             Application.Run();
             return 0;
