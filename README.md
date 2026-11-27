@@ -249,4 +249,6 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 - Agent : l'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.
-- Sauvegarde : un fichier est lu entièrement en mémoire pour être copié (prototype).
+- Gros fichiers : l'envoi, l'ouverture et la sauvegarde se font en flux (blocs de 64 Kio à 1 Mio). Seuls le
+  renommage d'un fichier (son nom est chiffré dans l'en-tête, il est donc rechiffré) et le choix après un conflit
+  le chargent encore en mémoire.

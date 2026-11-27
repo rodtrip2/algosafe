@@ -734,11 +734,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)
     {
-        var buffer = new MemoryStream();
-        content.CopyTo(buffer);
-        var hash = Convert.ToHexString(SHA256.HashData(buffer.ToArray()));
-        buffer.Position = 0;
-        return (folder.Write(name, buffer, modified, id, expectedTag), hash);
+        // Le fichier est lu une seule fois, en flux : l'empreinte se calcule pendant le chiffrement.
+        using var hashing = new Crypto.HashingReadStream(content);
+        var entry = folder.Write(name, hashing, modified, id, expectedTag);
+        return (entry, Convert.ToHexString(hashing.Hash()));
     }
 
     private void UploadConflictCopy(string localName, List<SyncAction> actions)
