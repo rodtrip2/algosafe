@@ -77,9 +77,17 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _gate = new();
+    /// <summary>Ouvertures survenues pendant un passage, appliquées à l'état au passage suivant.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(Guid Id, RemoteEntry Entry, string Hash, DateTimeOffset At)> _hydrated = new();
 
     public TimeSpan PurgeDelay { get; init; } = TimeSpan.FromHours(1);
     public SyncState State => state;
+
+    /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
+    public void SaveState(string path)
+    {
+        lock (_gate) state.Save(path);
+    }
 
     private static readonly string[] IgnoredPrefixes = ["~$", ".~", "~WRL"];
     private static readonly string[] IgnoredSuffixes = [".tmp", ".TMP", "~"];
@@ -95,21 +103,34 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// Fournit le contenu en clair d'un fichier à l'ouverture (rappel FETCH_DATA de Cloud Files).
     /// La signature est vérifiée avant de livrer le moindre octet.
     /// </summary>
+    /// <remarks>
+    /// N'attend jamais la fin d'un passage de synchronisation : un passage peut lui-même lire un fichier local, ce qui
+    /// déclenche ce rappel ; l'attendre bloquerait les deux jusqu'à l'abandon de la lecture par Windows (60 s).
+    /// </remarks>
     public RemoteEntry Hydrate(Guid fileId, Stream output)
     {
         using var hashing = new HashingStream(output);
         var entry = folder.DecryptTo(fileId, hashing);
-        lock (_gate)
+        _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
+        if (Monitor.TryEnter(_gate))
         {
-            var item = Item(fileId, entry.Name);
-            if (item.BaseTag == entry.VersionTag || item.BaseTag == "")
-            {
-                item.BaseTag = entry.VersionTag;
-                item.LocalHash = hashing.Hash();
-                item.HydratedAt = _clock.GetUtcNow();
-            }
+            try { ApplyHydrated(); } finally { Monitor.Exit(_gate); }
         }
         return entry;
+    }
+
+    private void ApplyHydrated()
+    {
+        while (_hydrated.TryDequeue(out var h))
+        {
+            var item = Item(h.Id, h.Entry.Name);
+            if (item.BaseTag == h.Entry.VersionTag || item.BaseTag == "")
+            {
+                item.BaseTag = h.Entry.VersionTag;
+                item.LocalHash = h.Hash;
+                item.HydratedAt = h.At;
+            }
+        }
     }
 
     /// <summary>Un passage complet de synchronisation. Appelé périodiquement et à chaque changement détecté.</summary>
@@ -117,6 +138,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         lock (_gate)
         {
+            ApplyHydrated();
             var actions = new List<SyncAction>();
             var errors = new List<string>();
             var remote = folder.List(errors).ToDictionary(e => e.FileId);
@@ -319,6 +341,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
         if (!lf.IsHydrated) return false;
+        if (item.LocalHash is null) ApplyHydrated(); // ouvert pendant ce passage
         if (item.LocalHash is null) return true;
         using var s = local.OpenRead(lf.Name);
         return HashOf(s) != item.LocalHash;

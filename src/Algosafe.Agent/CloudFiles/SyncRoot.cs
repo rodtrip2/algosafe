@@ -113,12 +113,25 @@ internal sealed unsafe class SyncRoot : IDisposable
         }
         catch (Exception ex)
         {
-            _log($"Échec d'ouverture de {System.IO.Path.GetFileName(path)} : {ex.Message}");
-            // STATUS_CLOUD_FILE_UNSUCCESSFUL : l'application reçoit une erreur au lieu d'un contenu non vérifié.
-            Transfer(connectionKey, transferKey, requestKey, null,
-                parameters->FetchData.RequiredFileOffset, parameters->FetchData.RequiredLength, new NTSTATUS(unchecked((int)0xC000CF0B)));
+            // Une exception ne doit jamais remonter d'un rappel de Windows : elle arrêterait l'agent.
+            try
+            {
+                if (ex is IOException { HResult: ErrorRequestCanceled })
+                {
+                    _log($"Ouverture de {System.IO.Path.GetFileName(path)} abandonnée par l'application.");
+                    return;
+                }
+                _log($"Échec d'ouverture de {System.IO.Path.GetFileName(path)} : {ex.Message}");
+                // STATUS_CLOUD_FILE_UNSUCCESSFUL : l'application reçoit une erreur au lieu d'un contenu non vérifié.
+                Transfer(connectionKey, transferKey, requestKey, null,
+                    parameters->FetchData.RequiredFileOffset, parameters->FetchData.RequiredLength, new NTSTATUS(unchecked((int)0xC000CF0B)));
+            }
+            catch (Exception inner) { try { _log("Réponse d'échec impossible : " + inner.Message); } catch { } }
         }
     }
+
+    /// <summary>ERROR_CLOUD_FILE_REQUEST_CANCELED : l'application a renoncé à la lecture (ou Windows, après 60 s).</summary>
+    private const int ErrorRequestCanceled = unchecked((int)0x8007018E);
 
     private static void Transfer(CF_CONNECTION_KEY key, long transferKey, long requestKey, byte* buffer, long offset, long length, NTSTATUS status)
     {

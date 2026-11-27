@@ -72,7 +72,7 @@ internal sealed class FolderAgent : IDisposable
         _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
 
         var user = Environment.UserName;
-        _engine = new SyncEngine(_folder, new CloudFilesView(LocalPath, () => !_folder.CanWrite), SyncState.Load(_statePath), user)
+        _engine = new SyncEngine(_folder, new CloudFilesView(LocalPath, () => !_folder.CanWrite, _log), SyncState.Load(_statePath), user)
         {
             PurgeDelay = TimeSpan.FromMinutes(config.PurgeMinutes),
         };
@@ -125,7 +125,7 @@ internal sealed class FolderAgent : IDisposable
         try
         {
             var actions = _engine.Reconcile();
-            _engine.State.Save(_statePath);
+            _engine.SaveState(_statePath);
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
@@ -153,7 +153,7 @@ internal sealed class FolderAgent : IDisposable
         _localWatcher.Dispose();
         _shareWatcher?.Dispose();
         _root.Dispose();
-        try { _engine.State.Save(_statePath); } catch (IOException) { }
+        try { _engine.SaveState(_statePath); } catch (IOException) { }
         _folder.Dispose();
     }
 }

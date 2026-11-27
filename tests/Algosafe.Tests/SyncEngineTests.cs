@@ -18,7 +18,10 @@ public sealed class FakeLocalView : ILocalView
     public void ReplacePlaceholder(string localName, RemoteEntry e) { Files.Remove(localName); CreatePlaceholder(e); }
     public void Remove(string name) => Files.Remove(name);
     public void Dehydrate(string name) => Files[name].Content = null;
-    public Stream OpenRead(string name) => new MemoryStream(Files[name].Content ?? throw new IOException("non téléchargé"));
+    /// <summary>Appelé quand le moteur lit un fichier local (pour imiter une ouverture simultanée).</summary>
+    public Action<string>? BeforeRead { get; set; }
+    public Stream OpenRead(string name) { BeforeRead?.Invoke(name); return OpenReadCore(name); }
+    private Stream OpenReadCore(string name) => new MemoryStream(Files[name].Content ?? throw new IOException("non téléchargé"));
     public void MarkInSync(string name, RemoteEntry e) { var f = Files[name]; Files.Remove(name); f.Id = e.FileId; Files[e.Name] = f; }
 
     // Actions de l'utilisateur
@@ -77,6 +80,31 @@ public class SyncEngineTests : IDisposable
         Assert.False(mv.Enumerate().Single().IsHydrated); // en ligne par défaut : rien en clair sur le disque
         mv.Open(marc, "Planning.txt");
         Assert.Equal("gardes de décembre", mv.Text("Planning.txt"));
+    }
+
+    [Fact]
+    public void OpeningAFileDuringASyncPassDoesNotWaitForIt()
+    {
+        // Windows appelle Hydrate sur un autre fil pendant qu'un passage est en cours (antivirus, Explorateur…) :
+        // l'ouverture ne doit pas attendre la fin du passage, sinon les deux se bloquent jusqu'à l'abandon par Windows.
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        cv.UserWrites("Note.txt", "contenu fictif");
+        claire.Reconcile();
+        marc.Reconcile();
+        mv.UserWrites("Nouveau.txt", "créé par Marc");
+        bool opened = false;
+        mv.BeforeRead = _ =>
+        {
+            var ms = new MemoryStream();
+            opened = Task.Run(() => marc.Hydrate(mv.Files["Note.txt"].Id!.Value, ms)).Wait(TimeSpan.FromSeconds(10));
+            mv.Files["Note.txt"].Content = ms.ToArray();
+        };
+        marc.Reconcile();
+        Assert.True(opened, "l'ouverture a attendu la fin du passage");
+        mv.BeforeRead = null;
+        // L'ouverture est prise en compte au passage suivant : le fichier n'est pas renvoyé comme modifié.
+        Assert.DoesNotContain(marc.Reconcile(), a => a.Kind == SyncActionKind.Uploaded);
     }
 
     [Fact]
