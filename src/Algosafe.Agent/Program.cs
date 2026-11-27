@@ -26,20 +26,13 @@ internal static class Program
     {
         if (args.Length > 0) return RunCommand(args);
 
-        // Toute erreur au démarrage doit laisser une trace : journal et message à l'écran.
+        // Toute erreur au démarrage doit laisser une trace. Main ne touche pas à Windows Forms : si son
+        // chargement échoue, l'erreur survient dans RunTray, après l'écriture du journal.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Fatal(e.ExceptionObject as Exception);
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => Fatal(e.Exception);
         try
         {
             Log($"Démarrage de l'agent {Version} (Windows {Environment.OSVersion.Version}, {Environment.ProcessPath}).");
-            using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
-            if (!first) { Log("Un agent est déjà lancé dans cette session : arrêt."); return 0; }
-            ApplicationConfiguration.Initialize();
-            Log("Interface initialisée, ouverture des dossiers.");
-            using var tray = new TrayApp(AgentConfig.Load(), Log);
-            Application.Run();
-            return 0;
+            return RunTray();
         }
         catch (Exception ex)
         {
@@ -48,18 +41,35 @@ internal static class Program
         }
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int RunTray()
+    {
+        using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
+        if (!first) { Log("Un agent est déjà lancé dans cette session : arrêt."); return 0; }
+        Log("Initialisation de l'interface.");
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Fatal(e.Exception);
+        ApplicationConfiguration.Initialize();
+        Log("Interface initialisée, ouverture des dossiers.");
+        using var tray = new TrayApp(AgentConfig.Load(), Log);
+        Log("Icône affichée, agent en attente.");
+        Application.Run();
+        Log("Agent arrêté.");
+        return 0;
+    }
+
     internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
 
     private static void Fatal(Exception? ex)
     {
         try { Log("ERREUR FATALE : " + ex); } catch { }
-        try
-        {
-            MessageBox.Show($"L'agent Algosafe s'est arrêté sur une erreur :\n\n{ex?.Message}\n\nDétail dans {LogPath}",
-                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        catch { }
+        try { ShowError(ex); } catch { }
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void ShowError(Exception? ex)
+        => MessageBox.Show($"L'agent Algosafe s'est arrêté sur une erreur :\n\n{ex?.Message}\n\nDétail dans {LogPath}",
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
     /// <summary>
     /// Ouvre chaque dossier relié comme le ferait l'agent, synchronise une fois et affiche le résultat dans la console.
