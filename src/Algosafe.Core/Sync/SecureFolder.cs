@@ -202,11 +202,12 @@ public sealed class SecureFolder : IDisposable
         while (queue.Count > 0)
         {
             var (phys, rel, parentId) = queue.Dequeue();
-            foreach (var sec in Directory.GetFiles(phys, "*.sec"))
+            foreach (var fi in new DirectoryInfo(phys).EnumerateFiles("*.sec"))
             {
+                var sec = fi.FullName;
                 try
                 {
-                    var e = Read(sec, rel, parentId);
+                    var e = Read(fi, rel, parentId);
                     if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
                     else errors?.Add($"{RelativeShare(sec)} : identifiant en double, ignoré");
                 }
@@ -219,8 +220,8 @@ public sealed class SecureFolder : IDisposable
             foreach (var sub in Directory.GetDirectories(phys))
             {
                 if (!Guid.TryParse(System.IO.Path.GetFileName(sub), out var dirId)) continue; // .algosafe, etc.
-                var meta = System.IO.Path.Combine(sub, DirectoryMetaFile);
-                if (!File.Exists(meta)) continue;
+                var meta = new FileInfo(System.IO.Path.Combine(sub, DirectoryMetaFile));
+                if (!meta.Exists) continue;
                 try
                 {
                     var d = ReadDirectory(meta, rel, parentId);
@@ -677,24 +678,58 @@ public sealed class SecureFolder : IDisposable
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
 
-    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId)
+    // En-têtes déjà lus, par fichier : sur un partage réseau, chaque passage relisait (et déchiffrait) l'en-tête de tous
+    // les fichiers. Un en-tête n'est relu que si la taille ou la date du fichier a changé. Le cache vit avec cette
+    // instance : un changement de liste d'accès rouvre le dossier, donc revérifie tout.
+    private readonly Dictionary<string, (long Length, DateTime Written, DateTime Created, FileInfoSec Info, string Tag)> _headerCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _cacheGate = new();
+    /// <summary>Nombre d'en-têtes réellement lus sur le partage (pour les essais).</summary>
+    public int HeaderReads { get; private set; }
+
+    private (FileInfoSec Info, string Tag) Header(FileInfo fi, Func<FileStream, (FileInfoSec, string)> read)
     {
-        using var s = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var tag = EncryptedFile.VersionTag(s);
-        var keyVersion = KeyVersionOf(s);
-        s.Position = 0;
-        // Le nom d'un sous-dossier est signé comme un fichier : un lecteur ne peut pas le changer.
-        var info = EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-        FolderPaths.CheckLeaf(info.Metadata.Name);
-        return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, System.IO.Path.GetDirectoryName(meta)!);
+        long length = fi.Length;
+        var written = fi.LastWriteTimeUtc;
+        var created = fi.CreationTimeUtc; // chaque version est un nouveau fichier : même taille et même date ne suffisent pas
+        lock (_cacheGate)
+            if (_headerCache.TryGetValue(fi.FullName, out var c) && c.Length == length && c.Written == written && c.Created == created) return (c.Info, c.Tag);
+        using var s = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var (info, tag) = read(s);
+        lock (_cacheGate)
+        {
+            HeaderReads++;
+            _headerCache[fi.FullName] = (length, written, created, info, tag);
+        }
+        return (info, tag);
     }
 
-    private RemoteEntry Read(string sec, string dirPath, Guid? parentId)
+    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId) => ReadDirectory(new FileInfo(meta), parentPath, parentId);
+
+    private RemoteDirectory ReadDirectory(FileInfo meta, string parentPath, Guid? parentId)
     {
-        using var s = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var tag = EncryptedFile.VersionTag(s);
-        s.Position = 0;
-        return ToEntry(EncryptedFile.ReadInfo(s, _ring.ForVersion), tag, sec, dirPath, parentId);
+        var (info, tag) = Header(meta, s =>
+        {
+            var t = EncryptedFile.VersionTag(s);
+            var keyVersion = KeyVersionOf(s);
+            s.Position = 0;
+            // Le nom d'un sous-dossier est signé comme un fichier : un lecteur ne peut pas le changer.
+            return (EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion)), t);
+        });
+        FolderPaths.CheckLeaf(info.Metadata.Name);
+        return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, meta.DirectoryName!);
+    }
+
+    private RemoteEntry Read(string sec, string dirPath, Guid? parentId) => Read(new FileInfo(sec), dirPath, parentId);
+
+    private RemoteEntry Read(FileInfo sec, string dirPath, Guid? parentId)
+    {
+        var (info, tag) = Header(sec, s =>
+        {
+            var t = EncryptedFile.VersionTag(s);
+            s.Position = 0;
+            return (EncryptedFile.ReadInfo(s, _ring.ForVersion), t);
+        });
+        return ToEntry(info, tag, sec.FullName, dirPath, parentId);
     }
 
     private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId)
