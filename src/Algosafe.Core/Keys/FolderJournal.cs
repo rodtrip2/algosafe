@@ -12,7 +12,10 @@ public sealed class FolderJournal
     public const string MetaDirectory = ".algosafe";
     private readonly List<FolderKeyRecord> _entries;
 
-    private FolderJournal(string folder, List<FolderKeyRecord> entries) { Folder = folder; _entries = entries; }
+    private readonly Func<long, Services.ServiceListRecord?>? _services;
+
+    private FolderJournal(string folder, List<FolderKeyRecord> entries, Func<long, Services.ServiceListRecord?>? services = null)
+    { Folder = folder; _entries = entries; _services = services; }
 
     public string Folder { get; }
     public IReadOnlyList<FolderKeyRecord> Entries => _entries;
@@ -20,6 +23,9 @@ public sealed class FolderJournal
 
     public static string JournalDirectory(string folder) => Path.Combine(folder, MetaDirectory, "journal");
     public static bool Exists(string folder) => Directory.Exists(JournalDirectory(folder));
+
+    /// <summary>Nombre d'entrées présentes sur le partage (pour savoir si un autre poste a modifié la liste d'accès).</summary>
+    public static int CountOnDisk(string folder) => Directory.GetFiles(JournalDirectory(folder), "*.json").Length;
 
     /// <summary>Crée le journal avec sa première entrée.</summary>
     public static FolderJournal Create(string folder, FolderKeyRecord genesis)
@@ -37,7 +43,7 @@ public sealed class FolderJournal
     /// Charge et vérifie toute la chaîne. <paramref name="pinnedGenesisHash"/> : empreinte de la première
     /// entrée mémorisée par le poste à la première ouverture (refus si le journal a été remplacé).
     /// </summary>
-    public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null)
+    public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null, Func<long, Services.ServiceListRecord?>? services = null)
     {
         var dir = JournalDirectory(folder);
         if (!Directory.Exists(dir)) throw new DirectoryNotFoundException("Ce dossier n'est pas un dossier Algosafe.");
@@ -49,18 +55,18 @@ public sealed class FolderJournal
             if (Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Entrée {i + 1} manquante dans le journal.");
             var record = FolderKeyRecord.FromJson(File.ReadAllBytes(files[i]));
             if (i == 0) FolderKeys.VerifyGenesis(record);
-            else FolderKeys.VerifySuccessor(entries[^1], record);
+            else FolderKeys.VerifySuccessor(entries[^1], record, services);
             entries.Add(record);
         }
         if (pinnedGenesisHash is not null && !entries[0].Hash().AsSpan().SequenceEqual(pinnedGenesisHash))
             throw new InvalidDataException("Le journal de ce dossier ne correspond pas à celui mémorisé par ce poste.");
-        return new FolderJournal(folder, entries);
+        return new FolderJournal(folder, entries, services);
     }
 
     /// <summary>Ajoute une entrée après vérification ; échoue si un autre poste a écrit entre-temps.</summary>
     public void Append(FolderKeyRecord next)
     {
-        FolderKeys.VerifySuccessor(Current, next);
+        FolderKeys.VerifySuccessor(Current, next, _services);
         var dir = JournalDirectory(Folder);
         WriteEntry(dir, next);
         _entries.Add(next);
@@ -104,6 +110,19 @@ public sealed class PinStore(string directory)
     {
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, folderId + ".pin"), Convert.ToHexString(genesisHash));
+    }
+
+    /// <summary>Épingle nommée (liste des services, clé de publication…).</summary>
+    public byte[]? GetNamed(string name)
+    {
+        var p = Path.Combine(directory, name + ".pin");
+        return File.Exists(p) ? Convert.FromHexString(File.ReadAllText(p).Trim()) : null;
+    }
+
+    public void SetNamed(string name, byte[] hash)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, name + ".pin"), Convert.ToHexString(hash));
     }
 
     public static PinStore Default() => new(Path.Combine(

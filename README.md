@@ -76,6 +76,31 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
+## Services et cadres
+
+La liste des services est dans `.algosafe-services` à côté des dossiers (une version par fichier, chaînée
+et signée). Le premier cadre de pôle la crée dans sa session (`algosafe services creer`), désigné par le
+déployeur. Ensuite :
+
+| Qui | Peut |
+| --- | --- |
+| Cadre de pôle | ajouter un service, changer un cadre de santé, gérer les membres, changer la clé de dernier recours, transmettre son rôle |
+| Cadre de santé | ajouter ou retirer les membres de son service |
+| Deux cadres de santé ensemble | remplacer un cadre de pôle qui a perdu sa clé (et rien d'autre) |
+
+Désigner un cadre demande l'empreinte de sa clé de signature (`--empreinte`, vérifiée de vive voix) :
+une clé substituée dans l'annuaire est refusée. Être membre d'un service ne donne aucun accès : cela
+choisit seulement le service par défaut d'un nouveau dossier.
+
+`algosafe dossier creer <dossier> [--service X]` prend les clés de récupération dans la liste : cadre de
+santé du service, cadre de pôle et clé de dernier recours. Quand la liste change, l'agent d'un
+administrateur du dossier ré-emballe automatiquement (nouvelle version de clé, pour que l'ancienne clé de
+récupération n'ouvre pas les fichiers écrits ensuite) ; `algosafe dossier service <dossier>` fait de même
+à la main, et `--service Y` rattache le dossier à un autre service (propriétaire seulement). Le journal du
+dossier refuse des clés de récupération qui ne correspondent pas à la liste.
+
+L'agent rouvre aussi un dossier dont la liste d'accès a été modifiée par un autre poste, sans redémarrer.
+
 ## Avis d'utilisation d'une clé de récupération
 
 `algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,
@@ -121,8 +146,10 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 - Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
   (pas de re-chiffrement, choix de conception) et pourrait déposer un fichier daté de l'ancienne version.
   L'agent devra signaler un fichier d'ancienne version modifié après le retrait.
-- Les clés de récupération d'un dossier ne peuvent pas encore être changées : la liste des services
-  signée par le cadre de pôle (changement de cadre, ré-emballage) est l'étape suivante.
+- La liste des services est épinglée à la première ouverture sur chaque poste (empreinte affichée par
+  `services creer`, à vérifier au déploiement). Sans liste des services à côté des dossiers, un changement
+  de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
+  il est vérifié dès que la liste est disponible.
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
   l'administrateur doit vérifier son empreinte de vive voix.
 - L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
+using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
 
 namespace Algosafe.Cli;
@@ -19,7 +20,10 @@ public static class Program
           algosafe identite creer                        Crée votre clé de signature dans l'annuaire
           algosafe recuperation creer --nom <nom> --sortie <dossier>
                                                          Crée une clé de récupération et affiche son code papier
-          algosafe dossier creer <dossier> --recuperation <x.pub.json> [...] [--service <nom>]
+          algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
+          algosafe dossier creer <dossier> --recuperation <x.pub.json> [...] [--service <nom>]   (sans liste des services)
+          algosafe dossier service <dossier> [--service <nom>]
+                                                         Applique la liste des services (nouveau cadre, autre service)
           algosafe dossier afficher <dossier>
           algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin
           algosafe dossier retirer <dossier> --sid <SID>
@@ -32,6 +36,17 @@ public static class Program
                                                          Avec une clé de récupération (code demandé) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
+
+        Liste des services (signée par le cadre de pôle) :
+          algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
+          algosafe services afficher
+          algosafe services ajouter --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services cadre --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services membre --nom <service> --sid <SID> [--retirer oui]
+          algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
+                     (cadre de pôle sortant, ou deux cadres de santé si sa clé est perdue)
+          algosafe services dernier-recours --recuperation <x.pub.json>
+          --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
@@ -55,6 +70,17 @@ public static class Program
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "transmettre"): return Transfer(a);
                 case ("dossier", "avis"): return ShowNotices(a);
+                case ("dossier", "service"): return ApplyServices(a);
+                case ("services", "creer"): return CreateServices(a);
+                case ("services", "afficher"): return ShowServices(a);
+                case ("services", "ajouter"): return EditServices(a, (l, me) => ServiceRules.AddService(l, a.Require("nom"), a.Require("cadre"),
+                    VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+                case ("services", "cadre"): return EditServices(a, (l, me) => ServiceRules.ChangeCadre(l, a.Require("nom"), a.Require("cadre"),
+                    VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+                case ("services", "membre"): return EditServices(a, (l, me) => ServiceRules.SetMember(l, a.Require("nom"), a.Require("sid"),
+                    a.Option("retirer") is not ("oui" or "1")));
+                case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
+                case ("services", "pole"): return ChangePole(a);
                 case ("chiffrer", _): return EncryptFiles(a);
                 case ("lister", _): return ListFiles(a);
                 case ("dechiffrer", _): return DecryptFile(a);
@@ -107,12 +133,32 @@ public static class Program
     {
         var folder = a.RequirePositional(2, "dossier");
         var protector = Protector(a);
-        var recovery = a.Options("recuperation")
-            .Select(p => JsonSerializer.Deserialize<RecoveryPublicKey>(File.ReadAllText(p), JsonOptions)!).ToList();
-        if (recovery.Count == 0) throw new ArgumentException("Au moins une clé de récupération (--recuperation) est obligatoire.");
+        var recovery = a.Options("recuperation").Select(ReadPublic).ToList();
+        var service = a.Option("service");
+        long? listSequence = null;
+        if (recovery.Count == 0)
+        {
+            // Clés de récupération du service, prises dans la liste signée par le cadre de pôle.
+            var services = LoadServices(a, folder) ?? throw new ArgumentException(
+                "Aucune liste des services trouvée : précisez --services, ou donnez les clés de récupération avec --recuperation.");
+            var list = services.Current;
+            if (service is null)
+            {
+                var mine = list.ServicesOf(protector.CurrentUserSid).ToList();
+                service = mine.Count == 1 ? mine[0].Name : throw new ArgumentException(mine.Count == 0
+                    ? "Vous n'êtes membre d'aucun service : précisez --service."
+                    : "Vous êtes dans plusieurs services : précisez --service (" + string.Join(", ", mine.Select(m => m.Name)) + ").");
+            }
+            recovery = list.RecoveryFor(service)?.ToList() ?? throw new ArgumentException($"Service inconnu : {service}.");
+            service = list.Service(service)!.Name;
+            listSequence = list.Sequence;
+            Console.WriteLine($"Service {service} : récupération par {string.Join(", ", recovery.Select(r => r.Label))}.");
+        }
         using var key = Identities(a, folder).OpenOwn(protector);
         Directory.CreateDirectory(folder);
-        var (record, ring) = FolderKeys.Create(protector, key, recovery, a.Option("service"));
+        var (record, ring) = FolderKeys.Create(protector, key, recovery, service);
+        if (listSequence is not null)
+            record = FolderKeys.WithServiceList(record, listSequence.Value, key);
         ring.Dispose();
         var journal = FolderJournal.Create(folder, record);
         PinStore.Default().Set(record.FolderId, journal.Entries[0].Hash());
@@ -290,6 +336,140 @@ public static class Program
         return reports.All(r => r.Valid) ? 0 : 1;
     }
 
+    // ---------- Liste des services ----------
+
+    private static string ServicesPath(Args a, string? folder = null)
+    {
+        if (a.Option("services") is { } explicitPath) return explicitPath;
+        if (folder is not null) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
+        if (a.Option("annuaire") is { } dir) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, ServiceDirectory.DefaultName);
+        throw new ArgumentException("Précisez --services <dossier de la liste des services>.");
+    }
+
+    /// <summary>Liste des services épinglée, ou null si elle n'existe pas à l'emplacement attendu.</summary>
+    private static ServiceDirectory? LoadServices(Args a, string? folder = null)
+    {
+        var path = ServicesPath(a, folder);
+        return ServiceDirectory.Exists(path) ? ServiceDirectory.LoadPinned(path, PinStore.Default()) : null;
+    }
+
+    private static IdentityStore ServiceIdentities(Args a) =>
+        new(a.Option("annuaire") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ServicesPath(a)))!, ".algosafe-annuaire"));
+
+    private static RecoveryPublicKey ReadPublic(string path) =>
+        JsonSerializer.Deserialize<RecoveryPublicKey>(File.ReadAllText(path), JsonOptions) ?? throw new InvalidDataException("Clé publique illisible : " + path);
+
+    /// <summary>
+    /// Clé de signature d'un cadre, lue dans l'annuaire : l'empreinte vérifiée de vive voix (--empreinte, 8 caractères au moins)
+    /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
+    /// </summary>
+    private static byte[] VerifiedKey(Args a, string sid)
+    {
+        var record = ServiceIdentities(a).Find(sid) ?? throw new InvalidOperationException($"{sid} n'a pas encore de clé de signature dans l'annuaire.");
+        var given = new string(a.Require("empreinte").Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        var actual = Convert.ToHexString(Algosafe.Core.Signing.SigningPublicKey.FingerprintOf(record.PublicKey));
+        if (given.Length < 8 || !actual.StartsWith(given, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(record.PublicKey)} : elle ne correspond pas à celle donnée.");
+        return record.PublicKey;
+    }
+
+    private static int CreateServices(Args a)
+    {
+        var path = ServicesPath(a);
+        var protector = Protector(a);
+        using var key = ServiceIdentities(a).OpenOwn(protector);
+        var lastResort = a.Option("dernier-recours") is { } lr ? ReadPublic(lr) : null;
+        var directory = ServiceDirectory.Create(path, ServiceRules.Create(key, protector.CurrentUserSid, ReadPublic(a.Require("pole-recuperation")), lastResort));
+        PinStore.Default().SetNamed("services", directory.Versions[0].Hash());
+        Console.WriteLine($"Liste des services créée dans {path}. Vous êtes cadre de pôle.");
+        Console.WriteLine($"Empreinte à épingler sur chaque poste : {Convert.ToHexString(directory.Versions[0].Hash())}");
+        return 0;
+    }
+
+    private static int ShowServices(Args a)
+    {
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var l = services.Current;
+        Console.WriteLine($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}");
+        Console.WriteLine($"Cadre de pôle : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »");
+        Console.WriteLine(l.LastResort is null ? "Clé de dernier recours : aucune" : $"Clé de dernier recours : « {l.LastResort.Label} »");
+        foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($"Service {s.Name}");
+            Console.WriteLine($"  cadre de santé : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »");
+            foreach (var m in s.Members) Console.WriteLine($"  membre : {m}");
+        }
+        if (services.Proposal is { } p)
+            Console.WriteLine($"En attente d'une seconde signature : {p.Change} (signée par {string.Join(", ", p.Signatures.Select(x => x.Sid))})");
+        return 0;
+    }
+
+    private static int EditServices(Args a, Func<ServiceListRecord, string, ServiceListRecord> edit)
+    {
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var protector = Protector(a);
+        using var key = ServiceIdentities(a).OpenOwn(protector);
+        var next = ServiceRules.Sign(edit(services.Current, protector.CurrentUserSid), protector.CurrentUserSid, key);
+        services.Append(next);
+        Console.WriteLine($"Liste des services, version {next.Sequence} : {next.Change}.");
+        Console.WriteLine("Les agents des administrateurs de dossiers appliqueront les nouvelles clés de récupération.");
+        return 0;
+    }
+
+    /// <summary>Passation par le cadre de pôle, ou remplacement co-signé par deux cadres de santé (clé de pôle perdue).</summary>
+    private static int ChangePole(Args a)
+    {
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var protector = Protector(a);
+        var me = protector.CurrentUserSid;
+        using var key = ServiceIdentities(a).OpenOwn(protector);
+        var sid = a.Require("sid");
+        var current = services.Current;
+        if (me == current.PoleSid)
+            return EditServices(a, (l, _) => ServiceRules.ChangePole(l, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation"))));
+        if (!current.Services.Any(s => s.CadreSid == me))
+            throw new UnauthorizedAccessException("Seuls le cadre de pôle ou deux cadres de santé peuvent changer le cadre de pôle.");
+        var proposal = services.Proposal;
+        var draft = ServiceRules.ChangePole(current, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation")));
+        if (proposal is not null && proposal.PoleSid == sid && proposal.PoleSigningKey.AsSpan().SequenceEqual(draft.PoleSigningKey)
+            && proposal.PoleRecovery.PublicKey.AsSpan().SequenceEqual(draft.PoleRecovery.PublicKey))
+        {
+            var signed = ServiceRules.Sign(proposal, me, key);
+            services.Append(signed);
+            Console.WriteLine($"Seconde signature apposée : {sid} est le nouveau cadre de pôle (version {signed.Sequence}).");
+            return 0;
+        }
+        services.Propose(ServiceRules.Sign(draft, me, key));
+        Console.WriteLine("Proposition signée. Un second cadre de santé doit lancer la même commande pour la valider.");
+        return 0;
+    }
+
+    /// <summary>Applique la liste des services au dossier : nouveau cadre, ou rattachement à un autre service (propriétaire).</summary>
+    private static int ApplyServices(Args a)
+    {
+        var folder = a.RequirePositional(2, "dossier");
+        var services = LoadServices(a, folder) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a, folder));
+        var protector = Protector(a);
+        var journal = SecureFolder.LoadJournal(folder, PinStore.Default(), services.At);
+        var service = a.Option("service") ?? journal.Current.Service ?? throw new InvalidOperationException("Dossier personnel : il n'est rattaché à aucun service.");
+        var list = services.Current;
+        var expected = list.RecoveryFor(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        service = list.Service(service)!.Name;
+        if (service == journal.Current.Service
+            && FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), journal.Current.Recovery.Select(r => r.PublicKey)))
+        {
+            Console.WriteLine("Le dossier est déjà à jour avec la liste des services.");
+            return 0;
+        }
+        using var key = Identities(a, folder).OpenOwn(protector);
+        using var ring = FolderKeys.Unlock(journal.Current, protector);
+        var (record, newRing) = FolderKeys.Rewrap(journal.Current, ring, expected, service, list.Sequence, protector, key);
+        newRing.Dispose();
+        journal.Append(record);
+        Console.WriteLine($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).");
+        return 0;
+    }
+
     // ---------- Utilitaires ----------
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -312,15 +492,10 @@ public static class Program
 
     private static FolderJournal LoadJournal(string folder)
     {
-        var pins = PinStore.Default();
-        var unpinned = FolderJournal.Load(folder);
-        var pinned = pins.Get(unpinned.Current.FolderId);
-        if (pinned is null)
-        {
-            pins.Set(unpinned.Current.FolderId, unpinned.Entries[0].Hash());
-            return unpinned;
-        }
-        return FolderJournal.Load(folder, pinned);
+        // La liste des services, si elle est à côté du dossier, sert à vérifier les changements de clés de récupération.
+        var servicesPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
+        var services = ServiceDirectory.Exists(servicesPath) ? ServiceDirectory.LoadPinned(servicesPath, PinStore.Default()) : null;
+        return SecureFolder.LoadJournal(folder, PinStore.Default(), services is null ? null : services.At);
     }
 
     private static Role ParseRole(string s) => s.ToLowerInvariant() switch
