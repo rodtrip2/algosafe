@@ -16,7 +16,7 @@ internal sealed unsafe class SyncRoot : IDisposable
     public static readonly Guid ProviderId = new("6b0f3f2e-6c1d-4f7a-9a51-a1905afe0001");
     private const int ChunkSize = 1 << 20; // 1 Mio, multiple de 4 Ko comme l'exige TRANSFER_DATA
 
-    private readonly Func<Guid, Stream, long> _hydrate;
+    private readonly Func<Guid, Stream, bool, long> _hydrate;
     private readonly Action<string> _log;
     private readonly Action _onClose;
     // Les délégués doivent rester vivants tant que la racine est connectée.
@@ -41,7 +41,7 @@ internal sealed unsafe class SyncRoot : IDisposable
     internal static bool AllowOwnProcessReads { get; set; }
 
     /// <param name="hydrate">Écrit le contenu en clair du fichier dans le flux et renvoie sa taille.</param>
-    public SyncRoot(string path, Func<Guid, Stream, long> hydrate, Action onClose, Action<string> log)
+    public SyncRoot(string path, Func<Guid, Stream, bool, long> hydrate, Action onClose, Action<string> log)
     {
         Path = System.IO.Path.GetFullPath(path);
         _hydrate = hydrate;
@@ -130,7 +130,7 @@ internal sealed unsafe class SyncRoot : IDisposable
             // un gros fichier n'est jamais tenu entier en mémoire. La signature est vérifiée avant le premier octet.
             using (var transfer = new TransferStream(connectionKey, transferKey, requestKey))
             {
-                _hydrate(fileId, transfer);
+                _hydrate(fileId, transfer, self); // self : lecture par l'agent, pas une ouverture par l'utilisateur
                 transfer.Complete();
             }
             _log($"Ouvert : {System.IO.Path.GetFileName(path)}{by}");

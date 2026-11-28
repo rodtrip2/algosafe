@@ -69,3 +69,20 @@ public partial class SyncEngineTests
         Assert.Equal(["recent.txt"], f.ReadActivity(DateTimeOffset.MinValue).Select(e => e.Path));
     }
 }
+
+public partial class SyncEngineTests
+{
+    [Fact]
+    public void AReadByTheAgentItselfIsNotLoggedAsAnOpening()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        cv.UserWrites("a.txt", "a");
+        claire.Reconcile();
+        var id = cv.Files["a.txt"].Id!.Value;
+        var since = DateTimeOffset.MinValue; // horloge des essais
+        claire.Hydrate(id, new MemoryStream(), logOpened: false); // remise hors ligne par l'agent
+        Assert.DoesNotContain(_marcFolder.ReadActivity(since), e => e.Kind == ActivityKind.Opened);
+        claire.Hydrate(id, new MemoryStream());
+        Assert.Contains(_marcFolder.ReadActivity(since), e => e.Kind == ActivityKind.Opened && e.Path == "a.txt");
+    }
+}
