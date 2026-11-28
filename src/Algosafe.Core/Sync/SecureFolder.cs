@@ -27,6 +27,9 @@ public sealed record RemoteDirectory(Guid DirId, string Path, Guid? ParentId, st
 }
 
 /// <summary>Le fichier .sec a changé sur le partage depuis la version attendue.</summary>
+/// <summary>Fichier ouvert sur un poste (marque signée déposée par son agent).</summary>
+public sealed record OpenMark(Guid FileId, string Sid, DateTimeOffset At);
+
 public sealed class RemoteChangedException(string message) : IOException(message);
 
 /// <summary>Chemins relatifs d'un dossier Algosafe : séparateur « / », comparaison sans casse (comme Windows).</summary>
@@ -644,6 +647,61 @@ public sealed class SecureFolder : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         return count;
+    }
+
+    // ---------- Fichiers ouverts ----------
+
+    /// <summary>Durée de validité d'une marque « ouvert » : l'agent la renouvelle tant que le fichier reste ouvert.</summary>
+    public static readonly TimeSpan OpenMarkLifetime = TimeSpan.FromMinutes(10);
+    private sealed record OpenMarkFile(Guid FileId, string Sid, long At, byte[] Signature);
+
+    private string OpenMarksDir => System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "ouverts");
+    private string OpenMarkPath(Guid fileId, string sid) => System.IO.Path.Combine(OpenMarksDir, $"{fileId}_{sid}.json");
+    private static byte[] OpenMarkBytes(Guid fileId, string sid, long at) =>
+        Algosafe.Core.Crypto.Primitives.Concat("ALGS-ouvert-v1"u8.ToArray(), fileId.ToByteArray(), System.Text.Encoding.UTF8.GetBytes(sid), Algosafe.Core.Crypto.Primitives.UInt32BE((uint)(at >> 32)), Algosafe.Core.Crypto.Primitives.UInt32BE((uint)at));
+
+    /// <summary>
+    /// Signale aux autres postes que ce fichier est ouvert ici (identifiant du fichier et SID, jamais son nom), pour
+    /// qu'ils préviennent avant une modification en parallèle. Signé : seul un membre peut déposer une marque.
+    /// </summary>
+    public void MarkOpen(Guid fileId, DateTimeOffset now)
+    {
+        RequireWrite();
+        Directory.CreateDirectory(OpenMarksDir);
+        long at = now.ToUnixTimeMilliseconds();
+        var mark = new OpenMarkFile(fileId, MySid, at, _me!.Sign(OpenMarkBytes(fileId, MySid, at)));
+        var path = OpenMarkPath(fileId, MySid);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(mark));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>Retire la marque « ouvert » de ce poste.</summary>
+    public void ClearOpen(Guid fileId)
+    {
+        try { File.Delete(OpenMarkPath(fileId, MySid)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Marques valides : signées par un membre actuel, et pas plus anciennes que <see cref="OpenMarkLifetime"/>.</summary>
+    public List<OpenMark> OpenMarks(DateTimeOffset now)
+    {
+        var marks = new List<OpenMark>();
+        if (!Directory.Exists(OpenMarksDir)) return marks;
+        foreach (var f in Directory.EnumerateFiles(OpenMarksDir, "*.json"))
+        {
+            try
+            {
+                var m = System.Text.Json.JsonSerializer.Deserialize<OpenMarkFile>(File.ReadAllText(f));
+                if (m?.Signature is null || m.Sid is null) continue;
+                var at = DateTimeOffset.FromUnixTimeMilliseconds(m.At);
+                if (now - at > OpenMarkLifetime || at - now > OpenMarkLifetime) continue;
+                var key = Journal.Current.Member(m.Sid)?.SigningPublicKey;
+                if (key is null || !Signing.SigningPublicKey.Verify(key, OpenMarkBytes(m.FileId, m.Sid, m.At), m.Signature)) continue;
+                marks.Add(new OpenMark(m.FileId, m.Sid, at));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        }
+        return marks;
     }
 
     // ---------- Rechiffrement après un retrait ----------

@@ -301,9 +301,44 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     actions.Add(new(SyncActionKind.Error, lf.Name, ex.Message));
                 }
             }
+            UpdateOpenMarks(localFiles, now);
             return actions;
         }
     }
+
+    /// <summary>Fichiers de ce dossier ouverts sur d'autres postes (selon le dernier passage).</summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<OpenMark>> OpenElsewhere { get; private set; } = new Dictionary<Guid, IReadOnlyList<OpenMark>>();
+    /// <summary>Fichiers ouverts ici et ailleurs en même temps (risque de copie en conflit), par nom local.</summary>
+    public IReadOnlyList<(string Name, IReadOnlyList<OpenMark> Others)> OpenedTogether { get; private set; } = [];
+
+    /// <summary>
+    /// Marques « ouvert » : déposées pour les fichiers ouverts sur ce poste (renouvelées à mi-vie), retirées une fois
+    /// fermés ; celles des autres postes sont lues pour prévenir l'utilisateur.
+    /// </summary>
+    private void UpdateOpenMarks(List<LocalFile> localFiles, DateTimeOffset now)
+    {
+        try
+        {
+            var marks = folder.OpenMarks(now);
+            var openHere = localFiles.Where(f => f.InUse && f.IsHydrated && f.FileId is not null).ToDictionary(f => f.FileId!.Value);
+            if (folder.CanWrite)
+            {
+                var mine = marks.Where(m => m.Sid == folder.MySid).ToDictionary(m => m.FileId);
+                foreach (var id in openHere.Keys)
+                    if (!mine.TryGetValue(id, out var m) || now - m.At >= SecureFolder.OpenMarkLifetime / 2) folder.MarkOpen(id, now);
+                foreach (var id in mine.Keys.Where(id => !openHere.ContainsKey(id))) folder.ClearOpen(id);
+                foreach (var id in _markedOpen.Where(id => !openHere.ContainsKey(id) && !mine.ContainsKey(id))) folder.ClearOpen(id); // marque expirée laissée
+                _markedOpen = openHere.Keys.ToHashSet();
+            }
+            var others = marks.Where(m => m.Sid != folder.MySid).GroupBy(m => m.FileId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<OpenMark>)g.OrderBy(m => m.At).ToList());
+            OpenElsewhere = others;
+            OpenedTogether = openHere.Where(kv => others.ContainsKey(kv.Key)).Select(kv => (kv.Value.Name, others[kv.Key])).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private HashSet<Guid> _markedOpen = [];
 
     // ---------- Sous-dossiers ----------
 

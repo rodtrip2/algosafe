@@ -383,6 +383,11 @@ internal sealed class TrayApp : IDisposable
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.Conflicts.Count > 0)
                 folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
+            var elsewhere = a.OpenElsewhere();
+            if (elsewhere.Count > 0)
+                folder.DropDownItems.Add($"Ouverts sur d'autres postes ({elsewhere.Count})…", null, (_, _) => MessageBox.Show(
+                    string.Join("\n", elsewhere.Select(x => $"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}")),
+                    $"Algosafe — {a.Name}", MessageBoxButtons.OK, MessageBoxIcon.Information));
             folder.DropDownItems.Add("Corbeille du dossier…", null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
             folder.DropDownItems.Add("Versions précédentes d'un fichier…", null, (_, _) => ShowVersions(a));
             if (a.HeldDeletions > 0)

@@ -550,7 +550,16 @@ internal sealed class FolderAgent : IDisposable
         if (_engine is { } engine)
         {
             var counted = new CountingStream(output);
-            try { return engine.Hydrate(fileId, counted).Length; }
+            try
+            {
+                var length = engine.Hydrate(fileId, counted).Length;
+                // Hors du rappel de Windows : retrouver le nom du compte peut interroger l'annuaire.
+                if (engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
+                    Task.Run(() => Notify?.Invoke("Fichier déjà ouvert ailleurs",
+                        $"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m.Sid)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
+                        + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier."));
+                return length;
+            }
             // Partage perdu depuis le dernier passage : en mode parano hors ligne, la copie chiffrée prend le relais,
             // seulement si rien n'a encore été transmis à Windows.
             catch (IOException ex) when (counted.Written == 0 && MirrorEngine() is not null)
@@ -611,6 +620,7 @@ internal sealed class FolderAgent : IDisposable
             _engine.SaveState(_statePath);
             UpdateMirror();
             ReencryptAfterRemoval();
+            WarnOpenedTogether();
             CheckNotices();
             Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
@@ -688,6 +698,43 @@ internal sealed class FolderAgent : IDisposable
 
     /// <summary>Nouveaux avis de récupération à montrer à l'administrateur.</summary>
     public event Action<FolderAgent, IReadOnlyList<NoticeReport>>? NoticeRaised;
+
+    private HashSet<string> _togetherSeen = [];
+
+    /// <summary>Compte Windows (DOMAINE\nom) d'un SID, ou le SID s'il ne se résout pas (hors réseau).</summary>
+    internal static string Who(string sid) => Accounts.GetOrAdd(sid, static s =>
+    {
+        try { return new System.Security.Principal.SecurityIdentifier(s).Translate(typeof(System.Security.Principal.NTAccount)).Value; }
+        catch (Exception ex) when (ex is System.Security.Principal.IdentityNotMappedException or SystemException) { return s; }
+    });
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Accounts = new();
+
+    /// <summary>Fichiers ouverts sur d'autres postes : nom local, compte, depuis quand.</summary>
+    public List<(string Name, string Who, DateTimeOffset Since)> OpenElsewhere()
+    {
+        var engine = _engine;
+        if (engine is null) return [];
+        return engine.OpenElsewhere.SelectMany(kv => kv.Value.Select(m =>
+                (_state.Items.TryGetValue(kv.Key, out var item) ? item.Name : "(fichier)", Who(m.Sid), m.At)))
+            .OrderBy(x => x.Item1, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Ouvert ici et sur un autre poste : l'utilisateur est prévenu une fois, tant que cela dure.</summary>
+    private void WarnOpenedTogether()
+    {
+        var current = new HashSet<string>();
+        foreach (var (name, others) in _engine!.OpenedTogether)
+            foreach (var m in others)
+            {
+                var key = $"{m.FileId}|{m.Sid}";
+                current.Add(key);
+                if (!_togetherSeen.Contains(key))
+                    Notify?.Invoke("Fichier ouvert sur un autre poste",
+                        $"« {name} » est aussi ouvert par {Who(m.Sid)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
+                        + "votre version sera gardée en copie « (conflit …) » : rien n'est perdu, mais il faudra choisir.");
+            }
+        _togetherSeen = current;
+    }
 
     private int _reencryptedFor = -1;
     private readonly HashSet<string> _reencryptErrors = [];
