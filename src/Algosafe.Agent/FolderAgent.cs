@@ -1,3 +1,4 @@
+using System.Security.AccessControl;
 using System.Text.Json;
 using Algosafe.Agent.CloudFiles;
 using Algosafe.Core.Keys;
@@ -324,6 +325,26 @@ internal sealed class FolderAgent : IDisposable
         catch (InvalidDataException ex) { Warn("Ré-emballage refusé : " + ex.Message); }
     }
 
+    private int _aclAppliedFor = -1;
+    private bool _aclRefused;
+
+    /// <summary>Agent d'un administrateur : refus NTFS d'écrire pour les lecteurs, à chaque changement de la liste d'accès.</summary>
+    private void ApplyAcl()
+    {
+        if (_folder is null || !IsAdmin || _aclRefused || _folder.Journal.Entries.Count == _aclAppliedFor) return;
+        try
+        {
+            var (added, removed) = ShareAcl.Apply(_link.SharePath, _folder.Journal.Current, _folder.Journal.Entries.SelectMany(e => e.Members).Select(m => m.Sid));
+            if (added + removed > 0) _log($"Droits NTFS : refus d'écriture posé pour {added} lecteur(s), retiré pour {removed}.");
+            _aclAppliedFor = _folder.Journal.Entries.Count;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or PrivilegeNotHeldException or IOException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            _aclRefused = true; // pas le droit de modifier les autorisations : les signatures protègent seules
+            _log("Droits NTFS non modifiables sur ce dossier (les signatures restent la protection) : " + ex.Message);
+        }
+    }
+
     private void Warn(string message)
     {
         if (_servicesWarning == message) return;
@@ -392,6 +413,7 @@ internal sealed class FolderAgent : IDisposable
             }
             RefreshIfJournalChanged();
             ApplyServiceList();
+            ApplyAcl();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             CheckNotices();
