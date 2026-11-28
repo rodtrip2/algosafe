@@ -53,6 +53,7 @@ public static class Program
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (cadre de pôle sortant, ou deux cadres de santé si sa clé est perdue)
           algosafe services dernier-recours --recuperation <x.pub.json>
+          algosafe services epingler --empreinte <hex>   Au déploiement : épingle la liste sur ce poste (empreinte de « services creer »)
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
         Sauvegarde chiffrée et versionnée (disque USB) :
@@ -105,6 +106,13 @@ public static class Program
                     a.Option("retirer") is not ("oui" or "1")));
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
+                case ("services", "epingler"):
+                {
+                    var path = ServicesPath(a);
+                    var d = ServiceDirectory.PinExplicit(path, PinStore.Default(), a.Require("empreinte"));
+                    Console.WriteLine($"Liste des services épinglée sur ce poste ({path}, version {d.Current.Sequence}).");
+                    return 0;
+                }
                 case ("sauvegarde", "faire"): return BackupFolders(a);
                 case ("sauvegarde", "lister"): return ListBackups(a);
                 case ("sauvegarde", "restaurer"): return RestoreBackups(a);

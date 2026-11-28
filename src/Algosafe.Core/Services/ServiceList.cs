@@ -254,6 +254,25 @@ public sealed class ServiceDirectory
         return Load(path, pinned);
     }
 
+    /// <summary>
+    /// Épingle la liste au déploiement, avec l'empreinte affichée par <c>services creer</c> (au moins 16 caractères,
+    /// comparée en entier si elle est complète) : la première ouverture ne fait plus confiance à ce qu'elle trouve.
+    /// Refuse une liste différente de l'empreinte, ou d'une liste déjà épinglée sur ce poste.
+    /// </summary>
+    public static ServiceDirectory PinExplicit(string path, PinStore pins, string fingerprint)
+    {
+        var expected = fingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
+        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        var directory = Load(path);
+        var actual = Convert.ToHexString(directory.Versions[0].Hash());
+        if (!actual.StartsWith(expected, StringComparison.Ordinal))
+            throw new InvalidDataException("Cette liste des services ne correspond pas à l'empreinte donnée : elle n'est pas épinglée.");
+        if (pins.GetNamed(PinName(path)) is { } already && !already.AsSpan().SequenceEqual(directory.Versions[0].Hash()))
+            throw new InvalidDataException("Une autre liste des services est déjà épinglée sur ce poste pour cet emplacement.");
+        pins.SetNamed(PinName(path), directory.Versions[0].Hash());
+        return directory;
+    }
+
     /// <summary>Nom de l'épingle d'une liste, propre à son emplacement (une liste remplacée au même endroit est refusée).</summary>
     public static string PinName(string path) =>
         "services-" + Convert.ToHexString(Primitives.Sha256(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).TrimEnd('\\', '/').ToUpperInvariant())))[..16];
