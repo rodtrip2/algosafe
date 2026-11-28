@@ -17,6 +17,18 @@ public sealed record FolderLink(string SharePath, string LocalName)
     public bool Offline { get; set; }
     /// <summary>Durée sans contact avec le partage avant d'effacer les copies en clair : 7 jours par défaut, 14 ou 30 ; 0 = sans limite.</summary>
     public int? OfflineDays { get; set; }
+    /// <summary>
+    /// Mode parano (facultatif) : aucune copie en clair gardée sur le poste. Un fichier est déchiffré à l'ouverture et
+    /// effacé 2 minutes après sa fermeture ; « disponible hors ligne » garde une copie chiffrée des .sec à la place.
+    /// </summary>
+    public bool Paranoid { get; set; }
+
+    /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string MirrorPath => Path.Combine(AgentConfig.AppData, "copie-chiffree", (FolderId ?? Guid.Empty).ToString());
+
+    /// <summary>Efface la copie chiffrée (dossier retiré du poste, désinstallation).</summary>
+    public void DeleteMirror() { try { EncryptedMirror.Delete(MirrorPath); } catch (IOException) { } }
 
     /// <summary>Limite effective (null : sans limite).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public TimeSpan? OfflineLimit => OfflineDays switch { null => SyncEngine.OfflineLimit, 0 => null, var d => TimeSpan.FromDays(d.Value) };
@@ -85,6 +97,10 @@ internal sealed class FolderAgent : IDisposable
     private SecureFolder? _folder;
     private SyncEngine? _engine;
     private FileSystemWatcher? _shareWatcher;
+    /// <summary>Mode parano sans partage : moteur de lecture seule sur la copie chiffrée, pour ouvrir les fichiers.</summary>
+    private SecureFolder? _mirrorFolder;
+    private SyncEngine? _mirrorEngine;
+    private readonly object _mirrorLock = new();
 
     public string LocalPath { get; }
     public string Name => _link.LocalName;
@@ -316,6 +332,77 @@ internal sealed class FolderAgent : IDisposable
         set { _link.Offline = value; if (_engine is not null) _engine.KeepOffline = value; }
     }
 
+    /// <summary>Mode parano (réglage enregistré par l'appelant).</summary>
+    public bool Paranoid
+    {
+        get => _link.Paranoid;
+        set { _link.Paranoid = value; if (_engine is not null) _engine.Paranoid = value; }
+    }
+
+    /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>
+    public string MirrorPath => _link.MirrorPath;
+
+    /// <summary>Après un passage en ligne : copie chiffrée tenue à jour en mode parano hors ligne, effacée sinon.</summary>
+    private void UpdateMirror()
+    {
+        try
+        {
+            if (Paranoid && KeepOffline)
+            {
+                var (copied, removed) = EncryptedMirror.Refresh(_link.SharePath, MirrorPath);
+                if (copied + removed > 0) _log($"Copie chiffrée hors ligne : {copied} fichier(s) copié(s), {removed} retiré(s).");
+            }
+            else if (EncryptedMirror.Delete(MirrorPath)) _log("Copie chiffrée hors ligne effacée.");
+            CloseMirror();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _log("Copie chiffrée hors ligne non mise à jour : " + ex.Message);
+        }
+    }
+
+    private void CloseMirror()
+    {
+        lock (_mirrorLock)
+        {
+            _mirrorEngine = null;
+            _mirrorFolder?.Dispose();
+            _mirrorFolder = null;
+        }
+    }
+
+    /// <summary>
+    /// Sans partage, en mode parano : ouvre la copie chiffrée en lecture seule (journal épinglé, signatures vérifiées).
+    /// Le moteur sert seulement à déchiffrer et à noter l'ouverture dans l'état, jamais à synchroniser.
+    /// </summary>
+    private SyncEngine? MirrorEngine()
+    {
+        if (!Paranoid || !KeepOffline || !Directory.Exists(FolderJournal.JournalDirectory(MirrorPath))) return null;
+        lock (_mirrorLock)
+        {
+            if (_mirrorEngine is not null) return _mirrorEngine;
+            var journal = SecureFolder.LoadJournal(MirrorPath, PinStore.Default());
+            _mirrorFolder = new SecureFolder(MirrorPath, journal, FolderKeys.Unlock(journal.Current, _protector), null, _protector.CurrentUserSid);
+            _mirrorEngine = new SyncEngine(_mirrorFolder, _view, _state, Environment.UserName);
+            return _mirrorEngine;
+        }
+    }
+
+    /// <summary>
+    /// Mode parano : efface tout de suite les copies en clair fermées et non modifiées (verrouillage de la session,
+    /// mise en veille, arrêt de l'agent). Les modifications pas encore envoyées sont gardées.
+    /// </summary>
+    public void PurgePlainCopiesNow(string why)
+    {
+        if (!Paranoid) return;
+        lock (_syncLock)
+        {
+            var actions = SyncEngine.PurgeOfflineCopies(_view, _state, TimeSpan.Zero, DateTimeOffset.UtcNow, "mode parano : " + why);
+            foreach (var a in actions) _log($"{a.Kind} : {a.Name} — {a.Detail}");
+            if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
+        }
+    }
+
     private void OpenFolder()
     {
         _log("Ouverture du dossier chiffré : " + _link.SharePath);
@@ -435,6 +522,7 @@ internal sealed class FolderAgent : IDisposable
         {
             PurgeDelay = TimeSpan.FromMinutes(_config.PurgeMinutes),
             KeepOffline = _link.Offline,
+            Paranoid = _link.Paranoid,
         };
     }
 
@@ -457,8 +545,37 @@ internal sealed class FolderAgent : IDisposable
     private bool IsMeta(string path) =>
         path.Contains(Path.DirectorySeparatorChar + Algosafe.Core.Keys.FolderJournal.MetaDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private long Hydrate(Guid fileId, Stream output) =>
-        (_engine ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
+    private long Hydrate(Guid fileId, Stream output)
+    {
+        if (_engine is { } engine)
+        {
+            var counted = new CountingStream(output);
+            try { return engine.Hydrate(fileId, counted).Length; }
+            // Partage perdu depuis le dernier passage : en mode parano hors ligne, la copie chiffrée prend le relais,
+            // seulement si rien n'a encore été transmis à Windows.
+            catch (IOException ex) when (counted.Written == 0 && MirrorEngine() is not null)
+            {
+                _log("Partage injoignable à l'ouverture, lecture depuis la copie chiffrée : " + ex.Message);
+            }
+        }
+        return (MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
+    }
+
+    private sealed class CountingStream(Stream inner) : Stream
+    {
+        public long Written { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Written += count; }
+        public override void Write(ReadOnlySpan<byte> data) { inner.Write(data); Written += data.Length; }
+        public override void Flush() => inner.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
 
     /// <summary>Regroupe les rafales de changements (enregistrement Office…) en un seul passage.</summary>
     private void Trigger() => _debounce.Change(TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
@@ -492,6 +609,7 @@ internal sealed class FolderAgent : IDisposable
             ApplyAcl();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
+            UpdateMirror();
             CheckNotices();
             Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
@@ -515,7 +633,7 @@ internal sealed class FolderAgent : IDisposable
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;
             LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente"
-                : KeepOffline ? "à jour, disponible hors ligne" : "à jour";
+                : KeepOffline ? (Paranoid ? "à jour, hors ligne (copie chiffrée)" : "à jour, disponible hors ligne") : "à jour";
         }
         catch (UnauthorizedAccessException ex) when (ex.Message.Contains("liste d'accès"))
         {
@@ -529,6 +647,7 @@ internal sealed class FolderAgent : IDisposable
             HasProblem = true;
             LastStatus = "partage injoignable";
             _log("Synchronisation impossible : " + ex);
+            ApplyParanoidOffline();
             ApplyOfflineLimit();
         }
         catch (Exception ex)
@@ -568,11 +687,23 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Nouveaux avis de récupération à montrer à l'administrateur.</summary>
     public event Action<FolderAgent, IReadOnlyList<NoticeReport>>? NoticeRaised;
 
-    /// <summary>Plus de 7 jours sans partage : les copies en clair non modifiées sont effacées.</summary>
+    /// <summary>Mode parano sans partage : les fichiers ouverts depuis la copie chiffrée sont effacés une fois fermés.</summary>
+    private void ApplyParanoidOffline()
+    {
+        if (!Paranoid) return;
+        var actions = SyncEngine.PurgeOfflineCopies(_view, _state, SyncEngine.ParanoidPurgeDelay, DateTimeOffset.UtcNow, "mode parano");
+        foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
+        if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
+    }
+
+    /// <summary>Plus de 7 jours sans partage : les copies en clair non modifiées sont effacées (et la copie chiffrée).</summary>
     private void ApplyOfflineLimit()
     {
         if (_link.OfflineLimit is not { } limit) return; // « sans limite », choisi en connaissance de cause
         if (_state.LastOnline is not { } last || DateTimeOffset.UtcNow - last < limit) return;
+        CloseMirror();
+        try { if (EncryptedMirror.Delete(MirrorPath)) _log("Copie chiffrée hors ligne effacée (trop longtemps sans partage)."); }
+        catch (IOException ex) { _log("Copie chiffrée non effacée : " + ex.Message); }
         var actions = SyncEngine.PurgeOfflineCopies(_view, _state);
         foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
         if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
@@ -585,7 +716,9 @@ internal sealed class FolderAgent : IDisposable
         _debounce.Dispose();
         _localWatcher.Dispose();
         _shareWatcher?.Dispose();
+        try { PurgePlainCopiesNow("arrêt de l'agent"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         _root.Dispose();
+        CloseMirror();
         try { if (_engine is not null) _engine.SaveState(_statePath); else _state.Save(_statePath); } catch (IOException) { }
         _folder?.Dispose();
     }

@@ -17,6 +17,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
+///   algosafe-agent parano "nom local" oui|non
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
 ///   algosafe-agent rapport [dossier]                rapport de diagnostic masqué (zip, Bureau par défaut)
@@ -155,6 +156,7 @@ internal static class Program
                     config.Folders.Remove(link);
                     config.Save();
                     try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
+                    link.DeleteMirror();
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
                     return 0;
                 }
@@ -169,6 +171,15 @@ internal static class Program
                             _ => throw new ArgumentException("Durée : 7, 14, 30 ou illimite.") };
                     config.Save();
                     Console.WriteLine($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
+                    return 0;
+                }
+                case "parano" when args.Length >= 3:
+                {
+                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                    link.Paranoid = args[2] is "oui" or "on" or "1";
+                    config.Save();
+                    Console.WriteLine($"« {link.LocalName} » : mode parano {(link.Paranoid ? "oui (aucune copie en clair gardée sur ce poste ; hors ligne = copie chiffrée)" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
                     return 0;
                 }
                 case "diagnostic":
@@ -192,11 +203,11 @@ internal static class Program
                     return 0;
                 }
                 case "liste":
-                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? "  (hors ligne)" : "")}");
+                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? "  (hors ligne)" : "")}{(f.Paranoid ? "  (parano)" : "")}");
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -267,6 +278,8 @@ internal sealed class TrayApp : IDisposable
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
@@ -328,6 +341,7 @@ internal sealed class TrayApp : IDisposable
         lock (_agents) _agents.Remove(a);
         try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
+        a.Link.DeleteMirror();
         _config.Folders.RemoveAll(f => string.Equals(f.LocalName, a.Name, StringComparison.OrdinalIgnoreCase));
         SaveConfig();
         _log($"[{a.Name}] Dossier retiré de ce poste.");
@@ -363,6 +377,9 @@ internal sealed class TrayApp : IDisposable
             }
             folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
+            var paranoid = new ToolStripMenuItem("Mode parano (aucune copie en clair sur ce poste)") { Checked = a.Paranoid, CheckOnClick = true };
+            paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
+            folder.DropDownItems.Add(paranoid);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.Conflicts.Count > 0)
                 folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
@@ -489,6 +506,24 @@ internal sealed class TrayApp : IDisposable
         });
     }
 
+    private void SetParanoid(FolderAgent a, bool on)
+    {
+        if (on && MessageBox.Show(
+                "Mode parano pour « " + a.Name + " » :\n\n" +
+                "• un fichier n'est déchiffré qu'à l'ouverture, et effacé de ce poste 2 minutes après sa fermeture (au lieu d'une heure) ;\n" +
+                "• « Toujours conserver sur cet appareil » n'a plus d'effet ;\n" +
+                "• « Disponible hors ligne » garde une copie chiffrée du dossier sur ce poste au lieu des fichiers en clair : sans réseau, " +
+                "les fichiers s'ouvrent depuis cette copie (un peu plus lentement) ;\n" +
+                "• au verrouillage de la session et à l'arrêt de l'agent, les copies en clair fermées sont effacées.\n\n" +
+                "Un fichier modifié reste sur le poste jusqu'à son envoi. Activer ?",
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) { Refresh(); return; }
+        a.Paranoid = on;
+        SaveConfig();
+        _log($"[{a.Name}] Mode parano : {(on ? "oui" : "non")}");
+        Task.Run(() => { a.SyncNow(); if (on) a.PurgePlainCopiesNow("activation"); });
+        Refresh();
+    }
+
     /// <summary>Durée hors ligne ; « sans limite » seulement après l'avertissement de la maquette.</summary>
     private void SetOfflineDays(FolderAgent a, int? days)
     {
@@ -567,8 +602,35 @@ internal sealed class TrayApp : IDisposable
         Refresh();
     }
 
+    /// <summary>Mode parano : session verrouillée ou poste mis en veille, les copies en clair fermées sont effacées.</summary>
+    private void PurgeParanoid(string why)
+    {
+        List<FolderAgent> agents;
+        lock (_agents) agents = _agents.Where(x => x.Paranoid).ToList();
+        if (agents.Count == 0) return;
+        Task.Run(() =>
+        {
+            foreach (var a in agents)
+                try { a.PurgePlainCopiesNow(why); } catch (Exception ex) { _log($"[{a.Name}] Effacement parano impossible : {ex.Message}"); }
+        });
+    }
+
+    private void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.SessionLogoff
+            or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
+            PurgeParanoid("session verrouillée");
+    }
+
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Suspend) PurgeParanoid("mise en veille");
+    }
+
     public void Dispose()
     {
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _updates.Dispose();
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
