@@ -849,7 +849,10 @@ public static class Program
         }
         if (!OperatingSystem.IsWindows())
             throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Hors domaine, utilisez --simulation <SID> pour tester.");
-        return new DpapiNgProtector();
+        var p = DpapiNgProtector.Create();
+        if (p.LocalUserOnly)
+            Console.Error.WriteLine($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte. Essais uniquement.");
+        return p;
     }
 
     private static IdentityStore Identities(Args a, string folder) =>

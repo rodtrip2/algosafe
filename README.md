@@ -82,6 +82,13 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
+### Essai sur un PC hors domaine
+
+DPAPI-NG avec un descripteur `SID=…` a besoin d'Active Directory. Pour essayer l'outil sur un PC personnel, la variable
+d'environnement `ALGOSAFE_ESSAI_HORS_DOMAINE=1` protège les clés pour le seul compte local (`LOCAL=user`) : un dossier ne
+peut alors pas être partagé avec un autre compte. L'outil et l'agent l'affichent en avertissement. Essais uniquement ; le
+script `essai-global.ps1 -HorsDomaine` l'active.
+
 ## Services et cadres
 
 La liste des services est dans `.algosafe-services` à côté des dossiers (une version par fichier, chaînée
