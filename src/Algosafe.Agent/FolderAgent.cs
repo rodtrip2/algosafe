@@ -114,6 +114,21 @@ internal sealed class FolderAgent : IDisposable
         return result;
     }
 
+    /// <summary>Conflits en attente de choix (copie « (conflit …) » à côté du fichier), vus au dernier passage.</summary>
+    public IReadOnlyList<ConflictPair> Conflicts { get; private set; } = [];
+
+    /// <summary>Résout un conflit sur le partage (garder sa version, ou celle du partage), puis synchronise.</summary>
+    public void Resolve(ConflictPair pair, bool keepCopy)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            if (keepCopy) Algosafe.Core.Sync.Conflicts.KeepCopy(_folder, pair); else Algosafe.Core.Sync.Conflicts.KeepShared(_folder, pair);
+            _log($"Conflit résolu ({(keepCopy ? "copie gardée" : "version du partage gardée")}) : {pair.Original.Name}");
+            Run();
+        }
+    }
+
     /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
     public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
     public bool CanWrite => _folder?.CanWrite == true;
@@ -380,6 +395,7 @@ internal sealed class FolderAgent : IDisposable
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             CheckNotices();
+            Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
             CheckBackupAge();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))

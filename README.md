@@ -161,7 +161,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Situation | Résultat |
 | --- | --- |
 | Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées) |
-| Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext » |
+| Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext ». Menu du dossier « Conflits à résoudre » : garder les deux, la vôtre (elle remplace le fichier, même identifiant) ou celle du partage (la copie va dans la corbeille) |
 | Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage |
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
