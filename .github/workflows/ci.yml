@@ -25,3 +25,4 @@ jobs:
           path: |
             publish/algosafe.exe
             publish/algosafe-agent.exe
+            essais/essai-global.ps1
