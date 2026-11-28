@@ -13,7 +13,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent                                  démarre l'agent (icône près de l'horloge)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
 ///   algosafe-agent retirer "nom local"
-///   algosafe-agent hors-ligne "nom local" oui|non
+///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
 ///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
@@ -158,8 +158,12 @@ internal static class Program
                     var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
                         ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
                     link.Offline = args[2] is "oui" or "on" or "1";
+                    var j = Array.IndexOf(args, "--jours");
+                    if (j > 0 && j + 1 < args.Length)
+                        link.OfflineDays = args[j + 1] switch { "7" => null, "14" => 14, "30" => 30, "illimite" or "sans-limite" => 0,
+                            _ => throw new ArgumentException("Durée : 7, 14, 30 ou illimite.") };
                     config.Save();
-                    Console.WriteLine($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
+                    Console.WriteLine($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
                     return 0;
                 }
                 case "diagnostic":
@@ -325,7 +329,7 @@ internal sealed class TrayApp : IDisposable
         {
             var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
             folder.DropDownItems.Add("Ouvrir dans l'Explorateur", null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
-            var offline = new ToolStripMenuItem("Disponible hors ligne (7 jours)") { Checked = a.KeepOffline, CheckOnClick = true };
+            var offline = new ToolStripMenuItem($"Disponible hors ligne ({a.Link.OfflineLabel})") { Checked = a.KeepOffline, CheckOnClick = true };
             offline.Click += (_, _) =>
             {
                 a.KeepOffline = offline.Checked;
@@ -333,6 +337,14 @@ internal sealed class TrayApp : IDisposable
                 _log($"[{a.Name}] Disponible hors ligne : {(offline.Checked ? "oui" : "non")}");
                 Task.Run(a.SyncNow);
             };
+            var duration = new ToolStripMenuItem("Durée sans contact avec le partage");
+            foreach (var (label, days) in new (string, int?)[] { ("7 jours (par défaut)", null), ("14 jours", 14), ("30 jours", 30), ("Sans limite…", 0) })
+            {
+                var item = new ToolStripMenuItem(label) { Checked = a.Link.OfflineDays == days || (days is null && a.Link.OfflineDays == 7) };
+                item.Click += (_, _) => SetOfflineDays(a, days);
+                duration.DropDownItems.Add(item);
+            }
+            folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.PlainFiles.Count > 0)
@@ -399,6 +411,19 @@ internal sealed class TrayApp : IDisposable
                 _ui.Post(_ => MessageBox.Show("Chiffrement impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
         });
+    }
+
+    /// <summary>Durée hors ligne ; « sans limite » seulement après l'avertissement de la maquette.</summary>
+    private void SetOfflineDays(FolderAgent a, int? days)
+    {
+        if (days == 0 && MessageBox.Show(
+                "À savoir avant de supprimer la limite :\n\nSi quelqu'un vous retire l'accès, ce poste ne le saura qu'à votre prochaine connexion au partage. " +
+                "En cas de vol du poste, les fichiers gardés ici ne sont protégés que par votre session Windows et BitLocker.\n\nSupprimer la limite pour « " + a.Name + " » ?",
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        a.Link.OfflineDays = days;
+        SaveConfig();
+        _log($"[{a.Name}] Durée hors ligne : {a.Link.OfflineLabel}");
+        Refresh();
     }
 
     private void ShowShare(FolderAgent a)
