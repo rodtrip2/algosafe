@@ -19,10 +19,11 @@ jobs:
         run: |
           dotnet publish src/Algosafe.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+          Copy-Item essais/essai-global.ps1 publish/
       - uses: actions/upload-artifact@v6
         with:
           name: algosafe-win-x64
           path: |
             publish/algosafe.exe
             publish/algosafe-agent.exe
-            essais/essai-global.ps1
+            publish/essai-global.ps1
