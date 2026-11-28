@@ -171,6 +171,40 @@ internal sealed class FolderAgent : IDisposable
             + (CanWrite ? "Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer." : "Prévenez un rédacteur du dossier."));
     }
 
+    /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
+    public List<TrashItem> Trash()
+    {
+        lock (_syncLock) return _folder?.ListTrash() ?? [];
+    }
+
+    /// <summary>Remet un élément de la corbeille sur le partage, puis synchronise : il réapparaît dans l'Explorateur.</summary>
+    public string RestoreFromTrash(TrashItem item)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            var path = _folder.RestoreFromTrash(item);
+            _log($"Restauré depuis la corbeille : {path}");
+            Run();
+            return path;
+        }
+    }
+
+    private DateTimeOffset _lastTrashPurge = DateTimeOffset.MinValue;
+
+    /// <summary>Une fois par jour, l'agent d'un administrateur vide la corbeille des éléments supprimés depuis plus de 90 jours.</summary>
+    private void PurgeTrash()
+    {
+        if (_folder is null || !IsAdmin || !_folder.CanWrite || DateTimeOffset.UtcNow - _lastTrashPurge < TimeSpan.FromDays(1)) return;
+        _lastTrashPurge = DateTimeOffset.UtcNow;
+        try
+        {
+            var n = _folder.PurgeTrash(SecureFolder.DefaultTrashRetention);
+            if (n > 0) _log($"Corbeille : {n} élément(s) supprimé(s) depuis plus de 90 jours retiré(s).");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Corbeille non vidée : " + ex.Message); }
+    }
+
     /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
     public int EncryptPlainFiles()
     {
@@ -436,6 +470,7 @@ internal sealed class FolderAgent : IDisposable
             Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
             CheckBackupAge();
+            PurgeTrash();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))

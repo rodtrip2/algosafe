@@ -93,7 +93,7 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         File.Delete(renamed);
         _agent.SyncNow();
         Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
-        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille")));
+        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
     }
 
     [Fact]
