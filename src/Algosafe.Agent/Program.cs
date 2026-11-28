@@ -25,6 +25,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Redémarrage après une mise à jour : attendre la fin de l'ancien agent (il tient le verrou de session).
+        if (args.Length == 2 && args[0] == "--attendre" && int.TryParse(args[1], out var pid))
+        {
+            try { using var old = Process.GetProcessById(pid); old.WaitForExit(30_000); } catch (ArgumentException) { }
+            args = [];
+        }
         if (args.Length > 0) return RunCommand(args);
 
         // Toute erreur au démarrage doit laisser une trace. Main ne touche pas à Windows Forms : si son
@@ -207,6 +213,7 @@ internal sealed class TrayApp : IDisposable
     private readonly Action<string> _log;
     private readonly SynchronizationContext _ui;
     private readonly AgentConfig _config;
+    private readonly UpdateService _updates;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -234,6 +241,7 @@ internal sealed class TrayApp : IDisposable
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
+        _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
@@ -272,6 +280,7 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
+        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
         var old = _icon.ContextMenuStrip;
@@ -281,6 +290,16 @@ internal sealed class TrayApp : IDisposable
         _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
         var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
+    }
+
+    /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
+    private void Updated(Algosafe.Core.Updates.UpdateManifest m)
+    {
+        _icon.ShowBalloonTip(10000, "Algosafe mis à jour", $"Version {m.Version} installée. {m.Notes}".Trim(), ToolTipIcon.Info);
+        _log($"Redémarrage sur la version {m.Version}.");
+        UpdateService.Restart();
+        Dispose();
+        Application.Exit();
     }
 
     private void ShowShare(FolderAgent a)
@@ -350,6 +369,7 @@ internal sealed class TrayApp : IDisposable
 
     public void Dispose()
     {
+        _updates.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
         _icon.Visible = false;

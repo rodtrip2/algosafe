@@ -5,6 +5,7 @@ using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
+using Algosafe.Core.Updates;
 
 namespace Algosafe.Cli;
 
@@ -50,6 +51,12 @@ public static class Program
           algosafe services dernier-recours --recuperation <x.pub.json>
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
+        Mises à jour (sur le poste de l'éditeur uniquement, jamais dans la CI) :
+          algosafe publication cle --nom <nom> --sortie <dossier>
+                                                         Crée la clé de publication (phrase secrète demandée)
+          algosafe publier <dossier des mises à jour> --version <x.y.z> --cle <publication.prive.json>
+                      [--notes <texte>] <fichiers...>    Publie une version signée pour les agents
+
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
           --simulation <SID>     Hors domaine Windows : DPAPI-NG SIMULÉ, NON SÉCURISÉ (tests uniquement)
@@ -84,6 +91,8 @@ public static class Program
                     a.Option("retirer") is not ("oui" or "1")));
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
+                case ("publication", "cle"): return CreatePublisherKey(a);
+                case ("publier", _): return Publish(a);
                 case ("chiffrer", _): return EncryptFiles(a);
                 case ("lister", _): return ListFiles(a);
                 case ("dechiffrer", _): return DecryptFile(a);
@@ -522,6 +531,59 @@ public static class Program
         journal.Append(record);
         Console.WriteLine($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).");
         return 0;
+    }
+
+    // ---------- Mises à jour signées ----------
+
+    private static int CreatePublisherKey(Args a)
+    {
+        var name = a.Require("nom");
+        var dir = a.Require("sortie");
+        var phrase = Passphrase("Phrase secrète de la clé de publication (12 caractères au moins) : ");
+        if (Environment.GetEnvironmentVariable("ALGOSAFE_PHRASE") is null && Passphrase("Confirmez la phrase secrète : ") != phrase)
+            throw new ArgumentException("Les deux phrases ne sont pas identiques.");
+        var (pub, priv) = Publisher.Generate(name, phrase);
+        Directory.CreateDirectory(dir);
+        var baseName = Path.Combine(dir, "publication");
+        if (File.Exists(baseName + ".prive.json")) throw new InvalidOperationException("Une clé de publication existe déjà dans ce dossier.");
+        File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, JsonOptions));
+        File.WriteAllText(baseName + ".prive.json", JsonSerializer.Serialize(priv, JsonOptions));
+        Console.WriteLine($"Clé de publication créée. Empreinte : {Fingerprint(pub.PublicKey)}");
+        Console.WriteLine($"  publique : {baseName}.pub.json -> à copier dans src/Algosafe.Agent/publication.pub.json (épinglée dans l'agent)");
+        Console.WriteLine($"  privée   : {baseName}.prive.json -> à garder sur votre poste ou votre clé USB, jamais sur le partage ni dans le dépôt");
+        return 0;
+    }
+
+    private static int Publish(Args a)
+    {
+        var dir = a.RequirePositional(1, "dossier des mises à jour");
+        var files = a.PositionalFrom(2);
+        var priv = JsonSerializer.Deserialize<PublisherPrivateFile>(File.ReadAllText(a.Require("cle")), JsonOptions)
+            ?? throw new InvalidDataException("Clé de publication illisible.");
+        using var key = Publisher.Open(priv, Passphrase($"Phrase secrète de « {priv.Name} » : "));
+        Directory.CreateDirectory(dir);
+        var m = Publisher.Publish(dir, a.Require("version"), files, a.Option("notes") ?? "", key);
+        Console.WriteLine($"Version {m.Version} publiée dans {Path.Combine(dir, m.Version)} ({m.Files.Count} fichier(s), signée).");
+        Console.WriteLine("Les agents l'installeront à leur prochaine vérification (toutes les heures).");
+        return 0;
+    }
+
+    /// <summary>Lecture sans écho ; ALGOSAFE_PHRASE permet l'automatisation sur le poste de l'éditeur.</summary>
+    private static string Passphrase(string prompt)
+    {
+        if (Environment.GetEnvironmentVariable("ALGOSAFE_PHRASE") is { } env) return env;
+        Console.Write(prompt);
+        if (Console.IsInputRedirected) return Console.ReadLine() ?? "";
+        var sb = new System.Text.StringBuilder();
+        while (true)
+        {
+            var k = Console.ReadKey(intercept: true);
+            if (k.Key == ConsoleKey.Enter) break;
+            if (k.Key == ConsoleKey.Backspace) { if (sb.Length > 0) sb.Length--; continue; }
+            if (!char.IsControl(k.KeyChar)) sb.Append(k.KeyChar);
+        }
+        Console.WriteLine();
+        return sb.ToString();
     }
 
     // ---------- Utilitaires ----------

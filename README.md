@@ -158,6 +158,26 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
 | Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours, les copies non modifiées sont effacées |
 
+## Mises à jour signées
+
+Seul l'éditeur signe les versions, avec une clé de publication créée **sur son poste** (jamais dans la CI) :
+
+```
+algosafe publication cle --nom "Éditeur" --sortie D:\cle-publication     phrase secrète demandée (12 caractères au moins)
+algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle D:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
+```
+
+La clé publique (`publication.pub.json`) est ajoutée au dépôt dans `src/Algosafe.Agent/` : elle est alors
+intégrée à l'agent à la compilation (ou, à défaut, `PublisherKey` en base64 dans `agent.json`). Sans clé
+épinglée, l'agent n'installe rien.
+
+Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
+`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie la signature, refuse toute
+version inférieure ou égale à la version installée, copie les fichiers sur le poste en vérifiant leurs
+empreintes, les installe à côté de lui (l'ancien exécutable devient `.ancien`) et redémarre. L'agent
+installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le numéro de version est dans
+`Directory.Build.props`, à augmenter avant chaque publication.
+
 ## Limites connues du prototype
 
 - Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
