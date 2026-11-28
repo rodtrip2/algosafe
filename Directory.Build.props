@@ -2,5 +2,8 @@
   <!-- Numéro de version de l'outil et de l'agent : à augmenter avant chaque « algosafe publier ». -->
   <PropertyGroup>
     <Version>0.2.0</Version>
+    <Product>Algosafe</Product>
+    <Copyright>Copyright les auteurs d'Algosafe, licence Apache 2.0</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
   </PropertyGroup>
 </Project>

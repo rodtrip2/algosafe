@@ -298,3 +298,30 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
   (le nom est chiffré dans l'en-tête), le choix après un conflit, la restauration d'une version ou d'un élément de la
   corbeille rechiffrent aussi en flux (`SecureFolder.WriteFrom`) : rien n'est chargé en mémoire ni écrit en clair, et
   la signature de la source est vérifiée avant que le résultat ne remplace quoi que ce soit.
+
+## Licence
+
+Algosafe est distribué sous licence [Apache 2.0](LICENSE). Les failles de sécurité se signalent en privé :
+voir [SECURITY.md](SECURITY.md).
+
+## Politique de signature du code (code signing policy)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+- Les exécutables `algosafe.exe` et `algosafe-agent.exe` sont construits uniquement par la CI GitHub de ce
+  dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est signé.
+- Auteurs et relecteurs : [membres et propriétaires du dépôt](https://github.com/rodtrip2/algosafe/graphs/contributors).
+  Toute modification passe par une pull request relue et fusionnée par le propriétaire.
+- Approbation : chaque demande de signature est approuvée à la main par le propriétaire du dépôt
+  ([rodtrip2](https://github.com/rodtrip2)).
+
+## Confidentialité
+
+Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé
+choisi par l'établissement, sur le poste de l'utilisateur et sur son disque de sauvegarde. Les rapports de
+diagnostic sont créés sur le Bureau, sans noms de fichiers ni contenus, et ne sont envoyés à personne
+automatiquement.
+
+This program will not transfer any information to other networked systems unless specifically requested by
+the user or the person installing or operating it.
