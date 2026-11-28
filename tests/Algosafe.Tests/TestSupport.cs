@@ -17,11 +17,12 @@ public static class TestData
 {
     public static readonly Argon2Parameters FastArgon = new(1024, 1, 1);
 
-    private static (RecoveryPublicKey, RecoveryPrivateFile, string)? _recovery;
+    // Lazy : les tests tournent en parallèle, deux générations simultanées donnaient deux clés différentes (essai instable).
+    private static readonly Lazy<(RecoveryPublicKey, RecoveryPrivateFile, string)> _recovery =
+        new(() => RecoveryKeys.Generate("Cadre de santé", FastArgon), LazyThreadSafetyMode.ExecutionAndPublication);
 
     /// <summary>Clé de récupération partagée par les tests (la génération RSA 3072 est lente).</summary>
-    public static (RecoveryPublicKey Public, RecoveryPrivateFile Private, string Code) Recovery =>
-        _recovery ??= RecoveryKeys.Generate("Cadre de santé", FastArgon);
+    public static (RecoveryPublicKey Public, RecoveryPrivateFile Private, string Code) Recovery => _recovery.Value;
 
     public static string TempDir()
     {

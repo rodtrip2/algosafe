@@ -59,10 +59,18 @@ public partial class SyncEngineTests
 
             var first = claire.ReencryptOldFiles(claire.Journal.RevokedBelow(), maxBytes: 1);
             Assert.Equal(1, first.Done);
-            Assert.Equal(4, first.Remaining);
+            Assert.True(first.Remaining >= 4); // 4 éléments chiffrés, plus les événements du journal d'activité
             var rest = claire.ReencryptOldFiles(claire.Journal.RevokedBelow());
-            Assert.Equal((4, 0), (rest.Done, rest.Remaining));
+            Assert.Equal(0, rest.Remaining);
+            Assert.Equal(first.Remaining, rest.Done);
             Assert.Empty(rest.Errors);
+            // Le journal d'activité est rechiffré et reste lisible (resigné par l'administrateur, auteur inchangé).
+            var rejected = new List<string>();
+            var activity = marc.ReadActivity(DateTimeOffset.MinValue, rejected);
+            Assert.Empty(rejected);
+            Assert.Contains(activity, e => e.Kind == ActivityKind.Created && e.Path == "Sous/a.txt" && e.Sid == _claire.Sid);
+            foreach (var act in Directory.EnumerateFiles(Path.Combine(_dir, ".algosafe", "activite"), "*.json", SearchOption.AllDirectories))
+                Assert.Contains("\"KeyVersion\":2", File.ReadAllText(act));
             Assert.DoesNotContain(All(), PaulReads);
             Assert.Equal(0, claire.ReencryptOldFiles(2).Remaining);
 
@@ -96,7 +104,7 @@ public partial class SyncEngineTests
         var (claire, marc, _) = AddThenRemovePaul(paul);
         using (claire) using (marc)
         {
-            Assert.Equal(2, claire.ReencryptOldFiles(2).Done);
+            Assert.Equal(0, claire.ReencryptOldFiles(2).Remaining); // 2 fichiers et les événements du journal d'activité
             mv.UserWrites("modifié.txt", "v2 de Marc");
             var engine = new SyncEngine(marc, mv, marcAgent.State, "Marc", _clock);
             mv.Engine = engine;

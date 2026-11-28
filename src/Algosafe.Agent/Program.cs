@@ -397,6 +397,8 @@ internal sealed class TrayApp : IDisposable
             folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
+            if (a.IsAdmin)
+                folder.DropDownItems.Add("Activité du dossier…", null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
