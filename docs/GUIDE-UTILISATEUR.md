@@ -1,0 +1,130 @@
+# Algosafe : guide de l'utilisateur
+
+Ce guide s'adresse aux personnes qui utilisent les dossiers sécurisés au quotidien. La partie 2 concerne
+les administrateurs d'un dossier, la partie 3 les cadres qui détiennent une clé de récupération. Le
+déploiement est décrit dans [INSTALLATION.md](INSTALLATION.md).
+
+## 1. Au quotidien
+
+### Ce que fait Algosafe
+
+Vos dossiers sécurisés apparaissent dans l'Explorateur, sous `Algosafe` dans votre dossier personnel
+Windows. Vous y travaillez comme dans n'importe quel dossier : ouvrir, enregistrer, renommer, déplacer,
+supprimer. Algosafe chiffre chaque fichier avant de l'envoyer sur le partage du service. Sur le serveur,
+on ne voit que des fichiers aux noms illisibles : ni les noms, ni le contenu ne sont lisibles sans faire
+partie de la liste d'accès du dossier, même pour quelqu'un qui a les droits du serveur.
+
+L'icône Algosafe près de l'horloge donne accès à tous les menus. Si elle n'apparaît pas, l'agent n'est
+pas lancé : fermez puis rouvrez votre session, ou prévenez la personne qui a installé Algosafe.
+
+### Les icônes des fichiers
+
+| Icône dans l'Explorateur | Signification |
+| --- | --- |
+| Nuage | Le fichier est sur le partage seulement. Il se déchiffre à l'ouverture (il faut le réseau). |
+| Coche verte sur fond blanc | Une copie déchiffrée est sur le poste. Elle est effacée une heure après la fermeture. |
+| Coche blanche sur fond vert | Le fichier est gardé sur le poste (« Toujours conserver sur cet appareil » ou dossier hors ligne). |
+| Flèches bleues | Envoi ou réception en cours. |
+
+### Partager un fichier
+
+On ne partage pas un fichier seul : on ajoute une personne à la liste d'accès d'un dossier (voir partie 2).
+Envoyer un fichier par messagerie le fait sortir d'Algosafe en clair : évitez-le pour les documents sensibles.
+
+### Deux personnes sur le même fichier
+
+Si le fichier est déjà ouvert sur un autre poste, une bulle vous le dit (« déjà ouvert par … depuis 9 h 12 »).
+Si deux personnes enregistrent quand même, rien n'est perdu : la version du partage garde son nom et la
+vôtre est enregistrée à côté, sous « nom (conflit Votre nom date) ». Menu du dossier, « Conflits à résoudre » :
+garder les deux, garder la vôtre, ou garder celle du partage.
+
+### Retrouver un fichier
+
+- **Version précédente** : menu du dossier, « Versions précédentes d'un fichier… ». Les 10 dernières versions
+  sont gardées. Remettre une version ne détruit pas la version actuelle : elle rejoint l'historique.
+- **Fichier supprimé** : menu du dossier, « Corbeille du dossier… ». Les éléments restent 90 jours. Un fichier
+  restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris.
+- **Disque de sauvegarde** : voir « Sauvegarder sur votre disque USB » plus bas.
+
+### Travailler sans réseau
+
+Menu du dossier, « Disponible hors ligne » : les fichiers restent sur le poste et s'ouvrent sans réseau. Les
+modifications partent au retour du réseau. Par sécurité, les copies sont effacées du poste après 7 jours sans
+voir le partage (durée réglable dans le même menu : 14 jours, 30 jours ou sans limite).
+
+### Mode parano
+
+Pour un dossier très sensible, le menu du dossier propose « Mode parano (aucune copie en clair sur ce poste) » :
+un fichier est effacé du poste 2 minutes après sa fermeture, et tout de suite quand vous verrouillez la session
+ou mettez le poste en veille. Hors ligne, le dossier est gardé chiffré sur le poste. C'est un peu plus lent à
+l'ouverture.
+
+### Sauvegarder sur votre disque USB
+
+Branchez votre disque de sauvegarde personnel : l'agent fait une sauvegarde par jour, sans rien demander. Le
+disque ne contient que des fichiers chiffrés : perdu, il ne révèle ni noms ni contenus. L'agent vous rappelle
+de brancher le disque après 3 jours sans sauvegarde.
+
+Si l'agent affiche « Sauvegarde arrêtée par précaution » (plus de 20 % des fichiers ont changé), ne cliquez pas tout de
+suite sur « Sauvegarder quand même » : ouvrez quelques fichiers récents. S'ils sont illisibles ou ont un nom
+étrange, c'est peut-être un rançongiciel ; prévenez immédiatement l'informatique et gardez le disque débranché.
+
+### Les alertes à prendre au sérieux
+
+| Message de l'agent | Que faire |
+| --- | --- |
+| « Suppressions suspectes » | Beaucoup de fichiers ont disparu du serveur sans passer par Algosafe. L'agent les a gardés sur votre poste. Ne confirmez pas la suppression : prévenez un administrateur du dossier. |
+| « Fichiers en clair sur le partage » | Quelqu'un a déposé un fichier directement sur le serveur. Un rédacteur peut le chiffrer par ce menu. |
+| « emplacement non signé » ou « version refusée » | Un fichier a été modifié ou déplacé sur le serveur hors d'Algosafe. Votre copie est gardée. Prévenez un administrateur du dossier. |
+| « Avis de récupération » (administrateurs) | Une clé de récupération a servi à ouvrir un fichier du dossier. Vérifiez auprès du cadre que c'était prévu. |
+
+En cas de doute, menu de l'icône, « Créer un rapport de diagnostic » : un fichier zip est déposé sur le Bureau.
+Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé à la personne qui assure le support.
+
+### Votre code papier (dossier personnel)
+
+À la création d'un dossier personnel, un code papier s'affiche **une seule fois**. Recopiez-le et rangez-le
+sous clé, loin du poste. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
+seul ouvre les sauvegardes de ce dossier sur votre disque USB.
+
+## 2. Administrer un dossier
+
+La personne qui crée un dossier en est la propriétaire. Elle peut désigner des co-administrateurs.
+
+- **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Il faut son compte Windows et son
+  **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
+  Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
+- **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).
+- **Accès temporaire** : cochez « Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ensuite. La personne
+  est prévenue 3 jours avant et retirée automatiquement le lendemain de la date. Réservé aux lecteurs et rédacteurs.
+- **Retirer quelqu'un** : « Partager… », « Retirer ». Les fichiers sont ensuite rechiffrés automatiquement, petit à
+  petit (quelques minutes à quelques heures selon la taille du dossier) : la personne retirée ne peut plus les
+  ouvrir, même avec une ancienne copie du serveur.
+- **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
+  retirer la propriétaire.
+- **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
+
+## 3. Cadres : utiliser une clé de récupération
+
+Une clé de récupération sert quand plus personne ne peut ouvrir un dossier : membre absent longtemps, compte
+supprimé, poste remplacé. Chaque utilisation est **signalée aux administrateurs du dossier** par un avis signé
+que personne ne peut effacer ni fabriquer.
+
+Procédure :
+
+1. Notez par écrit qui demande l'accès, pour quel dossier, et pourquoi.
+2. Munissez-vous de votre clé (clé USB, YubiKey ou fichier `.prive.json`) et de votre code papier.
+3. Sur votre poste, dans une invite de commandes :
+   `algosafe dechiffrer "\\serveur\partage\Dossier" "Nom du fichier.docx" --recuperation <votre clé> --motif "raison" --sortie <dossier>`
+   Le code vous est demandé. L'avis part **avant** que le fichier ne soit déchiffré.
+4. Remettez le fichier à la personne autorisée, puis effacez la copie déchiffrée.
+5. Si le dossier doit continuer à vivre, demandez à un administrateur d'ajouter la nouvelle personne plutôt que
+   de répéter la récupération.
+
+Ne communiquez jamais votre code papier, même à l'informatique. Si vous pensez qu'il a été vu, prévenez le cadre
+de pôle : il remplace votre clé, et l'ancienne n'ouvre pas les fichiers écrits ensuite.
+
+**Dossier personnel** : seul son propriétaire peut le récupérer, avec son code papier personnel. La clé de dernier
+recours, détenue par le directeur des soins, n'est utilisée que sur demande écrite de la direction, et l'accès au
+dossier sur le serveur doit en plus être ouvert par l'informatique. Elle ne permet pas d'ouvrir les sauvegardes
+personnelles sur disque USB.
