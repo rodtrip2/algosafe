@@ -150,7 +150,8 @@ public static class FolderKeys
 
     /// <summary>
     /// Retire un membre et crée une nouvelle version de clé : les nouveaux fichiers et les prochaines
-    /// modifications lui seront illisibles (pas de re-chiffrement des fichiers existants, choix de conception).
+    /// modifications lui seront illisibles. Les fichiers existants sont rechiffrés ensuite, peu à peu, par l'agent d'un
+    /// administrateur (<see cref="Sync.SecureFolder.ReencryptOldFiles"/>).
     /// </summary>
     public static (FolderKeyRecord Record, FolderKeyRing Ring) RemoveMember(FolderKeyRecord current, FolderKeyRing ring,
         string sid, IMemberKeyProtector protector, SigningKey author)

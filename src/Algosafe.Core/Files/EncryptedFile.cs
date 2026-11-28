@@ -11,7 +11,11 @@ namespace Algosafe.Core.Files;
 /// Sous-dossier qui contient l'élément (<see cref="Guid.Empty"/> pour la racine), chiffré et signé avec le nom :
 /// un fichier déplacé à la main sur le partage est reconnu. Null pour les fichiers écrits avant cette protection.
 /// </param>
-public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modified, Guid? Location = null);
+/// <param name="ReencryptedFrom">
+/// Rechiffrement sans changement de contenu (nouvelle clé après un retrait) : étiquette de version du dernier
+/// enregistrement réel de ce contenu. Les postes qui avaient cette version n'ont rien à télécharger ni à comparer.
+/// </param>
+public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modified, Guid? Location = null, string? ReencryptedFrom = null);
 
 /// <summary>Informations lisibles d'un fichier .sec, une fois l'en-tête déchiffré.</summary>
 public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] AuthorFingerprint, FileMetadata Metadata);
@@ -219,13 +223,15 @@ public static class EncryptedFile
         return (Primitives.Concat(fixedPart, encMeta), info, fek);
     }
 
-    private const byte LocationMarker = 1;
+    private const byte LocationMarker = 1, ReencryptedMarker = 2;
 
     private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, FileMetadata m)
     {
         var name = Encoding.UTF8.GetBytes(m.Name);
         if (name.Length > ushort.MaxValue) throw new ArgumentException("Nom de fichier trop long.");
-        int raw = 8 + 8 + 2 + name.Length + (m.Location is null ? 0 : 1 + 16);
+        byte[]? from = m.ReencryptedFrom is null ? null : Convert.FromHexString(m.ReencryptedFrom);
+        if (from is { Length: not 32 }) throw new ArgumentException("Étiquette de version invalide.");
+        int raw = 8 + 8 + 2 + name.Length + (m.Location is null ? 0 : 1 + 16) + (from is null ? 0 : 1 + 32);
         int padded = (raw + NamePadding - 1) / NamePadding * NamePadding;
         var plain = new byte[padded];
         BinaryPrimitives.WriteInt64BigEndian(plain.AsSpan(0), m.Length);
@@ -234,10 +240,19 @@ public static class EncryptedFile
         name.CopyTo(plain, 18);
         // Extension facultative après le nom : marqueur 1 + identifiant du sous-dossier. Le bourrage est fait de zéros,
         // donc un ancien fichier se lit « emplacement inconnu » et un ancien poste ignore ces octets.
+        // Extensions facultatives après le nom : marqueur puis valeur ; le bourrage (zéros) termine la liste. Un ancien
+        // fichier se lit donc sans extension, et un ancien poste ignore ces octets.
+        int at = 18 + name.Length;
         if (m.Location is { } loc)
         {
-            plain[18 + name.Length] = LocationMarker;
-            loc.TryWriteBytes(plain.AsSpan(19 + name.Length, 16));
+            plain[at] = LocationMarker;
+            loc.TryWriteBytes(plain.AsSpan(at + 1, 16));
+            at += 17;
+        }
+        if (from is not null)
+        {
+            plain[at] = ReencryptedMarker;
+            from.CopyTo(plain, at + 1);
         }
 
         var ct = new byte[padded + Primitives.TagSize];
@@ -260,9 +275,15 @@ public static class EncryptedFile
         int nameLen = BinaryPrimitives.ReadUInt16BigEndian(plain.AsSpan(16));
         if (18 + nameLen > len) throw new InvalidDataException("Nom de fichier corrompu.");
         Guid? location = null;
+        string? reencryptedFrom = null;
         int ext = 18 + nameLen;
-        if (ext + 17 <= len && plain[ext] == LocationMarker) location = new Guid(plain.AsSpan(ext + 1, 16));
-        return new FileMetadata(Encoding.UTF8.GetString(plain, 18, nameLen), length, modified, location);
+        while (ext < len)
+        {
+            if (plain[ext] == LocationMarker && ext + 17 <= len) { location = new Guid(plain.AsSpan(ext + 1, 16)); ext += 17; }
+            else if (plain[ext] == ReencryptedMarker && ext + 33 <= len) { reencryptedFrom = Convert.ToHexString(plain, ext + 1, 32); ext += 33; }
+            else break; // bourrage, ou extension inconnue d'une version plus récente
+        }
+        return new FileMetadata(Encoding.UTF8.GetString(plain, 18, nameLen), length, modified, location, reencryptedFrom);
     }
 
     // Les métadonnées sont liées à la partie fixe de l'en-tête, hors champ « taille » (écrit après).

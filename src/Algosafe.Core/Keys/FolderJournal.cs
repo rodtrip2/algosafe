@@ -24,6 +24,26 @@ public sealed class FolderJournal
     public static string JournalDirectory(string folder) => Path.Combine(folder, MetaDirectory, "journal");
     public static bool Exists(string folder) => Directory.Exists(JournalDirectory(folder));
 
+    /// <summary>
+    /// Version de clé en dessous de laquelle des fichiers restent lisibles par quelqu'un qui n'a plus accès : membre
+    /// retiré, ou clé de récupération remplacée (changement de cadre). 0 : aucun accès retiré. Les fichiers chiffrés
+    /// avec une version inférieure sont à rechiffrer (<see cref="Sync.SecureFolder.ReencryptOldFiles"/>).
+    /// </summary>
+    public uint RevokedBelow()
+    {
+        uint below = 0;
+        for (int i = 1; i < _entries.Count; i++)
+        {
+            var prev = _entries[i - 1];
+            var next = _entries[i];
+            if (next.KeyVersion <= prev.KeyVersion) continue;
+            bool memberLost = prev.Members.Any(m => next.Member(m.Sid) is null);
+            bool recoveryLost = prev.Recovery.Any(r => !next.Recovery.Any(x => x.PublicKey.AsSpan().SequenceEqual(r.PublicKey)));
+            if (memberLost || recoveryLost) below = next.KeyVersion;
+        }
+        return below;
+    }
+
     /// <summary>Nombre d'entrées présentes sur le partage (pour savoir si un autre poste a modifié la liste d'accès).</summary>
     public static int CountOnDisk(string folder) => Directory.GetFiles(JournalDirectory(folder), "*.json").Length;
 

@@ -8,7 +8,7 @@ namespace Algosafe.Core.Sync;
 /// <param name="Name">Chemin réel relatif au dossier, séparé par « / » (« Comptes rendus/janvier.docx »).</param>
 /// <param name="ParentId">Sous-dossier qui le contient (null : à la racine du dossier).</param>
 public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTimeOffset Modified,
-    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null)
+    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null, string? ReencryptedFrom = null)
 {
     public string Leaf => FolderPaths.Leaf(Name);
 }
@@ -646,6 +646,71 @@ public sealed class SecureFolder : IDisposable
         return count;
     }
 
+    // ---------- Rechiffrement après un retrait ----------
+
+    /// <summary>Résultat d'un passage de rechiffrement.</summary>
+    public sealed record ReencryptResult(int Done, int Remaining, List<string> Errors);
+
+    /// <summary>
+    /// Rechiffre avec la clé actuelle les éléments chiffrés avec une version de clé inférieure à <paramref name="below"/>
+    /// (voir <see cref="FolderJournal.RevokedBelow"/>) : fichiers, en-têtes des sous-dossiers, versions précédentes et
+    /// corbeille. Le contenu, le nom et l'emplacement ne changent pas ; la signature d'origine est vérifiée avant, et le
+    /// fichier est resigné par l'administrateur. Les postes qui avaient la version d'avant la reconnaissent
+    /// (<see cref="FileMetadata.ReencryptedFrom"/>) : rien à télécharger, pas de conflit.
+    /// </summary>
+    /// <param name="maxBytes">Volume traité au plus par passage (le reste attend le passage suivant).</param>
+    public ReencryptResult ReencryptOldFiles(uint below, long maxBytes = long.MaxValue)
+    {
+        RequireWrite();
+        var errors = new List<string>();
+        if (below == 0) return new(0, 0, errors);
+        var candidates = new List<string>();
+        var meta = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory);
+        foreach (var f in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+        {
+            var name = System.IO.Path.GetFileName(f);
+            if (!name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) && !name.Equals(DirectoryMetaFile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(Path))) continue;
+            try
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (s.Length >= 28 && KeyVersionOf(s) < below) candidates.Add(f);
+            }
+            catch (IOException) { }
+        }
+        int done = 0;
+        long bytes = 0;
+        foreach (var f in candidates)
+        {
+            if (bytes >= maxBytes) break;
+            try
+            {
+                long length = new FileInfo(f).Length;
+                string tag = TagOf(f);
+                Guid id;
+                using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    id = EncryptedFile.ReadInfo(s, _ring.ForVersion).FileId;
+                var tmp = Reencrypt(f, id, m => m with { ReencryptedFrom = m.ReencryptedFrom ?? tag });
+                try
+                {
+                    if (TagOf(f) != tag) { errors.Add($"{RelativeShare(f)} : modifié pendant le rechiffrement, repris plus tard"); continue; }
+                    File.Move(tmp, f, overwrite: true);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                done++;
+                bytes += length;
+            }
+            catch (Exception ex) when (IsReadError(ex) || ex is IOException)
+            {
+                errors.Add($"{RelativeShare(f)} : {ex.Message}");
+            }
+        }
+        return new(done, candidates.Count - done, errors);
+    }
+
+    private static bool IsUnder(string file, string dir) =>
+        System.IO.Path.GetFullPath(file).StartsWith(System.IO.Path.GetFullPath(dir).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     // ---------- Outils ----------
 
     public static string TagOf(string secPath)
@@ -811,7 +876,7 @@ public sealed class SecureFolder : IDisposable
         FolderPaths.CheckLeaf(info.Metadata.Name);
         if (checkLocation) CheckLocation(info.Metadata, parentId);
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
-            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId);
+            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom);
     }
 
     /// <summary>
