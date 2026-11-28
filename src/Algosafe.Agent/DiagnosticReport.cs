@@ -65,7 +65,7 @@ internal static class DiagnosticReport
         foreach (var (link, state) in states)
         {
             text.AppendLine($"Dossier {link.LocalName}");
-            text.AppendLine($"  partage {link.SharePath} ; hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}");
+            text.AppendLine($"  partage {link.SharePath} ; hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}, mode parano {(link.Paranoid ? "oui" : "non")}");
             if (state is null) { text.AppendLine("  pas encore d'état local"); continue; }
             text.AppendLine($"  {state.Items.Count} fichier(s), {state.Directories.Count} sous-dossier(s), {state.Items.Values.Count(i => i.HydratedAt is not null)} déchiffré(s) sur le poste");
             text.AppendLine($"  dernier contact avec le partage : {(state.LastOnline is { } t ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "jamais")}");

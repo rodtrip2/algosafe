@@ -183,6 +183,23 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
 | Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours (14, 30 ou sans limite au choix, menu du dossier), les copies non modifiées sont effacées |
 
+## Mode parano (facultatif, par dossier)
+
+Menu du dossier « Mode parano (aucune copie en clair sur ce poste) », ou `algosafe-agent parano <nom local> oui|non`.
+
+- Un fichier n'est déchiffré qu'à l'ouverture et effacé du poste 2 minutes après sa fermeture (au lieu d'une heure).
+  « Toujours conserver sur cet appareil » n'a plus d'effet.
+- « Disponible hors ligne » ne garde plus les fichiers en clair : l'agent tient à jour une **copie chiffrée** du dossier
+  (les `.sec` tels quels, le journal de clés et les en-têtes des sous-dossiers, ni corbeille ni versions) dans
+  `%LOCALAPPDATA%\Algosafe\copie-chiffree\<identifiant>`. Sans réseau, un fichier s'ouvre depuis cette copie, avec les
+  mêmes vérifications (journal épinglé, signatures, emplacements signés), puis il est effacé une fois fermé.
+- Au verrouillage de la session, à la mise en veille et à l'arrêt de l'agent, les copies en clair fermées sont
+  effacées tout de suite.
+- Limites : un fichier ouvert est en clair sur le disque le temps de son utilisation (BitLocker reste conseillé), et un
+  fichier modifié y reste jusqu'à son envoi. La copie chiffrée occupe la taille du dossier ; elle est effacée quand le
+  mode ou la disponibilité hors ligne est désactivé, quand le dossier est retiré du poste, et après la durée maximale
+  sans partage (7 jours par défaut).
+
 ## Sauvegarde sur disque USB
 
 ```

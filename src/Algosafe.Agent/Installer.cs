@@ -68,6 +68,7 @@ internal static class Installer
         StopOtherAgents(say);
         foreach (var link in config.Folders)
         {
+            link.DeleteMirror();
             try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); say($"Dossier local détaché : {link.LocalName}"); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { say($"{link.LocalName} : {ex.Message}"); }

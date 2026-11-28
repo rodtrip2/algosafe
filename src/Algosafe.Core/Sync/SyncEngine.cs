@@ -120,8 +120,17 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     private readonly System.Collections.Concurrent.ConcurrentQueue<(Guid Id, RemoteEntry Entry, string Hash, DateTimeOffset At)> _hydrated = new();
 
     public TimeSpan PurgeDelay { get; init; } = TimeSpan.FromHours(1);
-    /// <summary>Dossier disponible hors ligne : tous les fichiers restent déchiffrés sur le poste.</summary>
+    /// <summary>Dossier disponible hors ligne : tous les fichiers restent déchiffrés sur le poste (sauf en mode parano).</summary>
     public bool KeepOffline { get; set; }
+    /// <summary>
+    /// Mode parano (facultatif, par dossier) : aucune copie en clair n'est gardée sur le poste. Un fichier n'est déchiffré
+    /// qu'à l'ouverture et effacé <see cref="ParanoidPurgeDelay"/> après sa fermeture, même « disponible hors ligne » ou
+    /// « toujours conservé » ; la disponibilité hors ligne passe par une copie chiffrée (<see cref="EncryptedMirror"/>).
+    /// </summary>
+    public bool Paranoid { get; set; }
+    public static readonly TimeSpan ParanoidPurgeDelay = TimeSpan.FromMinutes(2);
+    private bool KeepPlain(LocalFile lf) => !Paranoid && (KeepOffline || lf.Pinned);
+    private TimeSpan EffectivePurgeDelay => Paranoid && PurgeDelay > ParanoidPurgeDelay ? ParanoidPurgeDelay : PurgeDelay;
     /// <summary>Durée maximale sans joindre le partage avant d'effacer les copies hors ligne.</summary>
     public static readonly TimeSpan OfflineLimit = TimeSpan.FromDays(7);
     public SyncState State => state;
@@ -260,7 +269,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     local.CreatePlaceholder(r);
                     state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag };
                     actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name));
-                    if (KeepOffline) HydrateForOffline(r.Name, actions);
+                    if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
                 {
@@ -546,7 +555,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             local.ReplacePlaceholder(lf.Name, r);
             Reset(item, r);
             actions.Add(new(SyncActionKind.PlaceholderUpdated, r.Name));
-            if (KeepOffline) HydrateForOffline(r.Name, actions);
+            if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
             return;
         }
 
@@ -622,7 +631,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             // Rien n'a changé : effacer la copie en clair après le délai, sauf si elle doit rester disponible hors ligne.
             var last = new[] { item.HydratedAt, item.LastSeenInUse, lf.LastWrite }.Max() ?? now;
-            if (!KeepOffline && !lf.Pinned && now - last >= PurgeDelay)
+            if (!KeepPlain(lf) && now - last >= EffectivePurgeDelay)
             {
                 local.Dehydrate(lf.Name);
                 item.LocalHash = null;
@@ -630,7 +639,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 actions.Add(new(SyncActionKind.Purged, lf.Name));
             }
         }
-        else if (KeepOffline || lf.Pinned) HydrateForOffline(lf.Name, actions);
+        else if (KeepPlain(lf)) HydrateForOffline(lf.Name, actions);
     }
 
     private void HydrateForOffline(string name, List<SyncAction> actions)
@@ -644,12 +653,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// Partage injoignable depuis plus de <see cref="OfflineLimit"/> : on efface les copies en clair qui n'ont pas de
     /// modification à envoyer (le contenu reste sur le partage). Fonctionne sans le partage.
     /// </summary>
-    public static List<SyncAction> PurgeOfflineCopies(ILocalView local, SyncState state)
+    /// <param name="closedFor">
+    /// Mode parano : seulement les copies fermées depuis au moins ce délai (sans partage, l'agent continue d'effacer les
+    /// fichiers ouverts hors ligne une fois fermés). Null : toutes.
+    /// </param>
+    public static List<SyncAction> PurgeOfflineCopies(ILocalView local, SyncState state, TimeSpan? closedFor = null,
+        DateTimeOffset? now = null, string detail = "hors ligne depuis plus de 7 jours")
     {
         var actions = new List<SyncAction>();
+        var at = now ?? DateTimeOffset.UtcNow;
         foreach (var lf in local.Enumerate().Where(f => f.IsHydrated && !f.InUse && f.FileId is not null))
         {
             if (!state.Items.TryGetValue(lf.FileId!.Value, out var item) || item.LocalHash is null) continue;
+            if (closedFor is { } wait && at - (new[] { item.HydratedAt, item.LastSeenInUse, lf.LastWrite }.Max() ?? at) < wait) continue;
             try
             {
                 string hash;
@@ -658,7 +674,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 local.Dehydrate(lf.Name);
                 item.LocalHash = null;
                 item.HydratedAt = null;
-                actions.Add(new(SyncActionKind.Purged, lf.Name, "hors ligne depuis plus de 7 jours"));
+                actions.Add(new(SyncActionKind.Purged, lf.Name, detail));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
