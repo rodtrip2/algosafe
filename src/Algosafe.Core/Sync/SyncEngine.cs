@@ -636,11 +636,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 moved = folder.Move(item.FileId, lf.Name, item.BaseTag); // même nom : simple déplacement, rien à rechiffrer
             else
             {
-                // Le nom est chiffré dans l'en-tête : on rechiffre sous le nouveau nom (même identifiant).
-                var plain = new MemoryStream();
-                folder.DecryptTo(item.FileId, plain);
-                plain.Position = 0;
-                moved = folder.Write(lf.Name, plain, r.Modified, item.FileId, item.BaseTag);
+                // Le nom est chiffré dans l'en-tête : on rechiffre en flux sous le nouveau nom (même identifiant).
+                moved = folder.WriteFrom(item.FileId, lf.Name, item.FileId, item.BaseTag, r.Modified);
             }
             item.Name = moved.Name;
             item.BaseTag = moved.VersionTag;

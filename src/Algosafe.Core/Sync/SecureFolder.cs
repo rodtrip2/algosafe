@@ -314,7 +314,6 @@ public sealed class SecureFolder : IDisposable
         var leaf = FolderPaths.Leaf(path);
         FolderPaths.CheckLeaf(leaf);
         var parentId = ResolveDirectory(FolderPaths.Parent(path));
-        var targetDir = PhysicalDirectory(parentId);
         var id = fileId ?? Guid.NewGuid();
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
@@ -330,22 +329,54 @@ public sealed class SecureFolder : IDisposable
                 }
                 EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, id);
             }
-            var existing = fileId is null ? null : Locate(id);
-            if (existing is not null)
-            {
-                if (expectedTag is not null && TagOf(existing) != expectedTag)
-                    throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
-                ArchiveVersion(id, existing);
-            }
-            else if (expectedTag is not null)
-                throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
-            var sec = System.IO.Path.Combine(targetDir, $"{id}.sec");
-            File.Move(tmp, sec, overwrite: true);
-            lock (_indexGate) _files[id] = sec;
-            Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
-            return Read(sec, FolderPaths.Parent(path), parentId);
+            return Commit(tmp, path, parentId, id, fileId is not null, expectedTag);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    /// <summary>
+    /// Comme <see cref="Write"/>, mais le contenu vient d'un autre fichier du partage (<paramref name="sourceId"/>),
+    /// rechiffré en flux sans passer par la mémoire ni par le disque en clair. La signature de la source est vérifiée :
+    /// si elle est invalide, rien n'est écrit. Sert à renommer un fichier et à garder sa version après un conflit.
+    /// </summary>
+    /// <param name="modified">Date de modification à enregistrer ; par défaut celle de la source.</param>
+    public RemoteEntry WriteFrom(Guid sourceId, string path, Guid fileId, string? expectedTag = null, DateTimeOffset? modified = null)
+    {
+        RequireWrite();
+        var source = Locate(sourceId) ?? throw new RemoteChangedException("Le fichier source a été supprimé du partage entre-temps.");
+        var from = sourceId == fileId ? Find(fileId)?.Name : null;
+        return WriteFromSec(source, path, fileId, expectedTag, modified, from);
+    }
+
+    private RemoteEntry WriteFromSec(string sourceSec, string path, Guid fileId, string? expectedTag, DateTimeOffset? modified, string? renamedFrom = null)
+    {
+        var leaf = FolderPaths.Leaf(path);
+        FolderPaths.CheckLeaf(leaf);
+        var parentId = ResolveDirectory(FolderPaths.Parent(path));
+        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty));
+        try { return Commit(tmp, path, parentId, fileId, replace: true, expectedTag, renamedFrom); }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    /// <summary>Met en place un fichier chiffré prêt (<paramref name="tmp"/>) : contrôle de version, historique, index, journal.</summary>
+    private RemoteEntry Commit(string tmp, string path, Guid? parentId, Guid id, bool replace, string? expectedTag, string? renamedFrom = null)
+    {
+        var leaf = FolderPaths.Leaf(path);
+        var existing = replace ? Locate(id) : null;
+        if (existing is not null)
+        {
+            if (expectedTag is not null && TagOf(existing) != expectedTag)
+                throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
+            ArchiveVersion(id, existing);
+        }
+        else if (expectedTag is not null)
+            throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
+        var sec = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{id}.sec");
+        File.Move(tmp, sec, overwrite: true);
+        lock (_indexGate) _files[id] = sec;
+        if (renamedFrom is not null && existing is not null && !FolderPaths.Same(renamedFrom, path)) Activity(ActivityKind.Moved, id, path, renamedFrom);
+        else Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
+        return Read(sec, FolderPaths.Parent(path), parentId);
     }
 
     /// <summary>
@@ -520,17 +551,10 @@ public sealed class SecureFolder : IDisposable
     {
         RequireWrite();
         var current = Find(fileId) ?? throw new FileNotFoundException("Fichier absent du partage (voir la corbeille).");
-        var plain = new MemoryStream();
-        using (var input = new FileStream(version.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            var keyVersion = KeyVersionOf(input);
-            input.Position = 0;
-            var info = EncryptedFile.Decrypt(input, plain, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-            if (info.FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
-        }
-        plain.Position = 0;
+        using (var head = new FileStream(version.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            if (EncryptedFile.ReadInfo(head, _ring.ForVersion).FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
         RemoteEntry restored;
-        using (Quiet()) restored = Write(current.Name, plain, DateTimeOffset.UtcNow, fileId, expectedTag ?? current.VersionTag);
+        using (Quiet()) restored = WriteFromSec(version.PhysicalPath, current.Name, fileId, expectedTag ?? current.VersionTag, DateTimeOffset.UtcNow);
         Activity(ActivityKind.VersionRestored, fileId, current.Name, detail: version.ReplacedAt.ToString("O"));
         return restored;
     }
@@ -639,17 +663,7 @@ public sealed class SecureFolder : IDisposable
                 if (List().Any(e => FolderPaths.Same(e.Name, candidate))) candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré){ext}");
                 for (int i = 2; List().Any(e => FolderPaths.Same(e.Name, candidate)); i++)
                     candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré {i}){ext}");
-                var plain = new MemoryStream();
-                RemoteEntry old;
-                using (var input = new FileStream(item.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                {
-                    var keyVersion = KeyVersionOf(input);
-                    input.Position = 0;
-                    var info = EncryptedFile.Decrypt(input, plain, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-                    old = ToEntry(info, "", item.PhysicalPath, "", null, checkLocation: false);
-                }
-                plain.Position = 0;
-                using (Quiet()) Write(candidate, plain, old.Modified, id);
+                using (Quiet()) WriteFromSec(item.PhysicalPath, candidate, id, expectedTag: null, modified: null);
                 File.Delete(item.PhysicalPath);
                 target = candidate;
             }

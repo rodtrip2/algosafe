@@ -282,6 +282,7 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 - Partage réseau : un en-tête de fichier n'est relu que si la taille ou les dates du fichier ont changé, ou s'il a été écrit il y a moins de 2 s (cache par
   dossier ouvert, vidé à chaque changement de liste d'accès) ; un passage sans changement de structure ne parcourt le
   partage qu'une fois.
-- Gros fichiers : l'envoi, l'ouverture et la sauvegarde se font en flux (blocs de 64 Kio à 1 Mio). Seuls le
-  renommage d'un fichier (son nom est chiffré dans l'en-tête, il est donc rechiffré) et le choix après un conflit
-  le chargent encore en mémoire.
+- Gros fichiers : l'envoi, l'ouverture et la sauvegarde se font en flux (blocs de 64 Kio à 1 Mio). Le renommage
+  (le nom est chiffré dans l'en-tête), le choix après un conflit, la restauration d'une version ou d'un élément de la
+  corbeille rechiffrent aussi en flux (`SecureFolder.WriteFrom`) : rien n'est chargé en mémoire ni écrit en clair, et
+  la signature de la source est vérifiée avant que le résultat ne remplace quoi que ce soit.
