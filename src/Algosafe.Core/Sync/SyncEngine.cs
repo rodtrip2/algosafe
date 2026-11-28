@@ -63,6 +63,8 @@ public sealed class SyncItem
     public string? LocalHash { get; set; }
     public DateTimeOffset? HydratedAt { get; set; }
     public DateTimeOffset? LastSeenInUse { get; set; }
+    /// <summary>Version adoptée par rechiffrement : étiquette du dernier enregistrement réel de ce contenu.</summary>
+    public string? ContentTag { get; set; }
 }
 
 /// <summary>Ce que le moteur sait d'un sous-dossier synchronisé.</summary>
@@ -493,6 +495,14 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private void ReconcileKnown(SyncItem item, LocalFile? lf, RemoteEntry? r, List<SyncAction> actions, DateTimeOffset now)
     {
+        // Rechiffré par un administrateur (nouvelle clé après un retrait), même contenu : la nouvelle version est adoptée
+        // sans rien télécharger ni comparer.
+        if (r is not null && r.VersionTag != item.BaseTag && r.ReencryptedFrom is { } from
+            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal))
+        {
+            item.ContentTag = from;
+            item.BaseTag = r.VersionTag;
+        }
         if (lf is { InUse: true })
         {
             item.LastSeenInUse = now;
@@ -614,6 +624,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 using var s = local.OpenRead(lf.Name);
                 var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
                 item.BaseTag = entry.VersionTag;
+                item.ContentTag = null;
                 item.LocalHash = hash;
                 item.Name = entry.Name;
                 item.HydratedAt = now;
@@ -793,6 +804,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         item.Name = r.Name;
         item.BaseTag = r.VersionTag;
+        item.ContentTag = null;
         item.LocalHash = null;
         item.HydratedAt = null;
     }

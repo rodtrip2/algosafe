@@ -48,6 +48,7 @@ public static class Program
           algosafe corbeille restaurer <dossier> <numéro ou nom>
                                                          Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
           algosafe dossier en-clair <dossier> [--chiffrer oui]
+          algosafe dossier rechiffrer <dossier>
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
 
         Liste des services (signée par le cadre de pôle) :
@@ -101,6 +102,7 @@ public static class Program
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
+                case ("dossier", "rechiffrer"): return Reencrypt(a);
                 case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
                 case ("versions", "lister" or "restaurer"): return Versions(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
@@ -276,7 +278,7 @@ public static class Program
         var (record, newRing) = FolderKeys.RemoveMember(journal.Current, ring, sid, protector, key);
         newRing.Dispose();
         journal.Append(record);
-        Console.WriteLine($"{sid} retiré. Nouvelle version de clé : {record.KeyVersion}. Les fichiers existants ne sont pas re-chiffrés.");
+        Console.WriteLine($"{sid} retiré. Nouvelle version de clé : {record.KeyVersion}. L'agent d'un administrateur rechiffre ensuite les fichiers existants (ou : algosafe dossier rechiffrer).");
         return 0;
     }
 
@@ -412,6 +414,20 @@ public static class Program
             else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
         }
         return encrypt ? 0 : 1;
+    }
+
+    private static int Reencrypt(Args a)
+    {
+        var path = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(path);
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
+        var below = journal.RevokedBelow();
+        if (below == 0) { Console.WriteLine("Aucun accès retiré : rien à rechiffrer."); return 0; }
+        var r = folder.ReencryptOldFiles(below);
+        foreach (var e in r.Errors) Console.WriteLine($"non rechiffré : {e}");
+        Console.WriteLine($"{r.Done} élément(s) rechiffré(s) avec la clé v{journal.Current.KeyVersion} ; {r.Remaining} restant(s).");
+        return r.Remaining == 0 ? 0 : 1;
     }
 
     private static int Versions(Args a)

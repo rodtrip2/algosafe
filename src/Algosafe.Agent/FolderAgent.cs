@@ -610,6 +610,7 @@ internal sealed class FolderAgent : IDisposable
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             UpdateMirror();
+            ReencryptAfterRemoval();
             CheckNotices();
             Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
@@ -633,6 +634,7 @@ internal sealed class FolderAgent : IDisposable
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;
             LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente"
+                : ReencryptPending > 0 ? $"rechiffrement après un retrait : {ReencryptPending} restant(s)"
                 : KeepOffline ? (Paranoid ? "à jour, hors ligne (copie chiffrée)" : "à jour, disponible hors ligne") : "à jour";
         }
         catch (UnauthorizedAccessException ex) when (ex.Message.Contains("liste d'accès"))
@@ -686,6 +688,31 @@ internal sealed class FolderAgent : IDisposable
 
     /// <summary>Nouveaux avis de récupération à montrer à l'administrateur.</summary>
     public event Action<FolderAgent, IReadOnlyList<NoticeReport>>? NoticeRaised;
+
+    private int _reencryptedFor = -1;
+    private readonly HashSet<string> _reencryptErrors = [];
+    /// <summary>Éléments encore chiffrés avec une clé qu'un ancien membre (ou un ancien cadre) connaît.</summary>
+    public int ReencryptPending { get; private set; }
+
+    /// <summary>
+    /// Agent d'un administrateur : après le retrait d'un membre ou le remplacement d'une clé de récupération, les
+    /// fichiers existants sont rechiffrés avec la nouvelle clé, 256 Mo au plus par passage, pour qu'une personne qui n'a
+    /// plus accès ne puisse pas les lire avec les anciennes clés (si elle garde des droits NTFS sur le partage).
+    /// </summary>
+    private void ReencryptAfterRemoval()
+    {
+        if (_folder is null || !IsAdmin || !_folder.CanWrite) return;
+        int count = _folder.Journal.Entries.Count;
+        if (count == _reencryptedFor) return;
+        var below = _folder.Journal.RevokedBelow();
+        if (below == 0) { _reencryptedFor = count; ReencryptPending = 0; return; }
+        var r = _folder.ReencryptOldFiles(below, 256L * 1024 * 1024);
+        if (r.Done > 0) _log($"Rechiffrement après un retrait : {r.Done} élément(s) rechiffré(s), {r.Remaining} restant(s).");
+        foreach (var e in r.Errors.Where(_reencryptErrors.Add)) _log("Rechiffrement impossible : " + e);
+        ReencryptPending = r.Remaining;
+        if (r.Remaining == 0) _reencryptedFor = count;
+        else if (r.Done == 0) _reencryptedFor = count; // seulement des éléments illisibles : pas de nouvel essai avant le prochain changement
+    }
 
     /// <summary>Mode parano sans partage : les fichiers ouverts depuis la copie chiffrée sont effacés une fois fermés.</summary>
     private void ApplyParanoidOffline()

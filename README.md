@@ -249,8 +249,12 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 
 ## Limites connues du prototype
 
-- Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
-  (pas de re-chiffrement, choix de conception). S'il dépose un fichier chiffré avec une ancienne version
+- Un membre retiré (ou un cadre dont la clé de récupération est remplacée) garde la clé des anciennes versions.
+  L'agent d'un administrateur rechiffre donc ensuite, peu à peu (256 Mo par passage), tout ce qui est chiffré avec
+  ces anciennes clés : fichiers, noms des sous-dossiers, versions précédentes et corbeille (ou
+  `algosafe dossier rechiffrer <dossier>`). Le contenu ne change pas : les autres postes reconnaissent un fichier
+  rechiffré et n'ont rien à télécharger. Ce qu'il avait copié ou gardé hors ligne avant son retrait reste lisible pour
+  lui, et entre le retrait et la fin du rechiffrement les anciens fichiers restent lisibles. S'il dépose un fichier chiffré avec une ancienne version
   de clé, les agents le refusent (nouveauté écrite avec une clé dépassée par quelqu'un qui n'a plus le
   droit d'écrire) et le signalent dans le journal.
 - La liste des services est épinglée à la première ouverture sur chaque poste (empreinte affichée par
