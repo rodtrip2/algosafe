@@ -213,7 +213,21 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
-    /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
+    /// <summary>
+    /// Vérifie toutes les signatures du dossier (fichiers, versions, corbeille, journal d'activité) sans rien modifier.
+    /// Lit tout le contenu chiffré : à lancer hors du fil de l'interface. Null si le partage est injoignable.
+    /// </summary>
+    public SecureFolder.VerifyReport? Verify()
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        if (folder is null) return null;
+        var r = folder.Verify();
+        _log($"Vérification complète : {r.Files} fichier(s), {r.Versions} version(s), {r.TrashFiles} en corbeille, {r.ActivityEntries} événement(s) ; {r.Problems.Count} problème(s).");
+        foreach (var p in r.Problems) _log("  problème : " + p);
+        return r;
+    }
+
     /// <summary>Journal d'activité du dossier (administrateurs), du plus récent au plus ancien.</summary>
     public List<ActivityEntry> Activity(TimeSpan period, List<string>? rejected = null)
     {
@@ -222,6 +236,7 @@ internal sealed class FolderAgent : IDisposable
         return folder?.ReadActivity(DateTimeOffset.UtcNow - period, rejected) ?? [];
     }
 
+    /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
     public List<TrashItem> Trash()
     {
         lock (_syncLock) return _folder?.ListTrash() ?? [];

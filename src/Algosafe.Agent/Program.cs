@@ -399,6 +399,7 @@ internal sealed class TrayApp : IDisposable
                 folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             if (a.IsAdmin)
                 folder.DropDownItems.Add("Activité du dossier…", null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
+            folder.DropDownItems.Add("Vérifier l'intégrité du dossier", null, (_, _) => VerifyFolder(a));
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
@@ -561,6 +562,37 @@ internal sealed class TrayApp : IDisposable
     /// Empreinte de la clé de signature de l'utilisateur, à lire de vive voix à l'administrateur qui l'ajoute.
     /// Si l'utilisateur n'a pas encore de clé, elle est créée dans l'annuaire du partage (aucun droit particulier).
     /// </summary>
+    /// <summary>Vérification complète en arrière-plan ; le résultat s'affiche à la fin (problèmes détaillés dans le journal).</summary>
+    private void VerifyFolder(FolderAgent a)
+    {
+        _icon.ShowBalloonTip(5000, "Algosafe", $"{a.Name} : vérification de toutes les signatures en cours…", ToolTipIcon.Info);
+        Task.Run(() =>
+        {
+            string text;
+            var icon = MessageBoxIcon.Information;
+            try
+            {
+                var r = a.Verify();
+                if (r is null) { text = "Partage injoignable : vérification impossible."; icon = MessageBoxIcon.Warning; }
+                else
+                {
+                    text = $"{r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille et " +
+                           $"{r.ActivityEntries} événement(s) d'activité vérifiés.\n\n";
+                    if (r.Ok) text += "Aucun problème : toutes les signatures sont valides.";
+                    else
+                    {
+                        icon = MessageBoxIcon.Warning;
+                        text += $"{r.Problems.Count} problème(s) :\n" + string.Join("\n", r.Problems.Take(15).Select(p => "• " + p)) +
+                                (r.Problems.Count > 15 ? $"\n… et {r.Problems.Count - 15} autre(s), voir le journal de l'agent." : "") +
+                                "\n\nPrévenez un administrateur du dossier.";
+                    }
+                }
+            }
+            catch (Exception ex) { text = "Vérification interrompue : " + ex.Message; icon = MessageBoxIcon.Warning; }
+            _ui.Post(_ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon), null);
+        });
+    }
+
     private void ShowMyFingerprint()
     {
         var protector = new DpapiNgProtector();
