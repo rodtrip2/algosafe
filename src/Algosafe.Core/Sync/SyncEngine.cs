@@ -205,6 +205,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                          ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
                 if (lf is not null) claimed.Add(lf.Name);
                 remote.TryGetValue(item.FileId, out var r);
+                if (r is null && Rejected(item.FileId, item.Name))
+                {
+                    actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
+                    continue;
+                }
                 if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
                 {
                     actions.Add(new(SyncActionKind.Error, item.Name, why));
@@ -285,6 +290,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (!state.Directories.TryGetValue(id, out var item)) continue; // retiré avec son parent
             var ld = localDirs.FirstOrDefault(d => d.DirId == id);
             var rd = remoteDirs.FirstOrDefault(d => d.DirId == id);
+            if (rd is null && Rejected(id, item.Path))
+            {
+                if (ld is not null) claimed.Add(id);
+                actions.Add(new(SyncActionKind.Error, item.Path, RejectedText));
+                continue;
+            }
             if (ld is not null) claimed.Add(id);
             try
             {
@@ -630,6 +641,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     }
 
     /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
+    public const string RejectedText = "version refusée (signature d'une personne sans droit d'écriture, ou fichier altéré) : la version précédente est conservée sur ce poste";
+
+    /// <summary>
+    /// Élément présent sur le partage mais refusé à la lecture (ou rangé dans un sous-dossier refusé) : ce n'est pas une suppression.
+    /// </summary>
+    private bool Rejected(Guid id, string path)
+    {
+        var bad = folder.Unreadable;
+        if (bad.Count == 0) return false;
+        if (bad.Contains(id)) return true;
+        return state.Directories.Values.Any(d => bad.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path) && !FolderPaths.Same(path, d.Path));
+    }
+
     /// <summary>
     /// Un membre retiré garde les anciennes clés : il pourrait déposer un fichier chiffré avec une ancienne version de clé.
     /// Une nouveauté écrite avec une version de clé dépassée par quelqu'un qui n'a plus le droit d'écrire est refusée.

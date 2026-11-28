@@ -110,6 +110,7 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
     public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
     public bool CanWrite => _folder?.CanWrite == true;
+    private readonly HashSet<string> _rejectedSeen = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _plainSeen = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset _lastPlainCheck = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBackupWarning = DateTimeOffset.MinValue;
@@ -376,6 +377,10 @@ internal sealed class FolderAgent : IDisposable
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
                 Notify?.Invoke("Conflit de modification", $"{c.Name} : {c.Detail}");
+            // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
+            foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
+                Notify?.Invoke("Version refusée", $"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste."
+                    + (IsAdmin ? " Vous êtes administrateur : vérifiez qui a modifié ce fichier." : ""));
             int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;

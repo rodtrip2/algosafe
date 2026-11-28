@@ -165,6 +165,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
 | Lecteur seul | fichiers en lecture seule, aucune modification envoyée |
+| Version refusée sur le partage (signée par un lecteur, fichier ou sous-dossier altéré) | pas prise pour une suppression : la version précédente reste sur le poste, l'utilisateur est prévenu |
 | Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
 | Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |

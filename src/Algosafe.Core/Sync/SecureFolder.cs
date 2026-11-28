@@ -58,6 +58,13 @@ public sealed class SecureFolder : IDisposable
     private readonly object _indexGate = new();
     private Dictionary<Guid, string> _files = [];
     private Dictionary<Guid, RemoteDirectory> _dirs = [];
+    private HashSet<Guid> _unreadable = [];
+
+    /// <summary>
+    /// Fichiers et sous-dossiers présents mais refusés au dernier parcours (signature d'une personne sans droit d'écriture,
+    /// fichier altéré…). Ils ne doivent pas être pris pour des suppressions : la version précédente est conservée.
+    /// </summary>
+    public IReadOnlyCollection<Guid> Unreadable { get { lock (_indexGate) return _unreadable; } }
 
     /// <param name="me">Clé de signature de l'utilisateur ; null pour une lecture seule (clé de récupération…).</param>
     public SecureFolder(string path, FolderJournal journal, FolderKeyRing ring, SigningKey? me, string mySid)
@@ -182,6 +189,7 @@ public sealed class SecureFolder : IDisposable
         var dirs = new List<RemoteDirectory>();
         var files = new List<RemoteEntry>();
         var fileIndex = new Dictionary<Guid, string>();
+        var unreadable = new HashSet<Guid>();
         var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
         queue.Enqueue((Path, "", null));
         while (queue.Count > 0)
@@ -195,7 +203,11 @@ public sealed class SecureFolder : IDisposable
                     if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
                     else errors?.Add($"{RelativeShare(sec)} : identifiant en double, ignoré");
                 }
-                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sec)} : {ex.Message}"); }
+                catch (Exception ex) when (IsReadError(ex))
+                {
+                    errors?.Add($"{RelativeShare(sec)} : {ex.Message}");
+                    if (Guid.TryParse(System.IO.Path.GetFileNameWithoutExtension(sec), out var badId)) unreadable.Add(badId);
+                }
             }
             foreach (var sub in Directory.GetDirectories(phys))
             {
@@ -209,13 +221,18 @@ public sealed class SecureFolder : IDisposable
                     dirs.Add(d);
                     queue.Enqueue((sub, d.Path, d.DirId));
                 }
-                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}"); }
+                catch (Exception ex) when (IsReadError(ex))
+                {
+                    errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}");
+                    unreadable.Add(dirId);
+                }
             }
         }
         lock (_indexGate)
         {
             _files = fileIndex;
             _dirs = dirs.ToDictionary(d => d.DirId);
+            _unreadable = unreadable;
         }
         return (dirs, files);
     }
