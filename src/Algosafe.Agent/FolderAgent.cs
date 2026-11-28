@@ -545,8 +545,37 @@ internal sealed class FolderAgent : IDisposable
     private bool IsMeta(string path) =>
         path.Contains(Path.DirectorySeparatorChar + Algosafe.Core.Keys.FolderJournal.MetaDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private long Hydrate(Guid fileId, Stream output) =>
-        (_engine ?? MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
+    private long Hydrate(Guid fileId, Stream output)
+    {
+        if (_engine is { } engine)
+        {
+            var counted = new CountingStream(output);
+            try { return engine.Hydrate(fileId, counted).Length; }
+            // Partage perdu depuis le dernier passage : en mode parano hors ligne, la copie chiffrée prend le relais,
+            // seulement si rien n'a encore été transmis à Windows.
+            catch (IOException ex) when (counted.Written == 0 && MirrorEngine() is not null)
+            {
+                _log("Partage injoignable à l'ouverture, lecture depuis la copie chiffrée : " + ex.Message);
+            }
+        }
+        return (MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
+    }
+
+    private sealed class CountingStream(Stream inner) : Stream
+    {
+        public long Written { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Written += count; }
+        public override void Write(ReadOnlySpan<byte> data) { inner.Write(data); Written += data.Length; }
+        public override void Flush() => inner.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
 
     /// <summary>Regroupe les rafales de changements (enregistrement Office…) en un seul passage.</summary>
     private void Trigger() => _debounce.Change(TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
