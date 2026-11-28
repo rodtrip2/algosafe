@@ -21,7 +21,7 @@ public partial class SyncEngineTests
         var e = f.List().First();
         f.Write(e.Name, Text("modifiée, même taille"), DateTimeOffset.UtcNow, e.FileId, e.VersionTag);
         f.Scan();
-        Assert.Equal(e.VersionTag == f.Find(e.FileId)!.VersionTag, false); // la nouvelle version est bien vue
+        Assert.NotEqual(e.VersionTag, f.Find(e.FileId)!.VersionTag); // la nouvelle version est bien vue
         Assert.True(f.HeaderReads - before <= 2, "seul l'en-tête du fichier changé est relu");
         var o = new MemoryStream();
         f.DecryptTo(e.FileId, o);
