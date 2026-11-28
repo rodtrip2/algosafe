@@ -167,6 +167,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
 | Lecteur seul | fichiers en lecture seule, aucune modification envoyée ; sur le partage, l'agent d'un administrateur pose en plus un refus NTFS d'écrire et de supprimer pour chaque lecteur (s'il a le droit de modifier les autorisations du dossier), retiré quand le lecteur devient rédacteur |
 | Version refusée sur le partage (signée par un lecteur, fichier ou sous-dossier altéré) | pas prise pour une suppression : la version précédente reste sur le poste, l'utilisateur est prévenu |
+| Nombreux éléments disparus du partage sans passer par la corbeille d'Algosafe (au moins 3, et au moins 10 ou 20 % du dossier) | garde-fou : rien n'est effacé du poste ; menu « Suppressions suspectes (N) » pour confirmer ou garder |
 | Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
 | Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |

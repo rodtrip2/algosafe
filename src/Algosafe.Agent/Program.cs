@@ -349,6 +349,8 @@ internal sealed class TrayApp : IDisposable
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.Conflicts.Count > 0)
                 folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
+            if (a.HeldDeletions > 0)
+                folder.DropDownItems.Add($"Suppressions suspectes ({a.HeldDeletions})…", null, (_, _) => ConfirmHeld(a));
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", null, (_, _) => ShowPlainFiles(a));
             folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
@@ -411,6 +413,25 @@ internal sealed class TrayApp : IDisposable
             {
                 _log($"[{a.Name}] Chiffrement des fichiers en clair : {ex}");
                 _ui.Post(_ => MessageBox.Show("Chiffrement impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+            }
+        });
+    }
+
+    /// <summary>Garde-fou : des éléments ont disparu du partage sans passer par la corbeille d'Algosafe.</summary>
+    private void ConfirmHeld(FolderAgent a)
+    {
+        var text = $"{a.HeldDeletions} élément(s) de « {a.Name} » ont disparu du partage sans passer par la corbeille d'Algosafe.\n\n"
+            + "Causes possibles : suppression directe sur le serveur, droits NTFS modifiés par erreur, restauration incomplète, ou rançongiciel.\n"
+            + "Tant que vous ne confirmez pas, ils restent sur ce poste (les fichiers jamais ouverts restent des espaces réservés : "
+            + "leur contenu est à récupérer dans une sauvegarde).\n\n"
+            + "Ces suppressions étaient-elles voulues ?\n\nOui : les supprimer aussi de ce poste.\nNon : les garder et prévenir un administrateur du dossier.";
+        if (MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        Task.Run(() =>
+        {
+            try { a.ConfirmDeletions(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log($"[{a.Name}] Confirmation des suppressions : {ex}");
             }
         });
     }

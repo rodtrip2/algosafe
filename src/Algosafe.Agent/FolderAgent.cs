@@ -130,6 +130,22 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    /// <summary>Éléments disparus du partage hors Algosafe, gardés sur ce poste par le garde-fou (dernier passage).</summary>
+    public int HeldDeletions => _engine?.HeldDeletions ?? 0;
+    private int _heldNotified;
+
+    /// <summary>L'utilisateur confirme que les suppressions faites hors Algosafe étaient voulues : elles s'appliquent sur ce poste.</summary>
+    public void ConfirmDeletions()
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            _engine.ConfirmMassDeletion = true;
+            _log($"Suppressions hors Algosafe confirmées par l'utilisateur ({HeldDeletions}).");
+            Run();
+        }
+    }
+
     /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
     public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
     public bool CanWrite => _folder?.CanWrite == true;
@@ -428,6 +444,12 @@ internal sealed class FolderAgent : IDisposable
             foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
                 Notify?.Invoke("Version refusée", $"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste."
                     + (IsAdmin ? " Vous êtes administrateur : vérifiez qui a modifié ce fichier." : ""));
+            if (_engine.HeldDeletions > 0 && _engine.HeldDeletions != _heldNotified)
+                Notify?.Invoke("Suppressions suspectes sur le partage",
+                    $"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
+                    + "(suppression directe sur le serveur, droits modifiés, ou rançongiciel). Ils restent sur ce poste. "
+                    + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.");
+            _heldNotified = _engine.HeldDeletions;
             int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;

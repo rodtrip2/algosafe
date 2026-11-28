@@ -126,6 +126,18 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public static readonly TimeSpan OfflineLimit = TimeSpan.FromDays(7);
     public SyncState State => state;
 
+    /// <summary>
+    /// Garde-fou : des éléments qui disparaissent du partage sans passer par la corbeille d'Algosafe (suppression directe
+    /// dans l'Explorateur du serveur, droits NTFS modifiés, rançongiciel) ne sont pas effacés du poste s'ils sont nombreux.
+    /// Ils restent en attente jusqu'à <see cref="ConfirmMassDeletion"/>.
+    /// </summary>
+    public int HeldDeletions { get; private set; }
+    /// <summary>L'utilisateur a confirmé : le prochain passage applique les suppressions retenues, puis l'option retombe.</summary>
+    public bool ConfirmMassDeletion { get; set; }
+    public const int MassDeletionMin = 3, MassDeletionAlways = 10;
+    public const string HeldText = "absent du partage sans passer par la corbeille : conservé sur ce poste en attente de confirmation";
+    private HashSet<Guid> _held = [];
+
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
     public void SaveState(string path)
     {
@@ -188,8 +200,9 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var actions = new List<SyncAction>();
             var errors = new List<string>();
             var now = _clock.GetUtcNow();
-            var (remoteDirs, _) = folder.Scan(errors);
+            var (remoteDirs, remoteFiles) = folder.Scan(errors);
             state.LastOnline = now;
+            HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
 
             ReconcileDirectories(remoteDirs, actions);
 
@@ -208,6 +221,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 if (r is null && Rejected(item.FileId, item.Name))
                 {
                     actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
+                    continue;
+                }
+                if (r is null && Held(item.FileId, item.Name))
+                {
+                    actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
                     continue;
                 }
                 if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
@@ -294,6 +312,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             {
                 if (ld is not null) claimed.Add(id);
                 actions.Add(new(SyncActionKind.Error, item.Path, RejectedText));
+                continue;
+            }
+            if (rd is null && Held(id, item.Path))
+            {
+                if (ld is not null) claimed.Add(id);
+                actions.Add(new(SyncActionKind.Skipped, item.Path, HeldText));
                 continue;
             }
             if (ld is not null) claimed.Add(id);
@@ -642,6 +666,38 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
     public const string RejectedText = "version refusée (signature d'une personne sans droit d'écriture, ou fichier altéré) : la version précédente est conservée sur ce poste";
+
+    private void HoldSuspiciousDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
+    {
+        _held = [];
+        HeldDeletions = 0;
+        var present = new HashSet<Guid>(remoteFiles.Select(f => f.FileId).Concat(remoteDirs.Select(d => d.DirId)));
+        var known = state.Items.Values.Select(i => (Id: i.FileId, Path: i.Name))
+            .Concat(state.Directories.Values.Select(d => (Id: d.DirId, Path: d.Path))).ToList();
+        var missing = known.Where(k => !present.Contains(k.Id) && !Rejected(k.Id, k.Path)).ToList();
+        if (missing.Count < MassDeletionMin) return;
+        var trashed = folder.TrashedIds();
+        var suspicious = missing.Where(k => !trashed.Contains(k.Id)).Select(k => k.Id).ToHashSet();
+        if (suspicious.Count < MassDeletionMin || (suspicious.Count < MassDeletionAlways && suspicious.Count * 5 < known.Count)) return;
+        if (ConfirmMassDeletion)
+        {
+            ConfirmMassDeletion = false;
+            actions.Add(new(SyncActionKind.Skipped, "", $"{suspicious.Count} suppression(s) faites hors Algosafe, confirmées : appliquées sur ce poste"));
+            return;
+        }
+        _held = suspicious;
+        HeldDeletions = suspicious.Count;
+        actions.Add(new(SyncActionKind.Error, "", $"{suspicious.Count} élément(s) ont disparu du partage sans passer par la corbeille d'Algosafe. "
+            + "Rien n'est effacé sur ce poste tant que vous n'avez pas confirmé."));
+    }
+
+    /// <summary>Retenu par le garde-fou, directement ou parce que rangé dans un sous-dossier retenu.</summary>
+    private bool Held(Guid id, string path)
+    {
+        if (_held.Count == 0) return false;
+        if (_held.Contains(id)) return true;
+        return state.Directories.Values.Any(d => _held.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path) && !FolderPaths.Same(path, d.Path));
+    }
 
     /// <summary>
     /// Élément présent sur le partage mais refusé à la lecture (ou rangé dans un sous-dossier refusé) : ce n'est pas une suppression.
