@@ -181,6 +181,9 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         using var hashing = new HashingStream(output);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
+        // Journal d'activité : qui a ouvert quoi (sans effet si le partage refuse l'écriture, par exemple à un lecteur).
+        try { folder.LogActivity(ActivityKind.Opened, fileId, entry.Name, at: _clock.GetUtcNow()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (Monitor.TryEnter(_gate))
         {
             try { ApplyHydrated(); } finally { Monitor.Exit(_gate); }

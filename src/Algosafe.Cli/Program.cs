@@ -50,6 +50,7 @@ public static class Program
                                                          Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
           algosafe dossier en-clair <dossier> [--chiffrer oui]
           algosafe dossier rechiffrer <dossier>
+          algosafe dossier activite <dossier> [--jours 30]
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
 
         Liste des services (signée par le cadre de pôle) :
@@ -105,6 +106,7 @@ public static class Program
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
                 case ("dossier", "rechiffrer"): return Reencrypt(a);
+                case ("dossier", "activite"): return ShowActivity(a);
                 case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
                 case ("versions", "lister" or "restaurer"): return Versions(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
@@ -440,6 +442,20 @@ public static class Program
             else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
         }
         return encrypt ? 0 : 1;
+    }
+
+    private static int ShowActivity(Args a)
+    {
+        var path = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(path);
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
+        int days = int.TryParse(a.Option("jours"), out var d) ? d : 30;
+        var rejected = new List<string>();
+        foreach (var e in folder.ReadActivity(DateTimeOffset.UtcNow.AddDays(-days), rejected).AsEnumerable().Reverse())
+            Console.WriteLine($"{e.At.LocalDateTime:dd/MM/yyyy HH:mm}  {e.Sid}  {e.Describe()}");
+        foreach (var r in rejected) Console.WriteLine($"ignoré : {r}");
+        return 0;
     }
 
     private static int Reencrypt(Args a)

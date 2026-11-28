@@ -214,6 +214,14 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
+    /// <summary>Journal d'activité du dossier (administrateurs), du plus récent au plus ancien.</summary>
+    public List<ActivityEntry> Activity(TimeSpan period, List<string>? rejected = null)
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        return folder?.ReadActivity(DateTimeOffset.UtcNow - period, rejected) ?? [];
+    }
+
     public List<TrashItem> Trash()
     {
         lock (_syncLock) return _folder?.ListTrash() ?? [];
@@ -243,6 +251,8 @@ internal sealed class FolderAgent : IDisposable
         {
             var n = _folder.PurgeTrash(SecureFolder.DefaultTrashRetention);
             if (n > 0) _log($"Corbeille : {n} élément(s) supprimé(s) depuis plus de 90 jours retiré(s).");
+            var months = _folder.PurgeActivity(SecureFolder.ActivityRetention);
+            if (months > 0) _log($"Journal d'activité : {months} mois de plus de 13 mois retiré(s).");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Corbeille non vidée : " + ex.Message); }
     }

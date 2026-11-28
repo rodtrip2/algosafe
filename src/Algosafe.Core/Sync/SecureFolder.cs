@@ -30,6 +30,28 @@ public sealed record RemoteDirectory(Guid DirId, string Path, Guid? ParentId, st
 /// <summary>Fichier ouvert sur un poste (marque signée déposée par son agent).</summary>
 public sealed record OpenMark(Guid FileId, string Sid, DateTimeOffset At);
 
+/// <summary>Type d'événement du journal d'activité.</summary>
+public enum ActivityKind { Created, Modified, Moved, Deleted, Restored, VersionRestored, FolderCreated, FolderMoved, FolderDeleted, Opened }
+
+/// <summary>Un événement du journal d'activité, signé par son auteur.</summary>
+public sealed record ActivityEntry(DateTimeOffset At, string Sid, ActivityKind Kind, Guid ItemId, string Path, string? From = null, string? Detail = null)
+{
+    public string Describe() => Kind switch
+    {
+        ActivityKind.Created => $"a créé « {Path} »",
+        ActivityKind.Modified => $"a modifié « {Path} »",
+        ActivityKind.Moved => $"a déplacé « {From} » vers « {Path} »",
+        ActivityKind.Deleted => $"a supprimé « {Path} » (corbeille)",
+        ActivityKind.Restored => $"a restauré « {Path} » depuis la corbeille",
+        ActivityKind.VersionRestored => $"a remis une version précédente de « {Path} »",
+        ActivityKind.FolderCreated => $"a créé le sous-dossier « {Path} »",
+        ActivityKind.FolderMoved => $"a renommé ou déplacé le sous-dossier « {From} » en « {Path} »",
+        ActivityKind.FolderDeleted => $"a supprimé le sous-dossier « {Path} » (corbeille)",
+        ActivityKind.Opened => $"a ouvert « {Path} »",
+        _ => $"{Kind} « {Path} »",
+    };
+}
+
 public sealed class RemoteChangedException(string message) : IOException(message);
 
 /// <summary>Chemins relatifs d'un dossier Algosafe : séparateur « / », comparaison sans casse (comme Windows).</summary>
@@ -320,6 +342,7 @@ public sealed class SecureFolder : IDisposable
             var sec = System.IO.Path.Combine(targetDir, $"{id}.sec");
             File.Move(tmp, sec, overwrite: true);
             lock (_indexGate) _files[id] = sec;
+            Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
             return Read(sec, FolderPaths.Parent(path), parentId);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
@@ -352,6 +375,7 @@ public sealed class SecureFolder : IDisposable
             finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
         lock (_indexGate) _files[fileId] = dest;
+        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase)) Activity(ActivityKind.Moved, fileId, newPath, FolderPaths.Combine(rel, FolderPaths.Leaf(newPath)));
         return Read(dest, FolderPaths.Parent(newPath), parentId);
     }
 
@@ -380,11 +404,14 @@ public sealed class SecureFolder : IDisposable
         if (sec is null) return;
         if (expectedTag is not null && TagOf(sec) != expectedTag)
             throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
-        var parent = DirectoryOf(sec).Id;
+        var (rel, parent) = DirectoryOf(sec);
+        string? name = null;
+        try { name = Read(sec, rel, parent).Name; } catch (Exception ex) when (IsReadError(ex)) { }
         var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec");
         File.Move(sec, trashed);
         WriteOrigin(trashed, parent);
         lock (_indexGate) _files.Remove(fileId);
+        Activity(ActivityKind.Deleted, fileId, name ?? fileId.ToString());
     }
 
     // ---------- Sous-dossiers ----------
@@ -405,6 +432,7 @@ public sealed class SecureFolder : IDisposable
         WriteDirectoryMeta(phys, id, leaf, parentId);
         var d = ReadDirectory(System.IO.Path.Combine(phys, DirectoryMetaFile), parentPath, parentId);
         lock (_indexGate) _dirs[id] = d;
+        Activity(ActivityKind.FolderCreated, id, path);
         return d;
     }
 
@@ -436,6 +464,7 @@ public sealed class SecureFolder : IDisposable
             WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath), newParentId);
         }
         Scan(); // les chemins de tout le contenu ont changé
+        Activity(ActivityKind.FolderMoved, dirId, newPath, d.Path);
         return DirectoryById(dirId)!;
     }
 
@@ -451,6 +480,7 @@ public sealed class SecureFolder : IDisposable
         Directory.Move(d.PhysicalPath, trashed);
         WriteOrigin(trashed, d.ParentId);
         Scan();
+        Activity(ActivityKind.FolderDeleted, dirId, d.Path);
     }
 
     public RemoteDirectory? FindDirectory(string path)
@@ -499,7 +529,10 @@ public sealed class SecureFolder : IDisposable
             if (info.FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
         }
         plain.Position = 0;
-        return Write(current.Name, plain, DateTimeOffset.UtcNow, fileId, expectedTag ?? current.VersionTag);
+        RemoteEntry restored;
+        using (Quiet()) restored = Write(current.Name, plain, DateTimeOffset.UtcNow, fileId, expectedTag ?? current.VersionTag);
+        Activity(ActivityKind.VersionRestored, fileId, current.Name, detail: version.ReplacedAt.ToString("O"));
+        return restored;
     }
 
     // ---------- Corbeille ----------
@@ -616,13 +649,14 @@ public sealed class SecureFolder : IDisposable
                     old = ToEntry(info, "", item.PhysicalPath, "", null, checkLocation: false);
                 }
                 plain.Position = 0;
-                Write(candidate, plain, old.Modified, id);
+                using (Quiet()) Write(candidate, plain, old.Modified, id);
                 File.Delete(item.PhysicalPath);
                 target = candidate;
             }
         }
         try { File.Delete(item.PhysicalPath + OriginSuffix); } catch (IOException) { }
         Scan();
+        Activity(ActivityKind.Restored, id, target);
         return target;
     }
 
@@ -645,6 +679,110 @@ public sealed class SecureFolder : IDisposable
                 count++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return count;
+    }
+
+    // ---------- Journal d'activité ----------
+
+    /// <summary>Durée de conservation du journal d'activité (purgé par l'agent d'un administrateur).</summary>
+    public static readonly TimeSpan ActivityRetention = TimeSpan.FromDays(400);
+    /// <param name="ResealedBy">Rechiffré après un retrait par cet administrateur, qui le resigne (l'auteur reste <paramref name="Sid"/>).</param>
+    private sealed record ActivityFile(uint KeyVersion, byte[] Sealed, string Sid, byte[] Signature, string? ResealedBy = null);
+    private readonly AsyncLocal<int> _quiet = new();
+    private string ActivityDir => System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "activite");
+
+    /// <summary>Opération composée : un seul événement (le sien), pas ceux des écritures internes.</summary>
+    private IDisposable Quiet()
+    {
+        _quiet.Value++;
+        return new Unquiet(this);
+    }
+    private sealed class Unquiet(SecureFolder f) : IDisposable { public void Dispose() => f._quiet.Value--; }
+
+    private static byte[] ActivityAad(uint keyVersion) => Algosafe.Core.Crypto.Primitives.Concat("ALGS-activite-v1"u8.ToArray(), Algosafe.Core.Crypto.Primitives.UInt32BE(keyVersion));
+
+    /// <summary>
+    /// Note un événement dans <c>.algosafe\activite\AAAA-MM\</c> : un petit fichier par événement (pas de verrou partagé),
+    /// chiffré avec la clé du dossier (les noms restent cachés) et signé par son auteur. Sans effet en cas d'échec : le
+    /// journal d'activité ne doit jamais bloquer une écriture.
+    /// </summary>
+    private void Activity(ActivityKind kind, Guid itemId, string path, string? from = null, string? detail = null)
+    {
+        if (_quiet.Value > 0 || _me is null) return;
+        try { LogActivity(kind, itemId, path, from, detail, DateTimeOffset.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Note un événement venu de l'extérieur du dossier (ouverture d'un fichier par l'agent, par exemple).</summary>
+    public void LogActivity(ActivityKind kind, Guid itemId, string path, string? from = null, string? detail = null, DateTimeOffset? at = null)
+    {
+        if (_me is null) return;
+        var when = at ?? DateTimeOffset.UtcNow;
+        var entry = new ActivityEntry(when, MySid, kind, itemId, path, from, detail);
+        var plain = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entry, Json.Options);
+        var sealedBytes = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
+        var file = new ActivityFile(_ring.CurrentVersion, sealedBytes, MySid, _me.Sign(Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(_ring.CurrentVersion), sealedBytes)));
+        var dir = System.IO.Path.Combine(ActivityDir, when.UtcDateTime.ToString("yyyy-MM"));
+        Directory.CreateDirectory(dir);
+        var name = $"{when.UtcDateTime:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}.json";
+        File.WriteAllText(System.IO.Path.Combine(dir, name), System.Text.Json.JsonSerializer.Serialize(file));
+    }
+
+    /// <summary>
+    /// Événements depuis <paramref name="since"/>, du plus récent au plus ancien. Seuls ceux signés par un membre (actuel
+    /// ou passé) dont l'identité correspond sont gardés ; les autres sont comptés dans <paramref name="rejected"/>.
+    /// </summary>
+    public List<ActivityEntry> ReadActivity(DateTimeOffset since, List<string>? rejected = null)
+    {
+        var list = new List<ActivityEntry>();
+        if (!Directory.Exists(ActivityDir)) return list;
+        foreach (var month in Directory.GetDirectories(ActivityDir))
+        {
+            if (DateTime.TryParseExact(System.IO.Path.GetFileName(month), "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var m)
+                && m.AddMonths(1) < since.UtcDateTime) continue;
+            foreach (var f in Directory.EnumerateFiles(month, "*.json"))
+            {
+                try
+                {
+                    var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f))
+                        ?? throw new InvalidDataException("vide");
+                    var signer = file.ResealedBy ?? file.Sid;
+                    var keys = Journal.Entries.SelectMany(e => e.Members)
+                        .Where(x => x.Sid == signer && (file.ResealedBy is null || x.Role.IsAdmin())).Select(x => x.SigningPublicKey)
+                        .GroupBy(Convert.ToBase64String).Select(g => g.First());
+                    var signed = Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(file.KeyVersion), file.Sealed);
+                    if (!keys.Any(k => Signing.SigningPublicKey.Verify(k, signed, file.Signature))) throw new InvalidDataException("signature invalide");
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    var entry = System.Text.Json.JsonSerializer.Deserialize<ActivityEntry>(Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion)), Json.Options)
+                        ?? throw new InvalidDataException("vide");
+                    if (entry.Sid != file.Sid) throw new InvalidDataException("auteur incohérent");
+                    if (entry.At >= since) list.Add(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                                               or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                {
+                    rejected?.Add($"{System.IO.Path.GetFileName(f)} : {ex.Message}");
+                }
+            }
+        }
+        return list.OrderByDescending(e => e.At).ToList();
+    }
+
+    /// <summary>Supprime les mois du journal d'activité plus anciens que <paramref name="olderThan"/>. Renvoie leur nombre.</summary>
+    public int PurgeActivity(TimeSpan olderThan, DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        if (!Directory.Exists(ActivityDir)) return 0;
+        var limit = ((now ?? DateTimeOffset.UtcNow) - olderThan).UtcDateTime;
+        int count = 0;
+        foreach (var month in Directory.GetDirectories(ActivityDir))
+        {
+            if (!DateTime.TryParseExact(System.IO.Path.GetFileName(month), "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var m)) continue;
+            if (m.AddMonths(1) > limit) continue;
+            try { Directory.Delete(month, recursive: true); count++; } catch (IOException) { }
         }
         return count;
     }
@@ -763,7 +901,33 @@ public sealed class SecureFolder : IDisposable
                 errors.Add($"{RelativeShare(f)} : {ex.Message}");
             }
         }
-        return new(done, candidates.Count - done, errors);
+        // Journal d'activité : il contient des noms, il est donc rechiffré aussi (et resigné par l'administrateur).
+        int filesLeft = candidates.Count - done, activityLeft = 0;
+        if (Directory.Exists(ActivityDir))
+            foreach (var f in Directory.EnumerateFiles(ActivityDir, "*.json", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f));
+                    if (file is null || file.KeyVersion >= below) continue;
+                    if (bytes >= maxBytes) { activityLeft++; continue; }
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    var plain = Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion));
+                    var resealed = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
+                    var next = new ActivityFile(_ring.CurrentVersion, resealed, file.Sid,
+                        _me!.Sign(Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(_ring.CurrentVersion), resealed)), MySid);
+                    var tmp = f + ".tmp";
+                    File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(next));
+                    File.Move(tmp, f, overwrite: true);
+                    done++;
+                    bytes += plain.Length;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                {
+                    errors.Add($"journal d'activité {System.IO.Path.GetFileName(f)} : {ex.Message}");
+                }
+            }
+        return new(done, filesLeft + activityLeft, errors);
     }
 
     private static bool IsUnder(string file, string dir) =>
