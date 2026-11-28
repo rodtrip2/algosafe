@@ -26,6 +26,13 @@ public static class RoleExtensions
 public sealed record MemberEntry(string Sid, Role Role, byte[] SigningPublicKey, byte[] Envelope)
 {
     [JsonIgnore] public byte[] Fingerprint => Signing.SigningPublicKey.FingerprintOf(SigningPublicKey);
+
+    /// <summary>
+    /// Accès temporaire (intérimaire, stagiaire) : fin de l'accès, signée avec la liste. L'agent d'un administrateur
+    /// retire le membre une fois la date passée. Absent pour un accès permanent (anciennes entrées inchangées).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? Expires { get; init; }
 }
 
 /// <summary>Une enveloppe de récupération (RSA-OAEP) de la clé de dossier courante.</summary>
@@ -119,11 +126,12 @@ public static class FolderKeys
 
     /// <summary>Ajoute un membre (ou change son rôle s'il est déjà présent). Réservé aux administrateurs.</summary>
     public static FolderKeyRecord AddMember(FolderKeyRecord current, FolderKeyRing ring, string sid, Role role,
-        byte[] memberSigningPublicKey, IMemberKeyProtector protector, SigningKey author)
+        byte[] memberSigningPublicKey, IMemberKeyProtector protector, SigningKey author, DateTimeOffset? expires = null)
     {
         if (role == Role.Owner) throw new ArgumentException("Utilisez TransferOwnership pour changer de propriétaire.");
+        if (expires is not null && role.IsAdmin()) throw new ArgumentException("Un administrateur ne peut pas avoir d'accès temporaire.");
         if (current.Member(sid) is not null) return SetRole(current, sid, role, protector, author);
-        var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current));
+        var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current)) { Expires = expires };
         return Next(current, author, protector, current.Members.Append(entry).ToList(), current.Recovery, current.History, current.KeyVersion);
     }
 
@@ -133,8 +141,31 @@ public static class FolderKeys
         var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
         if (target.Role == Role.Owner || role == Role.Owner)
             throw new InvalidOperationException("Le rôle de propriétaire se change uniquement par une transmission de propriété.");
+        if (target.Expires is not null && role.IsAdmin()) throw new InvalidOperationException("Retirez d'abord la date de fin d'accès.");
         var members = current.Members.Select(m => m.Sid == sid ? m with { Role = role } : m).ToList();
         return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
+    }
+
+    /// <summary>Fixe, change ou retire (null) la date de fin d'accès d'un membre (hors administrateurs).</summary>
+    public static FolderKeyRecord SetExpiry(FolderKeyRecord current, string sid, DateTimeOffset? expires, IMemberKeyProtector protector, SigningKey author)
+    {
+        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
+        if (expires is not null && target.Role.IsAdmin()) throw new InvalidOperationException("Un administrateur ne peut pas avoir d'accès temporaire.");
+        var members = current.Members.Select(m => m.Sid == sid ? m with { Expires = expires } : m).ToList();
+        return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
+    }
+
+    /// <summary>Membres dont l'accès temporaire est terminé à <paramref name="now"/>.</summary>
+    public static IReadOnlyList<MemberEntry> Expired(FolderKeyRecord current, DateTimeOffset now) =>
+        current.Members.Where(m => m.Expires is { } end && end <= now && !m.Role.IsAdmin()).ToList();
+
+    /// <summary>Retire d'un coup les accès temporaires terminés (nouvelle version de clé) ; null s'il n'y en a pas.</summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring)? RemoveExpired(FolderKeyRecord current, FolderKeyRing ring, DateTimeOffset now,
+        IMemberKeyProtector protector, SigningKey author)
+    {
+        var expired = Expired(current, now).Select(m => m.Sid).ToHashSet();
+        if (expired.Count == 0) return null;
+        return Rotate(current, ring, current.Members.Where(m => !expired.Contains(m.Sid)).ToList(), protector, author);
     }
 
     /// <summary>Le propriétaire transmet la propriété ; il devient co-administrateur.</summary>
@@ -270,6 +301,7 @@ public static class FolderKeys
 
         Require(next.Members.Count(m => m.Role == Role.Owner) == 1, "Le dossier doit avoir exactement un propriétaire.");
         Require(next.Members.Select(m => m.Sid).Distinct().Count() == next.Members.Count, "Membre en double.");
+        Require(next.Members.All(m => m.Expires is null || !m.Role.IsAdmin()), "Un administrateur ne peut pas avoir d'accès temporaire.");
         if (next.Owner.Sid != previous.Owner.Sid)
             Require(author.Role == Role.Owner && previous.Member(next.Owner.Sid) is not null,
                 "Seul le propriétaire peut transmettre la propriété.");

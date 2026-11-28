@@ -615,6 +615,8 @@ internal sealed class FolderAgent : IDisposable
             }
             RefreshIfJournalChanged();
             ApplyServiceList();
+            RemoveExpiredMembers();
+            WarnOwnExpiry();
             ApplyAcl();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
@@ -698,6 +700,40 @@ internal sealed class FolderAgent : IDisposable
 
     /// <summary>Nouveaux avis de récupération à montrer à l'administrateur.</summary>
     public event Action<FolderAgent, IReadOnlyList<NoticeReport>>? NoticeRaised;
+
+    /// <summary>Agent d'un administrateur : les accès temporaires terminés sont retirés (puis les fichiers rechiffrés).</summary>
+    private void RemoveExpiredMembers()
+    {
+        if (_folder is null || !IsAdmin) return;
+        var now = DateTimeOffset.UtcNow;
+        var expired = FolderKeys.Expired(_folder.Journal.Current, now);
+        if (expired.Count == 0) return;
+        try
+        {
+            if (Access().RemoveExpired(now) is null) return;
+            var who = string.Join(", ", expired.Select(m => Who(m.Sid)));
+            _log($"Accès temporaire terminé, retiré : {who}");
+            Notify?.Invoke("Accès temporaire terminé", $"{Name} : accès retiré à {who} (date de fin passée). Les fichiers vont être rechiffrés.");
+            RefreshIfJournalChanged();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _log("Retrait des accès temporaires différé : " + ex.Message);
+        }
+    }
+
+    private DateOnly _expiryWarned;
+
+    /// <summary>Mon accès est temporaire et se termine dans moins de 3 jours : prévenir une fois par jour.</summary>
+    private void WarnOwnExpiry()
+    {
+        if (_folder?.Journal.Current.Member(_folder.MySid)?.Expires is not { } end) return;
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (end - DateTimeOffset.UtcNow > TimeSpan.FromDays(3) || _expiryWarned == today) return;
+        _expiryWarned = today;
+        Notify?.Invoke("Accès temporaire", $"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
+            + "Enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.");
+    }
 
     private HashSet<string> _togetherSeen = [];
 
