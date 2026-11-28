@@ -1,0 +1,259 @@
+using System.Security.Principal;
+using Algosafe.Core.Keys;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Fenêtre « Partager » d'un dossier : membres, rôles, ajout avec vérification de l'empreinte lue de vive voix,
+/// retrait (nouvelle version de clé) et transmission de la propriété. Seuls les administrateurs modifient.
+/// </summary>
+internal sealed class ShareForm : Form
+{
+    private readonly FolderAccess _access;
+    private readonly string _mySid;
+    private readonly Action _changed;
+    private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
+    private readonly Label _header = new() { Dock = DockStyle.Top, Height = 48, Padding = new Padding(8) };
+    private readonly Button _add = new() { Text = "Ajouter…", AutoSize = true };
+    private readonly Button _role = new() { Text = "Changer le rôle…", AutoSize = true };
+    private readonly Button _remove = new() { Text = "Retirer", AutoSize = true };
+    private readonly Button _transfer = new() { Text = "Transmettre la propriété…", AutoSize = true };
+    private FolderKeyRecord? _current;
+
+    public ShareForm(string folderName, FolderAccess access, string mySid, Action changed)
+    {
+        _access = access;
+        _mySid = mySid;
+        _changed = changed;
+        Text = $"Partager « {folderName} » — Algosafe";
+        Width = 720; Height = 460;
+        StartPosition = FormStartPosition.CenterScreen;
+        Icon = SystemIcons.Shield;
+        _list.Columns.Add("Personne", 260);
+        _list.Columns.Add("Rôle", 140);
+        _list.Columns.Add("Empreinte de sa clé", 280);
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
+        var close = new Button { Text = "Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
+        buttons.Controls.AddRange([_add, _role, _remove, _transfer, close]);
+        Controls.Add(_list);
+        Controls.Add(buttons);
+        Controls.Add(_header);
+        CancelButton = close;
+        _add.Click += (_, _) => Guarded(AddMember);
+        _role.Click += (_, _) => Guarded(ChangeRole);
+        _remove.Click += (_, _) => Guarded(RemoveMember);
+        _transfer.Click += (_, _) => Guarded(Transfer);
+        _list.SelectedIndexChanged += (_, _) => UpdateButtons();
+        Load += (_, _) => Guarded(Reload);
+    }
+
+    private MemberEntry? Selected => _list.SelectedItems.Count == 1 ? (MemberEntry)_list.SelectedItems[0].Tag! : null;
+    private Role? MyRole => _current?.Member(_mySid)?.Role;
+
+    private void Reload()
+    {
+        _current = _access.Current;
+        _list.Items.Clear();
+        foreach (var m in _current.Members.OrderBy(m => m.Role).ThenBy(m => NameOf(m.Sid), StringComparer.CurrentCultureIgnoreCase))
+        {
+            var item = new ListViewItem([NameOf(m.Sid) + (m.Sid == _mySid ? " (vous)" : ""), Capitalize(m.Role.ToFrench()), FolderAccess.Fingerprint(m.SigningPublicKey)]) { Tag = m };
+            _list.Items.Add(item);
+        }
+        var recovery = string.Join(", ", _current.Recovery.Select(r => r.Label));
+        _header.Text = (MyRole is { } r ? $"Votre rôle : {r.ToFrench()}." : "Vous n'êtes plus membre de ce dossier.")
+            + (_current.Service is null ? " Dossier personnel." : $" Service : {_current.Service}.")
+            + $"\nRécupération possible par : {recovery}.";
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        bool admin = MyRole?.IsAdmin() == true;
+        var s = Selected;
+        _add.Enabled = admin;
+        _role.Enabled = admin && s is not null && s.Role != Role.Owner;
+        _remove.Enabled = admin && s is not null && s.Role != Role.Owner;
+        _transfer.Enabled = MyRole == Role.Owner && s is not null && s.Sid != _mySid;
+    }
+
+    private void AddMember()
+    {
+        using var dlg = new AddMemberDialog(_access);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint);
+        Done($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToFrench()}.");
+    }
+
+    private void ChangeRole()
+    {
+        var m = Selected!;
+        using var dlg = new RoleDialog(NameOf(m.Sid), m.Role);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Role == m.Role) return;
+        _access.SetRole(m.Sid, dlg.Role);
+        Done($"{NameOf(m.Sid)} est maintenant {dlg.Role.ToFrench()}.");
+    }
+
+    private void RemoveMember()
+    {
+        var m = Selected!;
+        if (MessageBox.Show(this,
+                $"Retirer {NameOf(m.Sid)} du dossier ?\n\nUne nouvelle clé sera créée : la personne ne pourra pas lire les fichiers écrits ou modifiés ensuite. " +
+                "Les fichiers qu'elle pouvait déjà lire ne sont pas re-chiffrés.",
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        _access.Remove(m.Sid);
+        Done($"{NameOf(m.Sid)} a été retiré(e) du dossier.");
+    }
+
+    private void Transfer()
+    {
+        var m = Selected!;
+        if (MessageBox.Show(this,
+                $"Transmettre la propriété du dossier à {NameOf(m.Sid)} ?\n\nVous deviendrez co-administrateur ; seul le nouveau propriétaire pourra vous la rendre.",
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        _access.TransferOwnership(m.Sid);
+        Done($"{NameOf(m.Sid)} est maintenant propriétaire du dossier.");
+    }
+
+    private void Done(string message)
+    {
+        Reload();
+        _changed();
+        MessageBox.Show(this, message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void Guarded(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                       or ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            Program.Log($"[Partager] {ex}");
+            MessageBox.Show(this, ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            try { Reload(); } catch (Exception) { }
+        }
+    }
+
+    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
+
+    /// <summary>Nom du compte (DOMAINE\nom) pour un SID ; le SID lui-même si le contrôleur de domaine ne répond pas.</summary>
+    internal static string NameOf(string sid)
+    {
+        try { return new SecurityIdentifier(sid).Translate(typeof(NTAccount)).Value; }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException) { return sid; }
+    }
+
+    /// <summary>SID d'un compte saisi (« nom » ou « DOMAINE\nom ») ; null s'il est inconnu.</summary>
+    internal static string? SidOf(string account)
+    {
+        account = account.Trim();
+        if (account.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)) return account;
+        try
+        {
+            var nt = account.Contains('\\') ? new NTAccount(account) : new NTAccount(Environment.UserDomainName, account);
+            return nt.Translate(typeof(SecurityIdentifier)).Value;
+        }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException) { return null; }
+    }
+}
+
+/// <summary>Ajout d'un membre : compte, empreinte lue par la personne (jamais affichée ici), rôle.</summary>
+internal sealed class AddMemberDialog : Form
+{
+    private readonly FolderAccess _access;
+    private readonly TextBox _account = new() { Width = 300 };
+    private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
+    private readonly ComboBox _role = RoleDialog.RoleBox(Role.Reader);
+    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(460, 0) };
+
+    public AddMemberDialog(FolderAccess access)
+    {
+        _access = access;
+        Text = "Ajouter une personne";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        var ok = new Button { Text = "Ajouter", AutoSize = true };
+        var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var layout = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(new Label { Text = "Compte (nom ou DOMAINE\\nom) :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        layout.Controls.Add(_account, 1, 0);
+        layout.Controls.Add(new Label { Text = "Empreinte lue par la personne :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        layout.Controls.Add(_fingerprint, 1, 1);
+        layout.Controls.Add(new Label { Text = "Rôle :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        layout.Controls.Add(_role, 1, 2);
+        layout.Controls.Add(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(460, 0),
+            Text = "Demandez à la personne d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
+                   "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel.",
+        }, 0, 3);
+        layout.SetColumnSpan(layout.GetControlFromPosition(0, 3)!, 2);
+        layout.Controls.Add(_status, 0, 4);
+        layout.SetColumnSpan(_status, 2);
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+        buttons.Controls.AddRange([cancel, ok]);
+        layout.Controls.Add(buttons, 0, 5);
+        layout.SetColumnSpan(buttons, 2);
+        Controls.Add(layout);
+        AcceptButton = ok;
+        CancelButton = cancel;
+        ok.Click += (_, _) => Validate();
+    }
+
+    public string? Sid { get; private set; }
+    public Role Role => RoleDialog.RoleOf(_role);
+    public string SpokenFingerprint => _fingerprint.Text;
+
+    private new void Validate()
+    {
+        Sid = ShareForm.SidOf(_account.Text);
+        if (Sid is null) { _status.Text = "Compte introuvable dans le domaine."; return; }
+        if (_access.PublicKeyOf(Sid) is null) { _status.Text = "Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent."; return; }
+        if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < 8) { _status.Text = "Saisissez au moins 8 caractères de l'empreinte."; return; }
+        DialogResult = DialogResult.OK;
+    }
+}
+
+/// <summary>Choix d'un rôle (hors propriétaire, qui se transmet).</summary>
+internal sealed class RoleDialog : Form
+{
+    private readonly ComboBox _role;
+
+    public RoleDialog(string who, Role current)
+    {
+        Text = "Changer le rôle";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        _role = RoleBox(current);
+        var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(new Label { Text = $"Rôle de {who} :", AutoSize = true });
+        layout.Controls.Add(_role);
+        var buttons = new FlowLayoutPanel { AutoSize = true };
+        buttons.Controls.AddRange([ok, cancel]);
+        layout.Controls.Add(buttons);
+        Controls.Add(layout);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    public Role Role => RoleOf(_role);
+
+    private static readonly Role[] Choices = [Role.Reader, Role.Writer, Role.CoAdmin];
+
+    internal static ComboBox RoleBox(Role selected)
+    {
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+        foreach (var r in Choices) box.Items.Add(r.ToFrench());
+        box.SelectedIndex = Math.Max(0, Array.IndexOf(Choices, selected));
+        return box;
+    }
+
+    internal static Role RoleOf(ComboBox box) => Choices[Math.Max(0, box.SelectedIndex)];
+}

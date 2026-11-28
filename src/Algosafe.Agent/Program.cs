@@ -262,6 +262,7 @@ internal sealed class TrayApp : IDisposable
                 Task.Run(a.SyncNow);
             };
             folder.DropDownItems.Add(offline);
+            folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
@@ -269,6 +270,7 @@ internal sealed class TrayApp : IDisposable
         }
         if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier (algosafe-agent ajouter …)") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
@@ -279,6 +281,53 @@ internal sealed class TrayApp : IDisposable
         _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
         var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
+    }
+
+    private void ShowShare(FolderAgent a)
+    {
+        try
+        {
+            using var form = new ShareForm(a.Name, a.Access(), a.MySid, () => Task.Run(a.SyncNow));
+            form.ShowDialog();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            MessageBox.Show("Liste d'accès indisponible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    /// <summary>
+    /// Empreinte de la clé de signature de l'utilisateur, à lire de vive voix à l'administrateur qui l'ajoute.
+    /// Si l'utilisateur n'a pas encore de clé, elle est créée dans l'annuaire du partage (aucun droit particulier).
+    /// </summary>
+    private void ShowMyFingerprint()
+    {
+        var protector = new DpapiNgProtector();
+        var store = _agents.Select(a => a.Identities).FirstOrDefault()
+            ?? (_config.Directory is { } d ? new IdentityStore(d) : null);
+        if (store is null)
+        {
+            MessageBox.Show("Aucun dossier relié : votre clé sera créée lors de l'ajout de votre premier dossier, ou avec « algosafe identite creer --annuaire <annuaire du partage> ».",
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            var record = store.Find(protector.CurrentUserSid);
+            if (record is null)
+            {
+                if (MessageBox.Show("Vous n'avez pas encore de clé de signature Algosafe. La créer maintenant ?", "Algosafe",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                record = store.Create(protector);
+                _log("Clé de signature créée dans " + store.Directory);
+            }
+            MessageBox.Show($"Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
+                            "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.", "Algosafe — mon empreinte", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show("Clé de signature indisponible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     /// <summary>
