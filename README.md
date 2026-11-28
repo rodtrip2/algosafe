@@ -301,7 +301,10 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 
 ## Licence
 
-Algosafe est distribué sous licence [Apache 2.0](LICENSE). Les failles de sécurité se signalent en privé :
+Algosafe est distribué sous [licence publique de l'Union européenne (EUPL) 1.2](LICENSE), dont le texte fait foi en
+français comme dans les autres langues de l'Union ([version française](https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32017D0863)).
+Une version modifiée et redistribuée, y compris sous forme de service en ligne, doit rester sous EUPL ou une
+licence compatible. Les failles de sécurité se signalent en privé :
 voir [SECURITY.md](SECURITY.md).
 
 ## Politique de signature du code (code signing policy)
