@@ -119,6 +119,29 @@ public partial class SyncEngineTests
     }
 }
 
+public partial class SyncEngineTests
+{
+    [Fact]
+    public void AReencryptionMarkFromAWriterIsNotTrusted()
+    {
+        var (claireAgent, cv) = Agent(_claireFolder, "Claire");
+        cv.UserWrites("note.txt", "v1");
+        claireAgent.Reconcile();
+        var e = _claireFolder.List().Single();
+
+        // Marc, simple rédacteur, change le contenu en prétendant n'avoir fait que rechiffrer.
+        using var ring = FolderKeys.Unlock(_marcFolder.Journal.Current, _marc.Protector);
+        var tmp = e.SecPath + ".faux";
+        using (var o = File.Create(tmp))
+            EncryptedFile.Encrypt(new MemoryStream("changé en douce"u8.ToArray()), o,
+                new FileMetadata("note.txt", 15, e.Modified, Guid.Empty, e.VersionTag), ring.Current, ring.CurrentVersion, _marc.Key, e.FileId);
+        File.Move(tmp, e.SecPath, overwrite: true);
+
+        var actions = claireAgent.Reconcile();
+        Assert.Contains(actions, x => x.Name == "note.txt" && x.Kind is SyncActionKind.Downloaded or SyncActionKind.PlaceholderUpdated);
+    }
+}
+
 public class ReencryptFormatTests
 {
     [Fact]
