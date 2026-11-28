@@ -101,6 +101,17 @@ dossier refuse des clés de récupération qui ne correspondent pas à la liste.
 
 L'agent rouvre aussi un dossier dont la liste d'accès a été modifiée par un autre poste, sans redémarrer.
 
+## Dossier personnel
+
+`algosafe dossier creer <dossier> --personnel` crée un dossier rattaché à aucun service, récupérable par
+un **code papier personnel** affiché une seule fois (sa clé privée, inutilisable sans le code, est rangée
+dans `.algosafe` du dossier), et par la clé de dernier recours de la liste des services si elle existe.
+Récupération : `algosafe dechiffrer <dossier> <fichier> --recuperation personnelle --sortie …` (un avis
+est déposé comme pour toute clé de récupération). `algosafe dossier code-personnel <dossier>` remplace le
+code (propriétaire seulement ; l'ancien n'ouvre pas les fichiers écrits ensuite). L'agent du propriétaire
+ajoute ou remplace la clé de dernier recours quand la liste des services change. Un dossier personnel ne
+peut pas être rattaché à un service.
+
 ## Avis d'utilisation d'une clé de récupération
 
 `algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,
@@ -159,4 +170,4 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 - Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.
-- Clé de dernier recours, dossiers personnels, sauvegarde : à venir.
+- Sauvegarde sur disque USB (copies du dossier personnel sans l'enveloppe de dernier recours) : à venir.

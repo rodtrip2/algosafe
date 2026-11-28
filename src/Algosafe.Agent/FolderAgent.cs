@@ -173,20 +173,37 @@ internal sealed class FolderAgent : IDisposable
     /// </summary>
     private void ApplyServiceList()
     {
-        if (_folder is null || !IsAdmin || _folder.Journal.Current.Service is not { } service) return;
+        if (_folder is null || !IsAdmin) return;
         try { LoadServices(); }
         catch (InvalidDataException ex) { Warn("Liste des services refusée : " + ex.Message); return; }
         if (_services is null) return;
         var list = _services.Current;
-        var expected = list.RecoveryFor(service);
-        if (expected is null) { Warn($"Le service « {service} » n'est pas dans la liste des services."); return; }
         var current = _folder.Journal.Current;
+        var service = current.Service;
+        IReadOnlyList<RecoveryPublicKey>? expected;
+        if (service is null)
+        {
+            // Dossier personnel : son propriétaire garde son code personnel, et la clé de dernier recours suit la liste.
+            if (current.Member(_folder.MySid)?.Role != Role.Owner) return;
+            var lastResorts = _services.Versions.Where(v => v.LastResort is not null).Select(v => Convert.ToBase64String(v.LastResort!.PublicKey)).ToHashSet();
+            var personal = current.Recovery.Where(r => !lastResorts.Contains(Convert.ToBase64String(r.PublicKey)))
+                .Select(r => new RecoveryPublicKey(r.Label, r.PublicKey)).ToList();
+            if (personal.Count == 0) return;
+            expected = list.LastResort is null ? personal : [.. personal, list.LastResort];
+        }
+        else
+        {
+            expected = list.RecoveryFor(service);
+            if (expected is null) { Warn($"Le service « {service} » n'est pas dans la liste des services."); return; }
+        }
         if (FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), current.Recovery.Select(r => r.PublicKey))) return;
         try
         {
             using var key = _identities.OpenOwn(_protector);
             using var ring = FolderKeys.Unlock(current, _protector);
-            var (record, newRing) = FolderKeys.Rewrap(current, ring, expected, list.Service(service)!.Name, list.Sequence, _protector, key);
+            var (record, newRing) = service is null
+                ? FolderKeys.Rewrap(current, ring, expected, null, null, _protector, key)
+                : FolderKeys.Rewrap(current, ring, expected, list.Service(service)!.Name, list.Sequence, _protector, key);
             newRing.Dispose();
             _folder.Journal.Append(record);
             var text = $"Récupération par {string.Join(", ", expected.Select(r => r.Label))} (liste des services v{list.Sequence}).";
