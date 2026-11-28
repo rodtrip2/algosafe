@@ -204,9 +204,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             state.LastOnline = now;
             HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
 
-            ReconcileDirectories(remoteDirs, actions);
+            var structure = ReconcileDirectories(remoteDirs, actions);
 
-            var remote = folder.List().ToDictionary(e => e.FileId);
+            // Les chemins des fichiers ne changent que si la structure a changé pendant ce passage : sinon, pas de second parcours.
+            var remote = (structure ? folder.List() : remoteFiles).ToDictionary(e => e.FileId);
             foreach (var e in errors) actions.Add(new(SyncActionKind.Error, e));
             var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
             var claimed = new HashSet<string>(FolderPaths.Comparer);
@@ -295,11 +296,13 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     // ---------- Sous-dossiers ----------
 
-    private void ReconcileDirectories(List<RemoteDirectory> remoteDirs, List<SyncAction> actions)
+    /// <returns>Vrai si la structure du partage a pu changer (les chemins des fichiers sont alors à relire).</returns>
+    private bool ReconcileDirectories(List<RemoteDirectory> remoteDirs, List<SyncAction> actions)
     {
         var localDirs = local.EnumerateDirectories().ToList();
+        bool changed = false;
         // Après chaque changement de structure, les chemins des deux côtés sont relus.
-        void Refresh() { localDirs = local.EnumerateDirectories().ToList(); remoteDirs = folder.ListDirectories(); }
+        void Refresh() { localDirs = local.EnumerateDirectories().ToList(); remoteDirs = folder.ListDirectories(); changed = true; }
         var claimed = new HashSet<Guid>();
 
         // 1. Sous-dossiers déjà connus, parents d'abord.
@@ -433,6 +436,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 actions.Add(new(SyncActionKind.Error, ld.Path, ex.Message));
             }
         }
+        return changed;
     }
 
     /// <summary>Chemins enregistrés sous <paramref name="from"/> déplacés sous <paramref name="to"/>.</summary>
