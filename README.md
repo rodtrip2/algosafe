@@ -269,7 +269,7 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
   pas ailleurs et n'est pas pris pour une suppression (la copie du poste est gardée). Un déplacement fait par Algosafe
   rechiffre et resigne le fichier en flux, sans créer de version précédente. Les fichiers écrits avant cette protection
   n'ont pas d'emplacement et restent acceptés partout jusqu'à leur prochaine modification.
-- Partage réseau : un en-tête de fichier n'est relu que si la taille ou les dates du fichier ont changé (cache par
+- Partage réseau : un en-tête de fichier n'est relu que si la taille ou les dates du fichier ont changé, ou s'il a été écrit il y a moins de 2 s (cache par
   dossier ouvert, vidé à chaque changement de liste d'accès) ; un passage sans changement de structure ne parcourt le
   partage qu'une fois.
 - Gros fichiers : l'envoi, l'ouverture et la sauvegarde se font en flux (blocs de 64 Kio à 1 Mio). Seuls le
