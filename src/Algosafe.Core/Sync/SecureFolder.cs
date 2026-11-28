@@ -749,6 +749,7 @@ public sealed class SecureFolder : IDisposable
     // instance : un changement de liste d'accès rouvre le dossier, donc revérifie tout.
     private readonly Dictionary<string, (long Length, DateTime Written, DateTime Created, FileInfoSec Info, string Tag)> _headerCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _cacheGate = new();
+    private static readonly TimeSpan FreshWrite = TimeSpan.FromSeconds(2);
     /// <summary>Nombre d'en-têtes réellement lus sur le partage (pour les essais).</summary>
     public int HeaderReads { get; private set; }
 
@@ -764,7 +765,11 @@ public sealed class SecureFolder : IDisposable
         lock (_cacheGate)
         {
             HeaderReads++;
-            _headerCache[fi.FullName] = (length, written, created, info, tag);
+            // Fichier écrit il y a moins de 2 s : une nouvelle écriture dans le même intervalle d'horloge du système de
+            // fichiers garderait la même date. Pas mis en cache tant qu'il est aussi récent (comme git pour son index).
+            if (DateTime.UtcNow - written >= FreshWrite)
+                _headerCache[fi.FullName] = (length, written, created, info, tag);
+            else _headerCache.Remove(fi.FullName);
         }
         return (info, tag);
     }
