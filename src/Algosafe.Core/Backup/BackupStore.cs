@@ -52,6 +52,27 @@ public static class BackupStore
     private const int SuspiciousMinimum = 10;
     private const string KeyFileName = "cle-sauvegarde.json";
 
+    private static FileStream OpenShared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+
+    /// <summary>Écriture qui calcule l'empreinte de ce qui passe.</summary>
+    private sealed class HashingWriteStream(Stream inner) : Stream
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        public byte[] Hash() => _hash.GetHashAndReset();
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer) { _hash.AppendData(buffer); inner.Write(buffer); }
+        public override void Flush() => inner.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) _hash.Dispose(); base.Dispose(disposing); }
+    }
+
     public static string FolderRoot(string disk, Guid folderId) => Path.Combine(disk, RootName, folderId.ToString());
 
     /// <summary>
@@ -76,19 +97,32 @@ public static class BackupStore
             long newBytes = 0;
             foreach (var file in FilesToSave(sharedFolder))
             {
-                var bytes = File.ReadAllBytes(file);
-                var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                // Lu en flux, jamais en entier en mémoire : une première lecture pour l'empreinte (dédoublonnage),
+                // une seconde pour copier, vérifiée à l'arrivée (fichier modifié entre-temps : réessayé au prochain passage).
+                string hash;
+                long size;
+                using (var fs = OpenShared(file)) { hash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant(); size = fs.Length; }
                 var rel = Path.GetRelativePath(sharedFolder, file).Replace('\\', '/');
-                entries.Add(new SnapshotEntry(rel, hash, bytes.Length));
+                entries.Add(new SnapshotEntry(rel, hash, size));
                 var obj = ObjectPath(root, hash);
                 if (File.Exists(obj)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(obj)!);
-                var stored = key is null ? bytes : Primitives.Seal(key, bytes, Convert.FromHexString(hash));
                 var tmp = obj + ".tmp";
-                File.WriteAllBytes(tmp, stored);
-                File.Move(tmp, obj, overwrite: true);
+                try
+                {
+                    using (var input = new HashingReadStream(OpenShared(file), leaveOpen: false))
+                    using (var output = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+                    {
+                        if (key is null) input.CopyTo(output, 1 << 20);
+                        else BackupObject.Seal(key, input, output, Convert.FromHexString(hash));
+                        if (Convert.ToHexString(input.Hash()).ToLowerInvariant() != hash)
+                            throw new IOException($"{rel} a changé pendant la sauvegarde : il sera repris la prochaine fois.");
+                    }
+                    newBytes += new FileInfo(tmp).Length;
+                    File.Move(tmp, obj, overwrite: true);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
                 newObjects++;
-                newBytes += stored.Length;
             }
             // Garde-fou rançongiciel : si plus de 20 % des fichiers ont changé, on ne remplace pas les bonnes sauvegardes.
             var previous = Snapshots(disk, folderId).LastOrDefault().Snapshot;
@@ -174,13 +208,24 @@ public static class BackupStore
             {
                 if (e.Path.Split('/').Any(p => p is "" or "." or ".." || p.Contains(':')))
                     throw new InvalidDataException("Chemin interdit dans l'instantané : " + e.Path);
-                var stored = File.ReadAllBytes(ObjectPath(root, e.Hash));
-                var bytes = key is null ? stored : Primitives.Open(key, stored, Convert.FromHexString(e.Hash));
-                if (Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() != e.Hash)
-                    throw new InvalidDataException("Fichier de sauvegarde altéré : " + e.Path);
                 var dest = Path.Combine(destination, e.Path.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.WriteAllBytes(dest, bytes);
+                var partial = dest + ".partiel";
+                try
+                {
+                    using (var input = new FileStream(ObjectPath(root, e.Hash), FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write))
+                    using (var hashing = new HashingWriteStream(output))
+                    {
+                        if (key is null) input.CopyTo(hashing, 1 << 20);
+                        else BackupObject.Open(key, input, hashing, Convert.FromHexString(e.Hash));
+                        if (Convert.ToHexString(hashing.Hash()).ToLowerInvariant() != e.Hash)
+                            throw new InvalidDataException("Fichier de sauvegarde altéré : " + e.Path);
+                    }
+                    File.Move(partial, dest);
+                }
+                catch (System.Security.Cryptography.CryptographicException) { throw new InvalidDataException("Fichier de sauvegarde altéré : " + e.Path); }
+                finally { if (File.Exists(partial)) File.Delete(partial); }
             }
             // Le dossier restauré doit avoir un journal valide.
             var journal = FolderJournal.Load(destination);
