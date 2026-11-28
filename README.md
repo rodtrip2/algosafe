@@ -177,7 +177,8 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Lecteur seul | fichiers en lecture seule, aucune modification envoyée ; sur le partage, l'agent d'un administrateur pose en plus un refus NTFS d'écrire et de supprimer pour chaque lecteur (s'il a le droit de modifier les autorisations du dossier), retiré quand le lecteur devient rédacteur |
 | Version refusée sur le partage (signée par un lecteur, fichier ou sous-dossier altéré) | pas prise pour une suppression : la version précédente reste sur le poste, l'utilisateur est prévenu |
 | Nombreux éléments disparus du partage sans passer par la corbeille d'Algosafe (au moins 3, et au moins 10 ou 20 % du dossier) | garde-fou : rien n'est effacé du poste ; menu « Suppressions suspectes (N) » pour confirmer ou garder |
-| Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
+| Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; seul son nom et son emplacement signé sont réécrits, aucun fichier rechiffré |
+| Fichier ou sous-dossier déplacé à la main sur le partage (hors d'Algosafe) | refusé : son emplacement n'est pas celui signé par son auteur ; la copie du poste est gardée |
 | Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
 | Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours (14, 30 ou sans limite au choix, menu du dossier), les copies non modifiées sont effacées |
@@ -246,9 +247,11 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
   l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
   qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur
   l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même.
-- Agent : l'emplacement d'un fichier ou d'un
-  sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
-  autre sans pouvoir en changer le contenu ni le nom.
+- Emplacement signé : chaque fichier et chaque sous-dossier porte, chiffré et signé avec son nom, l'identifiant du
+  sous-dossier qui le contient. Un élément déplacé à la main sur le partage (hors d'Algosafe) est refusé : il n'apparaît
+  pas ailleurs et n'est pas pris pour une suppression (la copie du poste est gardée). Un déplacement fait par Algosafe
+  rechiffre et resigne le fichier en flux, sans créer de version précédente. Les fichiers écrits avant cette protection
+  n'ont pas d'emplacement et restent acceptés partout jusqu'à leur prochaine modification.
 - Partage réseau : un en-tête de fichier n'est relu que si la taille ou les dates du fichier ont changé, ou s'il a été écrit il y a moins de 2 s (cache par
   dossier ouvert, vidé à chaque changement de liste d'accès) ; un passage sans changement de structure ne parcourt le
   partage qu'une fois.

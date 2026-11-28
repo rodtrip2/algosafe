@@ -303,7 +303,7 @@ public sealed class SecureFolder : IDisposable
                     content.CopyTo(buffer);
                     buffer.Position = 0; content = buffer; length = buffer.Length;
                 }
-                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified), _ring.Current, _ring.CurrentVersion, _me!, id);
+                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, id);
             }
             var existing = fileId is null ? null : Locate(id);
             if (existing is not null)
@@ -323,7 +323,8 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>
-    /// Déplace un fichier vers un autre sous-dossier sans le rechiffrer (même nom réel, même version).
+    /// Déplace un fichier vers un autre sous-dossier (même nom réel, même contenu). Son emplacement étant signé dans
+    /// l'en-tête, le fichier est rechiffré et resigné pour son nouveau sous-dossier, sans créer de version précédente.
     /// Pour changer de nom, utiliser <see cref="Write"/> (le nom est chiffré dans l'en-tête).
     /// </summary>
     public RemoteEntry Move(Guid fileId, string newPath, string? expectedTag = null)
@@ -337,7 +338,16 @@ public sealed class SecureFolder : IDisposable
             throw new InvalidOperationException("Move ne change pas le nom d'un fichier : utilisez Write.");
         var parentId = ResolveDirectory(FolderPaths.Parent(newPath));
         var dest = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{fileId}.sec");
-        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase)) File.Move(sec, dest);
+        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase))
+        {
+            var tmp = Reencrypt(sec, fileId, m => m with { Location = parentId ?? Guid.Empty });
+            try
+            {
+                File.Move(tmp, dest);
+                File.Delete(sec);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
         lock (_indexGate) _files[fileId] = dest;
         return Read(dest, FolderPaths.Parent(newPath), parentId);
     }
@@ -389,7 +399,7 @@ public sealed class SecureFolder : IDisposable
         var id = Guid.NewGuid();
         var phys = System.IO.Path.Combine(PhysicalDirectory(parentId), id.ToString());
         Directory.CreateDirectory(phys);
-        WriteDirectoryMeta(phys, id, leaf);
+        WriteDirectoryMeta(phys, id, leaf, parentId);
         var d = ReadDirectory(System.IO.Path.Combine(phys, DirectoryMetaFile), parentPath, parentId);
         lock (_indexGate) _dirs[id] = d;
         return d;
@@ -416,10 +426,11 @@ public sealed class SecureFolder : IDisposable
             Directory.Move(phys, dest);
             phys = dest;
         }
-        if (!string.Equals(d.Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
+        // L'emplacement du sous-dossier est signé avec son nom : un nouveau parent demande aussi de le réécrire.
+        if (newParentId != d.ParentId || !string.Equals(d.Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
         {
             FolderPaths.CheckLeaf(FolderPaths.Leaf(newPath));
-            WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath));
+            WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath), newParentId);
         }
         Scan(); // les chemins de tout le contenu ont changé
         return DirectoryById(dirId)!;
@@ -456,7 +467,7 @@ public sealed class SecureFolder : IDisposable
         {
             try
             {
-                var e = Read(v, "", null);
+                var e = Read(v, "", null, checkLocation: false);
                 if (e.FileId != fileId) continue;
                 var stamp = DateTime.TryParseExact(System.IO.Path.GetFileNameWithoutExtension(v), "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
@@ -526,7 +537,7 @@ public sealed class SecureFolder : IDisposable
         {
             try
             {
-                var e = Read(f, "", null);
+                var e = Read(f, "", null, checkLocation: false);
                 var o = ReadOrigin(f);
                 items.Add(new TrashItem(System.IO.Path.GetFileName(f), false, e.Leaf, e.Length, 1, o?.DeletedAt ?? StampOf(f), o?.DeletedBy, o?.Parent, f));
             }
@@ -538,7 +549,7 @@ public sealed class SecureFolder : IDisposable
             if (!File.Exists(meta)) continue;
             try
             {
-                var rd = ReadDirectory(meta, "", null);
+                var rd = ReadDirectory(meta, "", null, checkLocation: false);
                 var secs = Directory.GetFiles(d, "*.sec", SearchOption.AllDirectories);
                 var o = ReadOrigin(d);
                 items.Add(new TrashItem(System.IO.Path.GetFileName(d), true, rd.Leaf, secs.Sum(x => new FileInfo(x).Length), secs.Length,
@@ -566,19 +577,30 @@ public sealed class SecureFolder : IDisposable
             if (DirectoryById(id) is not null) throw new InvalidOperationException("Ce sous-dossier est déjà sur le partage.");
             if (FindDirectory(target) is not null)
                 throw new InvalidOperationException($"Un sous-dossier « {item.Name} » existe déjà à cet endroit : renommez-le, puis recommencez.");
-            Directory.Move(item.PhysicalPath, System.IO.Path.Combine(PhysicalDirectory(parent), id.ToString()));
+            var dest = System.IO.Path.Combine(PhysicalDirectory(parent), id.ToString());
+            Directory.Move(item.PhysicalPath, dest);
+            Guid? signedAt;
+            using (var s0 = new FileStream(System.IO.Path.Combine(dest, DirectoryMetaFile), FileMode.Open, FileAccess.Read, FileShare.Read))
+                signedAt = EncryptedFile.ReadInfo(s0, _ring.ForVersion).Metadata.Location;
+            if (signedAt is not null && signedAt != (parent ?? Guid.Empty)) WriteDirectoryMeta(dest, id, item.Name, parent); // son sous-dossier d'origine n'existe plus
         }
         else
         {
             if (Locate(id) is not null) throw new InvalidOperationException("Ce fichier est déjà sur le partage.");
-            if (!List().Any(e => FolderPaths.Same(e.Name, target)))
+            Guid? signedAt;
+            using (var s0 = new FileStream(item.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                signedAt = EncryptedFile.ReadInfo(s0, _ring.ForVersion).Metadata.Location;
+            bool sameLocation = signedAt is null || signedAt == (parent ?? Guid.Empty);
+            if (sameLocation && !List().Any(e => FolderPaths.Same(e.Name, target)))
                 File.Move(item.PhysicalPath, System.IO.Path.Combine(PhysicalDirectory(parent), $"{id}.sec"));
             else
             {
-                // Le nom est chiffré dans l'en-tête : un autre nom demande de rechiffrer (même identifiant).
+                // Le nom et l'emplacement sont chiffrés dans l'en-tête : un autre nom ou un autre sous-dossier
+                // demande de rechiffrer (même identifiant).
                 var stem = System.IO.Path.GetFileNameWithoutExtension(item.Name);
                 var ext = System.IO.Path.GetExtension(item.Name);
-                string candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré){ext}");
+                string candidate = target;
+                if (List().Any(e => FolderPaths.Same(e.Name, candidate))) candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré){ext}");
                 for (int i = 2; List().Any(e => FolderPaths.Same(e.Name, candidate)); i++)
                     candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré {i}){ext}");
                 var plain = new MemoryStream();
@@ -588,7 +610,7 @@ public sealed class SecureFolder : IDisposable
                     var keyVersion = KeyVersionOf(input);
                     input.Position = 0;
                     var info = EncryptedFile.Decrypt(input, plain, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-                    old = ToEntry(info, "", item.PhysicalPath, "", null);
+                    old = ToEntry(info, "", item.PhysicalPath, "", null, checkLocation: false);
                 }
                 plain.Position = 0;
                 Write(candidate, plain, old.Modified, id);
@@ -666,13 +688,57 @@ public sealed class SecureFolder : IDisposable
         throw new InvalidDataException("Fichier hors de l'arborescence du dossier.");
     }
 
-    private void WriteDirectoryMeta(string phys, Guid dirId, string leaf)
+    /// <summary>
+    /// Rechiffre et resigne un fichier du partage avec des métadonnées modifiées, en flux (rien en clair sur le disque,
+    /// pas tout le fichier en mémoire). Le contenu n'est accepté que si la signature d'origine est valide : sinon le
+    /// déchiffrement échoue en fin de lecture et le fichier temporaire est effacé. Renvoie ce fichier temporaire.
+    /// </summary>
+    private string Reencrypt(string sec, Guid fileId, Func<FileMetadata, FileMetadata> change)
+    {
+        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
+        try
+        {
+            FileMetadata meta;
+            using (var head = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read))
+                meta = EncryptedFile.ReadInfo(head, _ring.ForVersion).Metadata;
+            var pipe = new System.IO.Pipelines.Pipe();
+            var producer = Task.Run(() =>
+            {
+                var writer = pipe.Writer.AsStream();
+                try
+                {
+                    using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var keyVersion = KeyVersionOf(input);
+                    EncryptedFile.Decrypt(input, writer, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    pipe.Writer.Complete();
+                }
+                catch (Exception ex) { pipe.Writer.Complete(ex); throw; }
+            });
+            Exception? encryptError = null;
+            using (var reader = pipe.Reader.AsStream()) // fermé : le déchiffrement n'attend plus personne
+            using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            {
+                try { EncryptedFile.Encrypt(reader, output, change(meta), _ring.Current, _ring.CurrentVersion, _me!, fileId); }
+                catch (Exception ex) { encryptError = ex; }
+            }
+            producer.GetAwaiter().GetResult(); // l'erreur d'origine d'abord (signature invalide…)
+            if (encryptError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(encryptError);
+            return tmp;
+        }
+        catch
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+            throw;
+        }
+    }
+
+    private void WriteDirectoryMeta(string phys, Guid dirId, string leaf, Guid? parentId)
     {
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
         {
             using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
-                EncryptedFile.Encrypt(new MemoryStream(), output, new FileMetadata(leaf, 0, DateTimeOffset.UtcNow), _ring.Current, _ring.CurrentVersion, _me!, dirId);
+                EncryptedFile.Encrypt(new MemoryStream(), output, new FileMetadata(leaf, 0, DateTimeOffset.UtcNow, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, dirId);
             File.Move(tmp, System.IO.Path.Combine(phys, DirectoryMetaFile), overwrite: true);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
@@ -708,9 +774,10 @@ public sealed class SecureFolder : IDisposable
         return (info, tag);
     }
 
-    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId) => ReadDirectory(new FileInfo(meta), parentPath, parentId);
+    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId, bool checkLocation = true) =>
+        ReadDirectory(new FileInfo(meta), parentPath, parentId, checkLocation);
 
-    private RemoteDirectory ReadDirectory(FileInfo meta, string parentPath, Guid? parentId)
+    private RemoteDirectory ReadDirectory(FileInfo meta, string parentPath, Guid? parentId, bool checkLocation = true)
     {
         var (info, tag) = Header(meta, s =>
         {
@@ -721,12 +788,14 @@ public sealed class SecureFolder : IDisposable
             return (EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion)), t);
         });
         FolderPaths.CheckLeaf(info.Metadata.Name);
+        if (checkLocation) CheckLocation(info.Metadata, parentId);
         return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, meta.DirectoryName!);
     }
 
-    private RemoteEntry Read(string sec, string dirPath, Guid? parentId) => Read(new FileInfo(sec), dirPath, parentId);
+    private RemoteEntry Read(string sec, string dirPath, Guid? parentId, bool checkLocation = true) =>
+        Read(new FileInfo(sec), dirPath, parentId, checkLocation);
 
-    private RemoteEntry Read(FileInfo sec, string dirPath, Guid? parentId)
+    private RemoteEntry Read(FileInfo sec, string dirPath, Guid? parentId, bool checkLocation = true)
     {
         var (info, tag) = Header(sec, s =>
         {
@@ -734,14 +803,25 @@ public sealed class SecureFolder : IDisposable
             s.Position = 0;
             return (EncryptedFile.ReadInfo(s, _ring.ForVersion), t);
         });
-        return ToEntry(info, tag, sec.FullName, dirPath, parentId);
+        return ToEntry(info, tag, sec.FullName, dirPath, parentId, checkLocation);
     }
 
-    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId)
+    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId, bool checkLocation = true)
     {
         FolderPaths.CheckLeaf(info.Metadata.Name);
+        if (checkLocation) CheckLocation(info.Metadata, parentId);
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
             info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId);
+    }
+
+    /// <summary>
+    /// Un fichier ou un sous-dossier déplacé à la main sur le partage (hors d'Algosafe) n'est pas à l'emplacement signé
+    /// par son auteur : il est refusé (le poste garde sa copie) au lieu d'apparaître ailleurs.
+    /// </summary>
+    private static void CheckLocation(FileMetadata m, Guid? parentId)
+    {
+        if (m.Location is { } signed && signed != (parentId ?? Guid.Empty))
+            throw new InvalidDataException("emplacement non signé : déplacé hors d'Algosafe");
     }
 
     private void RequireWrite()
