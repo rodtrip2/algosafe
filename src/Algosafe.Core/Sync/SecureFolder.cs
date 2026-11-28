@@ -4,25 +4,63 @@ using Algosafe.Core.Signing;
 
 namespace Algosafe.Core.Sync;
 
-/// <summary>Un fichier chiffré du partage, vu avec la clé : nom réel, taille, date, étiquette de version.</summary>
+/// <summary>Un fichier chiffré du partage, vu avec la clé : chemin réel, taille, date, étiquette de version.</summary>
+/// <param name="Name">Chemin réel relatif au dossier, séparé par « / » (« Comptes rendus/janvier.docx »).</param>
+/// <param name="ParentId">Sous-dossier qui le contient (null : à la racine du dossier).</param>
 public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTimeOffset Modified,
-    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath);
+    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null)
+{
+    public string Leaf => FolderPaths.Leaf(Name);
+}
+
+/// <summary>Un sous-dossier chiffré du partage : un répertoire &lt;UUID&gt; dont le nom réel est chiffré.</summary>
+public sealed record RemoteDirectory(Guid DirId, string Path, Guid? ParentId, string VersionTag, string PhysicalPath)
+{
+    public string Leaf => FolderPaths.Leaf(Path);
+}
 
 /// <summary>Le fichier .sec a changé sur le partage depuis la version attendue.</summary>
 public sealed class RemoteChangedException(string message) : IOException(message);
 
+/// <summary>Chemins relatifs d'un dossier Algosafe : séparateur « / », comparaison sans casse (comme Windows).</summary>
+public static class FolderPaths
+{
+    public static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
+    public static string Leaf(string path) { int i = path.LastIndexOf('/'); return i < 0 ? path : path[(i + 1)..]; }
+    public static string Parent(string path) { int i = path.LastIndexOf('/'); return i < 0 ? "" : path[..i]; }
+    public static string Combine(string parent, string leaf) => parent.Length == 0 ? leaf : parent + "/" + leaf;
+    public static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    /// <summary><paramref name="path"/> est-il <paramref name="dir"/> ou à l'intérieur ?</summary>
+    public static bool IsUnder(string path, string dir) =>
+        dir.Length == 0 || Same(path, dir) || path.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase);
+    public static int Depth(string path) => path.Length == 0 ? 0 : path.Count(c => c == '/') + 1;
+
+    public static void CheckLeaf(string leaf)
+    {
+        if (leaf.Length == 0 || leaf.IndexOfAny(['/', '\\']) >= 0 || leaf is "." or "..")
+            throw new ArgumentException($"Nom invalide : « {leaf} ».");
+    }
+}
+
 /// <summary>
 /// Un dossier Algosafe ouvert : lecture et écriture de ses fichiers chiffrés sur le partage.
-/// Les versions remplacées et les fichiers supprimés sont conservés dans <c>.algosafe\versions</c>
+/// Les sous-dossiers sont des répertoires &lt;UUID&gt; contenant un fichier <see cref="DirectoryMetaFile"/>
+/// (nom réel chiffré et signé, même format que les fichiers, sans contenu). Ils reprennent la liste d'accès
+/// du dossier. Les versions remplacées et les fichiers supprimés sont conservés dans <c>.algosafe\versions</c>
 /// et <c>.algosafe\corbeille</c> (gérés par le client, le serveur n'a rien à installer).
 /// </summary>
 public sealed class SecureFolder : IDisposable
 {
     public const int KeptVersions = 10;
+    public const string DirectoryMetaFile = ".algosafe-dossier";
     private readonly FolderKeyRing _ring;
-    private readonly SigningKey _me;
+    private readonly SigningKey? _me;
+    private readonly object _indexGate = new();
+    private Dictionary<Guid, string> _files = [];
+    private Dictionary<Guid, RemoteDirectory> _dirs = [];
 
-    public SecureFolder(string path, FolderJournal journal, FolderKeyRing ring, SigningKey me, string mySid)
+    /// <param name="me">Clé de signature de l'utilisateur ; null pour une lecture seule (clé de récupération…).</param>
+    public SecureFolder(string path, FolderJournal journal, FolderKeyRing ring, SigningKey? me, string mySid)
     {
         Path = path; Journal = journal; _ring = ring; _me = me; MySid = mySid;
     }
@@ -30,7 +68,7 @@ public sealed class SecureFolder : IDisposable
     public string Path { get; }
     public FolderJournal Journal { get; }
     public string MySid { get; }
-    public bool CanWrite => Journal.Current.Member(MySid)?.Role.CanWrite() == true;
+    public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true;
 
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
     public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null)
@@ -49,46 +87,108 @@ public sealed class SecureFolder : IDisposable
         return new SecureFolder(path, journal, ring, me, protector.CurrentUserSid);
     }
 
-    /// <summary>Fichiers lisibles du dossier. Les fichiers illisibles sont listés dans <paramref name="errors"/>.</summary>
-    public List<RemoteEntry> List(List<string>? errors = null)
+    // ---------- Lecture ----------
+
+    /// <summary>
+    /// Fichiers lisibles du dossier et de ses sous-dossiers. Les éléments illisibles sont listés dans
+    /// <paramref name="errors"/> (un sous-dossier illisible masque tout son contenu).
+    /// </summary>
+    public List<RemoteEntry> List(List<string>? errors = null) => Scan(errors).Files;
+
+    /// <summary>Sous-dossiers lisibles, parents avant enfants.</summary>
+    public List<RemoteDirectory> ListDirectories(List<string>? errors = null) => Scan(errors).Dirs;
+
+    /// <summary>Parcourt tout le dossier : sous-dossiers (parents d'abord) et fichiers.</summary>
+    public (List<RemoteDirectory> Dirs, List<RemoteEntry> Files) Scan(List<string>? errors = null)
     {
-        var result = new List<RemoteEntry>();
-        foreach (var sec in Directory.GetFiles(Path, "*.sec"))
+        var dirs = new List<RemoteDirectory>();
+        var files = new List<RemoteEntry>();
+        var fileIndex = new Dictionary<Guid, string>();
+        var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
+        queue.Enqueue((Path, "", null));
+        while (queue.Count > 0)
         {
-            try { result.Add(Read(sec)); }
-            catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{System.IO.Path.GetFileName(sec)} : {ex.Message}"); }
+            var (phys, rel, parentId) = queue.Dequeue();
+            foreach (var sec in Directory.GetFiles(phys, "*.sec"))
+            {
+                try
+                {
+                    var e = Read(sec, rel, parentId);
+                    if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
+                    else errors?.Add($"{RelativeShare(sec)} : identifiant en double, ignoré");
+                }
+                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sec)} : {ex.Message}"); }
+            }
+            foreach (var sub in Directory.GetDirectories(phys))
+            {
+                if (!Guid.TryParse(System.IO.Path.GetFileName(sub), out var dirId)) continue; // .algosafe, etc.
+                var meta = System.IO.Path.Combine(sub, DirectoryMetaFile);
+                if (!File.Exists(meta)) continue;
+                try
+                {
+                    var d = ReadDirectory(meta, rel, parentId);
+                    if (d.DirId != dirId) throw new InvalidDataException("le nom du répertoire ne correspond pas à son identifiant");
+                    dirs.Add(d);
+                    queue.Enqueue((sub, d.Path, d.DirId));
+                }
+                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}"); }
+            }
         }
-        return result;
+        lock (_indexGate)
+        {
+            _files = fileIndex;
+            _dirs = dirs.ToDictionary(d => d.DirId);
+        }
+        return (dirs, files);
     }
 
     public RemoteEntry? Find(Guid fileId)
     {
-        var sec = SecPath(fileId);
-        return File.Exists(sec) ? Read(sec) : null;
+        var sec = Locate(fileId);
+        if (sec is null) return null;
+        var (rel, parent) = DirectoryOf(sec);
+        return Read(sec, rel, parent);
     }
 
     /// <summary>Vérifie la signature et déchiffre vers <paramref name="output"/>.</summary>
     public RemoteEntry DecryptTo(Guid fileId, Stream output)
     {
-        var sec = SecPath(fileId);
+        var sec = Locate(fileId) ?? throw new FileNotFoundException("Fichier absent du partage.");
+        var (rel, parent) = DirectoryOf(sec);
         using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
         var tag = EncryptedFile.VersionTag(input);
         var keyVersion = KeyVersionOf(input);
         input.Position = 0;
         var info = EncryptedFile.Decrypt(input, output, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-        return ToEntry(info, tag, sec);
+        return ToEntry(info, tag, sec, rel, parent);
     }
 
-    /// <summary>
-    /// Chiffre et dépose un fichier. Avec <paramref name="fileId"/>, remplace ce fichier à condition qu'il soit
-    /// encore à la version <paramref name="expectedTag"/> (sinon <see cref="RemoteChangedException"/>).
-    /// </summary>
-    public RemoteEntry Write(string name, Stream content, DateTimeOffset modified, Guid? fileId = null, string? expectedTag = null)
+    /// <summary>Identifiant du sous-dossier de chemin réel <paramref name="path"/> (null pour la racine).</summary>
+    /// <exception cref="DirectoryNotFoundException">Ce sous-dossier n'existe pas sur le partage.</exception>
+    public Guid? ResolveDirectory(string path)
     {
-        if (!CanWrite) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
+        if (path.Length == 0) return null;
+        var d = FindDirectory(path);
+        if (d is null || !Directory.Exists(d.PhysicalPath)) { Scan(); d = FindDirectory(path); }
+        return d?.DirId ?? throw new DirectoryNotFoundException($"Sous-dossier « {path} » absent du partage.");
+    }
+
+    // ---------- Écriture des fichiers ----------
+
+    /// <summary>
+    /// Chiffre et dépose un fichier au chemin réel <paramref name="path"/> (son sous-dossier doit exister).
+    /// Avec <paramref name="fileId"/>, remplace ce fichier, où qu'il soit, à condition qu'il soit encore à la
+    /// version <paramref name="expectedTag"/> (sinon <see cref="RemoteChangedException"/>).
+    /// </summary>
+    public RemoteEntry Write(string path, Stream content, DateTimeOffset modified, Guid? fileId = null, string? expectedTag = null)
+    {
+        RequireWrite();
+        var leaf = FolderPaths.Leaf(path);
+        FolderPaths.CheckLeaf(leaf);
+        var parentId = ResolveDirectory(FolderPaths.Parent(path));
+        var targetDir = PhysicalDirectory(parentId);
         var id = fileId ?? Guid.NewGuid();
-        var tmpDir = MetaDir("tmp");
-        var tmp = System.IO.Path.Combine(tmpDir, $"{Guid.NewGuid():N}.tmp");
+        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
         {
             using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
@@ -100,35 +200,126 @@ public sealed class SecureFolder : IDisposable
                     content.CopyTo(buffer);
                     buffer.Position = 0; content = buffer; length = buffer.Length;
                 }
-                EncryptedFile.Encrypt(content, output, new FileMetadata(name, length, modified), _ring.Current, _ring.CurrentVersion, _me, id);
+                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified), _ring.Current, _ring.CurrentVersion, _me!, id);
             }
-            var sec = SecPath(id);
-            if (File.Exists(sec))
+            var existing = fileId is null ? null : Locate(id);
+            if (existing is not null)
             {
-                if (expectedTag is not null && TagOf(sec) != expectedTag)
-                    throw new RemoteChangedException($"« {name} » a été modifié sur le partage entre-temps.");
-                ArchiveVersion(id, sec);
+                if (expectedTag is not null && TagOf(existing) != expectedTag)
+                    throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
+                ArchiveVersion(id, existing);
             }
             else if (expectedTag is not null)
-                throw new RemoteChangedException($"« {name} » a été supprimé du partage entre-temps.");
+                throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
+            var sec = System.IO.Path.Combine(targetDir, $"{id}.sec");
             File.Move(tmp, sec, overwrite: true);
-            return Read(sec);
+            lock (_indexGate) _files[id] = sec;
+            return Read(sec, FolderPaths.Parent(path), parentId);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    /// <summary>
+    /// Déplace un fichier vers un autre sous-dossier sans le rechiffrer (même nom réel, même version).
+    /// Pour changer de nom, utiliser <see cref="Write"/> (le nom est chiffré dans l'en-tête).
+    /// </summary>
+    public RemoteEntry Move(Guid fileId, string newPath, string? expectedTag = null)
+    {
+        RequireWrite();
+        var sec = Locate(fileId) ?? throw new RemoteChangedException("Le fichier a été supprimé du partage entre-temps.");
+        if (expectedTag is not null && TagOf(sec) != expectedTag)
+            throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
+        var (rel, parent) = DirectoryOf(sec);
+        if (!string.Equals(Read(sec, rel, parent).Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
+            throw new InvalidOperationException("Move ne change pas le nom d'un fichier : utilisez Write.");
+        var parentId = ResolveDirectory(FolderPaths.Parent(newPath));
+        var dest = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{fileId}.sec");
+        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase)) File.Move(sec, dest);
+        lock (_indexGate) _files[fileId] = dest;
+        return Read(dest, FolderPaths.Parent(newPath), parentId);
     }
 
     /// <summary>Déplace un fichier vers la corbeille du dossier (si encore à la version attendue).</summary>
     public void Delete(Guid fileId, string? expectedTag = null)
     {
-        if (!CanWrite) throw new UnauthorizedAccessException("Vous n'avez pas le droit de supprimer dans ce dossier.");
-        var sec = SecPath(fileId);
-        if (!File.Exists(sec)) return;
+        RequireWrite();
+        var sec = Locate(fileId);
+        if (sec is null) return;
         if (expectedTag is not null && TagOf(sec) != expectedTag)
             throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
         File.Move(sec, System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec"));
+        lock (_indexGate) _files.Remove(fileId);
     }
 
-    public string SecPath(Guid fileId) => System.IO.Path.Combine(Path, $"{fileId}.sec");
+    // ---------- Sous-dossiers ----------
+
+    /// <summary>Crée le sous-dossier <paramref name="path"/> (son parent doit exister). Renvoie l'existant s'il y en a un.</summary>
+    public RemoteDirectory CreateDirectory(string path)
+    {
+        RequireWrite();
+        var existing = FindDirectory(path);
+        if (existing is not null) return existing;
+        var leaf = FolderPaths.Leaf(path);
+        FolderPaths.CheckLeaf(leaf);
+        var parentPath = FolderPaths.Parent(path);
+        var parentId = ResolveDirectory(parentPath);
+        var id = Guid.NewGuid();
+        var phys = System.IO.Path.Combine(PhysicalDirectory(parentId), id.ToString());
+        Directory.CreateDirectory(phys);
+        WriteDirectoryMeta(phys, id, leaf);
+        var d = ReadDirectory(System.IO.Path.Combine(phys, DirectoryMetaFile), parentPath, parentId);
+        lock (_indexGate) _dirs[id] = d;
+        return d;
+    }
+
+    /// <summary>
+    /// Renomme ou déplace un sous-dossier (avec tout son contenu, sans rien rechiffrer d'autre que son nom),
+    /// à condition qu'il soit encore à la version <paramref name="expectedTag"/>.
+    /// </summary>
+    public RemoteDirectory MoveDirectory(Guid dirId, string newPath, string? expectedTag = null)
+    {
+        RequireWrite();
+        var d = DirectoryById(dirId) ?? throw new RemoteChangedException("Le sous-dossier a été supprimé du partage entre-temps.");
+        var meta = System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile);
+        if (expectedTag is not null && TagOf(meta) != expectedTag)
+            throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été renommé ou déplacé sur le partage entre-temps.");
+        var newParentPath = FolderPaths.Parent(newPath);
+        if (FolderPaths.IsUnder(newParentPath, d.Path)) throw new ArgumentException("Un dossier ne peut pas être déplacé dans lui-même.");
+        var newParentId = ResolveDirectory(newParentPath);
+        var phys = d.PhysicalPath;
+        if (newParentId != d.ParentId)
+        {
+            var dest = System.IO.Path.Combine(PhysicalDirectory(newParentId), dirId.ToString());
+            Directory.Move(phys, dest);
+            phys = dest;
+        }
+        if (!string.Equals(d.Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
+        {
+            FolderPaths.CheckLeaf(FolderPaths.Leaf(newPath));
+            WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath));
+        }
+        Scan(); // les chemins de tout le contenu ont changé
+        return DirectoryById(dirId)!;
+    }
+
+    /// <summary>Met un sous-dossier et tout son contenu dans la corbeille du dossier.</summary>
+    public void DeleteDirectory(Guid dirId, string? expectedTag = null)
+    {
+        RequireWrite();
+        var d = DirectoryById(dirId);
+        if (d is null) return;
+        if (expectedTag is not null && TagOf(System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile)) != expectedTag)
+            throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été modifié sur le partage entre-temps.");
+        Directory.Move(d.PhysicalPath, System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}"));
+        Scan();
+    }
+
+    public RemoteDirectory? FindDirectory(string path)
+    {
+        lock (_indexGate) return _dirs.Values.FirstOrDefault(d => FolderPaths.Same(d.Path, path));
+    }
+
+    // ---------- Outils ----------
 
     public static string TagOf(string secPath)
     {
@@ -136,17 +327,85 @@ public sealed class SecureFolder : IDisposable
         return EncryptedFile.VersionTag(s);
     }
 
-    private RemoteEntry Read(string sec)
+    /// <summary>Emplacement actuel du fichier sur le partage (null s'il n'y est plus).</summary>
+    public string? Locate(Guid fileId)
+    {
+        string? sec;
+        lock (_indexGate) _files.TryGetValue(fileId, out sec);
+        if (sec is not null && File.Exists(sec)) return sec;
+        var root = System.IO.Path.Combine(Path, $"{fileId}.sec");
+        if (File.Exists(root)) return root;
+        Scan(); // déplacé par un autre poste
+        lock (_indexGate) return _files.TryGetValue(fileId, out sec) ? sec : null;
+    }
+
+    private RemoteDirectory? DirectoryById(Guid id)
+    {
+        RemoteDirectory? d;
+        lock (_indexGate) _dirs.TryGetValue(id, out d);
+        if (d is not null && Directory.Exists(d.PhysicalPath)) return d;
+        Scan();
+        lock (_indexGate) return _dirs.TryGetValue(id, out d) ? d : null;
+    }
+
+    private string PhysicalDirectory(Guid? dirId) =>
+        dirId is null ? Path : (DirectoryById(dirId.Value) ?? throw new DirectoryNotFoundException("Sous-dossier absent du partage.")).PhysicalPath;
+
+    /// <summary>Chemin réel et identifiant du sous-dossier qui contient un fichier .sec.</summary>
+    private (string Rel, Guid? Id) DirectoryOf(string sec)
+    {
+        var dir = System.IO.Path.GetDirectoryName(sec)!;
+        if (string.Equals(System.IO.Path.GetFullPath(dir).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(Path).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            return ("", null);
+        if (Guid.TryParse(System.IO.Path.GetFileName(dir), out var id) && DirectoryById(id) is { } d) return (d.Path, d.DirId);
+        throw new InvalidDataException("Fichier hors de l'arborescence du dossier.");
+    }
+
+    private void WriteDirectoryMeta(string phys, Guid dirId, string leaf)
+    {
+        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+                EncryptedFile.Encrypt(new MemoryStream(), output, new FileMetadata(leaf, 0, DateTimeOffset.UtcNow), _ring.Current, _ring.CurrentVersion, _me!, dirId);
+            File.Move(tmp, System.IO.Path.Combine(phys, DirectoryMetaFile), overwrite: true);
+        }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId)
+    {
+        using var s = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var tag = EncryptedFile.VersionTag(s);
+        var keyVersion = KeyVersionOf(s);
+        s.Position = 0;
+        // Le nom d'un sous-dossier est signé comme un fichier : un lecteur ne peut pas le changer.
+        var info = EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+        FolderPaths.CheckLeaf(info.Metadata.Name);
+        return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, System.IO.Path.GetDirectoryName(meta)!);
+    }
+
+    private RemoteEntry Read(string sec, string dirPath, Guid? parentId)
     {
         using var s = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var tag = EncryptedFile.VersionTag(s);
         s.Position = 0;
-        return ToEntry(EncryptedFile.ReadInfo(s, _ring.ForVersion), tag, sec);
+        return ToEntry(EncryptedFile.ReadInfo(s, _ring.ForVersion), tag, sec, dirPath, parentId);
     }
 
-    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec) =>
-        new(info.FileId, info.Metadata.Name, info.Metadata.Length, info.Metadata.Modified, info.FolderKeyVersion,
-            Journal.AuthorSid(info.AuthorFingerprint), tag, sec);
+    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId)
+    {
+        FolderPaths.CheckLeaf(info.Metadata.Name);
+        return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
+            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId);
+    }
+
+    private void RequireWrite()
+    {
+        if (!CanWrite) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
+    }
+
+    private string RelativeShare(string p) => System.IO.Path.GetRelativePath(Path, p);
 
     private void ArchiveVersion(Guid id, string sec)
     {
@@ -174,7 +433,8 @@ public sealed class SecureFolder : IDisposable
     }
 
     internal static bool IsReadError(Exception ex) =>
-        ex is UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException or EndOfStreamException;
+        ex is UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException
+            or EndOfStreamException or ArgumentException;
 
-    public void Dispose() { _ring.Dispose(); _me.Dispose(); }
+    public void Dispose() { _ring.Dispose(); _me?.Dispose(); }
 }

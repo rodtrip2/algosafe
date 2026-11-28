@@ -8,29 +8,58 @@ namespace Algosafe.Tests;
 /// <summary>Vue locale en mémoire qui imite les espaces réservés de Cloud Files.</summary>
 public sealed class FakeLocalView : ILocalView
 {
-    public sealed class Entry { public Guid? Id; public byte[]? Content; public long Length; public DateTimeOffset LastWrite; public bool InUse; }
+    public sealed class Entry { public Guid? Id; public byte[]? Content; public long Length; public DateTimeOffset LastWrite; public bool InUse; public bool Pinned; }
     public Dictionary<string, Entry> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Sous-dossiers : chemin → identifiant (null si créé par l'utilisateur).</summary>
+    public Dictionary<string, Guid?> Dirs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+    public SyncEngine? Engine { get; set; }
 
     public IReadOnlyList<LocalFile> Enumerate() =>
-        Files.Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse)).ToList();
-    public void CreatePlaceholder(RemoteEntry e) => Files[e.Name] = new Entry { Id = e.FileId, Length = e.Length, LastWrite = e.Modified };
+        Files.Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse, kv.Value.Pinned)).ToList();
+    public IReadOnlyList<LocalDirectory> EnumerateDirectories() =>
+        Dirs.OrderBy(kv => FolderPaths.Depth(kv.Key)).Select(kv => new LocalDirectory(kv.Key, kv.Value)).ToList();
+    public void CreatePlaceholder(RemoteEntry e) { RequireParent(e.Name); Files[e.Name] = new Entry { Id = e.FileId, Length = e.Length, LastWrite = e.Modified }; }
     public void ReplacePlaceholder(string localName, RemoteEntry e) { Files.Remove(localName); CreatePlaceholder(e); }
     public void Remove(string name) => Files.Remove(name);
+    public void Move(string from, string to) { RequireParent(to); var f = Files[from]; Files.Remove(from); Files[to] = f; }
     public void Dehydrate(string name) => Files[name].Content = null;
+    public void Hydrate(string name) => Open(Engine!, name);
     /// <summary>Appelé quand le moteur lit un fichier local (pour imiter une ouverture simultanée).</summary>
     public Action<string>? BeforeRead { get; set; }
     public Stream OpenRead(string name) { BeforeRead?.Invoke(name); return OpenReadCore(name); }
     private Stream OpenReadCore(string name) => new MemoryStream(Files[name].Content ?? throw new IOException("non téléchargé"));
     public void MarkInSync(string name, RemoteEntry e) { var f = Files[name]; Files.Remove(name); f.Id = e.FileId; Files[e.Name] = f; }
+    public void CreateDirectory(RemoteDirectory d) { RequireParent(d.Path); Dirs[d.Path] = d.DirId; }
+    public void MarkDirectoryInSync(string path, RemoteDirectory d) => Dirs[path] = d.DirId;
+    public void MoveDirectory(string from, string to)
+    {
+        RequireParent(to);
+        if (Dirs.ContainsKey(to)) throw new IOException("existe déjà : " + to);
+        string Map(string p) => FolderPaths.IsUnder(p, from) ? to + p[from.Length..] : p;
+        foreach (var k in Dirs.Keys.Where(k => FolderPaths.IsUnder(k, from)).ToList()) { var v = Dirs[k]; Dirs.Remove(k); Dirs[Map(k)] = v; }
+        foreach (var k in Files.Keys.Where(k => FolderPaths.IsUnder(k, from)).ToList()) { var v = Files[k]; Files.Remove(k); Files[Map(k)] = v; }
+    }
+    public void RemoveDirectory(string path)
+    {
+        foreach (var k in Dirs.Keys.Where(k => FolderPaths.IsUnder(k, path)).ToList()) Dirs.Remove(k);
+        foreach (var k in Files.Keys.Where(k => FolderPaths.IsUnder(k, path)).ToList()) Files.Remove(k);
+    }
+    private void RequireParent(string path)
+    {
+        var parent = FolderPaths.Parent(path);
+        if (parent.Length > 0 && !Dirs.ContainsKey(parent)) throw new IOException("dossier parent absent : " + parent);
+    }
 
     // Actions de l'utilisateur
     public void UserWrites(string name, string text, Guid? keepId = null)
     {
+        RequireParent(name);
         var bytes = Encoding.UTF8.GetBytes(text);
         Files.TryGetValue(name, out var existing);
         Files[name] = new Entry { Id = keepId ?? existing?.Id, Content = bytes, Length = bytes.Length, LastWrite = Now() };
     }
+    public void UserCreatesDir(string path) { RequireParent(path); Dirs[path] = null; }
     public void Open(SyncEngine engine, string name)
     {
         var f = Files[name];
@@ -41,7 +70,7 @@ public sealed class FakeLocalView : ILocalView
     public string Text(string name) => Encoding.UTF8.GetString(Files[name].Content!);
 }
 
-public class SyncEngineTests : IDisposable
+public partial class SyncEngineTests : IDisposable
 {
     private readonly User _claire = new("S-1-5-21-1-1-1-1001");
     private readonly User _marc = new("S-1-5-21-1-1-1-1002");
@@ -64,7 +93,9 @@ public class SyncEngineTests : IDisposable
     private (SyncEngine Engine, FakeLocalView View) Agent(SecureFolder folder, string user)
     {
         var view = new FakeLocalView { Now = () => _clock.GetUtcNow() };
-        return (new SyncEngine(folder, view, new SyncState(), user, _clock), view);
+        var engine = new SyncEngine(folder, view, new SyncState(), user, _clock);
+        view.Engine = engine;
+        return (engine, view);
     }
 
     [Fact]

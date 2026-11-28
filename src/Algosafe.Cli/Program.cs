@@ -2,6 +2,7 @@
 using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
+using Algosafe.Core.Sync;
 
 namespace Algosafe.Cli;
 
@@ -22,9 +23,10 @@ public static class Program
           algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
-          algosafe chiffrer <dossier> <fichier> [...]    Dépose des fichiers chiffrés (<UUID>.sec)
-          algosafe lister <dossier>                      Affiche les noms réels
-          algosafe dechiffrer <dossier> <nom ou UUID> --sortie <dossier>
+          algosafe chiffrer <dossier> <fichier> [...] [--dans <sous-dossier>]
+                                                         Dépose des fichiers chiffrés (<UUID>.sec)
+          algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
+          algosafe dechiffrer <dossier> <chemin ou UUID> --sortie <dossier>
                       [--recuperation <x.prive.json>]    Avec une clé de récupération (code demandé)
 
         Options communes :
@@ -171,61 +173,57 @@ public static class Program
 
     private static int EncryptFiles(Args a)
     {
-        var folder = a.RequirePositional(1, "dossier");
+        var path = a.RequirePositional(1, "dossier");
         var files = a.PositionalFrom(2);
         if (files.Count == 0) throw new ArgumentException("Aucun fichier à chiffrer.");
         var protector = Protector(a);
-        var journal = LoadJournal(folder);
+        var journal = LoadJournal(path);
         var me = journal.Current.Member(protector.CurrentUserSid);
         if (me is null || !me.Role.CanWrite()) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
-        using var key = Identities(a, folder).OpenOwn(protector);
-        using var ring = FolderKeys.Unlock(journal.Current, protector);
-        var existing = Index(folder, ring);
-        foreach (var path in files)
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
+            Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
+        var (_, existing) = folder.Scan();
+        // --dans "Comptes rendus/2026" : sous-dossier de destination, créé au besoin.
+        var target = (a.Option("dans") ?? "").Replace('\\', '/').Trim('/');
+        var parent = "";
+        foreach (var part in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            var name = Path.GetFileName(path);
-            var info = new FileInfo(path);
-            Guid? id = existing.TryGetValue(name, out var known) ? known : null;
-            var tmp = Path.Combine(folder, $".{Guid.NewGuid():N}.tmp");
-            using (var input = File.OpenRead(path))
-            using (var output = File.Create(tmp))
-                id = EncryptedFile.Encrypt(input, output, new FileMetadata(name, info.Length, info.LastWriteTimeUtc),
-                    ring.Current, ring.CurrentVersion, key, id);
-            File.Move(tmp, Path.Combine(folder, $"{id}.sec"), overwrite: true);
-            Console.WriteLine($"{name} -> {id}.sec");
+            parent = FolderPaths.Combine(parent, part);
+            if (folder.FindDirectory(parent) is null) { folder.CreateDirectory(parent); Console.WriteLine($"[dossier] {parent}"); }
+        }
+        foreach (var file in files)
+        {
+            var name = FolderPaths.Combine(target, Path.GetFileName(file));
+            var known = existing.FirstOrDefault(e => FolderPaths.Same(e.Name, name));
+            using var input = File.OpenRead(file);
+            var entry = folder.Write(name, input, new FileInfo(file).LastWriteTimeUtc, known?.FileId, known?.VersionTag);
+            Console.WriteLine($"{entry.Name} -> {Path.GetRelativePath(path, entry.SecPath)}");
         }
         return 0;
     }
 
     private static int ListFiles(Args a)
     {
-        var folder = a.RequirePositional(1, "dossier");
+        var path = a.RequirePositional(1, "dossier");
         var protector = Protector(a);
-        var journal = LoadJournal(folder);
-        using var ring = FolderKeys.Unlock(journal.Current, protector);
-        foreach (var path in Directory.GetFiles(folder, "*.sec").Order())
-        {
-            try
-            {
-                using var s = File.OpenRead(path);
-                var info = EncryptedFile.ReadInfo(s, ring.ForVersion);
-                var author = journal.AuthorSid(info.AuthorFingerprint) ?? "auteur inconnu";
-                Console.WriteLine($"{info.Metadata.Name,-40} {info.Metadata.Length,12:N0} o  v{info.FolderKeyVersion}  {author}  ({Path.GetFileName(path)})");
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
-            {
-                Console.WriteLine($"{Path.GetFileName(path)} : illisible ({ex.Message})");
-            }
-        }
+        var journal = LoadJournal(path);
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
+        var errors = new List<string>();
+        var (dirs, files) = folder.Scan(errors);
+        foreach (var d in dirs.OrderBy(d => d.Path, StringComparer.OrdinalIgnoreCase))
+            Console.WriteLine($"[dossier] {d.Path}  ({Path.GetRelativePath(path, d.PhysicalPath)})");
+        foreach (var e in files.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+            Console.WriteLine($"{e.Name,-40} {e.Length,12:N0} o  v{e.KeyVersion}  {e.AuthorSid ?? "auteur inconnu"}  ({Path.GetRelativePath(path, e.SecPath)})");
+        foreach (var err in errors) Console.WriteLine($"illisible : {err}");
         return 0;
     }
 
     private static int DecryptFile(Args a)
     {
-        var folder = a.RequirePositional(1, "dossier");
-        var target = a.RequirePositional(2, "nom ou UUID");
+        var path = a.RequirePositional(1, "dossier");
+        var target = a.RequirePositional(2, "nom ou UUID").Replace('\\', '/');
         var outDir = a.Require("sortie");
-        var journal = LoadJournal(folder);
+        var journal = LoadJournal(path);
 
         FolderKeyRing ring;
         var recoveryPath = a.Option("recuperation");
@@ -241,26 +239,26 @@ public static class Program
         }
         else ring = FolderKeys.Unlock(journal.Current, Protector(a));
 
-        using (ring)
+        using var folder = new SecureFolder(path, journal, ring, null, "");
+        var files = folder.List();
+        var entry = Guid.TryParse(Path.GetFileNameWithoutExtension(target), out var g)
+            ? files.FirstOrDefault(e => e.FileId == g)
+            : files.FirstOrDefault(e => FolderPaths.Same(e.Name, target))
+              ?? files.SingleOrDefault(e => FolderPaths.Same(e.Leaf, target)); // nom seul, s'il est unique
+        if (entry is null) throw new FileNotFoundException("Fichier introuvable : " + target);
+        Directory.CreateDirectory(outDir);
+        var tmp = Path.Combine(outDir, $".{Guid.NewGuid():N}.tmp");
+        RemoteEntry info;
+        try
         {
-            var path = Guid.TryParse(Path.GetFileNameWithoutExtension(target), out var g)
-                ? Path.Combine(folder, $"{g}.sec")
-                : Path.Combine(folder, $"{(Index(folder, ring).TryGetValue(target, out var id) ? id : throw new FileNotFoundException("Fichier introuvable : " + target))}.sec");
-            Directory.CreateDirectory(outDir);
-            var tmp = Path.Combine(outDir, $".{Guid.NewGuid():N}.tmp");
-            FileInfoSec info;
-            try
-            {
-                using (var input = File.OpenRead(path))
-                using (var output = File.Create(tmp))
-                    info = EncryptedFile.Decrypt(input, output, ring.ForVersion, fp => journal.WriterKey(fp, ReadKeyVersion(path)));
-            }
-            catch { File.Delete(tmp); throw; }
-            var dest = Path.Combine(outDir, SafeFileName(info.Metadata.Name));
-            File.Move(tmp, dest, overwrite: true);
-            File.SetLastWriteTimeUtc(dest, info.Metadata.Modified.UtcDateTime);
-            Console.WriteLine($"Déchiffré : {dest} (auteur {journal.AuthorSid(info.AuthorFingerprint)}, signature vérifiée)");
+            using var output = File.Create(tmp);
+            info = folder.DecryptTo(entry.FileId, output);
         }
+        catch { File.Delete(tmp); throw; }
+        var dest = Path.Combine(outDir, SafeFileName(info.Leaf));
+        File.Move(tmp, dest, overwrite: true);
+        File.SetLastWriteTimeUtc(dest, info.Modified.UtcDateTime);
+        Console.WriteLine($"Déchiffré : {dest} (auteur {info.AuthorSid}, signature vérifiée)");
         return 0;
     }
 
@@ -295,31 +293,6 @@ public static class Program
             return unpinned;
         }
         return FolderJournal.Load(folder, pinned);
-    }
-
-    /// <summary>Nom réel -> identifiant, pour les fichiers lisibles du dossier.</summary>
-    private static Dictionary<string, Guid> Index(string folder, FolderKeyRing ring)
-    {
-        var index = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in Directory.GetFiles(folder, "*.sec"))
-        {
-            try
-            {
-                using var s = File.OpenRead(path);
-                var info = EncryptedFile.ReadInfo(s, ring.ForVersion);
-                index[info.Metadata.Name] = info.FileId;
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException) { }
-        }
-        return index;
-    }
-
-    private static uint ReadKeyVersion(string path)
-    {
-        using var s = File.OpenRead(path);
-        var b = new byte[28];
-        s.ReadExactly(b);
-        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(24));
     }
 
     private static Role ParseRole(string s) => s.ToLowerInvariant() switch

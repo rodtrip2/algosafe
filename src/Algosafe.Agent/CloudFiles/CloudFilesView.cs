@@ -17,60 +17,115 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     private const uint FILE_ATTRIBUTE_READONLY = 0x1;
     private const uint FILE_ATTRIBUTE_NORMAL = 0x80;
 
-    public IReadOnlyList<LocalFile> Enumerate()
+    private const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+    /// <summary>« Toujours conserver sur cet appareil » (Explorateur, attrib +P).</summary>
+    private const FileAttributes Pinned = (FileAttributes)0x00080000;
+    private static readonly EnumerationOptions Listing = new() { AttributesToSkip = 0, IgnoreInaccessible = true, RecurseSubdirectories = false };
+
+    /// <summary>Chemin Windows d'un chemin relatif « a/b.txt ».</summary>
+    private string Full(string rel) => rel.Length == 0 ? root : Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>Sous-dossiers, parents d'abord (parcours manuel : les dossiers de la racine sont des points d'analyse).</summary>
+    private IEnumerable<string> AllDirectories()
     {
-        var result = new List<LocalFile>();
-        foreach (var path in Directory.EnumerateFiles(root))
+        var queue = new Queue<string>([""]);
+        while (queue.Count > 0)
         {
-            try
-            {
-                var fi = new FileInfo(path);
-                var (kind, id, onDisk) = PlaceholderInfo(path);
-                if (kind == Kind.Gone) continue;
-                if (kind == Kind.Unknown)
-                {
-                    // Impossible de savoir si c'est un espace réservé (fichier verrouillé par l'antivirus, l'indexation…) :
-                    // surtout ne pas le lire, ce qui le ferait télécharger. On le traite comme ouvert : repris au passage suivant.
-                    result.Add(new LocalFile(fi.Name, null, true, fi.LastWriteTimeUtc, fi.Length, InUse: true));
-                    continue;
-                }
-                // Fichier ordinaire : forcément présent. Espace réservé : présent si tout son contenu est sur le disque.
-                bool hydrated = kind == Kind.Plain || (fi.Length > 0 && onDisk >= fi.Length);
-                bool inUse = hydrated && IsInUse(path);
-                result.Add(new LocalFile(fi.Name, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse));
-            }
-            catch (FileNotFoundException) { } // supprimé pendant l'énumération
+            var rel = queue.Dequeue();
+            if (rel.Length > 0) yield return rel;
+            IEnumerable<string> subs;
+            try { subs = Directory.EnumerateDirectories(Full(rel), "*", Listing).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var sub in subs) queue.Enqueue(FolderPaths.Combine(rel, Path.GetFileName(sub)));
+        }
+    }
+
+    public IReadOnlyList<LocalDirectory> EnumerateDirectories()
+    {
+        var result = new List<LocalDirectory>();
+        foreach (var rel in AllDirectories())
+        {
+            var (kind, id, _) = PlaceholderInfo(Full(rel));
+            if (kind == Kind.Gone) continue;
+            result.Add(new LocalDirectory(rel, kind == Kind.Placeholder ? id : null));
         }
         return result;
     }
 
-    public void CreatePlaceholder(RemoteEntry entry)
+    public IReadOnlyList<LocalFile> Enumerate()
     {
-        var identity = entry.FileId.ToByteArray();
-        long time = entry.Modified.UtcDateTime.ToFileTimeUtc();
-        fixed (char* name = entry.Name)
-        fixed (byte* id = identity)
+        var result = new List<LocalFile>();
+        foreach (var dir in AllDirectories().Prepend(""))
+        {
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(Full(dir), "*", Listing).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var path in files)
+            {
+                try
+                {
+                    var fi = new FileInfo(path);
+                    var rel = FolderPaths.Combine(dir, fi.Name);
+                    var (kind, id, onDisk) = PlaceholderInfo(path);
+                    if (kind == Kind.Gone) continue;
+                    if (kind == Kind.Unknown)
+                    {
+                        // Impossible de savoir si c'est un espace réservé (fichier verrouillé par l'antivirus, l'indexation…) :
+                        // surtout ne pas le lire, ce qui le ferait télécharger. On le traite comme ouvert : repris au passage suivant.
+                        result.Add(new LocalFile(rel, null, true, fi.LastWriteTimeUtc, fi.Length, InUse: true));
+                        continue;
+                    }
+                    // Fichier ordinaire : forcément présent. Espace réservé : présent si tout son contenu est sur le disque.
+                    bool hydrated = kind == Kind.Plain || (fi.Length > 0 && onDisk >= fi.Length);
+                    bool inUse = hydrated && IsInUse(path);
+                    result.Add(new LocalFile(rel, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse, (fi.Attributes & Pinned) != 0));
+                }
+                catch (FileNotFoundException) { } // supprimé pendant l'énumération
+            }
+        }
+        return result;
+    }
+
+    public void CreatePlaceholder(RemoteEntry entry) =>
+        CreatePlaceholderCore(FolderPaths.Parent(entry.Name), entry.Leaf, entry.FileId, entry.Length, entry.Modified,
+            readOnly() ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL,
+            CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC | CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE);
+
+    public void CreateDirectory(RemoteDirectory dir)
+    {
+        if (Directory.Exists(Full(dir.Path))) { MarkDirectoryInSync(dir.Path, dir); return; }
+        // Dossier « entièrement peuplé » : Windows ne nous demandera jamais son contenu, l'agent le crée lui-même.
+        CreatePlaceholderCore(FolderPaths.Parent(dir.Path), dir.Leaf, dir.DirId, 0, DateTimeOffset.UtcNow, FILE_ATTRIBUTE_DIRECTORY,
+            CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC | CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_DISABLE_ON_DEMAND_POPULATION);
+    }
+
+    private void CreatePlaceholderCore(string parent, string leaf, Guid id, long size, DateTimeOffset modified, uint attributes, CF_PLACEHOLDER_CREATE_FLAGS flags)
+    {
+        var identity = id.ToByteArray();
+        long time = modified.UtcDateTime.ToFileTimeUtc();
+        fixed (char* name = leaf)
+        fixed (byte* idp = identity)
         {
             var info = new CF_PLACEHOLDER_CREATE_INFO
             {
                 RelativeFileName = name,
                 FsMetadata = new CF_FS_METADATA
                 {
-                    FileSize = entry.Length,
+                    FileSize = size,
                     BasicInfo = new FILE_BASIC_INFO
                     {
                         CreationTime = time, LastWriteTime = time, ChangeTime = time, LastAccessTime = time,
-                        FileAttributes = readOnly() ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL,
+                        FileAttributes = attributes,
                     },
                 },
-                FileIdentity = id,
+                FileIdentity = idp,
                 FileIdentityLength = (uint)identity.Length,
-                Flags = CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC
-                        | CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+                Flags = flags,
             };
-            SyncRoot.Check(PInvoke.CfCreatePlaceholders(root, new ReadOnlySpan<CF_PLACEHOLDER_CREATE_INFO>(&info, 1),
-                CF_CREATE_FLAGS.CF_CREATE_FLAG_NONE), $"CfCreatePlaceholders({entry.Name})");
-            SyncRoot.Check(info.Result, $"création de l'espace réservé {entry.Name}");
+            var label = FolderPaths.Combine(parent, leaf);
+            SyncRoot.Check(PInvoke.CfCreatePlaceholders(Full(parent), new ReadOnlySpan<CF_PLACEHOLDER_CREATE_INFO>(&info, 1),
+                CF_CREATE_FLAGS.CF_CREATE_FLAG_NONE), $"CfCreatePlaceholders({label})");
+            SyncRoot.Check(info.Result, $"création de l'espace réservé {label}");
         }
     }
 
@@ -83,31 +138,64 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
 
     public void Remove(string name)
     {
-        var path = Path.Combine(root, name);
+        var path = Full(name);
         if (!File.Exists(path)) return;
         File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
         File.Delete(path);
     }
 
+    public void Move(string from, string to) => File.Move(Full(from), Full(to));
+
+    public void MoveDirectory(string from, string to) => Directory.Move(Full(from), Full(to));
+
+    public void RemoveDirectory(string path)
+    {
+        var full = Full(path);
+        if (!Directory.Exists(full)) return;
+        foreach (var f in Directory.EnumerateFiles(full, "*", new EnumerationOptions { AttributesToSkip = 0, RecurseSubdirectories = true }))
+            File.SetAttributes(f, File.GetAttributes(f) & ~FileAttributes.ReadOnly);
+        Directory.Delete(full, recursive: true);
+    }
+
     public void Dehydrate(string name)
     {
-        using var h = File.OpenHandle(Path.Combine(root, name), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        using var h = File.OpenHandle(Full(name), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         SyncRoot.Check(PInvoke.CfDehydratePlaceholder(h, 0, -1, CF_DEHYDRATE_FLAGS.CF_DEHYDRATE_FLAG_NONE), $"CfDehydratePlaceholder({name})");
     }
 
-    public Stream OpenRead(string name) =>
-        new FileStream(Path.Combine(root, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-    public void MarkInSync(string name, RemoteEntry entry)
+    /// <summary>Fait venir le contenu (dossier disponible hors ligne) : seule lecture que l'agent s'autorise lui-même.</summary>
+    public void Hydrate(string name)
     {
-        var path = Path.Combine(root, name);
-        var identity = entry.FileId.ToByteArray();
-        var isPlaceholder = PlaceholderInfo(path).Kind == Kind.Placeholder;
-        using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        var path = Full(name);
+        var (kind, id, _) = PlaceholderInfo(path);
+        if (kind != Kind.Placeholder || id is null) return;
+        SyncRoot.AllowSelfFetch(id.Value, true);
+        try
+        {
+            using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            SyncRoot.Check(PInvoke.CfHydratePlaceholder(h, 0, -1, CF_HYDRATE_FLAGS.CF_HYDRATE_FLAG_NONE), $"CfHydratePlaceholder({name})");
+        }
+        finally { SyncRoot.AllowSelfFetch(id.Value, false); }
+    }
+
+    public Stream OpenRead(string name) =>
+        new FileStream(Full(name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    public void MarkInSync(string name, RemoteEntry entry) => MarkInSyncCore(Full(name), entry.FileId, name, directory: false);
+
+    public void MarkDirectoryInSync(string path, RemoteDirectory dir) => MarkInSyncCore(Full(path), dir.DirId, path, directory: true);
+
+    private void MarkInSyncCore(string full, Guid id, string label, bool directory)
+    {
+        var identity = id.ToByteArray();
+        var isPlaceholder = PlaceholderInfo(full).Kind == Kind.Placeholder;
+        using var h = OpenNoRecall(full, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
         if (!isPlaceholder)
-            SyncRoot.Check(PInvoke.CfConvertToPlaceholder(h, identity, CF_CONVERT_FLAGS.CF_CONVERT_FLAG_MARK_IN_SYNC), $"CfConvertToPlaceholder({name})");
+            SyncRoot.Check(PInvoke.CfConvertToPlaceholder(h, identity, CF_CONVERT_FLAGS.CF_CONVERT_FLAG_MARK_IN_SYNC), $"CfConvertToPlaceholder({label})");
         else
-            SyncRoot.Check(PInvoke.CfUpdatePlaceholder(h, null, identity, default, CF_UPDATE_FLAGS.CF_UPDATE_FLAG_MARK_IN_SYNC), $"CfUpdatePlaceholder({name})");
+            SyncRoot.Check(PInvoke.CfUpdatePlaceholder(h, null, identity, default,
+                CF_UPDATE_FLAGS.CF_UPDATE_FLAG_MARK_IN_SYNC | (directory ? CF_UPDATE_FLAGS.CF_UPDATE_FLAG_DISABLE_ON_DEMAND_POPULATION : 0)),
+                $"CfUpdatePlaceholder({label})");
     }
 
     /// <summary>
@@ -158,6 +246,8 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     }
 
     private const uint FILE_READ_DATA = 0x0001;
+    private const uint FILE_WRITE_DATA = 0x0002;
+    private const uint FILE_WRITE_ATTRIBUTES = 0x0100;
     private const uint FILE_READ_ATTRIBUTES = 0x0080;
     private const uint OPEN_EXISTING = 3;
     /// <summary>FILE_FLAG_OPEN_NO_RECALL : l'ouverture ne fait pas venir le contenu d'un espace réservé.</summary>
