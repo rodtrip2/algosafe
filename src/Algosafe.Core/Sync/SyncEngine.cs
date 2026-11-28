@@ -205,6 +205,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                          ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
                 if (lf is not null) claimed.Add(lf.Name);
                 remote.TryGetValue(item.FileId, out var r);
+                if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
+                {
+                    actions.Add(new(SyncActionKind.Error, item.Name, why));
+                    remote.Remove(item.FileId);
+                    continue;
+                }
                 try { ReconcileKnown(item, lf, r, actions, now); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
                 {
@@ -216,6 +222,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             // 2. Nouveaux fichiers du partage.
             foreach (var r in remote.Values)
             {
+                if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
                 var clash = localFiles.FirstOrDefault(f => !claimed.Contains(f.Name) && f.FileId is null && FolderPaths.Same(f.Name, r.Name));
                 try
                 {
@@ -623,6 +630,18 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     }
 
     /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
+    /// <summary>
+    /// Un membre retiré garde les anciennes clés : il pourrait déposer un fichier chiffré avec une ancienne version de clé.
+    /// Une nouveauté écrite avec une version de clé dépassée par quelqu'un qui n'a plus le droit d'écrire est refusée.
+    /// </summary>
+    private string? StaleWriter(RemoteEntry r)
+    {
+        var current = folder.Journal.Current;
+        if (r.KeyVersion >= current.KeyVersion) return null;
+        if (r.AuthorSid is not null && Keys.RoleExtensions.CanWrite(current.Member(r.AuthorSid)?.Role ?? Keys.Role.Reader)) return null;
+        return $"refusé : écrit avec une ancienne clé (v{r.KeyVersion}) par {r.AuthorSid ?? "un auteur inconnu"}, qui n'a plus le droit d'écrire";
+    }
+
     private bool LocallyModified(SyncItem item, LocalFile lf)
     {
         if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)

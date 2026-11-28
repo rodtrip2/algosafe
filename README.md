@@ -134,7 +134,12 @@ algosafe-agent hors-ligne <nom> oui|non                 dossier disponible hors 
 algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
-Menu de l'icône, pour chaque dossier : « Partager… » (administrateurs ; « Membres du dossier… » pour
+Menu de l'icône : « Ajouter un dossier existant… » (dossier dont vous êtes membre) et « Créer un dossier
+sécurisé… » (emplacement sur le partage, nom, dossier de service avec le service choisi dans la liste,
+ou dossier personnel dont le code papier s'affiche une seule fois). Le dossier est relié aussitôt, sans
+redémarrer l'agent ; « Retirer de cet ordinateur » le détache (les fichiers du partage ne sont pas touchés).
+
+Pour chaque dossier : « Partager… » (administrateurs ; « Membres du dossier… » pour
 les autres) affiche les membres, leurs rôles et l'empreinte de leur clé, et permet d'ajouter une
 personne (compte du domaine + empreinte qu'elle lit de vive voix), de changer un rôle, de retirer
 quelqu'un (nouvelle version de clé) et de transmettre la propriété. « Mon empreinte… » affiche
@@ -203,8 +208,9 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 ## Limites connues du prototype
 
 - Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
-  (pas de re-chiffrement, choix de conception) et pourrait déposer un fichier daté de l'ancienne version.
-  L'agent devra signaler un fichier d'ancienne version modifié après le retrait.
+  (pas de re-chiffrement, choix de conception). S'il dépose un fichier chiffré avec une ancienne version
+  de clé, les agents le refusent (nouveauté écrite avec une clé dépassée par quelqu'un qui n'a plus le
+  droit d'écrire) et le signalent dans le journal.
 - La liste des services est épinglée à la première ouverture sur chaque poste (empreinte affichée par
   `services creer`, à vérifier au déploiement). Sans liste des services à côté des dossiers, un changement
   de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
@@ -216,7 +222,7 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
   l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
   qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur
   l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même.
-- Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
+- Agent : l'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.
 - Sauvegarde : un fichier est lu entièrement en mémoire pour être copié (prototype) ; seuls les

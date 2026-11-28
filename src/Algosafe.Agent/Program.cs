@@ -190,7 +190,7 @@ internal static class Program
     }
 
     /// <summary>Lancement à l'ouverture de session (clé HKCU\...\Run : aucun droit administrateur).</summary>
-    private static void EnableAutostart()
+    internal static void EnableAutostart()
     {
         using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
         run?.SetValue("Algosafe", $"\"{Environment.ProcessPath}\"");
@@ -231,18 +231,10 @@ internal sealed class TrayApp : IDisposable
         _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "Algosafe", Visible = true };
-        var protector = new DpapiNgProtector();
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
-            try
-            {
-                var agent = new FolderAgent(link, config, protector, log);
-                agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
-                agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
-                agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
-                _agents.Add(agent);
-            }
+            try { StartAgent(link); }
             catch (Exception ex)
             {
                 log($"[{link.LocalName}] Ouverture impossible : {ex}");
@@ -252,13 +244,73 @@ internal sealed class TrayApp : IDisposable
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
-        _backup = new BackupService(config, () => _agents.ToList(), log,
+        _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
             MessageBox.Show("Ces dossiers n'ont pas pu être ouverts :\n\n" + string.Join("\n", failed) + "\n\nDétail dans le journal (menu de l'icône).",
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private readonly DpapiNgProtector _protector = new();
+
+    private FolderAgent StartAgent(FolderLink link)
+    {
+        var agent = new FolderAgent(link, _config, _protector, _log);
+        agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
+        agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
+        agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
+        lock (_agents) _agents.Add(agent);
+        return agent;
+    }
+
+    /// <summary>Relie un dossier sans redémarrer l'agent.</summary>
+    private void AddLink(FolderLink link)
+    {
+        _config.Folders.Add(link);
+        SaveConfig();
+        Program.EnableAutostart();
+        try
+        {
+            var agent = StartAgent(link);
+            _log($"[{link.LocalName}] Dossier relié.");
+            Refresh();
+            System.Diagnostics.Process.Start(new ProcessStartInfo(agent.LocalPath) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _log($"[{link.LocalName}] Ouverture impossible : {ex}");
+            MessageBox.Show($"Le dossier a été ajouté mais ne s'ouvre pas :\n\n{ex.Message}", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void AddExisting()
+    {
+        using var dlg = new AddFolderDialog(_config);
+        if (dlg.ShowDialog() == DialogResult.OK && dlg.Link is { } link) AddLink(link);
+    }
+
+    private void CreateNew()
+    {
+        using var dlg = new CreateFolderDialog(_config);
+        if (dlg.ShowDialog() != DialogResult.OK || dlg.Link is not { } link) return;
+        if (dlg.PersonalCode is { } code) { using var c = new PersonalCodeDialog(code); c.ShowDialog(); }
+        AddLink(link);
+    }
+
+    /// <summary>Retire le dossier de ce poste (les fichiers chiffrés du partage ne sont pas touchés).</summary>
+    private void RemoveLink(FolderAgent a)
+    {
+        if (MessageBox.Show($"Retirer « {a.Name} » de cet ordinateur ?\n\nLes fichiers chiffrés du partage ne sont pas touchés ; le dossier local {a.LocalPath} " +
+                            "ne sera plus synchronisé (vous pourrez le supprimer).", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        lock (_agents) _agents.Remove(a);
+        try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
+        try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
+        _config.Folders.RemoveAll(f => string.Equals(f.LocalName, a.Name, StringComparison.OrdinalIgnoreCase));
+        SaveConfig();
+        _log($"[{a.Name}] Dossier retiré de ce poste.");
+        Refresh();
     }
 
     private void SaveConfig()
@@ -283,12 +335,16 @@ internal sealed class TrayApp : IDisposable
             };
             folder.DropDownItems.Add(offline);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
+            folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
-        if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier (algosafe-agent ajouter …)") { Enabled = false });
+        if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier") { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Ajouter un dossier existant…", null, (_, _) => AddExisting());
+        menu.Items.Add("Créer un dossier sécurisé…", null, (_, _) => CreateNew());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
