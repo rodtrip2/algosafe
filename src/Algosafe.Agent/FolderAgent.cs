@@ -171,6 +171,32 @@ internal sealed class FolderAgent : IDisposable
             + (CanWrite ? "Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer." : "Prévenez un rédacteur du dossier."));
     }
 
+    /// <summary>Identifiant sur le partage d'un fichier de ce dossier local (null s'il n'en fait pas partie ou n'est pas encore envoyé).</summary>
+    public Guid? FileIdOf(string localPath)
+    {
+        var rel = Path.GetRelativePath(LocalPath, Path.GetFullPath(localPath));
+        if (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return null;
+        var name = rel.Replace('\\', '/');
+        lock (_syncLock) return _folder?.List().FirstOrDefault(e => FolderPaths.Same(e.Name, name))?.FileId;
+    }
+
+    public List<FileVersion> Versions(Guid fileId)
+    {
+        lock (_syncLock) return _folder?.ListVersions(fileId) ?? [];
+    }
+
+    /// <summary>Remet une version précédente sur le partage (la version actuelle rejoint l'historique), puis synchronise.</summary>
+    public void RestoreVersion(Guid fileId, FileVersion version)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            var e = _folder.RestoreVersion(fileId, version);
+            _log($"Version du {version.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm} remise : {e.Name}");
+            Run();
+        }
+    }
+
     /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
     public List<TrashItem> Trash()
     {

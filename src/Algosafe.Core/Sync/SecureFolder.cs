@@ -14,6 +14,9 @@ public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTime
 }
 
 /// <summary>Un sous-dossier chiffré du partage : un répertoire &lt;UUID&gt; dont le nom réel est chiffré.</summary>
+/// <summary>Version précédente d'un fichier, gardée dans <c>.algosafe\versions\&lt;id&gt;</c> (les 10 dernières).</summary>
+public sealed record FileVersion(DateTimeOffset ReplacedAt, long Length, DateTimeOffset Modified, string? AuthorSid, string PhysicalPath);
+
 /// <summary>Élément de la corbeille d'un dossier : fichier ou sous-dossier supprimé, avec son contenu.</summary>
 public sealed record TrashItem(string Key, bool IsDirectory, string Name, long Length, int Files, DateTimeOffset DeletedAt,
     string? DeletedBy, Guid? OriginalParent, string PhysicalPath);
@@ -440,6 +443,50 @@ public sealed class SecureFolder : IDisposable
         lock (_indexGate) return _dirs.Values.FirstOrDefault(d => FolderPaths.Same(d.Path, path));
     }
 
+    // ---------- Versions précédentes ----------
+
+    /// <summary>Versions précédentes d'un fichier, la plus récente d'abord. Les versions illisibles ou altérées sont ignorées.</summary>
+    public List<FileVersion> ListVersions(Guid fileId)
+    {
+        var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", fileId.ToString());
+        var list = new List<FileVersion>();
+        if (!Directory.Exists(dir)) return list;
+        foreach (var v in Directory.GetFiles(dir, "*.sec"))
+        {
+            try
+            {
+                var e = Read(v, "", null);
+                if (e.FileId != fileId) continue;
+                var stamp = DateTime.TryParseExact(System.IO.Path.GetFileNameWithoutExtension(v), "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
+                    ? new DateTimeOffset(t, TimeSpan.Zero) : File.GetLastWriteTimeUtc(v);
+                list.Add(new FileVersion(stamp, e.Length, e.Modified, e.AuthorSid, v));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        return list.OrderByDescending(v => v.ReplacedAt).ToList();
+    }
+
+    /// <summary>
+    /// Remet une version précédente : son contenu (signature vérifiée) devient la version courante, sous le nom actuel
+    /// du fichier. La version courante rejoint l'historique : rien n'est perdu.
+    /// </summary>
+    public RemoteEntry RestoreVersion(Guid fileId, FileVersion version, string? expectedTag = null)
+    {
+        RequireWrite();
+        var current = Find(fileId) ?? throw new FileNotFoundException("Fichier absent du partage (voir la corbeille).");
+        var plain = new MemoryStream();
+        using (var input = new FileStream(version.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var keyVersion = KeyVersionOf(input);
+            input.Position = 0;
+            var info = EncryptedFile.Decrypt(input, plain, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+            if (info.FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
+        }
+        plain.Position = 0;
+        return Write(current.Name, plain, DateTimeOffset.UtcNow, fileId, expectedTag ?? current.VersionTag);
+    }
+
     // ---------- Corbeille ----------
 
     private sealed record TrashOrigin(Guid? Parent, string? DeletedBy, DateTimeOffset DeletedAt);
@@ -667,7 +714,11 @@ public sealed class SecureFolder : IDisposable
     private void ArchiveVersion(Guid id, string sec)
     {
         var dir = MetaDir(System.IO.Path.Combine("versions", id.ToString()));
-        File.Move(sec, System.IO.Path.Combine(dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec"));
+        // Deux enregistrements dans la même milliseconde : la version suivante prend la milliseconde d'après.
+        var at = DateTime.UtcNow;
+        string target;
+        while (File.Exists(target = System.IO.Path.Combine(dir, $"{at:yyyyMMddHHmmssfff}.sec"))) at = at.AddMilliseconds(1);
+        File.Move(sec, target);
         foreach (var old in Directory.GetFiles(dir, "*.sec").Order(StringComparer.Ordinal).SkipLast(KeptVersions))
             File.Delete(old);
     }

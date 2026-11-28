@@ -41,6 +41,9 @@ public static class Program
                                                          Avec une clé de récupération (code demandé) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
+          algosafe versions lister <dossier> <fichier>
+          algosafe versions restaurer <dossier> <fichier> <numéro>
+                                                         Versions précédentes (10 gardées) ; la version remplacée reste dans l'historique
           algosafe corbeille lister|vider <dossier> [--jours 90]
           algosafe corbeille restaurer <dossier> <numéro ou nom>
                                                          Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
@@ -99,6 +102,7 @@ public static class Program
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
                 case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
+                case ("versions", "lister" or "restaurer"): return Versions(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
                 case ("services", "creer"): return CreateServices(a);
                 case ("services", "afficher"): return ShowServices(a);
@@ -408,6 +412,35 @@ public static class Program
             else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
         }
         return encrypt ? 0 : 1;
+    }
+
+    private static int Versions(Args a)
+    {
+        var restore = a.Positional(1) == "restaurer";
+        var path = a.RequirePositional(2, "dossier");
+        var name = a.RequirePositional(3, "fichier").Replace('\\', '/');
+        var protector = Protector(a);
+        var journal = LoadJournal(path);
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
+            restore ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
+        var file = folder.List().FirstOrDefault(e => FolderPaths.Same(e.Name, name))
+            ?? throw new ArgumentException($"« {name} » n'est pas dans ce dossier (voir : algosafe lister).");
+        var versions = folder.ListVersions(file.FileId);
+        if (!restore)
+        {
+            if (versions.Count == 0) { Console.WriteLine("Aucune version précédente."); return 0; }
+            for (int i = 0; i < versions.Count; i++)
+            {
+                var v = versions[i];
+                Console.WriteLine($"{i + 1,3}. remplacée le {v.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm}  {v.Length:N0} o  {v.AuthorSid}");
+            }
+            return 0;
+        }
+        var n = int.TryParse(a.RequirePositional(4, "numéro"), out var k) && k >= 1 && k <= versions.Count ? k
+            : throw new ArgumentException("Numéro de version inconnu (voir : algosafe versions lister).");
+        folder.RestoreVersion(file.FileId, versions[n - 1]);
+        Console.WriteLine($"Version {n} remise pour {file.Name} ; la version remplacée est gardée dans l'historique.");
+        return 0;
     }
 
     private static int Trash(Args a)
