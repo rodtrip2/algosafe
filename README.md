@@ -76,6 +76,18 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
+## Avis d'utilisation d'une clé de récupération
+
+`algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,
+un avis dans `.algosafe\avis` du dossier : clé utilisée, date, poste, compte, fichier, motif. L'avis est
+signé par la clé de récupération elle-même (RSA-PSS) : personne ne peut en fabriquer un au nom d'une clé
+sans son code. Si le dossier est injoignable, l'avis attend dans `%LOCALAPPDATA%\Algosafe\avis-en-attente`
+et part à la prochaine utilisation de l'outil ou de l'agent.
+
+L'agent d'un administrateur du dossier affiche une fenêtre à chaque nouvel avis (et une alerte si un
+avis est falsifié ou illisible) ; la liste reste dans le menu du dossier, « Avis de récupération ».
+En ligne de commande : `algosafe dossier avis <dossier>`.
+
 ## Agent dans l'Explorateur
 
 ```
@@ -113,7 +125,10 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
   signée par le cadre de pôle (changement de cadre, ré-emballage) est l'étape suivante.
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
   l'administrateur doit vérifier son empreinte de vive voix.
-- Pas encore d'avis automatique aux administrateurs quand une clé de récupération est utilisée.
+- L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans
+  l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
+  qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur
+  l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même.
 - Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.

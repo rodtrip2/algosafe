@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Security.Cryptography;
+using System.Text.Json;
 using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
@@ -27,7 +28,10 @@ public static class Program
                                                          Dépose des fichiers chiffrés (<UUID>.sec)
           algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
           algosafe dechiffrer <dossier> <chemin ou UUID> --sortie <dossier>
-                      [--recuperation <x.prive.json>]    Avec une clé de récupération (code demandé)
+                      [--recuperation <x.prive.json> [--motif <texte>]]
+                                                         Avec une clé de récupération (code demandé) :
+                                                         un avis signé est déposé pour les administrateurs
+          algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
 
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
@@ -39,6 +43,8 @@ public static class Program
         try
         {
             var a = new Args(args);
+            var sent = RecoveryNotices.FlushQueue();
+            if (sent > 0) Console.WriteLine($"{sent} avis de récupération en attente envoyé(s) aux administrateurs.");
             switch (a.Positional(0), a.Positional(1))
             {
                 case ("identite", "creer"): return CreateIdentity(a);
@@ -48,6 +54,7 @@ public static class Program
                 case ("dossier", "ajouter"): return AddMember(a);
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "transmettre"): return Transfer(a);
+                case ("dossier", "avis"): return ShowNotices(a);
                 case ("chiffrer", _): return EncryptFiles(a);
                 case ("lister", _): return ListFiles(a);
                 case ("dechiffrer", _): return DecryptFile(a);
@@ -226,19 +233,22 @@ public static class Program
         var journal = LoadJournal(path);
 
         FolderKeyRing ring;
+        RSA? recoveryKey = null;
+        string? recoveryLabel = null;
         var recoveryPath = a.Option("recuperation");
         if (recoveryPath is not null)
         {
             var priv = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(recoveryPath), JsonOptions)!;
             Console.Write($"Code de récupération « {priv.Label} » : ");
             var code = a.Option("code") ?? Console.ReadLine() ?? "";
-            using var rsa = RecoveryKeys.Open(priv, code);
-            ring = FolderKeys.UnlockWithRecovery(journal.Current, rsa);
             Console.WriteLine();
-            Console.WriteLine("Clé de récupération utilisée : les administrateurs du dossier en seront avertis (à venir dans l'agent).");
+            recoveryKey = RecoveryKeys.Open(priv, code);
+            recoveryLabel = priv.Label;
+            ring = FolderKeys.UnlockWithRecovery(journal.Current, recoveryKey);
         }
         else ring = FolderKeys.Unlock(journal.Current, Protector(a));
 
+        using var rsaScope = recoveryKey;
         using var folder = new SecureFolder(path, journal, ring, null, "");
         var files = folder.List();
         var entry = Guid.TryParse(Path.GetFileNameWithoutExtension(target), out var g)
@@ -246,6 +256,14 @@ public static class Program
             : files.FirstOrDefault(e => FolderPaths.Same(e.Name, target))
               ?? files.SingleOrDefault(e => FolderPaths.Same(e.Leaf, target)); // nom seul, s'il est unique
         if (entry is null) throw new FileNotFoundException("Fichier introuvable : " + target);
+        if (recoveryKey is not null)
+        {
+            // L'avis part (ou attend sur le poste) AVANT tout déchiffrement de contenu.
+            var notice = RecoveryNotices.Create(journal.Current.FolderId, recoveryKey, recoveryLabel!, entry.Name, a.Option("motif"));
+            Console.WriteLine(RecoveryNotices.Deliver(path, notice)
+                ? "Clé de récupération utilisée : un avis signé a été déposé pour les administrateurs du dossier."
+                : "Clé de récupération utilisée : dossier injoignable, l'avis partira à la prochaine utilisation de l'outil.");
+        }
         Directory.CreateDirectory(outDir);
         var tmp = Path.Combine(outDir, $".{Guid.NewGuid():N}.tmp");
         RemoteEntry info;
@@ -260,6 +278,16 @@ public static class Program
         File.SetLastWriteTimeUtc(dest, info.Modified.UtcDateTime);
         Console.WriteLine($"Déchiffré : {dest} (auteur {info.AuthorSid}, signature vérifiée)");
         return 0;
+    }
+
+    private static int ShowNotices(Args a)
+    {
+        var folder = a.RequirePositional(2, "dossier");
+        var journal = LoadJournal(folder);
+        var reports = RecoveryNotices.Read(folder, journal);
+        if (reports.Count == 0) { Console.WriteLine("Aucune clé de récupération n'a été utilisée sur ce dossier."); return 0; }
+        foreach (var r in reports) Console.WriteLine((r.Valid ? "  " : "! ") + r.Describe());
+        return reports.All(r => r.Valid) ? 0 : 1;
     }
 
     // ---------- Utilitaires ----------
