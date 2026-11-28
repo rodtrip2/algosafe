@@ -31,10 +31,10 @@ public class BackupTests
         Put(folder, "Comptes rendus/janvier.txt", "janvier");
         Put(folder, "accueil.txt", "accueil");
         var disk = TestData.TempDir();
-        var t0 = DateTimeOffset.UtcNow.AddDays(-1);
+        var t0 = DateTimeOffset.UtcNow.AddDays(-2);
         var first = BackupStore.Backup(disk, share, journal, owner.Protector, null, t0);
         Put(folder, "fevrier.txt", "février");
-        var second = BackupStore.Backup(disk, share, journal, owner.Protector, null, t0.AddHours(12));
+        var second = BackupStore.Backup(disk, share, journal, owner.Protector, null, t0.AddDays(1));
         Assert.True(second.NewObjects == 1, $"seul le nouveau fichier est copié ({second.NewObjects})");
 
         // Restauration de l'instantané le plus ancien : sans février.

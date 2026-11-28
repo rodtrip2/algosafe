@@ -112,6 +112,13 @@ code (propriétaire seulement ; l'ancien n'ouvre pas les fichiers écrits ensuit
 ajoute ou remplace la clé de dernier recours quand la liste des services change. Un dossier personnel ne
 peut pas être rattaché à un service.
 
+## Fichiers déposés en clair sur le partage
+
+Un fichier déposé directement sur le partage (sans passer par Algosafe) est lisible par quiconque a les
+droits du serveur. L'agent le détecte (toutes les 10 minutes) et prévient les membres ; un rédacteur le
+chiffre à son emplacement et retire la copie en clair par le menu du dossier, « Fichiers en clair sur le
+partage ». En ligne de commande : `algosafe dossier en-clair <dossier> [--chiffrer oui]`.
+
 ## Avis d'utilisation d'une clé de récupération
 
 `algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,
@@ -173,7 +180,12 @@ algosafe sauvegarde restaurer E:\ F:\ --vers D:\restauration [--dossier <UUID>] 
 ```
 
 Le disque reçoit `Algosafe-sauvegardes\<dossier>\objets` (contenu dédoublonné : seul ce qui a changé est
-copié) et `instantanes\<date>.json` (30 gardés). Les fichiers sont déjà chiffrés et copiés avec le
+copié) et `instantanes\<date>.json` (le dernier de chacun des 14 derniers jours, puis de chacune des 8
+semaines précédentes). **Garde-fou rançongiciel** : si plus de 20 % des fichiers ont changé depuis
+l'instantané précédent, la sauvegarde s'arrête et l'agent prévient ; « Sauvegarder quand même » (ou
+`--forcer oui`) la relance une fois les fichiers vérifiés. Chaque sauvegarde laisse une trace dans
+`.algosafe\sauvegardes` du partage : l'agent d'un administrateur prévient si personne n'a sauvegardé le
+dossier depuis 7 jours. Les fichiers sont déjà chiffrés et copiés avec le
 journal : le disque ne révèle ni noms ni contenus, et chacun ne sauvegarde que les dossiers dont il est
 membre. La restauration combine les disques de plusieurs personnes, faits à des dates différentes : pour
 chaque dossier, l'instantané le plus récent (ou le plus récent avant `--date`) ; chaque fichier est
@@ -225,5 +237,4 @@ installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le n
 - Agent : l'emplacement d'un fichier ou d'un
   sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
   autre sans pouvoir en changer le contenu ni le nom.
-- Sauvegarde : un fichier est lu entièrement en mémoire pour être copié (prototype) ; seuls les
-  30 derniers instantanés sont gardés par dossier et par disque.
+- Sauvegarde : un fichier est lu entièrement en mémoire pour être copié (prototype).

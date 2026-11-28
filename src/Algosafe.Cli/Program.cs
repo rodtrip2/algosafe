@@ -41,6 +41,8 @@ public static class Program
                                                          Avec une clé de récupération (code demandé) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
+          algosafe dossier en-clair <dossier> [--chiffrer oui]
+                                                         Fichiers déposés en clair sur le partage (et les chiffrer)
 
         Liste des services (signée par le cadre de pôle) :
           algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
@@ -54,7 +56,9 @@ public static class Program
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
         Sauvegarde chiffrée et versionnée (disque USB) :
-          algosafe sauvegarde faire <disque> <dossier> [...]   Instantané des dossiers (déjà chiffrés)
+          algosafe sauvegarde faire <disque> <dossier> [...] [--forcer oui]
+                                                         Instantané des dossiers (déjà chiffrés) ; arrêt si plus
+                                                         de 20 % des fichiers ont changé, sauf --forcer oui
           algosafe sauvegarde lister <disque> [...]
           algosafe sauvegarde restaurer <disque> [...] --vers <dossier> [--dossier <UUID>] [--date <aaaa-mm-jj>]
                       [--code personnel]                 Combine plusieurs disques ; prend l'instantané le plus récent
@@ -89,6 +93,7 @@ public static class Program
                 case ("dossier", "transmettre"): return Transfer(a);
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
+                case ("dossier", "en-clair"): return PlainFiles(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
                 case ("services", "creer"): return CreateServices(a);
                 case ("services", "afficher"): return ShowServices(a);
@@ -375,6 +380,24 @@ public static class Program
         return 0;
     }
 
+    private static int PlainFiles(Args a)
+    {
+        var path = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(path);
+        bool encrypt = a.Option("chiffrer") is "oui";
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
+            encrypt ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
+        var plain = folder.FindPlainFiles();
+        if (plain.Count == 0) { Console.WriteLine("Aucun fichier en clair sur le partage."); return 0; }
+        foreach (var p in plain)
+        {
+            if (encrypt) { folder.EncryptPlainFile(p); Console.WriteLine($"chiffré et retiré : {p.LogicalPath}"); }
+            else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
+        }
+        return encrypt ? 0 : 1;
+    }
+
     private static int ShowNotices(Args a)
     {
         var folder = a.RequirePositional(2, "dossier");
@@ -537,7 +560,8 @@ public static class Program
                     throw new UnauthorizedAccessException("vous n'êtes pas membre de ce dossier");
                 var lastResorts = LoadServices(a, folder)?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
                 var personal = BackupStore.PersonalKeysOf(journal.Current, lastResorts);
-                var r = BackupStore.Backup(disk, folder, journal, protector, personal);
+                var r = BackupStore.Backup(disk, folder, journal, protector, personal, force: a.Option("forcer") is "oui");
+                BackupStore.WriteMarker(folder, protector.CurrentUserSid);
                 Console.WriteLine($"{folder} : {r.Files} fichier(s), {r.NewObjects} nouveau(x) ({r.NewBytes:N0} o){(personal is null ? "" : ", dossier personnel")}.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)

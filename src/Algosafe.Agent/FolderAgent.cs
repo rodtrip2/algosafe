@@ -96,12 +96,71 @@ internal sealed class FolderAgent : IDisposable
     public string MySid => _protector.CurrentUserSid;
 
     /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
-    public Algosafe.Core.Backup.BackupResult BackupTo(string disk)
+    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false)
     {
         var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion);
         var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
         var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
-        return Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal);
+        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force);
+        try { Algosafe.Core.Backup.BackupStore.WriteMarker(_link.SharePath, MySid); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Trace de sauvegarde non écrite : " + ex.Message); }
+        return result;
+    }
+
+    /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
+    public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
+    public bool CanWrite => _folder?.CanWrite == true;
+    private readonly HashSet<string> _plainSeen = new(StringComparer.OrdinalIgnoreCase);
+    private DateTimeOffset _lastPlainCheck = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastBackupWarning = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Toutes les 10 minutes : un fichier déposé en clair sur le partage (sans passer par Algosafe) est lisible par
+    /// quiconque a les droits du serveur ; on le signale aux membres.
+    /// </summary>
+    private void CheckPlainFiles()
+    {
+        if (_folder is null || DateTimeOffset.UtcNow - _lastPlainCheck < TimeSpan.FromMinutes(10)) return;
+        _lastPlainCheck = DateTimeOffset.UtcNow;
+        PlainFiles = _folder.FindPlainFiles();
+        var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
+        if (fresh.Count == 0) return;
+        foreach (var p in fresh) _log("Fichier en clair sur le partage : " + p.PhysicalPath);
+        Notify?.Invoke("Fichier en clair sur le partage",
+            $"{Name} : {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? $" et {fresh.Count - 3} autre(s)" : "")}. "
+            + (CanWrite ? "Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer." : "Prévenez un rédacteur du dossier."));
+    }
+
+    /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
+    public int EncryptPlainFiles()
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            int n = 0;
+            foreach (var p in _folder.FindPlainFiles())
+            {
+                _folder.EncryptPlainFile(p);
+                _log("Chiffré et retiré du partage : " + p.PhysicalPath);
+                n++;
+            }
+            _lastPlainCheck = DateTimeOffset.MinValue;
+            PlainFiles = [];
+            Run();
+            return n;
+        }
+    }
+
+    /// <summary>Administrateurs : prévenir une fois par jour si personne n'a sauvegardé le dossier depuis 7 jours.</summary>
+    private void CheckBackupAge()
+    {
+        if (_folder is null || !IsAdmin || DateTimeOffset.UtcNow - _lastBackupWarning < TimeSpan.FromDays(1)) return;
+        var created = _folder.Journal.Entries[0].Timestamp;
+        var last = Algosafe.Core.Backup.BackupStore.LatestMarker(_link.SharePath)?.Taken ?? created;
+        var days = (int)(DateTimeOffset.UtcNow - last).TotalDays;
+        if (days < 7) return;
+        _lastBackupWarning = DateTimeOffset.UtcNow;
+        Notify?.Invoke("Dossier non sauvegardé", $"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.");
     }
     public IdentityStore Identities => _identities;
     public event Action<string, string>? Notify;
@@ -311,6 +370,8 @@ internal sealed class FolderAgent : IDisposable
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             CheckNotices();
+            CheckPlainFiles();
+            CheckBackupAge();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))

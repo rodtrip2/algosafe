@@ -19,6 +19,18 @@ public sealed record BackupEnvelope(string Label, byte[]? RecoveryPublicKey, str
 /// <summary>Clé de sauvegarde d'un dossier personnel : emballée pour le code personnel et pour les comptes qui sauvegardent, jamais pour la clé de dernier recours.</summary>
 public sealed record BackupKeyFile(Guid FolderId, IReadOnlyList<BackupEnvelope> Envelopes);
 
+/// <summary>Sauvegarde arrêtée : trop de fichiers ont changé depuis l'instantané précédent (rançongiciel ?).</summary>
+public sealed class SuspiciousChangeException(int changed, int total)
+    : IOException($"{changed} fichier(s) sur {total} ont changé depuis la dernière sauvegarde (plus de 20 %) : sauvegarde arrêtée par précaution. " +
+                  "Vérifiez que les fichiers s'ouvrent normalement, puis forcez la sauvegarde.")
+{
+    public int Changed { get; } = changed;
+    public int Total { get; } = total;
+}
+
+/// <summary>Trace laissée sur le partage par chaque sauvegarde (qui, quand), pour prévenir le propriétaire d'un dossier que personne ne sauvegarde.</summary>
+public sealed record BackupMarker(string Sid, string Machine, DateTimeOffset Taken);
+
 /// <summary>Résultat d'une sauvegarde de dossier.</summary>
 public sealed record BackupResult(Guid FolderId, int Files, int NewObjects, long NewBytes, string SnapshotPath);
 
@@ -33,7 +45,11 @@ public static class BackupStore
 {
     public const int CurrentFormat = 1;
     public const string RootName = "Algosafe-sauvegardes";
-    public const int KeptSnapshots = 30;
+    public const int KeptDaily = 14;
+    public const int KeptWeekly = 8;
+    /// <summary>Au-delà de cette part de fichiers changés, la sauvegarde s'arrête (sauf si elle est forcée).</summary>
+    public const double SuspiciousShare = 0.20;
+    private const int SuspiciousMinimum = 10;
     private const string KeyFileName = "cle-sauvegarde.json";
 
     public static string FolderRoot(string disk, Guid folderId) => Path.Combine(disk, RootName, folderId.ToString());
@@ -43,7 +59,7 @@ public static class BackupStore
     /// null pour un dossier de service. <paramref name="protector"/> sert à emballer la clé de sauvegarde pour le compte courant.
     /// </summary>
     public static BackupResult Backup(string disk, string sharedFolder, FolderJournal journal, IMemberKeyProtector protector,
-        IReadOnlyList<RecoveryPublicKey>? personalKeys = null, DateTimeOffset? now = null)
+        IReadOnlyList<RecoveryPublicKey>? personalKeys = null, DateTimeOffset? now = null, bool force = false)
     {
         var folderId = journal.Current.FolderId;
         var root = FolderRoot(disk, folderId);
@@ -73,6 +89,15 @@ public static class BackupStore
                 File.Move(tmp, obj, overwrite: true);
                 newObjects++;
                 newBytes += stored.Length;
+            }
+            // Garde-fou rançongiciel : si plus de 20 % des fichiers ont changé, on ne remplace pas les bonnes sauvegardes.
+            var previous = Snapshots(disk, folderId).LastOrDefault().Snapshot;
+            if (!force && previous is not null && previous.Entries.Count >= SuspiciousMinimum)
+            {
+                var before = previous.Entries.ToDictionary(e => e.Path, e => e.Hash, StringComparer.OrdinalIgnoreCase);
+                var now2 = entries.ToDictionary(e => e.Path, e => e.Hash, StringComparer.OrdinalIgnoreCase);
+                int changed = before.Count(b => !now2.TryGetValue(b.Key, out var h) || h != b.Value);
+                if (changed > SuspiciousShare * before.Count) throw new SuspiciousChangeException(changed, before.Count);
             }
             var taken = now ?? DateTimeOffset.UtcNow;
             var snapshot = new Snapshot(CurrentFormat, folderId, taken, Environment.MachineName, Environment.UserName, key is not null, entries);
@@ -175,17 +200,68 @@ public static class BackupStore
         return Path.Combine(root, "objets", hash[..2], hash);
     }
 
-    /// <summary>Garde les <see cref="KeptSnapshots"/> derniers instantanés et efface les objets qui ne servent plus.</summary>
+    /// <summary>
+    /// Garde le dernier instantané de chacun des 14 derniers jours sauvegardés et de chacune des 8 semaines précédentes,
+    /// puis efface les objets qui ne servent plus.
+    /// </summary>
     private static void Prune(string root)
     {
         var dir = Path.Combine(root, "instantanes");
-        var all = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).ToList();
-        if (all.Count <= KeptSnapshots) return;
-        foreach (var old in all.Take(all.Count - KeptSnapshots)) File.Delete(old);
-        var used = all.Skip(all.Count - KeptSnapshots)
-            .SelectMany(p => JsonSerializer.Deserialize<Snapshot>(File.ReadAllBytes(p), Json.Options)!.Entries.Select(e => e.Hash)).ToHashSet();
+        var all = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal)
+            .Select(p => (Path: p, Snap: JsonSerializer.Deserialize<Snapshot>(File.ReadAllBytes(p), Json.Options)!)).ToList();
+        var keep = KeepSet(all.Select(x => (x.Path, x.Snap.Taken)).ToList());
+        if (keep.Count == all.Count) return;
+        foreach (var x in all.Where(x => !keep.Contains(x.Path))) File.Delete(x.Path);
+        var used = all.Where(x => keep.Contains(x.Path)).SelectMany(x => x.Snap.Entries.Select(e => e.Hash)).ToHashSet();
         foreach (var obj in Directory.EnumerateFiles(Path.Combine(root, "objets"), "*", SearchOption.AllDirectories).ToList())
             if (!used.Contains(Path.GetFileName(obj))) File.Delete(obj);
+    }
+
+    /// <summary>Instantanés gardés : le plus récent de chaque jour (14 jours), puis de chaque semaine (8 semaines).</summary>
+    public static HashSet<string> KeepSet(IReadOnlyList<(string Path, DateTimeOffset Taken)> snapshots)
+    {
+        var newestFirst = snapshots.OrderByDescending(s => s.Taken).ToList();
+        var keep = new HashSet<string>();
+        var days = newestFirst.GroupBy(s => s.Taken.UtcDateTime.Date).Take(KeptDaily).ToList();
+        foreach (var d in days) keep.Add(d.First().Path);
+        var oldestDaily = days.Count == KeptDaily ? days[^1].Key : DateTime.MinValue;
+        foreach (var w in newestFirst.Where(s => s.Taken.UtcDateTime.Date < oldestDaily)
+                     .GroupBy(s => System.Globalization.ISOWeek.GetYear(s.Taken.UtcDateTime) * 100 + System.Globalization.ISOWeek.GetWeekOfYear(s.Taken.UtcDateTime))
+                     .Take(KeptWeekly))
+            keep.Add(w.First().Path);
+        return keep;
+    }
+
+    // ---------- Traces de sauvegarde sur le partage ----------
+
+    public static string MarkerDirectory(string folder) => Path.Combine(folder, FolderJournal.MetaDirectory, "sauvegardes");
+
+    /// <summary>Note sur le partage que ce compte vient de sauvegarder le dossier (un fichier par compte, remplacé à chaque fois).</summary>
+    public static void WriteMarker(string folder, string sid, DateTimeOffset? taken = null)
+    {
+        var dir = MarkerDirectory(folder);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, sid + ".json");
+        File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(new BackupMarker(sid, Environment.MachineName, taken ?? DateTimeOffset.UtcNow), Json.Options));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    /// <summary>Dernière sauvegarde du dossier, tous comptes confondus (null : jamais sauvegardé).</summary>
+    public static BackupMarker? LatestMarker(string folder)
+    {
+        var dir = MarkerDirectory(folder);
+        if (!Directory.Exists(dir)) return null;
+        BackupMarker? latest = null;
+        foreach (var f in Directory.EnumerateFiles(dir, "*.json"))
+        {
+            try
+            {
+                var m = JsonSerializer.Deserialize<BackupMarker>(File.ReadAllBytes(f), Json.Options);
+                if (m is not null && (latest is null || m.Taken > latest.Taken)) latest = m;
+            }
+            catch (Exception ex) when (ex is JsonException or IOException) { }
+        }
+        return latest;
     }
 
     // ---------- Clé de sauvegarde des dossiers personnels ----------

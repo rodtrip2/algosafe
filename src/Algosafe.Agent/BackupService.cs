@@ -54,7 +54,10 @@ internal sealed class BackupService : IDisposable
     }
 
     /// <summary>Sauvegarde tous les dossiers maintenant (menu de l'icône).</summary>
-    public void RunNow(bool silent = false)
+    /// <summary>Le garde-fou a arrêté la dernière sauvegarde (trop de fichiers changés).</summary>
+    public bool Blocked { get; private set; }
+
+    public void RunNow(bool silent = false, bool force = false)
     {
         if (_config.Backup is not { } disk)
         {
@@ -66,13 +69,21 @@ internal sealed class BackupService : IDisposable
         try
         {
             int ok = 0, failed = 0;
+            Blocked = false;
             foreach (var a in _agents())
             {
                 try
                 {
-                    var r = a.BackupTo(disk);
+                    var r = a.BackupTo(disk, force);
                     _log($"{a.Name} : {r.Files} fichier(s), {r.NewObjects} nouveau(x), {r.NewBytes:N0} o.");
                     ok++;
+                }
+                catch (Algosafe.Core.Backup.SuspiciousChangeException ex)
+                {
+                    Blocked = true;
+                    _log($"{a.Name} : {ex.Message}");
+                    _notify("Sauvegarde arrêtée par précaution", $"{a.Name} : {ex.Changed} fichiers sur {ex.Total} ont changé. Vérifiez qu'ils s'ouvrent, puis « Sauvegarder quand même ».", ToolTipIcon.Warning);
+                    failed++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
                 {

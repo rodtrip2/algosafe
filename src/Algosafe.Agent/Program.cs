@@ -335,6 +335,8 @@ internal sealed class TrayApp : IDisposable
             };
             folder.DropDownItems.Add(offline);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
+            if (a.PlainFiles.Count > 0)
+                folder.DropDownItems.Add($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", null, (_, _) => ShowPlainFiles(a));
             folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
@@ -352,6 +354,13 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add(_config.Backup is null ? "Sauvegarder maintenant (aucun disque réglé)"
             : $"Sauvegarder maintenant sur {_config.Backup}" + (last is null ? "" : $" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})"),
             null, (_, _) => Task.Run(() => _backup.RunNow()));
+        if (_backup.Blocked)
+            menu.Items.Add("Sauvegarder quand même (garde-fou rançongiciel)", null, (_, _) =>
+            {
+                if (MessageBox.Show("Plus de 20 % des fichiers ont changé depuis la dernière sauvegarde. Si les fichiers s'ouvrent normalement, continuer ?",
+                        "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    Task.Run(() => _backup.RunNow(force: true));
+            });
         menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
@@ -372,6 +381,24 @@ internal sealed class TrayApp : IDisposable
         UpdateService.Restart();
         Dispose();
         Application.Exit();
+    }
+
+    /// <summary>Fichiers déposés en clair sur le partage : liste, et chiffrement immédiat pour les rédacteurs.</summary>
+    private void ShowPlainFiles(FolderAgent a)
+    {
+        var list = string.Join("\n", a.PlainFiles.Take(15).Select(p => $"• {p.LogicalPath} ({p.Length:N0} o)")) + (a.PlainFiles.Count > 15 ? $"\n… et {a.PlainFiles.Count - 15} autre(s)" : "");
+        var text = $"Ces fichiers ont été déposés directement sur le partage de « {a.Name} », sans chiffrement : quiconque a les droits du serveur peut les lire.\n\n{list}";
+        if (!a.CanWrite) { MessageBox.Show(text + "\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (MessageBox.Show(text + "\n\nLes chiffrer maintenant et retirer les copies en clair du partage ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        Task.Run(() =>
+        {
+            try { var n = a.EncryptPlainFiles(); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", $"{n} fichier(s) chiffré(s) et retiré(s) du partage.", ToolTipIcon.Info), null); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                _log($"[{a.Name}] Chiffrement des fichiers en clair : {ex}");
+                _ui.Post(_ => MessageBox.Show("Chiffrement impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+            }
+        });
     }
 
     private void ShowShare(FolderAgent a)
