@@ -17,6 +17,7 @@ internal sealed class ShareForm : Form
     private readonly Button _add = new() { Text = "Ajouter…", AutoSize = true };
     private readonly Button _role = new() { Text = "Changer le rôle…", AutoSize = true };
     private readonly Button _remove = new() { Text = "Retirer", AutoSize = true };
+    private readonly Button _expiry = new() { Text = "Date de fin…", AutoSize = true };
     private readonly Button _transfer = new() { Text = "Transmettre la propriété…", AutoSize = true };
     private FolderKeyRecord? _current;
 
@@ -26,15 +27,16 @@ internal sealed class ShareForm : Form
         _mySid = mySid;
         _changed = changed;
         Text = $"Partager « {folderName} » — Algosafe";
-        Width = 720; Height = 460;
+        Width = 840; Height = 460;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = SystemIcons.Shield;
         _list.Columns.Add("Personne", 260);
         _list.Columns.Add("Rôle", 140);
         _list.Columns.Add("Empreinte de sa clé", 280);
+        _list.Columns.Add("Jusqu'au", 110);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
         var close = new Button { Text = "Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([_add, _role, _remove, _transfer, close]);
+        buttons.Controls.AddRange([_add, _role, _expiry, _remove, _transfer, close]);
         Controls.Add(_list);
         Controls.Add(buttons);
         Controls.Add(_header);
@@ -42,6 +44,7 @@ internal sealed class ShareForm : Form
         _add.Click += (_, _) => Guarded(AddMember);
         _role.Click += (_, _) => Guarded(ChangeRole);
         _remove.Click += (_, _) => Guarded(RemoveMember);
+        _expiry.Click += (_, _) => Guarded(ChangeExpiry);
         _transfer.Click += (_, _) => Guarded(Transfer);
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         Load += (_, _) => Guarded(Reload);
@@ -56,7 +59,8 @@ internal sealed class ShareForm : Form
         _list.Items.Clear();
         foreach (var m in _current.Members.OrderBy(m => m.Role).ThenBy(m => NameOf(m.Sid), StringComparer.CurrentCultureIgnoreCase))
         {
-            var item = new ListViewItem([NameOf(m.Sid) + (m.Sid == _mySid ? " (vous)" : ""), Capitalize(m.Role.ToFrench()), FolderAccess.Fingerprint(m.SigningPublicKey)]) { Tag = m };
+            var item = new ListViewItem([NameOf(m.Sid) + (m.Sid == _mySid ? " (vous)" : ""), Capitalize(m.Role.ToFrench()), FolderAccess.Fingerprint(m.SigningPublicKey),
+                m.Expires is { } end ? end.LocalDateTime.ToString("dd/MM/yyyy") : ""]) { Tag = m };
             _list.Items.Add(item);
         }
         var recovery = string.Join(", ", _current.Recovery.Select(r => r.Label));
@@ -73,6 +77,7 @@ internal sealed class ShareForm : Form
         _add.Enabled = admin;
         _role.Enabled = admin && s is not null && s.Role != Role.Owner;
         _remove.Enabled = admin && s is not null && s.Role != Role.Owner;
+        _expiry.Enabled = admin && s is not null && !s.Role.IsAdmin();
         _transfer.Enabled = MyRole == Role.Owner && s is not null && s.Sid != _mySid;
     }
 
@@ -80,9 +85,22 @@ internal sealed class ShareForm : Form
     {
         using var dlg = new AddMemberDialog(_access);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint);
-        Done($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToFrench()}.");
+        _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint, dlg.Expires);
+        Done($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToFrench()}"
+            + (dlg.Expires is { } end ? $", jusqu'au {end.LocalDateTime:dd/MM/yyyy} (accès retiré automatiquement ensuite)." : "."));
     }
+
+    private void ChangeExpiry()
+    {
+        var m = Selected!;
+        using var dlg = new ExpiryDialog(NameOf(m.Sid), m.Expires);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _access.SetExpiry(m.Sid, dlg.Expires);
+        Done(dlg.Expires is { } end ? $"Accès de {NameOf(m.Sid)} jusqu'au {end.LocalDateTime:dd/MM/yyyy}." : $"Accès de {NameOf(m.Sid)} sans date de fin.");
+    }
+
+    /// <summary>Fin d'accès : le jour choisi à 23:59, heure locale.</summary>
+    internal static DateTimeOffset EndOfDay(DateTime day) => new(DateTime.SpecifyKind(day.Date.AddDays(1).AddMinutes(-1), DateTimeKind.Local));
 
     private void ChangeRole()
     {
@@ -98,7 +116,7 @@ internal sealed class ShareForm : Form
         var m = Selected!;
         if (MessageBox.Show(this,
                 $"Retirer {NameOf(m.Sid)} du dossier ?\n\nUne nouvelle clé sera créée : la personne ne pourra pas lire les fichiers écrits ou modifiés ensuite. " +
-                "Les fichiers qu'elle pouvait déjà lire ne sont pas re-chiffrés.",
+                "Les fichiers existants sont ensuite rechiffrés par votre agent, peu à peu.",
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _access.Remove(m.Sid);
         Done($"{NameOf(m.Sid)} a été retiré(e) du dossier.");
@@ -163,6 +181,8 @@ internal sealed class AddMemberDialog : Form
     private readonly TextBox _account = new() { Width = 300 };
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
     private readonly ComboBox _role = RoleDialog.RoleBox(Role.Reader);
+    private readonly CheckBox _temporary = new() { Text = "Accès temporaire, jusqu'au :", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, Enabled = false, MinDate = DateTime.Today, Value = DateTime.Today.AddMonths(1) };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(460, 0) };
 
     public AddMemberDialog(FolderAccess access)
@@ -183,18 +203,21 @@ internal sealed class AddMemberDialog : Form
         layout.Controls.Add(_fingerprint, 1, 1);
         layout.Controls.Add(new Label { Text = "Rôle :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
         layout.Controls.Add(_role, 1, 2);
+        layout.Controls.Add(_temporary, 0, 3);
+        layout.Controls.Add(_until, 1, 3);
+        _temporary.CheckedChanged += (_, _) => _until.Enabled = _temporary.Checked;
         layout.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(460, 0),
             Text = "Demandez à la personne d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
                    "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel.",
-        }, 0, 3);
-        layout.SetColumnSpan(layout.GetControlFromPosition(0, 3)!, 2);
-        layout.Controls.Add(_status, 0, 4);
+        }, 0, 4);
+        layout.SetColumnSpan(layout.GetControlFromPosition(0, 4)!, 2);
+        layout.Controls.Add(_status, 0, 5);
         layout.SetColumnSpan(_status, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
-        layout.Controls.Add(buttons, 0, 5);
+        layout.Controls.Add(buttons, 0, 6);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -205,6 +228,7 @@ internal sealed class AddMemberDialog : Form
     public string? Sid { get; private set; }
     public Role Role => RoleDialog.RoleOf(_role);
     public string SpokenFingerprint => _fingerprint.Text;
+    public DateTimeOffset? Expires => _temporary.Checked ? ShareForm.EndOfDay(_until.Value) : null;
 
     private new void Validate()
     {
@@ -212,8 +236,45 @@ internal sealed class AddMemberDialog : Form
         if (Sid is null) { _status.Text = "Compte introuvable dans le domaine."; return; }
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = "Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent."; return; }
         if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < 8) { _status.Text = "Saisissez au moins 8 caractères de l'empreinte."; return; }
+        if (_temporary.Checked && Role.IsAdmin()) { _status.Text = "Un co-administrateur ne peut pas avoir d'accès temporaire."; return; }
         DialogResult = DialogResult.OK;
     }
+}
+
+/// <summary>Date de fin d'accès d'un membre (ou aucune).</summary>
+internal sealed class ExpiryDialog : Form
+{
+    private readonly CheckBox _temporary = new() { Text = "Accès temporaire, jusqu'au :", AutoSize = true };
+    private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, MinDate = DateTime.Today };
+
+    public ExpiryDialog(string who, DateTimeOffset? current)
+    {
+        Text = "Date de fin d'accès";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        _temporary.Checked = current is not null;
+        _until.Value = current is { } c && c.LocalDateTime.Date >= DateTime.Today ? c.LocalDateTime.Date : DateTime.Today.AddMonths(1);
+        _until.Enabled = _temporary.Checked;
+        _temporary.CheckedChanged += (_, _) => _until.Enabled = _temporary.Checked;
+        var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(new Label { Text = $"Accès de {who} :", AutoSize = true });
+        layout.Controls.Add(_temporary);
+        layout.Controls.Add(_until);
+        layout.Controls.Add(new Label { Text = "Le lendemain, l'agent d'un administrateur retire l'accès et rechiffre les fichiers.", AutoSize = true, MaximumSize = new Size(360, 0) });
+        var buttons = new FlowLayoutPanel { AutoSize = true };
+        buttons.Controls.AddRange([ok, cancel]);
+        layout.Controls.Add(buttons);
+        Controls.Add(layout);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    public DateTimeOffset? Expires => _temporary.Checked ? ShareForm.EndOfDay(_until.Value) : null;
 }
 
 /// <summary>Choix d'un rôle (hors propriétaire, qui se transmet).</summary>

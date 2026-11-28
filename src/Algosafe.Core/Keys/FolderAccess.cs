@@ -30,12 +30,29 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     /// <summary>Clé publique de signature d'un compte, lue dans l'annuaire (null s'il n'a pas encore d'identité Algosafe).</summary>
     public byte[]? PublicKeyOf(string sid) => identities.Find(sid)?.PublicKey;
 
-    public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint)
+    public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint, DateTimeOffset? expires = null)
     {
         var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.");
         if (!FingerprintMatches(publicKey, spokenFingerprint))
             throw new UnauthorizedAccessException("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le cadre de santé.");
-        return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key));
+        return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key, expires));
+    }
+
+    /// <summary>Fixe, change ou retire (null) la date de fin d'accès d'un membre.</summary>
+    public FolderKeyRecord SetExpiry(string sid, DateTimeOffset? expires) =>
+        Change((journal, _, key) => FolderKeys.SetExpiry(journal.Current, sid, expires, protector, key));
+
+    /// <summary>Retire les accès temporaires terminés (agent d'un administrateur) ; null s'il n'y en a pas.</summary>
+    public FolderKeyRecord? RemoveExpired(DateTimeOffset now)
+    {
+        if (FolderKeys.Expired(Current, now).Count == 0) return null;
+        return Change((journal, ring, key) =>
+        {
+            var (record, newRing) = FolderKeys.RemoveExpired(journal.Current, ring, now, protector, key)
+                ?? throw new IOException("Accès déjà retirés par un autre administrateur.");
+            newRing.Dispose();
+            return record;
+        });
     }
 
     public FolderKeyRecord SetRole(string sid, Role role) =>

@@ -153,7 +153,11 @@ redémarrer l'agent ; « Retirer de cet ordinateur » le détache (les fichiers 
 Pour chaque dossier : « Partager… » (administrateurs ; « Membres du dossier… » pour
 les autres) affiche les membres, leurs rôles et l'empreinte de leur clé, et permet d'ajouter une
 personne (compte du domaine + empreinte qu'elle lit de vive voix), de changer un rôle, de retirer
-quelqu'un (nouvelle version de clé) et de transmettre la propriété. « Mon empreinte… » affiche
+quelqu'un (nouvelle version de clé) et de transmettre la propriété. Un lecteur ou un rédacteur peut avoir un
+**accès temporaire** (« Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ; en ligne de commande
+`--jusqu-au AAAA-MM-JJ` et `algosafe dossier fin-acces`) : la date est signée dans la liste d'accès, l'agent d'un
+administrateur retire la personne le lendemain (puis rechiffre les fichiers), et la personne est prévenue 3 jours avant.
+« Mon empreinte… » affiche
 l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
 
 `algosafe-agent installer [--services <liste> --empreinte <hex>]` copie l'agent dans

@@ -30,7 +30,8 @@ public static class Program
           algosafe dossier service <dossier> [--service <nom>]
                                                          Applique la liste des services (nouveau cadre, autre service)
           algosafe dossier afficher <dossier>
-          algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex lu par la personne>]
+          algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex lu par la personne>] [--jusqu-au AAAA-MM-JJ]
+          algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
           algosafe chiffrer <dossier> <fichier> [...] [--dans <sous-dossier>]
@@ -98,6 +99,7 @@ public static class Program
                 case ("dossier", "afficher"): return ShowFolder(a);
                 case ("dossier", "ajouter"): return AddMember(a);
                 case ("dossier", "retirer"): return RemoveMember(a);
+                case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
@@ -243,7 +245,7 @@ public static class Program
         Console.WriteLine($"Version de clé {c.KeyVersion}, {journal.Entries.Count} entrée(s) de journal vérifiée(s).");
         Console.WriteLine("Membres :");
         foreach (var m in c.Members.OrderBy(m => m.Role))
-            Console.WriteLine($"  {m.Role.ToFrench(),-18} {m.Sid}  empreinte {Fingerprint(m.SigningPublicKey)[..19]}…");
+            Console.WriteLine($"  {m.Role.ToFrench(),-18} {m.Sid}  empreinte {Fingerprint(m.SigningPublicKey)[..19]}…{(m.Expires is { } end ? $"  jusqu'au {end.LocalDateTime:dd/MM/yyyy HH:mm}" : "")}");
         Console.WriteLine("Clés de récupération :");
         foreach (var r in c.Recovery) Console.WriteLine($"  {r.Label}");
         return 0;
@@ -262,8 +264,32 @@ public static class Program
         var journal = LoadJournal(folder);
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
-        journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key));
-        Console.WriteLine($"{sid} : {role.ToFrench()}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}");
+        var until = a.Option("jusqu-au") is { } d ? EndOfDay(d) : (DateTimeOffset?)null;
+        journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key, until));
+        Console.WriteLine($"{sid} : {role.ToFrench()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}");
+        return 0;
+    }
+
+    /// <summary>Fin d'accès : la date donnée, à 23:59 heure locale.</summary>
+    private static DateTimeOffset EndOfDay(string date)
+    {
+        if (!DateTime.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day))
+            throw new ArgumentException("Date attendue au format AAAA-MM-JJ.");
+        var end = DateTime.SpecifyKind(day.Date.AddDays(1).AddMinutes(-1), DateTimeKind.Local);
+        return new DateTimeOffset(end);
+    }
+
+    private static int SetExpiry(Args a)
+    {
+        var folder = a.RequirePositional(2, "dossier");
+        var sid = a.Require("sid");
+        var date = a.Require("date");
+        var protector = Protector(a);
+        var journal = LoadJournal(folder);
+        using var key = Identities(a, folder).OpenOwn(protector);
+        DateTimeOffset? until = date is "aucune" or "non" ? null : EndOfDay(date);
+        journal.Append(FolderKeys.SetExpiry(journal.Current, sid, until, protector, key));
+        Console.WriteLine(until is { } u ? $"{sid} : accès jusqu'au {u.LocalDateTime:dd/MM/yyyy} (retiré ensuite par l'agent d'un administrateur)." : $"{sid} : accès sans date de fin.");
         return 0;
     }
 
