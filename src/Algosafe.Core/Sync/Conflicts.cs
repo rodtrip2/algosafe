@@ -32,10 +32,8 @@ public static partial class Conflicts
     /// <summary>Garder sa version : le contenu de la copie remplace le fichier (même identifiant), la copie va dans la corbeille.</summary>
     public static RemoteEntry KeepCopy(SecureFolder folder, ConflictPair pair)
     {
-        var ms = new MemoryStream();
-        var info = folder.DecryptTo(pair.Copy.FileId, ms);
-        ms.Position = 0;
-        var entry = folder.Write(pair.Original.Name, ms, info.Modified, pair.Original.FileId, pair.Original.VersionTag);
+        // Rechiffré en flux : un gros fichier ne passe pas par la mémoire.
+        var entry = folder.WriteFrom(pair.Copy.FileId, pair.Original.Name, pair.Original.FileId, pair.Original.VersionTag);
         folder.Delete(pair.Copy.FileId, pair.Copy.VersionTag);
         return entry;
     }
