@@ -104,6 +104,16 @@ public static class FolderKeys
 {
     public const int CurrentFormat = 1;
 
+    /// <summary>
+    /// Format 2 : au moins un membre sans domaine (identifiant « K-… », enveloppe chiffrée pour sa clé publique).
+    /// Un agent antérieur refuse ce dossier proprement au lieu de mal le lire. Sans membre sans domaine : format 1, inchangé.
+    /// </summary>
+    public const int KeyIdFormat = 2;
+
+    /// <summary>Format attendu d'une entrée d'après ses membres.</summary>
+    public static int FormatFor(IEnumerable<MemberEntry> members) =>
+        members.Any(m => OffDomainIdentity.IsKeyId(m.Sid)) ? KeyIdFormat : CurrentFormat;
+
     /// <summary>Crée un dossier : le compte courant en est le propriétaire.</summary>
     public static (FolderKeyRecord Record, FolderKeyRing Ring) Create(IMemberKeyProtector protector, SigningKey ownerKey,
         IReadOnlyList<RecoveryPublicKey> recovery, string? service = null)
@@ -112,7 +122,7 @@ public static class FolderKeys
         var key = Primitives.RandomKey();
         var sid = protector.CurrentUserSid;
         var owner = new MemberEntry(sid, Role.Owner, ownerKey.PublicKey, protector.Protect(sid, key));
-        var record = new FolderKeyRecord(CurrentFormat, Guid.NewGuid(), service, 1, 1, [owner],
+        var record = new FolderKeyRecord(FormatFor([owner]), Guid.NewGuid(), service, 1, 1, [owner],
             WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), key), [], null, sid, DateTimeOffset.UtcNow);
         return (Sign(record, ownerKey), new FolderKeyRing(new() { [1] = key }, 1));
     }
@@ -272,7 +282,8 @@ public static class FolderKeys
     /// <summary>Vérifie la première entrée : signée par son propriétaire, sans précédent.</summary>
     public static void VerifyGenesis(FolderKeyRecord first)
     {
-        Require(first.Format == CurrentFormat, "Format de fichier de clé non pris en charge.");
+        Require(first.Format == FormatFor(first.Members), "Format de fichier de clé non pris en charge.");
+        RequireKeyIdsBound(first);
         Require(first.Sequence == 1 && first.PreviousHash is null && first.KeyVersion == 1 && first.History.Count == 0,
             "Première entrée du journal invalide.");
         Require(first.Members.Count(m => m.Role == Role.Owner) == 1 && first.AuthorSid == first.Owner.Sid,
@@ -290,7 +301,8 @@ public static class FolderKeys
     /// (null : la liste n'est pas disponible, la cohérence sera vérifiée par l'agent d'un administrateur).</param>
     public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next, Func<long, Services.ServiceListRecord?>? services = null)
     {
-        Require(next.Format == CurrentFormat, "Format de fichier de clé non pris en charge.");
+        Require(next.Format == FormatFor(next.Members), "Format de fichier de clé non pris en charge.");
+        RequireKeyIdsBound(next);
         Require(next.FolderId == previous.FolderId, "L'entrée concerne un autre dossier.");
         Require(next.Sequence == previous.Sequence + 1, "Numéro d'entrée inattendu.");
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
@@ -365,11 +377,16 @@ public static class FolderKeys
         if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException("Clé de signature inattendue pour ce compte.");
         var record = current with
         {
-            Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
+            Format = FormatFor(members), Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
             History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
         };
         return Sign(record, author);
     }
+
+    /// <summary>Un membre sans domaine est désigné par l'empreinte de sa clé de signature : l'une ne va pas sans l'autre.</summary>
+    private static void RequireKeyIdsBound(FolderKeyRecord record) =>
+        Require(record.Members.All(m => !OffDomainIdentity.IsKeyId(m.Sid) || m.Sid == OffDomainIdentity.IdFor(m.SigningPublicKey)),
+            "Identifiant de membre sans domaine incohérent avec sa clé de signature.");
 
     private static FolderKeyRecord Sign(FolderKeyRecord record, SigningKey author) =>
         record with { Signature = author.Sign(record.SignedBytes()) };

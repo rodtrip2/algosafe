@@ -41,7 +41,13 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
             throw new ArgumentException("SID invalide.", nameof(sid));
         if (LocalUserOnly && sid != CurrentUserSid)
             throw new InvalidOperationException("Mode d'essai hors domaine : impossible de chiffrer pour un autre compte que le vôtre.");
-        int status = NCryptCreateProtectionDescriptor(LocalUserOnly ? "LOCAL=user" : "SID=" + sid, 0, out var hDesc);
+        return ProtectWith(LocalUserOnly ? "LOCAL=user" : "SID=" + sid, secret);
+    }
+
+    /// <summary>Chiffre pour un descripteur DPAPI-NG (« SID=… », « LOCAL=user »).</summary>
+    internal static byte[] ProtectWith(string descriptor, ReadOnlySpan<byte> secret)
+    {
+        int status = NCryptCreateProtectionDescriptor(descriptor, 0, out var hDesc);
         if (status != 0) throw new ExternalException($"NCryptCreateProtectionDescriptor : 0x{status:X8}", status);
         try
         {
@@ -63,9 +69,17 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
 
     public byte[]? TryUnprotect(byte[] blob)
     {
-        LastStatus = NCryptUnprotectSecret(IntPtr.Zero, NCRYPT_SILENT_FLAG, blob, (uint)blob.Length,
+        var data = UnprotectBlob(blob, out var status);
+        LastStatus = status;
+        return data;
+    }
+
+    /// <summary>Déchiffre une enveloppe DPAPI-NG ; null (et le code d'erreur) si elle n'est pas destinée à ce compte.</summary>
+    internal static byte[]? UnprotectBlob(byte[] blob, out int status)
+    {
+        status = NCryptUnprotectSecret(IntPtr.Zero, NCRYPT_SILENT_FLAG, blob, (uint)blob.Length,
             IntPtr.Zero, IntPtr.Zero, out var pData, out var dataLen);
-        if (LastStatus != 0) return null;
+        if (status != 0) return null;
         try
         {
             var data = new byte[dataLen];
