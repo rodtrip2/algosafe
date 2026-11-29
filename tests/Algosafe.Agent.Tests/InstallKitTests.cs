@@ -1,0 +1,30 @@
+namespace Algosafe.Agent.Tests;
+
+/// <summary>Script d'installation des postes généré depuis « Gérer le parc… » (CI Windows).</summary>
+public class InstallKitTests
+{
+    [Fact]
+    public void ScriptInstallsTheAgentNextToItAndPinsTheFleet()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var script = InstallKitDialog.BuildScript(@"\\serveur\partage\.algosafe-parc", "ABCDEF0123456789ABCDEF0123456789",
+            @"\\serveur\partage\.algosafe-services", "0011223344556677", desktop: true, "0.5.0.0", new DateTime(2026, 11, 29, 19, 0, 0), "essai");
+        Assert.Contains("\"%~dp0algosafe-agent.exe\" installer --parc \"\\\\serveur\\partage\\.algosafe-parc\" --parc-empreinte ABCDEF0123456789ABCDEF0123456789"
+                        + " --services \"\\\\serveur\\partage\\.algosafe-services\" --empreinte 0011223344556677 --bureau oui", script);
+        Assert.Contains("if errorlevel 1 goto echec", script);
+        Assert.Contains("\r\n", script);
+
+        var withoutServices = InstallKitDialog.BuildScript(@"\\s\p\.algosafe-parc", "AB", null, null, desktop: false, "0.5.0.0", DateTime.Now, "essai");
+        Assert.DoesNotContain("--services", withoutServices);
+        Assert.DoesNotContain("--bureau", withoutServices);
+    }
+
+    [Fact]
+    public void LocalPathsStayAsTheyAre()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var local = Path.Combine(Path.GetTempPath(), "algosafe-parc");
+        Assert.Equal(Path.GetFullPath(local), InstallKitDialog.UncPath(local));
+        Assert.Equal(@"\\serveur\partage\x", InstallKitDialog.UncPath(@"\\serveur\partage\x"));
+    }
+}

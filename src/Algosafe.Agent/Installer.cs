@@ -166,7 +166,7 @@ internal static class Installer
 
     public static Version? InstalledVersion() => File.Exists(InstalledAgent) ? FileVersion(InstalledAgent) : null;
 
-    private static Version? FileVersion(string path) =>
+    internal static Version? FileVersion(string path) =>
         Version.TryParse(FileVersionInfo.GetVersionInfo(path).FileVersion, out var parsed) ? parsed : null;
 
     private static void StopOtherAgents(Action<string> say)

@@ -139,11 +139,24 @@ dossier. Il peut y en avoir plusieurs.
    l'assistant d'installation, `algosafe-agent installer --parc \\serveur\partage\.algosafe-parc --parc-empreinte <hex>`,
    ou « Réglages… » sur un poste déjà installé. Sans épingle, les réglages du parc sont ignorés : un installateur peut
    faire installer un programme sur les postes, ils ne sont donc jamais adoptés à la première ouverture.
+   **Le plus simple** : dans « Gérer le parc… », **« Créer le programme d'installation des postes… »** ouvre directement le choix
+   de l'emplacement (dossier du partage ou clé USB) et y enregistre l'agent de votre version et `installer-algosafe.cmd`,
+   qui contient déjà l'emplacement et l'empreinte du parc (et de la liste des services si votre poste en suit une ; un
+   lecteur réseau est remplacé par son chemin `\\serveur\partage`). Sur chaque poste, un double-clic sur ce script
+   installe Algosafe sans droit administrateur ; le détail ne s'affiche qu'en cas d'échec (aussi dans
+   `%TEMP%\algosafe-installation.txt`). Une fois par personne : les versions suivantes arrivent par les mises à jour
+   validées. Il ne contient aucun secret, mais sur le partage le dossier ne doit être **modifiable que par les
+   installateurs** (quiconque peut y écrire pourrait remplacer le programme installé sur les postes) ; une clé USB
+   reste sous le contrôle de l'installateur.
 3. **« Gérer le parc… »** (installateurs seulement) :
    - réglages pour tout le parc, chacun « Libre » ou imposé : personnes sans domaine (autorisées ou interdites),
      disponible hors ligne (autorisé ou interdit), durée hors ligne maximale (7, 14 ou 30 jours), mode parano (imposé
-     ou interdit), mises à jour automatiques (oui ou non), démarrage à l'ouverture de session (oui ou non, agents 0.4.0 ou plus : un agent plus ancien refuserait les réglages, la fenêtre prévient s'il en reste) ;
-   - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages ;
+     ou interdit), mises à jour automatiques (oui ou non), démarrage à l'ouverture de session (oui ou non, agents 0.4.0 ou plus : un agent plus ancien refuserait les réglages, la fenêtre prévient s'il en reste), dossier personnel (autorisé ou interdit, agents 0.5.0 ou plus) ;
+   - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages.
+     Une exception peut marquer des **comptes partagés** (session commune d'un poste de soins, agents 0.5.0 ou plus) :
+     ils apparaissent « (compte partagé) » chez tous les agents du parc (membres, activité) et ne peuvent pas créer de
+     dossier personnel. Algosafe ne distingue pas les personnes qui utilisent ce compte : pour un compte hors domaine,
+     c'est l'installateur qui reçoit et garde le code papier de son identité, à l'installation du poste ;
    - ajout et retrait d'installateurs (empreinte lue de vive voix, comme pour un membre de dossier).
 
 Chaque modification est une nouvelle version signée par un installateur ; les agents l'appliquent dans l'heure et la

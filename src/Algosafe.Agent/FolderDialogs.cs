@@ -171,6 +171,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
         });
         _parent.Leave += (_, _) => LoadServices();
         _serviceKind.CheckedChanged += (_, _) => _service.Enabled = _serviceKind.Checked;
+        var fleet = Core.Fleet.FleetCache.Read();
+        if (!fleet.PersonalFolderAllowed)
+        {
+            _personalKind.Enabled = false;
+            _personalKind.Text += fleet.SharedAccount == true ? T(" — interdit pour un compte partagé (réglé par l'installateur)", " — forbidden for a shared account (set by the installer)")
+                                                              : T(" — interdit (réglé par l'installateur)", " — forbidden (set by the installer)");
+        }
         Load += (_, _) => LoadServices();
     }
 
@@ -184,7 +191,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
         {
             if (_parent.Text.Length == 0) return;
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
-            if (_services is null) { Status.Text = T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created."); _personalKind.Checked = true; return; }
+            if (_services is null)
+            {
+                Status.Text = _personalKind.Enabled ? T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created.")
+                                                    : T("Pas de liste des services à cet emplacement, et les dossiers personnels sont interdits sur ce poste : aucun dossier ne peut être créé ici.", "No service list at this location, and personal folders are forbidden on this PC: no folder can be created here.");
+                if (_personalKind.Enabled) _personalKind.Checked = true;
+                return;
+            }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
             var mine = FolderCreation.DefaultService(_services.Current, PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
@@ -208,6 +221,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
             Program.Log("Clé de signature créée dans " + identities.Directory);
         }
         bool personal = _personalKind.Checked;
+        if (personal && !Core.Fleet.FleetCache.Read().PersonalFolderAllowed) throw new InvalidOperationException(T("Les dossiers personnels sont interdits sur ce poste par l'installateur.", "Personal folders are forbidden on this PC by the installer."));
         if (!personal && _service.SelectedItem is null) throw new ArgumentException(T("Choisissez le service du dossier.", "Choose the folder's service."));
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
             personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);
@@ -236,12 +250,71 @@ internal sealed class PersonalCodeDialog : Form
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = text });
         layout.Controls.Add(new Label { AutoSize = true, Text = code, Font = new Font(FontFamily.GenericMonospace, 14, FontStyle.Bold), Padding = new Padding(0, 12, 0, 12) });
-        var copied = new CheckBox { Text = T("J'ai recopié le code sur papier", "I have copied the code on paper"), AutoSize = true };
+        var copied = new CheckBox { Text = T("J'ai recopié le code sur papier ou l'ai enregistré sur une clé USB", "I have copied the code on paper or saved it to a USB drive"), AutoSize = true };
+        var usb = new Button { Text = T("Enregistrer sur une clé USB…", "Save to a USB drive…"), AutoSize = true };
+        usb.Click += (_, _) => { if (SaveToUsb(this, code, Text, text)) copied.Checked = true; };
         var ok = new Button { Text = T("Fermer", "Close"), AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
         copied.CheckedChanged += (_, _) => ok.Enabled = copied.Checked;
+        layout.Controls.Add(usb);
         layout.Controls.Add(copied);
         layout.Controls.Add(ok);
         Controls.Add(layout);
         AcceptButton = ok;
+    }
+
+    /// <summary>
+    /// Enregistre le code dans un fichier texte sur une clé USB (jamais sur un disque de ce PC : le code y serait à côté
+    /// de ce qu'il protège), puis le relit pour vérifier. Le code n'est jamais écrit dans le journal.
+    /// </summary>
+    internal static bool SaveToUsb(IWin32Window owner, string code, string title, string explanation)
+    {
+        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Removable && d.IsReady).ToList();
+        if (drives.Count == 0)
+        {
+            MessageBox.Show(owner, T("Aucune clé USB n'est branchée. Branchez-en une, puis cliquez de nouveau sur « Enregistrer sur une clé USB… ».", "No USB drive is plugged in. Plug one in, then click \"Save to a USB drive…\" again."),
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+        using var dlg = new SaveFileDialog
+        {
+            Title = T("Enregistrer le code sur une clé USB", "Save the code to a USB drive"),
+            InitialDirectory = drives[0].RootDirectory.FullName,
+            FileName = T("Algosafe - code papier.txt", "Algosafe - paper code.txt"),
+            Filter = T("Fichier texte (*.txt)|*.txt", "Text file (*.txt)|*.txt"),
+            OverwritePrompt = true,
+        };
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return false;
+        var root = Path.GetPathRoot(Path.GetFullPath(dlg.FileName));
+        if (root is null || root.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(root).DriveType != DriveType.Removable)
+        {
+            MessageBox.Show(owner, T("Choisissez une clé USB, pas un disque de ce PC ni un dossier du réseau : le code doit être rangé loin du PC.", "Choose a USB drive, not a disk of this PC or a network folder: the code must be kept away from the PC."),
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        var content = string.Join("\r\n",
+            title,
+            "",
+            "    " + code,
+            "",
+            explanation,
+            "",
+            T("Rangez cette clé USB sous clé, loin du PC, comme un code papier : toute personne qui a ce code peut s'en servir à votre place.",
+              "Lock this USB drive away, far from the PC, like a paper code: anyone who has this code can use it in your place."),
+            T($"Enregistré le {DateTime.Now:dd/MM/yyyy HH:mm} par {Environment.UserName}.", $"Saved on {DateTime.Now:yyyy-MM-dd HH:mm} by {Environment.UserName}."),
+            "");
+        try
+        {
+            File.WriteAllText(dlg.FileName, content, new System.Text.UTF8Encoding(true));
+            if (!File.ReadAllText(dlg.FileName).Contains(code, StringComparison.Ordinal)) throw new IOException(T("relecture différente", "read-back mismatch"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(owner, T("Le code n'a pas pu être enregistré : ", "The code could not be saved: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        Program.Log("Code papier enregistré sur une clé USB (le code n'est pas journalisé).");
+        MessageBox.Show(owner, T($"Code enregistré dans {dlg.FileName}.\n\nRetirez la clé USB et rangez-la sous clé, loin du PC.", $"Code saved to {dlg.FileName}.\n\nRemove the USB drive and lock it away, far from the PC."),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return true;
     }
 }

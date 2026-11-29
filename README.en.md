@@ -306,7 +306,7 @@ automatically. The version number is in `Directory.Build.props`, to be increased
 `.algosafe-parc/NNNNNN.json`, next to the folders: chained versions (hash of the previous one), each signed by
 an installer of the previous version (the first by the first installer). Content: installers (SID or
 K- identity, signing key), settings imposed on the whole fleet (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
-`paranoid`, `autoUpdate`, `autoStart`; absent = left free; `autoStart` is written only when imposed, and an agent older than 0.4.0 refuses a version that imposes it) and per-person exceptions. A PC follows them only if they were pinned
+`paranoid`, `autoUpdate`, `autoStart`; absent = left free; `personalFolders`, `sharedAccount`; `autoStart` is written only when imposed, and an agent older than 0.4.0 refuses a version that imposes it; likewise for `personalFolders` and `sharedAccount` before 0.5.0) and per-person exceptions. A PC follows them only if they were pinned
 explicitly (fingerprint of the first version, given by the installer): never on first opening, since
 their installers can have a program installed. The agent applies the person's settings (exceptions
 included) every hour and keeps them in `%LOCALAPPDATA%\Algosafe\parc.json` (also respected by `algosafe`).

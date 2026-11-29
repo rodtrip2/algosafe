@@ -100,6 +100,11 @@ identité** (votre nom), puis affiche un code papier **une seule fois**. Recopie
 poste, ou après une réinstallation de Windows, « Retrouver mon identité » et ce code vous rendent l'accès à tous vos
 dossiers. Sans lui, il faudrait demander aux administrateurs de chaque dossier de vous ajouter à nouveau.
 
+Au lieu de recopier un code papier (ou en plus), le bouton **« Enregistrer sur une clé USB… »** l'écrit dans un fichier
+texte sur une clé USB branchée (jamais sur un disque du PC ni sur le réseau). Rangez ensuite cette clé USB sous clé,
+loin du PC, comme le papier : toute personne qui a le code peut s'en servir à votre place. Une clé USB s'abîme ou se
+perd : le papier reste la copie la plus sûre.
+
 Le menu « Protection de mon identité… » permet de protéger vos clés par la puce TPM du poste ou par une clé de
 sécurité (YubiKey) au lieu de votre compte Windows.
 

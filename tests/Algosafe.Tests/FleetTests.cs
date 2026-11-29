@@ -136,4 +136,32 @@ public class FleetTests
         FleetCache.Write(reloaded.Current.For("K-0123"), path);
         Assert.Equal(reloaded.Current.For("K-0123"), FleetCache.Read(path));
     }
+
+    [Fact]
+    public void SharedAccountsAndPersonalFoldersAreSignedAndAbsentWhenFree()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-701");
+        var (fleet, pins) = NewFleet(inst);
+        var genesis = System.Text.Encoding.UTF8.GetString(fleet.Current.ToJson());
+        Assert.DoesNotContain("personalFolders", genesis);
+        Assert.DoesNotContain("sharedAccount", genesis);
+        Assert.True(fleet.Current.For("S-1-5-21-7-7-7-999").PersonalFolderAllowed);
+
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings { PersonalFolders = true }, inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetException(fleet.Current, "Postes de soins", ["S-1-5-21-7-7-7-1001", "K-0456"], new FleetSettings { SharedAccount = true }, inst.Key, inst.Sid));
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Equal(["S-1-5-21-7-7-7-1001", "K-0456"], reloaded.Current.SharedAccounts().ToArray());
+        Assert.True(reloaded.Current.For("S-1-5-21-7-7-7-999").PersonalFolderAllowed);
+        var shared = reloaded.Current.For("K-0456");
+        Assert.True(shared.SharedAccount);
+        Assert.True(shared.PersonalFolders); // hérité du parc, mais le compte partagé l'emporte
+        Assert.False(shared.PersonalFolderAllowed);
+        Assert.Equal("dossier personnel autorisé, compte partagé", shared.DescribeIn(false));
+        Assert.Equal("personal folder allowed, shared account", shared.DescribeIn(true));
+        Assert.False(new FleetSettings { PersonalFolders = false }.PersonalFolderAllowed);
+
+        var path = Path.Combine(TestData.TempDir(), "parc.json");
+        FleetCache.Write(shared, path);
+        Assert.Equal(shared, FleetCache.Read(path));
+    }
 }

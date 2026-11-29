@@ -26,10 +26,24 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? AutoStart { get; init; }
 
+    /// <summary>Création de dossiers personnels autorisée ou interdite (0.5.0, absent du JSON quand libre).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PersonalFolders { get; init; }
+
+    /// <summary>
+    /// Compte partagé (session commune d'un poste de soins, 0.5.0) : affiché « compte partagé » chez tous les agents du parc,
+    /// et dossier personnel interdit. Utile dans une exception ; absent du JSON quand il n'est pas imposé.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SharedAccount { get; init; }
+
+    /// <summary>Un dossier personnel peut-il être créé avec ces réglages ?</summary>
+    public bool PersonalFolderAllowed => SharedAccount != true && PersonalFolders != false;
+
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart };
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount };
 
     public bool IsEmpty => this == None;
 
@@ -47,6 +61,8 @@ public sealed record FleetSettings(
         if (Paranoid is { } p) parts.Add(p ? T("mode parano imposé", "paranoid mode enforced") : T("mode parano interdit", "paranoid mode forbidden"));
         if (AutoUpdate is { } u) parts.Add(u ? T("mises à jour automatiques oui", "automatic updates on") : T("mises à jour automatiques non", "automatic updates off"));
         if (AutoStart is { } a) parts.Add(a ? T("démarrage automatique oui", "automatic start on") : T("démarrage automatique non", "automatic start off"));
+        if (PersonalFolders is { } pf) parts.Add(pf ? T("dossier personnel autorisé", "personal folder allowed") : T("dossier personnel interdit", "personal folder forbidden"));
+        if (SharedAccount is { } sh) parts.Add(sh ? T("compte partagé", "shared account") : T("compte individuel", "individual account"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }
 }
@@ -89,6 +105,10 @@ public sealed record FleetRecord(
         JsonSerializer.Deserialize<FleetRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Réglages du parc vides.", "Empty fleet settings."));
     public byte[] SignedBytes() => Primitives.Concat("ALGS-parc-v1"u8.ToArray(), (this with { Signature = [] }).ToJson());
     public byte[] Hash() => Primitives.Sha256(ToJson());
+
+    /// <summary>Comptes marqués « compte partagé » par une exception.</summary>
+    public IEnumerable<string> SharedAccounts() =>
+        Exceptions.Where(e => e.Settings.SharedAccount == true).SelectMany(e => e.Sids).Distinct();
 
     public FleetInstaller? Installer(string sid) => Installers.FirstOrDefault(i => i.Sid == sid);
 
