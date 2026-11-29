@@ -1,0 +1,316 @@
+using System.Buffers.Binary;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using Algosafe.Core.Crypto;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Keys;
+
+/// <summary>
+/// Protection des clés privées d'une identité sans domaine sur le poste : compte Windows (DPAPI « LOCAL=user »),
+/// puce TPM ou clé de sécurité. <see cref="Kind"/> est noté dans le fichier local pour rouvrir avec la bonne méthode.
+/// </summary>
+public interface ILocalKeyProtection
+{
+    string Kind { get; }
+    byte[] Protect(ReadOnlySpan<byte> secret);
+
+    /// <summary>Déchiffre ; lève <see cref="UnauthorizedAccessException"/> si la protection ne s'ouvre pas.</summary>
+    byte[] Unprotect(byte[] blob);
+}
+
+/// <summary>Protection par le compte Windows de l'utilisateur sur ce poste (DPAPI-NG « LOCAL=user »), sans saisie.</summary>
+[SupportedOSPlatform("windows")]
+public sealed class WindowsAccountKeyProtection : ILocalKeyProtection
+{
+    public string Kind => "compte-windows";
+    public byte[] Protect(ReadOnlySpan<byte> secret) => DpapiNgProtector.ProtectWith("LOCAL=user", secret);
+    public byte[] Unprotect(byte[] blob) => DpapiNgProtector.UnprotectBlob(blob, out var status)
+        ?? throw new UnauthorizedAccessException($"La clé de ce poste ne s'ouvre pas pour ce compte Windows (0x{status:X8}).");
+}
+
+/// <summary>Copie de secours des clés privées, chiffrée par le code papier (Argon2id puis AES-256-GCM).</summary>
+public sealed record PaperBackup(byte[] Salt, Argon2Parameters Argon2, byte[] Encrypted);
+
+/// <summary>Clés privées d'une identité sans domaine, protégées sur ce poste (fichier local, jamais sur le partage).</summary>
+public sealed record LocalIdentity(string Id, string Name, byte[] SigningPublicKey, byte[] AgreementPublicKey,
+    string Protection, byte[] ProtectedSigningKey, byte[] ProtectedAgreementKey);
+
+/// <summary>Identité sans domaine ouverte : clé de signature et clé d'échange (ECDH P-256).</summary>
+public sealed class OpenedIdentity(string id, string name, SigningKey signing, ECDiffieHellman agreement) : IDisposable
+{
+    public string Id { get; } = id;
+    public string Name { get; } = name;
+    public SigningKey Signing { get; } = signing;
+    public ECDiffieHellman Agreement { get; } = agreement;
+    public byte[] AgreementPublicKey { get; } = agreement.ExportSubjectPublicKeyInfo();
+
+    public void Dispose()
+    {
+        Signing.Dispose();
+        Agreement.Dispose();
+    }
+}
+
+/// <summary>
+/// Identité Algosafe d'une personne hors domaine : sa clé de signature (ECDSA P-256) et une clé d'échange (ECDH P-256)
+/// signée par la première. Son identifiant (« K- » + empreinte de la clé de signature) remplace le SID dans les listes
+/// d'accès ; la clé de dossier lui est remise chiffrée pour sa clé publique (ECDH éphémère, HKDF-SHA256, AES-256-GCM).
+/// </summary>
+public static class OffDomainIdentity
+{
+    public const string Prefix = "K-";
+    private const int IdHexLength = 32;
+    private static readonly byte[] EnvelopeMagic = "ASK1"u8.ToArray();
+    private static readonly byte[] AgreementContext = "Algosafe-cle-d-echange-v1"u8.ToArray();
+    private static readonly byte[] BackupContext = "Algosafe-copie-de-secours-v1"u8.ToArray();
+    private static readonly byte[] HkdfInfo = "Algosafe ecdh-p256 v1"u8.ToArray();
+
+    public static bool IsKeyId(string id) => id.StartsWith(Prefix, StringComparison.Ordinal);
+
+    /// <summary>Identifiant d'une personne sans domaine : « K- » et les 128 premiers bits de l'empreinte de sa clé de signature.</summary>
+    public static string IdFor(ReadOnlySpan<byte> signingPublicKey) =>
+        Prefix + Convert.ToHexStringLower(SigningPublicKey.FingerprintOf(signingPublicKey))[..IdHexLength];
+
+    /// <summary>
+    /// Crée une identité : les clés privées sont protégées sur ce poste, et une copie de secours chiffrée par un code papier
+    /// (affiché une seule fois) part dans la fiche publique, pour retrouver l'identité sur un autre poste.
+    /// </summary>
+    public static (IdentityRecord Public, LocalIdentity Local, string Code) Create(string name, ILocalKeyProtection protection,
+        Argon2Parameters? argon2 = null)
+    {
+        name = CheckName(name);
+        using var signing = SigningKey.Generate();
+        using var agreement = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var id = IdFor(signing.PublicKey);
+        var agreementPublic = agreement.ExportSubjectPublicKeyInfo();
+        var signingPrivate = signing.ExportPrivate();
+        var agreementPrivate = agreement.ExportPkcs8PrivateKey();
+        var digits = RecoveryKeys.NewCode();
+        try
+        {
+            var backup = SealBackup(id, digits, signingPrivate, agreementPrivate, argon2 ?? Argon2Parameters.Default);
+            var record = new IdentityRecord(id, signing.PublicKey, [])
+            {
+                Name = name,
+                AgreementPublicKey = agreementPublic,
+                AgreementSignature = signing.Sign(AgreementSignedBytes(id, name, agreementPublic)),
+                Backup = backup,
+            };
+            var local = new LocalIdentity(id, name, signing.PublicKey, agreementPublic, protection.Kind,
+                protection.Protect(signingPrivate), protection.Protect(agreementPrivate));
+            return (record, local, RecoveryKeys.FormatCode(digits));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(signingPrivate);
+            CryptographicOperations.ZeroMemory(agreementPrivate);
+        }
+    }
+
+    /// <summary>Retrouve une identité sur un nouveau poste avec le code papier, et la protège sur ce poste.</summary>
+    public static LocalIdentity Restore(IdentityRecord record, string code, ILocalKeyProtection protection)
+    {
+        var agreementPublic = Verify(record);
+        var backup = record.Backup ?? throw new InvalidDataException("Cette fiche n'a pas de copie de secours.");
+        var digits = RecoveryKeys.NormalizeCode(code);
+        var kek = RecoveryKeys.DeriveKey(digits, backup.Salt, backup.Argon2);
+        byte[] plain;
+        try { plain = Primitives.Open(kek, backup.Encrypted, Primitives.Concat(BackupContext, Encoding.UTF8.GetBytes(record.Sid))); }
+        catch (CryptographicException) { throw new UnauthorizedAccessException("Code papier incorrect."); }
+        finally { CryptographicOperations.ZeroMemory(kek); }
+        try
+        {
+            var (signingPrivate, agreementPrivate) = SplitBackup(plain);
+            using (var opened = Open(record.Sid, record.Name!, signingPrivate, agreementPrivate))
+                if (!opened.Signing.PublicKey.AsSpan().SequenceEqual(record.PublicKey)
+                    || !opened.AgreementPublicKey.AsSpan().SequenceEqual(agreementPublic))
+                    throw new InvalidDataException("La copie de secours ne correspond pas à la fiche.");
+            return new LocalIdentity(record.Sid, record.Name!, record.PublicKey, agreementPublic, protection.Kind,
+                protection.Protect(signingPrivate), protection.Protect(agreementPrivate));
+        }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    /// <summary>Ouvre l'identité de ce poste.</summary>
+    public static OpenedIdentity Open(LocalIdentity local, ILocalKeyProtection protection)
+    {
+        if (local.Protection != protection.Kind)
+            throw new InvalidOperationException($"Cette identité est protégée par « {local.Protection} », pas par « {protection.Kind} ».");
+        var signingPrivate = protection.Unprotect(local.ProtectedSigningKey);
+        var agreementPrivate = protection.Unprotect(local.ProtectedAgreementKey);
+        try
+        {
+            var opened = Open(local.Id, local.Name, signingPrivate, agreementPrivate);
+            if (opened.Id != IdFor(opened.Signing.PublicKey) || !opened.Signing.PublicKey.AsSpan().SequenceEqual(local.SigningPublicKey)
+                || !opened.AgreementPublicKey.AsSpan().SequenceEqual(local.AgreementPublicKey))
+            {
+                opened.Dispose();
+                throw new InvalidDataException("Fichier d'identité de ce poste incohérent.");
+            }
+            return opened;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(signingPrivate);
+            CryptographicOperations.ZeroMemory(agreementPrivate);
+        }
+    }
+
+    /// <summary>Change la protection locale (par exemple du compte Windows vers le TPM) sans changer d'identité.</summary>
+    public static LocalIdentity Reprotect(LocalIdentity local, ILocalKeyProtection from, ILocalKeyProtection to)
+    {
+        using var opened = Open(local, from);
+        var signingPrivate = opened.Signing.ExportPrivate();
+        var agreementPrivate = opened.Agreement.ExportPkcs8PrivateKey();
+        try { return local with { Protection = to.Kind, ProtectedSigningKey = to.Protect(signingPrivate), ProtectedAgreementKey = to.Protect(agreementPrivate) }; }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(signingPrivate);
+            CryptographicOperations.ZeroMemory(agreementPrivate);
+        }
+    }
+
+    /// <summary>
+    /// Vérifie une fiche sans domaine (identifiant tiré de la clé de signature, clé d'échange signée par elle) et renvoie
+    /// sa clé d'échange publique. Une fiche glissée dans l'annuaire avec la clé de signature de quelqu'un d'autre échoue ici.
+    /// </summary>
+    public static byte[] Verify(IdentityRecord record)
+    {
+        if (!IsKeyId(record.Sid) || record.Sid != IdFor(record.PublicKey))
+            throw new InvalidDataException("Identifiant sans domaine incohérent avec sa clé de signature.");
+        if (record.Name is null || record.AgreementPublicKey is null || record.AgreementSignature is null)
+            throw new InvalidDataException("Fiche sans domaine incomplète.");
+        if (!SigningPublicKey.Verify(record.PublicKey, AgreementSignedBytes(record.Sid, record.Name, record.AgreementPublicKey), record.AgreementSignature))
+            throw new InvalidDataException("La clé d'échange de cette fiche n'est pas signée par sa clé de signature.");
+        using var check = ECDiffieHellman.Create();
+        check.ImportSubjectPublicKeyInfo(record.AgreementPublicKey, out _);
+        if (check.KeySize != 256) throw new InvalidDataException("Clé d'échange inattendue.");
+        return record.AgreementPublicKey;
+    }
+
+    public static bool IsEnvelope(byte[] blob) => blob.AsSpan().StartsWith(EnvelopeMagic);
+
+    /// <summary>Chiffre un secret (clé de dossier) pour la clé d'échange d'une personne sans domaine.</summary>
+    public static byte[] Wrap(string recipientId, byte[] agreementPublicKey, ReadOnlySpan<byte> secret)
+    {
+        using var recipient = ECDiffieHellman.Create();
+        recipient.ImportSubjectPublicKeyInfo(agreementPublicKey, out _);
+        using var ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var ephemeralPublic = ephemeral.ExportSubjectPublicKeyInfo();
+        var key = EnvelopeKey(ephemeral.DeriveRawSecretAgreement(recipient.PublicKey), ephemeralPublic, agreementPublicKey);
+        try
+        {
+            var sealedSecret = Primitives.Seal(key, secret, EnvelopeAad(recipientId));
+            var blob = new byte[EnvelopeMagic.Length + 2 + ephemeralPublic.Length + sealedSecret.Length];
+            EnvelopeMagic.CopyTo(blob, 0);
+            BinaryPrimitives.WriteUInt16BigEndian(blob.AsSpan(EnvelopeMagic.Length), (ushort)ephemeralPublic.Length);
+            ephemeralPublic.CopyTo(blob, EnvelopeMagic.Length + 2);
+            sealedSecret.CopyTo(blob, EnvelopeMagic.Length + 2 + ephemeralPublic.Length);
+            return blob;
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    /// <summary>Ouvre une enveloppe destinée à cette identité ; null si elle est destinée à quelqu'un d'autre ou altérée.</summary>
+    public static byte[]? TryUnwrap(OpenedIdentity me, byte[] blob)
+    {
+        if (!IsEnvelope(blob) || blob.Length < EnvelopeMagic.Length + 2) return null;
+        int len = BinaryPrimitives.ReadUInt16BigEndian(blob.AsSpan(EnvelopeMagic.Length));
+        int start = EnvelopeMagic.Length + 2;
+        if (blob.Length < start + len + Primitives.NonceSize + Primitives.TagSize) return null;
+        var ephemeralPublic = blob.AsSpan(start, len).ToArray();
+        byte[]? key = null;
+        try
+        {
+            using var peer = ECDiffieHellman.Create();
+            peer.ImportSubjectPublicKeyInfo(ephemeralPublic, out _);
+            key = EnvelopeKey(me.Agreement.DeriveRawSecretAgreement(peer.PublicKey), ephemeralPublic, me.AgreementPublicKey);
+            return Primitives.Open(key, blob.AsSpan(start + len), EnvelopeAad(me.Id));
+        }
+        catch (CryptographicException) { return null; }
+        finally { if (key is not null) CryptographicOperations.ZeroMemory(key); }
+    }
+
+    private static byte[] EnvelopeKey(byte[] shared, byte[] ephemeralPublic, byte[] recipientPublic)
+    {
+        try { return HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, Primitives.KeySize, Primitives.Sha256(Primitives.Concat(ephemeralPublic, recipientPublic)), HkdfInfo); }
+        finally { CryptographicOperations.ZeroMemory(shared); }
+    }
+
+    private static byte[] EnvelopeAad(string recipientId) => Primitives.Concat(EnvelopeMagic, Encoding.UTF8.GetBytes(recipientId));
+
+    private static byte[] AgreementSignedBytes(string id, string name, byte[] agreementPublic)
+    {
+        var idBytes = Encoding.UTF8.GetBytes(id);
+        var nameBytes = Encoding.UTF8.GetBytes(name);
+        return Primitives.Concat(AgreementContext, Primitives.UInt32BE((uint)idBytes.Length), idBytes,
+            Primitives.UInt32BE((uint)nameBytes.Length), nameBytes, agreementPublic);
+    }
+
+    private static PaperBackup SealBackup(string id, string digits, byte[] signingPrivate, byte[] agreementPrivate, Argon2Parameters argon2)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var kek = RecoveryKeys.DeriveKey(digits, salt, argon2);
+        var plain = Primitives.Concat(Primitives.UInt32BE((uint)signingPrivate.Length), signingPrivate, agreementPrivate);
+        try { return new PaperBackup(salt, argon2, Primitives.Seal(kek, plain, Primitives.Concat(BackupContext, Encoding.UTF8.GetBytes(id)))); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(kek);
+            CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    private static (byte[] Signing, byte[] Agreement) SplitBackup(byte[] plain)
+    {
+        if (plain.Length < 4) throw new InvalidDataException("Copie de secours illisible.");
+        int len = (int)BinaryPrimitives.ReadUInt32BigEndian(plain);
+        if (len <= 0 || 4 + len >= plain.Length) throw new InvalidDataException("Copie de secours illisible.");
+        return (plain[4..(4 + len)], plain[(4 + len)..]);
+    }
+
+    private static OpenedIdentity Open(string id, string name, byte[] signingPrivate, byte[] agreementPrivate)
+    {
+        var signing = SigningKey.ImportPrivate(signingPrivate);
+        var agreement = ECDiffieHellman.Create();
+        try { agreement.ImportPkcs8PrivateKey(agreementPrivate, out _); }
+        catch { signing.Dispose(); agreement.Dispose(); throw; }
+        return new OpenedIdentity(id, name, signing, agreement);
+    }
+
+    private static string CheckName(string name)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 100 || name.Any(char.IsControl))
+            throw new ArgumentException("Nom vide, trop long ou avec des caractères de contrôle.", nameof(name));
+        return name;
+    }
+}
+
+/// <summary>
+/// Protecteur des enveloppes de membres qui gère les deux sortes de membres : les comptes du domaine (DPAPI-NG,
+/// <paramref name="domain"/>) et les personnes sans domaine (« K-… », clé publique lue et vérifiée dans l'annuaire).
+/// Sur un poste sans domaine, <paramref name="domain"/> est null et l'identité courante est <paramref name="own"/>.
+/// </summary>
+public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore directory, OpenedIdentity? own) : IMemberKeyProtector
+{
+    public string CurrentUserSid => own?.Id ?? domain?.CurrentUserSid
+        ?? throw new InvalidOperationException("Aucune identité sur ce poste : créez-la d'abord.");
+
+    public byte[] Protect(string sid, ReadOnlySpan<byte> secret)
+    {
+        if (OffDomainIdentity.IsKeyId(sid))
+        {
+            var record = directory.Find(sid) ?? throw new InvalidOperationException($"Fiche introuvable dans l'annuaire pour {sid}.");
+            if (record.Sid != sid) throw new InvalidDataException("Fiche de l'annuaire rangée sous un autre identifiant.");
+            return OffDomainIdentity.Wrap(sid, OffDomainIdentity.Verify(record), secret);
+        }
+        return (domain ?? throw new InvalidOperationException("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine."))
+            .Protect(sid, secret);
+    }
+
+    public byte[]? TryUnprotect(byte[] blob) =>
+        OffDomainIdentity.IsEnvelope(blob) ? (own is null ? null : OffDomainIdentity.TryUnwrap(own, blob)) : domain?.TryUnprotect(blob);
+}

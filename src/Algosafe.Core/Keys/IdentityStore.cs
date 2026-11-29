@@ -1,10 +1,22 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Algosafe.Core.Signing;
 
 namespace Algosafe.Core.Keys;
 
-/// <summary>Fiche d'identité publiée sur le partage : clé publique de signature + clé privée protégée.</summary>
-public sealed record IdentityRecord(string Sid, byte[] PublicKey, byte[] ProtectedPrivateKey);
+/// <summary>
+/// Fiche d'identité publiée sur le partage : clé publique de signature + clé privée protégée (compte du domaine).
+/// Une personne sans domaine (« K-… ») n'y met pas sa clé privée (ProtectedPrivateKey vide) mais son nom, sa clé
+/// d'échange signée et la copie de secours chiffrée par son code papier. Ces champs sont absents des fiches du domaine.
+/// </summary>
+public sealed record IdentityRecord(string Sid, byte[] PublicKey, byte[] ProtectedPrivateKey)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Name { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? AgreementPublicKey { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? AgreementSignature { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PaperBackup? Backup { get; init; }
+}
 
 /// <summary>
 /// Annuaire des clés de signature, dans un dossier du partage (un fichier par SID).
@@ -15,7 +27,48 @@ public sealed class IdentityStore(string directory)
 {
     public string Directory { get; } = directory;
 
-    private string PathFor(string sid) => Path.Combine(Directory, sid + ".json");
+    private string PathFor(string sid)
+    {
+        if (sid.Length is 0 or > 200 || sid.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')))
+            throw new ArgumentException("Identifiant invalide.", nameof(sid));
+        return Path.Combine(Directory, sid + ".json");
+    }
+
+    /// <summary>
+    /// Publie la fiche d'une personne sans domaine, après vérification (identifiant tiré de la clé, clé d'échange signée).
+    /// Une fiche existante n'est remplacée que par une fiche de la même clé de signature.
+    /// </summary>
+    public void PublishOffDomain(IdentityRecord record)
+    {
+        OffDomainIdentity.Verify(record);
+        var existing = Find(record.Sid);
+        if (existing is not null && !existing.PublicKey.AsSpan().SequenceEqual(record.PublicKey))
+            throw new InvalidOperationException($"Une autre fiche existe déjà pour {record.Sid}.");
+        System.IO.Directory.CreateDirectory(Directory);
+        var path = PathFor(record.Sid);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(record, Json.Options));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>Fiches des personnes sans domaine valides de l'annuaire (les fiches invalides sont ignorées).</summary>
+    public IReadOnlyList<IdentityRecord> ListOffDomain()
+    {
+        if (!System.IO.Directory.Exists(Directory)) return [];
+        var list = new List<IdentityRecord>();
+        foreach (var file in System.IO.Directory.EnumerateFiles(Directory, OffDomainIdentity.Prefix + "*.json"))
+        {
+            try
+            {
+                var record = JsonSerializer.Deserialize<IdentityRecord>(File.ReadAllText(file), Json.Options);
+                if (record is null || Path.GetFileNameWithoutExtension(file) != record.Sid) continue;
+                OffDomainIdentity.Verify(record);
+                list.Add(record);
+            }
+            catch (Exception e) when (e is JsonException or InvalidDataException or CryptographicException or IOException) { }
+        }
+        return list.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
 
     public IdentityRecord? Find(string sid)
     {

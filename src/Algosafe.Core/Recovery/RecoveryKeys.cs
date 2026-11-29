@@ -86,7 +86,7 @@ public static class RecoveryKeys
     public static byte[] Unwrap(RSA privateKey, byte[] envelope) =>
         privateKey.Decrypt(envelope, RSAEncryptionPadding.OaepSHA256);
 
-    private static string NewCode()
+    internal static string NewCode()
     {
         var sb = new StringBuilder(CodeDigits);
         for (int i = 0; i < CodeDigits; i++) sb.Append((char)('0' + RandomNumberGenerator.GetInt32(10)));
@@ -97,7 +97,7 @@ public static class RecoveryKeys
     public static string FormatCode(string digits) =>
         string.Join("-", Enumerable.Range(0, digits.Length / 6).Select(i => digits.Substring(i * 6, 6)));
 
-    private static string NormalizeCode(string code)
+    internal static string NormalizeCode(string code)
     {
         var digits = new string(code.Where(c => c != ' ' && c != '-').ToArray());
         if (digits.Length != CodeDigits || !digits.All(char.IsAsciiDigit))
@@ -105,7 +105,7 @@ public static class RecoveryKeys
         return digits;
     }
 
-    private static byte[] DeriveKey(string digits, byte[] salt, Argon2Parameters p)
+    internal static byte[] DeriveKey(string digits, byte[] salt, Argon2Parameters p)
     {
         var password = Encoding.ASCII.GetBytes(digits);
         try
