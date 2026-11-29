@@ -1,4 +1,4 @@
-using Algosafe.Core.Files;
+﻿using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
 using static Algosafe.Core.Text.Lang;
@@ -184,8 +184,29 @@ public sealed class SecureFolder : IDisposable
         }
         var existing = List().FirstOrDefault(e => FolderPaths.Same(e.Name, plain.LogicalPath));
         RemoteEntry entry;
-        using (var input = File.OpenRead(plain.PhysicalPath))
-            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), input, File.GetLastWriteTimeUtc(plain.PhysicalPath));
+        var info = new FileInfo(plain.PhysicalPath);
+        var (length, written) = (info.Length, info.LastWriteTimeUtc);
+        // Personne ne peut écrire dans le fichier pendant qu'il est lu, haché, chiffré puis vérifié ; un fichier ouvert
+        // en écriture ailleurs (un tableur ouvert) échoue ici et reste en place, pour un prochain passage.
+        using (var input = new FileStream(plain.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var expected = System.Security.Cryptography.SHA256.HashData(input);
+            input.Position = 0;
+            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), input, written);
+            // Relu et déchiffré avant d'effacer l'original : la copie en clair ne disparaît qu'une fois la copie chiffrée prouvée.
+            using var check = new HashingSink();
+            DecryptTo(entry.FileId, check);
+            if (!check.Hash().AsSpan().SequenceEqual(expected))
+            {
+                Delete(entry.FileId);
+                throw new InvalidDataException(T($"La copie chiffrée de {plain.LogicalPath} ne correspond pas à l'original : l'original est gardé.",
+                                                 $"The encrypted copy of {plain.LogicalPath} does not match the original: the original is kept."));
+            }
+        }
+        info.Refresh();
+        if (info.Length != length || info.LastWriteTimeUtc != written)
+            throw new IOException(T($"{plain.LogicalPath} a changé pendant son chiffrement : l'original est gardé, il sera repris au prochain passage.",
+                                    $"{plain.LogicalPath} changed while it was being encrypted: the original is kept and will be taken again next time."));
         File.Delete(plain.PhysicalPath);
         // Répertoire en clair devenu vide : retiré aussi.
         var dir = System.IO.Path.GetDirectoryName(plain.PhysicalPath)!;
@@ -1281,4 +1302,24 @@ public sealed class SecureFolder : IDisposable
             or EndOfStreamException or ArgumentException;
 
     public void Dispose() { _ring.Dispose(); _me?.Dispose(); }
+}
+
+/// <summary>Flux d'écriture qui ne garde que l'empreinte SHA-256 de ce qu'il reçoit.</summary>
+internal sealed class HashingSink : Stream
+{
+    private readonly System.Security.Cryptography.IncrementalHash _hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+    private long _length;
+    public byte[] Hash() => _hash.GetCurrentHash();
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => _length;
+    public override long Position { get => _length; set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+    public override void Write(ReadOnlySpan<byte> buffer) { _hash.AppendData(buffer); _length += buffer.Length; }
+    protected override void Dispose(bool disposing) { if (disposing) _hash.Dispose(); base.Dispose(disposing); }
 }

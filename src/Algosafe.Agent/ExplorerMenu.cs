@@ -1,0 +1,128 @@
+using System.IO.Pipes;
+using Microsoft.Win32;
+using static Algosafe.Core.Text.Lang;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Entrée « Ajouter à Algosafe » du clic droit de l'Explorateur, enregistrée pour ce seul utilisateur
+/// (HKCU\Software\Classes : aucun droit administrateur). Sous Windows 11 elle figure dans « Afficher plus d'options »
+/// (ou Maj + clic droit) : le menu court de Windows 11 n'accepte que les applications empaquetées (MSIX signé).
+/// Le clic lance <c>algosafe-agent explorateur "&lt;dossier&gt;"</c>, qui passe le dossier à l'agent déjà lancé.
+/// </summary>
+internal static class ExplorerMenu
+{
+    public const string Command = "explorateur";
+    private const string VerbName = "Algosafe.Ajouter";
+
+    /// <summary>Clic droit sur un dossier, sur un lecteur (réseau mappé compris), sur un partage, et dans le vide d'un dossier ouvert.</summary>
+    private static readonly (string Class, string Argument)[] Targets =
+    [
+        (@"Directory\shell", "%1"),
+        (@"Directory\Background\shell", "%V"),
+        (@"Drive\shell", "%1"),
+        (@"NetShare\shell", "%1"),
+    ];
+
+    public static string Label => T("Ajouter à Algosafe…", "Add to Algosafe…");
+
+    /// <summary>Crée ou met à jour l'entrée pour <paramref name="agentExe"/>. <paramref name="classesKey"/> : pour les essais.</summary>
+    public static void Register(string agentExe, string classesKey = @"Software\Classes")
+    {
+        foreach (var (cls, arg) in Targets)
+        {
+            using var verb = Registry.CurrentUser.CreateSubKey($@"{classesKey}\{cls}\{VerbName}");
+            verb.SetValue("MUIVerb", Label);
+            verb.SetValue("Icon", $"\"{agentExe}\",0");
+            using var command = verb.CreateSubKey("command");
+            command.SetValue("", $"\"{agentExe}\" {Command} \"{arg}\"");
+        }
+    }
+
+    public static void Unregister(string classesKey = @"Software\Classes")
+    {
+        foreach (var (cls, _) in Targets)
+            Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{VerbName}", throwOnMissingSubKey: false);
+    }
+
+    /// <summary>La commande enregistrée pour un dossier (null : pas d'entrée).</summary>
+    public static string? RegisteredCommand(string classesKey = @"Software\Classes")
+    {
+        using var key = Registry.CurrentUser.OpenSubKey($@"{classesKey}\Directory\shell\{VerbName}\command");
+        return key?.GetValue("") as string;
+    }
+
+    /// <summary>
+    /// Au démarrage de la copie installée : l'entrée suit le programme et la langue (une mise à jour automatique remplace
+    /// le programme sans repasser par l'installation).
+    /// </summary>
+    public static void Refresh(Action<string> log)
+    {
+        if (!Installer.IsInstalledCopy) return;
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{VerbName}"))
+                if (key?.GetValue("MUIVerb") as string == Label && RegisteredCommand() == $"\"{Installer.InstalledAgent}\" {Command} \"%1\"") return;
+            Register(Installer.InstalledAgent);
+            log("Entrée « Ajouter à Algosafe » du clic droit de l'Explorateur : enregistrée.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { log("Entrée du clic droit non enregistrée : " + ex.Message); }
+    }
+
+    // ---------- Passage du dossier à l'agent lancé ----------
+
+    /// <summary>Canal propre à l'utilisateur et à sa session Windows.</summary>
+    private static string PipeName => $"Algosafe-agent-{Environment.UserName}-{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
+
+    /// <summary>Envoie le dossier à l'agent déjà lancé. Faux si aucun agent n'écoute.</summary>
+    public static bool SendToRunningAgent(string path, TimeSpan wait)
+    {
+        try
+        {
+            // CurrentUserOnly : seul un processus du même compte peut parler à l'agent (et l'agent vérifie qu'il est du même compte).
+            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect((int)wait.TotalMilliseconds);
+            using var writer = new StreamWriter(client) { AutoFlush = true };
+            writer.WriteLine(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>
+    /// Écoute les demandes du clic droit. Chaque ligne reçue est un chemin, transmis à <paramref name="onPath"/> ; rien
+    /// n'est fait sans que l'utilisateur confirme dans une fenêtre.
+    /// </summary>
+    public static IDisposable Listen(Action<string> onPath, Action<string> log)
+    {
+        var stop = new CancellationTokenSource();
+        Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    await server.WaitForConnectionAsync(stop.Token);
+                    using var reader = new StreamReader(server);
+                    var line = await reader.ReadLineAsync(stop.Token);
+                    if (!string.IsNullOrWhiteSpace(line) && line.Length < 4096) onPath(line.Trim());
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    log("Canal du clic droit : " + ex.Message);
+                    try { await Task.Delay(2000, stop.Token); } catch (OperationCanceledException) { break; }
+                }
+            }
+        });
+        return new Stopper(stop);
+    }
+
+    private sealed class Stopper(CancellationTokenSource cts) : IDisposable
+    {
+        public void Dispose() { cts.Cancel(); cts.Dispose(); }
+    }
+}

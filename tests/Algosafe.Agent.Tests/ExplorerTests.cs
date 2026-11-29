@@ -1,0 +1,64 @@
+namespace Algosafe.Agent.Tests;
+
+/// <summary>Clic droit « Ajouter à Algosafe » et icône de dossier (CI Windows).</summary>
+public class ExplorerTests
+{
+    [Fact]
+    public void RightClickEntryIsRegisteredForTheUserAndRemoved()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var classes = @"Software\AlgosafeEssais\" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            ExplorerMenu.Register(@"C:\Users\essai\AppData\Local\Algosafe\programme\algosafe-agent.exe", classes);
+            Assert.Equal("\"C:\\Users\\essai\\AppData\\Local\\Algosafe\\programme\\algosafe-agent.exe\" explorateur \"%1\"", ExplorerMenu.RegisteredCommand(classes));
+            using (var bg = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\Directory\Background\shell\Algosafe.Ajouter\command"))
+                Assert.EndsWith("explorateur \"%V\"", (string)bg!.GetValue("")!);
+            ExplorerMenu.Unregister(classes);
+            Assert.Null(ExplorerMenu.RegisteredCommand(classes));
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classes, throwOnMissingSubKey: false); }
+    }
+
+    [Fact]
+    public void FolderIconIsSetWithoutTouchingSomeoneElsesDesktopIni()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var dir = Path.Combine(Path.GetTempPath(), "algosafe-icone-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Assert.True(FolderIcon.Apply(dir));
+            var ini = Path.Combine(dir, "desktop.ini");
+            Assert.Contains(FolderIcon.IconReference, File.ReadAllText(ini));
+            Assert.True(File.GetAttributes(ini).HasFlag(FileAttributes.Hidden | FileAttributes.System));
+            Assert.True(File.GetAttributes(dir).HasFlag(FileAttributes.ReadOnly));
+            Assert.True(FolderIcon.Apply(dir)); // déjà en place : rien ne change
+
+            FolderIcon.Remove(dir);
+            Assert.False(File.Exists(ini));
+            Assert.False(File.GetAttributes(dir).HasFlag(FileAttributes.ReadOnly));
+
+            File.WriteAllText(ini, "[.ShellClassInfo]\r\nIconResource=C:\\icone-perso.ico,0\r\n");
+            Assert.False(FolderIcon.Apply(dir));
+            FolderIcon.Remove(dir);
+            Assert.Contains("icone-perso", File.ReadAllText(ini));
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(dir)) File.SetAttributes(f, FileAttributes.Normal);
+            File.SetAttributes(dir, FileAttributes.Directory);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FolderIconIsEmbedded()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var stream = typeof(FolderIcon).Assembly.GetManifestResourceStream(FolderIcon.FileName);
+        Assert.NotNull(stream);
+        using var icon = new Icon(stream!, 16, 16);
+        Assert.Equal(16, icon.Width);
+    }
+}

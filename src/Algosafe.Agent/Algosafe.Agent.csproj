@@ -29,6 +29,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\algosafe.ico" LogicalName="algosafe.ico" />
     <EmbeddedResource Include="Assets\algosafe-alerte.ico" LogicalName="algosafe-alerte.ico" />
+    <EmbeddedResource Include="Assets\algosafe-dossier.ico" LogicalName="algosafe-dossier.ico" />
   </ItemGroup>
 
   <ItemGroup>

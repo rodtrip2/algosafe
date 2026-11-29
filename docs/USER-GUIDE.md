@@ -33,6 +33,25 @@ choose another one in "Settings…"; it applies the next time the agent starts.
 | White check mark on green | The file is kept on the PC ("Always keep on this device" or offline folder). |
 | Blue arrows | Upload or download in progress. |
 
+Algosafe folders have their own icon (a blue folder with a shield), so you can tell them from ordinary folders at a
+glance. On the share, this icon is optional (`algosafe-agent icone-partage oui`): it writes a `desktop.ini` file that
+is visible on the server. PCs without Algosafe see an ordinary folder.
+
+### Adding a folder from File Explorer
+
+Right-click a folder on the share (or the empty space of an open folder), then "Add to Algosafe…". On Windows 11, the
+entry is under "Show more options" (or Shift + right-click).
+
+- **Algosafe folder** (or a folder inside one): Algosafe checks that you are a member and links it to this PC. If it
+  is already linked, it opens.
+- **Ordinary folder**: two choices.
+  - "Encrypt this folder": the folder becomes an Algosafe folder, in the same place, owned by you. Each file is
+    encrypted, read back to check it, then its plaintext original is erased from the share. A file someone has open
+    stays unencrypted: Algosafe then flags it ("unencrypted files") so you can encrypt it in one click. People who
+    used to open this folder lose access until you add them as members. Old plaintext copies may remain in the
+    server's "Previous versions" and backups.
+  - "Create a secure folder inside": a new, empty Algosafe folder inside this one.
+
 ### Sharing a file
 
 You do not share a single file: you add a person to a folder's access list (see part 2).
