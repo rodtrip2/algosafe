@@ -81,13 +81,9 @@ internal static class Program
     }
 
     /// <summary>
-    /// Poste hors domaine, sans identité sans domaine, et sans l'ancien mode d'essai (variable ALGOSAFE_ESSAI_HORS_DOMAINE) :
-    /// il faut créer ou retrouver l'identité avant d'ouvrir des dossiers.
+    /// Poste hors domaine sans identité sans domaine : il faut la créer ou la retrouver avant d'ouvrir des dossiers.
     /// </summary>
-    internal static bool NeedsOffDomainIdentity() =>
-        !PcIdentity.HasOffDomainIdentity
-        && Environment.GetEnvironmentVariable(DpapiNgProtector.OffDomainVariable) != "1"
-        && !PcIdentity.IsDomainJoined();
+    internal static bool NeedsOffDomainIdentity() => !PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined();
 
     internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
 
@@ -290,7 +286,6 @@ internal sealed class TrayApp : IDisposable
             }
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
-        if (!PcIdentity.HasOffDomainIdentity && DpapiNgProtector.Create().LocalUserOnly) log($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte, essais uniquement.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,

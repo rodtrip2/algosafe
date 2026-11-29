@@ -27,7 +27,8 @@ Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont 
 | --- | --- |
 | Contenu | AES-256-GCM par blocs de 64 Ko, une clé (FEK) par fichier, chaque bloc authentifié (ni modification, ni troncature) |
 | Nom sur le partage | `<UUID>.sec` ; le nom réel, la taille et la date sont chiffrés dans l'en-tête (nom complété à 256 octets) |
-| Clé de dossier | une enveloppe DPAPI-NG par membre (`SID=…`, clé racine KDS du domaine). Un descripteur OR est limité à 8 SID, d'où ce choix |
+| Clé de dossier | une enveloppe par membre : DPAPI-NG (`SID=…`, clé racine KDS du domaine) pour un compte du domaine — un descripteur OR est limité à 8 SID, d'où ce choix — ou ECDH P-256 éphémère + HKDF-SHA256 + AES-256-GCM pour une personne sans domaine |
+| Identité sans domaine | clé de signature ECDSA P-256 + clé d'échange ECDH P-256 signée ; identifiant `K-` + empreinte de la clé de signature ; clés privées sur le poste (compte Windows, puce TPM ou clé de sécurité) ; copie de secours dans l'annuaire, chiffrée par un code papier de 48 chiffres (Argon2id) |
 | Versions de clé | retirer un membre crée une nouvelle version ; chaque version chiffre la précédente (chaîne), seule la dernière porte les enveloppes |
 | Rôles | propriétaire, co-administrateur, rédacteur, lecteur. Un co-administrateur ne peut pas retirer le propriétaire ; le propriétaire peut transmettre la propriété |
 | Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
@@ -84,12 +85,28 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
-### Essai sur un PC hors domaine
+## Sans domaine Active Directory
 
-DPAPI-NG avec un descripteur `SID=…` a besoin d'Active Directory. Pour essayer l'outil sur un PC personnel, la variable
-d'environnement `ALGOSAFE_ESSAI_HORS_DOMAINE=1` protège les clés pour le seul compte local (`LOCAL=user`) : un dossier ne
-peut alors pas être partagé avec un autre compte. L'outil et l'agent l'affichent en avertissement. Essais uniquement ; le
-script `essai-global.ps1 -HorsDomaine` l'active.
+Sur un poste hors domaine (particulier, association, petite structure), chaque personne a une **identité Algosafe** :
+au premier lancement, l'agent la crée (nom, puis code papier affiché une seule fois) ou la retrouve sur un nouveau poste
+avec ce code. L'identité est publiée dans l'annuaire du partage ; un administrateur de dossier ajoute la personne par
+« Partager… » en vérifiant son empreinte de vive voix, comme pour un compte du domaine. Un même dossier peut mélanger
+comptes du domaine et personnes sans domaine.
+
+```
+algosafe identite sans-domaine creer --nom "Alice Martin" --annuaire D:\essai\.algosafe-annuaire
+algosafe identite sans-domaine restaurer --annuaire D:\essai\.algosafe-annuaire --id K-…   (code papier demandé)
+algosafe identite sans-domaine protection tpm | cle-de-securite | compte-windows
+algosafe dossier ajouter D:\essai\Compta --sid K-… --role lecteur --empreinte <lue par la personne>
+```
+
+Les clés privées restent sur le poste (`%LOCALAPPDATA%\Algosafe\identite-sans-domaine.json`), protégées par le compte
+Windows par défaut, ou par la puce TPM, ou par une clé de sécurité (YubiKey en mode PIV : clé RSA 2048 et certificat dans
+l'emplacement 9d, code PIN demandé par Windows). Le « partage » peut être un dossier réseau (NAS, PC qui partage un
+dossier) ou tout dossier commun aux personnes.
+
+Essai avec deux comptes Windows locaux : `essais/essai-sans-domaine.ps1` (étapes 1 à 6, une par compte à tour de rôle).
+`essai-global.ps1 -HorsDomaine` déroule l'essai complet avec l'identité sans domaine du compte courant.
 
 ## Services et cadres
 

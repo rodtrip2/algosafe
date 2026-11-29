@@ -71,15 +71,16 @@
     <li>associations et ONG qui protègent des données de personnes accompagnées ;</li>
     <li>administrations et collectivités ;</li>
     <li>établissements de santé et médico-sociaux ;</li>
-    <li>particuliers et indépendants, avec un dossier personnel protégé par un code papier (pour l'instant sur un poste
-      membre d'un domaine, voir les prérequis).</li>
+    <li>particuliers et indépendants, avec ou sans domaine d'entreprise : chacun crée son identité Algosafe sur son PC.</li>
   </ul>
 
   <h2>Prérequis</h2>
   <ul>
     <li>Windows 10 (version 1709 ou plus) ou Windows 11.</li>
-    <li>Pour les dossiers partagés entre plusieurs personnes : des postes membres d'un domaine Active Directory
-      (clé racine KDS présente), et un dossier partagé sur le réseau.</li>
+    <li>Un dossier commun aux personnes qui partagent (partage réseau, NAS, PC qui partage un dossier).</li>
+    <li>Avec un domaine Active Directory (clé racine KDS présente), les comptes du domaine sont reconnus directement.
+      Sans domaine, chaque personne crée son identité au premier lancement et garde un code papier pour la retrouver
+      sur un autre PC ; ses clés peuvent être protégées par la puce TPM ou une clé de sécurité (YubiKey).</li>
     <li>Aucun droit d'administrateur sur les postes, aucun serveur supplémentaire.</li>
   </ul>
   <p>Pas à pas : <a href="https://github.com/rodtrip2/algosafe/blob/main/docs/INSTALLATION.md">guide d'installation</a> ·
