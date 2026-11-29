@@ -30,7 +30,7 @@ internal sealed class ShareForm : Form
         Text = T($"Partager « {folderName} » — Algosafe", $"Share \"{folderName}\" — Algosafe");
         Width = 840; Height = 460;
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         _list.Columns.Add(T("Personne", "Person"), 260);
         _list.Columns.Add(T("Rôle", "Role"), 140);
         _list.Columns.Add(T("Empreinte de sa clé", "Key fingerprint"), 280);
@@ -193,6 +193,7 @@ internal sealed class AddMemberDialog : Form
         _access = access;
         Text = T("Ajouter une personne", "Add a person");
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -284,6 +285,7 @@ internal sealed class ExpiryDialog : Form
     {
         Text = T("Date de fin d'accès", "Access end date");
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -319,6 +321,7 @@ internal sealed class RoleDialog : Form
     {
         Text = T("Changer le rôle", "Change role");
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;

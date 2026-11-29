@@ -19,7 +19,7 @@ internal sealed class TrashForm : Form
         Text = T($"Corbeille — {agent.Name}", $"Recycle bin — {agent.Name}");
         Width = 800; Height = 420;
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         _list.Columns.Add(T("Nom", "Name"), 300);
         _list.Columns.Add(T("Taille", "Size"), 110, HorizontalAlignment.Right);
         _list.Columns.Add(T("Supprimé le", "Deleted on"), 130);

@@ -13,6 +13,8 @@
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <!-- Cloud Files exige Windows 10 1709 : déclaré au niveau de l'assemblage (Program.cs). -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <!-- Icône de l'exe, du raccourci et de « Applications installées » (source : assets/algosafe.svg). -->
+    <ApplicationIcon>Assets\algosafe.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,6 +24,11 @@
   <!-- Clé publique de publication de l'éditeur, épinglée dans l'agent (fichier ajouté au dépôt par l'éditeur). -->
   <ItemGroup Condition="Exists('publication.pub.json')">
     <EmbeddedResource Include="publication.pub.json" LogicalName="publication.pub.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\algosafe.ico" LogicalName="algosafe.ico" />
+    <EmbeddedResource Include="Assets\algosafe-alerte.ico" LogicalName="algosafe-alerte.ico" />
   </ItemGroup>
 
   <ItemGroup>

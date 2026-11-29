@@ -53,7 +53,7 @@ internal abstract class SimpleDialog : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(12);
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         Controls.Add(Grid);
         Load += (_, _) =>
         {
@@ -243,6 +243,7 @@ internal sealed class PersonalCodeDialog : Form
         Text = title ?? T("Votre code personnel — Algosafe", "Your personal code — Algosafe");
         text ??= FolderCodeText;
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
         MaximizeBox = MinimizeBox = false; ControlBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;

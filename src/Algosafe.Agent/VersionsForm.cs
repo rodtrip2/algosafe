@@ -21,7 +21,7 @@ internal sealed class VersionsForm : Form
         Text = T($"Versions précédentes — {fileName}", $"Previous versions — {fileName}");
         Width = 700; Height = 380;
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         _list.Columns.Add(T("Remplacée le", "Replaced on"), 140);
         _list.Columns.Add(T("Modifiée le", "Modified on"), 140);
         _list.Columns.Add(T("Taille", "Size"), 100, HorizontalAlignment.Right);
