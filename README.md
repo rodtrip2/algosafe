@@ -13,6 +13,8 @@ Ce dépôt contient :
   (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
   après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
 
+Présentation et téléchargement : [rodtrip2.github.io/algosafe](https://rodtrip2.github.io/algosafe/).
+
 Déploiement pas à pas (clés de récupération, liste des services, installation des postes) :
 [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
