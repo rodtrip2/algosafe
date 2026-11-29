@@ -22,6 +22,7 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
   .algosafe-annuaire\        clés de signature des utilisateurs (créé par « identite creer »)
   .algosafe-services\        liste des services, signée par le responsable des services
   .algosafe-parc\            réglages du parc, signés par un installateur (facultatif, section 6)
+  .algosafe-postes\          fiches de présence des agents (indicatives, sans nom ; section 6)
   algosafe\mises-a-jour\     versions signées de l'agent (facultatif, section 6)
   Comptabilite\               un dossier chiffré par service ou par équipe
   Personnel - Dupont\        dossiers personnels
@@ -142,6 +143,25 @@ gardent sans partage. Un réglage imposé grise la case correspondante chez l'ut
 (`HKLM\SOFTWARE\Policies\Algosafe`, section 5) reste prioritaire pour le mode sans domaine.
 
 En ligne de commande : `algosafe parc afficher | regler | exception | installateur ajouter|retirer` (voir le README).
+
+### Parcs installés en parallèle : les repérer et les fusionner
+
+Chaque agent dépose, une fois par jour, une fiche de présence dans `.algosafe-postes` sur chaque partage où il a des
+dossiers : version de l'agent, parc suivi (ou aucun) et parcs vus sur ces partages. Elle ne contient ni nom de personne
+ni nom de poste (identifiant masqué). Algosafe ne voit que les partages utilisés : sans serveur, il ne parcourt pas tout
+le domaine.
+
+- Un installateur est prévenu (bulle) quand son agent repère un autre parc. « Gérer le parc… » montre combien de postes
+  suivent son parc (et avec quelle version), combien n'en suivent aucun, et les autres parcs repérés (emplacement,
+  empreinte, installateurs, nombre de postes). `algosafe parc postes` donne la même chose.
+- **Fusionner le parc B dans le parc A** :
+  1. un installateur de A donne l'empreinte de A (« Gérer le parc… ») à un installateur de B ;
+  2. l'installateur de B choisit « Rattacher ce parc à un autre… » et saisit cette empreinte (ou
+     `algosafe parc rattacher --vers <dossier .algosafe-parc de A> --empreinte <hex>`). C'est la dernière version de B ;
+  3. dans l'heure, les postes qui suivaient B suivent A, sans rien saisir : le rattachement est signé par un installateur
+     qu'ils suivaient déjà, et l'empreinte complète de A y est notée. Si A est injoignable, ils gardent les réglages de B ;
+  4. un installateur de A reprend les installateurs et exceptions de B (« Reprendre ses installateurs et exceptions… »
+     ou `algosafe parc reprendre --depuis <dossier de B>`).
 
 ### Versions publiées sur GitHub, validées par l'installateur
 

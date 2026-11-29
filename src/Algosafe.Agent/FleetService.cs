@@ -16,9 +16,58 @@ internal static class FleetService
     public static string? PathFor(AgentConfig c) =>
         c.Fleet ?? (c.Folders.FirstOrDefault()?.SharePath is { } share ? PathFor(c, share) : null);
 
-    /// <summary>Réglages épinglés (null : aucun, ou pas épinglés sur ce poste).</summary>
-    public static FleetDirectory? Load(AgentConfig c) =>
-        PathFor(c) is { } p ? FleetDirectory.LoadPinned(p, PinStore.Default()) : null;
+    /// <summary>
+    /// Réglages épinglés (null : aucun, ou pas épinglés sur ce poste), en suivant les rattachements signés : un parc
+    /// rattaché à un autre mène à cet autre parc, épinglé au passage.
+    /// </summary>
+    public static FleetDirectory? Load(AgentConfig c, Action<string>? log = null) =>
+        PathFor(c) is { } p ? FleetDirectory.LoadPinned(p, PinStore.Default())?.FollowMerges(PinStore.Default(), log) : null;
+
+    /// <summary>Parcs repérés lors du dernier passage, autres que celui suivi (pour prévenir l'installateur).</summary>
+    public static IReadOnlyList<SeenFleet> OtherFleets { get; private set; } = [];
+
+    /// <summary>Dossiers parents des partages utilisés (où sont annuaire, parc et fiches de présence).</summary>
+    public static IEnumerable<string> Parents(AgentConfig c, FleetDirectory? fleet) =>
+        c.Folders.Select(f => ShareLayout.Parent(f.SharePath))
+            .Concat(fleet is null ? [] : [Path.GetDirectoryName(Path.GetFullPath(fleet.Path).TrimEnd('\\', '/'))!])
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Dépose la fiche de présence de ce poste sur chaque partage utilisé et note les parcs repérés autres que celui suivi.
+    /// Un partage injoignable est simplement sauté.
+    /// </summary>
+    public static void PublishPresence(AgentConfig c, FleetDirectory? followed, Action<string> log)
+    {
+        var parents = Parents(c, followed).ToList();
+        var seen = new List<SeenFleet>();
+        foreach (var parent in parents)
+        {
+            try { if (Presence.Look(parent) is { } f && !seen.Any(x => x.Fingerprint == f.Fingerprint)) seen.Add(f); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+        }
+        var others = seen.Where(f => f.Fingerprint != followed?.Fingerprint && f.MergedInto != followed?.Fingerprint).ToList();
+        foreach (var f in others.Where(f => !OtherFleets.Any(o => o.Fingerprint == f.Fingerprint)))
+            log($"[Parc] Autre parc repéré : {f.Path} (empreinte {f.Fingerprint[..16]}…).");
+        OtherFleets = others;
+        var record = new PresenceRecord(1, Presence.IdFor(CurrentSid(c), Environment.MachineName), Program.Version, followed?.Fingerprint, seen, DateTimeOffset.UtcNow);
+        foreach (var parent in parents)
+        {
+            try { Presence.Publish(parent, record); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Synthèse des fiches de présence de tous les partages utilisés, pour « Gérer le parc… ».</summary>
+    public static FleetSurvey Survey(AgentConfig c, FleetDirectory fleet)
+    {
+        var records = new List<PresenceRecord>();
+        foreach (var parent in Parents(c, fleet))
+        {
+            try { records.AddRange(Presence.List(parent, DateTimeOffset.UtcNow)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return FleetSurvey.Of(fleet.Fingerprint, records);
+    }
 
     /// <summary>Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter).</summary>
     public static IdentityStore? Identities(AgentConfig c) =>
@@ -38,7 +87,14 @@ internal static class FleetService
         var before = FleetCache.Read();
         try
         {
-            var fleet = Load(c);
+            var fleet = Load(c, m => log("[Parc] " + m));
+            if (fleet is not null && PathFor(c) is { } usual && !FleetRules.SamePath(usual, fleet.Path))
+            {
+                log($"[Parc] Ce poste suit maintenant le parc de {fleet.Path} (rattachement signé par un installateur).");
+                c.Fleet = fleet.Path;
+                c.Save();
+            }
+            PublishPresence(c, fleet, log);
             var now = fleet?.Current.For(CurrentSid(c)) ?? FleetSettings.None;
             if (now != before)
             {

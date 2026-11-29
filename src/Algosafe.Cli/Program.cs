@@ -86,6 +86,11 @@ public static class Program
           algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
           algosafe parc installateur ajouter --sid <SID ou K-...> --empreinte <hex lu par la personne>
           algosafe parc installateur retirer --sid <SID ou K-...>
+          algosafe parc postes                           Postes qui suivent ce parc et autres parcs repérés (fiches de présence)
+          algosafe parc rattacher --vers <dossier .algosafe-parc> --empreinte <hex donné par son installateur>
+                                                         Les postes de ce parc passent à l'autre parc (plus de modification ensuite)
+          algosafe parc reprendre --depuis <dossier .algosafe-parc>
+                                                         Reprend installateurs et exceptions d'un parc rattaché à celui-ci
           --parc <dossier>       Emplacement des réglages (défaut : .algosafe-parc à côté de l'annuaire)
 
         Sauvegarde chiffrée et versionnée (disque USB) :
@@ -170,6 +175,23 @@ public static class Program
                 case ("parc", "installateur") when a.Positional(2) == "ajouter":
                     return EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r,
                         FleetRules.InstallerFromStore(FleetIdentities(a), a.Require("sid"), a.Require("sid"), a.Require("empreinte")), k, me));
+                case ("parc", "postes"): return FleetPosts(a);
+                case ("parc", "rattacher"):
+                {
+                    var target = FleetDirectory.Load(a.Require("vers"));
+                    var current = LoadFleet(a);
+                    return EditFleet(a, (r, k, me) => FleetRules.MergeInto(current, target, a.Require("empreinte"), k, me));
+                }
+                case ("parc", "reprendre"):
+                {
+                    var merged = FleetDirectory.Load(a.Require("depuis"));
+                    var mine = LoadFleet(a);
+                    if (merged.Current.MergedInto?.Fingerprint != mine.Fingerprint)
+                        throw new InvalidOperationException("Ce parc n'est pas rattaché au vôtre : seul un parc rattaché par un de ses installateurs peut être repris.");
+                    foreach (var i in merged.Current.Installers.Where(i => mine.Current.Installer(i.Sid) is null))
+                        EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r, i, k, me));
+                    return merged.Current.Exceptions.Count == 0 ? 0 : EditFleet(a, (r, k, me) => FleetRules.ImportExceptions(r, merged.Current, k, me));
+                }
                 case ("parc", "installateur") when a.Positional(2) == "retirer":
                     return EditFleet(a, (r, k, me) => FleetRules.RemoveInstaller(r, a.Require("sid"), k, me));
                 case ("services", "epingler"):
@@ -717,6 +739,19 @@ public static class Program
         foreach (var i in r.Installers) Console.WriteLine($"Installateur : {i.Name} ({i.Sid})  empreinte {Fingerprint(i.SigningKey)}");
         Console.WriteLine($"Tout le parc : {r.Settings.Describe()}");
         foreach (var e in r.Exceptions) Console.WriteLine($"Exception « {e.Label} » ({string.Join(", ", e.Sids)}) : {e.Settings.Describe()}");
+        return 0;
+    }
+
+    private static int FleetPosts(Args a)
+    {
+        var d = LoadFleet(a);
+        var parent = Path.GetDirectoryName(Path.GetFullPath(d.Path).TrimEnd('\\', '/'))!;
+        var survey = FleetSurvey.Of(d.Fingerprint, Presence.List(parent, DateTimeOffset.UtcNow));
+        Console.WriteLine($"{survey.Following} poste(s) suivent ce parc, {survey.WithoutFleet} sans parc (fiches de présence de {parent}, indicatif).");
+        foreach (var v in survey.Versions.OrderBy(v => v.Key)) Console.WriteLine($"  agent {v.Key} : {v.Value} poste(s)");
+        foreach (var (f, posts) in survey.Others)
+            Console.WriteLine($"Autre parc : {f.Path}  empreinte {f.Fingerprint}  {posts} poste(s)" +
+                              (f.MergedInto == d.Fingerprint ? "  (rattaché à ce parc)" : f.MergedInto is not null ? "  (rattaché à un autre parc)" : ""));
         return 0;
     }
 

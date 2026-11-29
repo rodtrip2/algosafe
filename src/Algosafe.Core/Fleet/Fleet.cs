@@ -38,6 +38,9 @@ public sealed record FleetSettings(
     }
 }
 
+/// <summary>Emplacement et empreinte complète (première version) d'un parc.</summary>
+public sealed record FleetLink(string Path, string Fingerprint);
+
 /// <summary>Un installateur : compte du domaine ou identité sans domaine, avec sa clé de signature.</summary>
 public sealed record FleetInstaller(string Sid, string Name, byte[] SigningKey);
 
@@ -61,6 +64,13 @@ public sealed record FleetRecord(
     string SignerSid,
     byte[] Signature)
 {
+    /// <summary>
+    /// Parc rattaché à un autre (dernière version, plus aucune après) : les postes qui suivaient ce parc passent d'eux-mêmes
+    /// au parc indiqué, après avoir vérifié son empreinte complète. Absent des versions ordinaires (format inchangé).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FleetLink? MergedInto { get; init; }
+
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static FleetRecord FromJson(byte[] json) =>
         JsonSerializer.Deserialize<FleetRecord>(json, Json.Options) ?? throw new InvalidDataException("Réglages du parc vides.");
@@ -126,6 +136,43 @@ public static class FleetRules
         return new FleetInstaller(sid, record.Name ?? name, record.PublicKey);
     }
 
+    /// <summary>
+    /// Rattache ce parc à un autre : dernière version, qui garde les réglages actuels (appliqués tant que l'autre parc est
+    /// injoignable). <paramref name="spokenFingerprint"/> est l'empreinte donnée par un installateur de l'autre parc
+    /// (16 caractères au moins) : elle est vérifiée sur le parc trouvé à cet emplacement, et notée en entier.
+    /// </summary>
+    public static FleetRecord MergeInto(FleetDirectory current, FleetDirectory target, string spokenFingerprint, SigningKey key, string sid)
+    {
+        var expected = spokenFingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
+        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        if (!target.Fingerprint.StartsWith(expected, StringComparison.Ordinal))
+            throw new InvalidDataException("Le parc trouvé à cet emplacement ne correspond pas à l'empreinte donnée.");
+        if (target.Fingerprint == current.Fingerprint || SamePath(target.Path, current.Path))
+            throw new ArgumentException("Un parc ne peut pas être rattaché à lui-même.");
+        if (target.Current.MergedInto is not null) throw new InvalidOperationException("Ce parc est lui-même rattaché à un autre : rattachez-vous directement au parc final.");
+        return Next(current.Current, $"Parc rattaché à {target.Path}", key, sid, c => c with { MergedInto = new FleetLink(target.Path, target.Fingerprint) });
+    }
+
+    /// <summary>Exceptions d'un parc rattaché, reprises sous un nom distinct (« … (ancien parc) » si le nom existe déjà).</summary>
+    public static FleetRecord ImportExceptions(FleetRecord current, FleetRecord merged, SigningKey key, string sid)
+    {
+        if (merged.Exceptions.Count == 0) throw new InvalidOperationException("Le parc rattaché n'a aucune exception à reprendre.");
+        return Next(current, $"{merged.Exceptions.Count} exception(s) reprise(s) d'un parc rattaché", key, sid, c =>
+        {
+            var list = c.Exceptions.ToList();
+            foreach (var e in merged.Exceptions)
+            {
+                var name = e.Label;
+                while (list.Any(x => string.Equals(x.Label, name, StringComparison.OrdinalIgnoreCase))) name += " (ancien parc)";
+                list.Add(e with { Label = name });
+            }
+            return c with { Exceptions = list };
+        });
+    }
+
+    public static bool SamePath(string a, string b) =>
+        string.Equals(System.IO.Path.GetFullPath(a).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
     public static FleetRecord RemoveInstaller(FleetRecord current, string removed, SigningKey key, string sid)
     {
         var who = current.Installer(removed) ?? throw new ArgumentException("Cette personne n'est pas installateur.");
@@ -148,6 +195,7 @@ public static class FleetRules
 
     public static void VerifySuccessor(FleetRecord previous, FleetRecord next)
     {
+        Require(previous.MergedInto is null, "Ce parc a été rattaché à un autre : il n'accepte plus de nouvelle version.");
         Require(next.Format == CurrentFormat, "Format des réglages du parc non pris en charge.");
         Require(next.Sequence == previous.Sequence + 1, "Numéro de version inattendu dans les réglages du parc.");
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
@@ -163,6 +211,8 @@ public static class FleetRules
     private static void CheckShape(FleetRecord r)
     {
         Require(r.Installers.Count > 0, "Il faut au moins un installateur.");
+        Require(r.MergedInto is null || (r.MergedInto.Fingerprint.Length == 64 && r.MergedInto.Fingerprint.All(char.IsAsciiHexDigitUpper)),
+            "Rattachement : empreinte complète attendue.");
         Require(r.Installers.Select(i => i.Sid).Distinct().Count() == r.Installers.Count, "Installateur en double.");
         Require(r.Exceptions.Select(e => e.Label.ToUpperInvariant()).Distinct().Count() == r.Exceptions.Count, "Exception en double.");
         foreach (var s in r.Exceptions.Select(e => e.Settings).Prepend(r.Settings))
@@ -241,6 +291,34 @@ public sealed class FleetDirectory
         if (pins.GetNamed(PinName(path)) is { } already && !already.AsSpan().SequenceEqual(d.Versions[0].Hash()))
             throw new InvalidDataException("D'autres réglages du parc sont déjà épinglés sur ce poste pour cet emplacement.");
         pins.SetNamed(PinName(path), d.Versions[0].Hash());
+        return d;
+    }
+
+    /// <summary>
+    /// Suit les rattachements : un parc épinglé rattaché à un autre fait épingler l'autre (empreinte complète signée par un
+    /// installateur du premier), et ainsi de suite. Parc cible injoignable ou invalide : on reste sur le dernier parc
+    /// lisible, dont les réglages continuent de s'appliquer.
+    /// </summary>
+    public FleetDirectory FollowMerges(PinStore pins, Action<string>? log = null)
+    {
+        var d = this;
+        for (int hops = 0; hops < 5 && d.Current.MergedInto is { } m; hops++)
+        {
+            try
+            {
+                var target = Load(m.Path);
+                if (target.Fingerprint != m.Fingerprint) { log?.Invoke($"Parc cible {m.Path} différent de l'empreinte du rattachement : ignoré."); return d; }
+                if (pins.GetNamed(PinName(m.Path)) is { } already && !already.AsSpan().SequenceEqual(target.Versions[0].Hash()))
+                { log?.Invoke($"Un autre parc est déjà épinglé à {m.Path} : rattachement ignoré."); return d; }
+                pins.SetNamed(PinName(m.Path), target.Versions[0].Hash());
+                d = target;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                log?.Invoke($"Parc cible {m.Path} injoignable ou invalide ({e.Message}) : réglages du parc rattaché gardés.");
+                return d;
+            }
+        }
         return d;
     }
 

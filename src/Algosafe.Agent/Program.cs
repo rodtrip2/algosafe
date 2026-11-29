@@ -660,9 +660,14 @@ internal sealed class TrayApp : IDisposable
         try
         {
             bool offDomainBefore = PcIdentity.OffDomainAllowed;
+            var othersBefore = Algosafe.Agent.FleetService.OtherFleets.Select(f => f.Fingerprint).ToHashSet();
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
+            var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
+            if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
+                _ui.Post(_ => _icon.ShowBalloonTip(15000, "Algosafe — autre parc repéré",
+                    $"Un autre parc Algosafe a été repéré ({fresh[0].Path}). Voir « Gérer le parc… » pour le rattacher au vôtre.", ToolTipIcon.Info), null);
             List<FolderAgent> agents;
             lock (_agents) agents = _agents.ToList();
             bool changed = false;
@@ -741,7 +746,7 @@ internal sealed class TrayApp : IDisposable
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException("Réglages du parc introuvables.");
-            using var form = new FleetForm(fleet, a.Identities);
+            using var form = new FleetForm(fleet, a.Identities, Algosafe.Agent.FleetService.Survey(_config, fleet));
             form.ShowDialog();
             ApplyFleet();
         }

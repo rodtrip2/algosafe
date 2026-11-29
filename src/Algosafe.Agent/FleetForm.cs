@@ -6,7 +6,8 @@ namespace Algosafe.Agent;
 
 /// <summary>
 /// « Gérer le parc… » (installateurs seulement) : réglages imposés à tous les agents, exceptions par personne,
-/// installateurs. Chaque modification est une nouvelle version signée de la clé de l'installateur.
+/// installateurs, postes et autres parcs repérés, rattachement. Chaque modification est une nouvelle version signée de la
+/// clé de l'installateur.
 /// </summary>
 internal sealed class FleetForm : Form
 {
@@ -17,11 +18,16 @@ internal sealed class FleetForm : Form
     private readonly ListBox _installers = new() { Width = 520, Height = 80 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
     private readonly Label _version = new() { AutoSize = true };
+    private readonly Label _posts = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+    private readonly ListBox _others = new() { Width = 520, Height = 80 };
+    private readonly List<(SeenFleet Fleet, FleetDirectory? Loaded)> _otherFleets = [];
+    private readonly FleetSurvey _survey;
 
-    public FleetForm(FleetDirectory fleet, IdentityStore store)
+    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey)
     {
         _fleet = fleet;
         _store = store;
+        _survey = survey;
         People.Learn(store);
         Text = "Algosafe — gérer le parc";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -51,6 +57,11 @@ internal sealed class FleetForm : Form
         layout.Controls.Add(_installers);
         layout.Controls.Add(Buttons(("Ajouter…", AddInstaller), ("Retirer", RemoveInstaller)));
 
+        layout.Controls.Add(Title("Postes et autres parcs (d'après les fiches de présence des partages, indicatif)"));
+        layout.Controls.Add(_posts);
+        layout.Controls.Add(_others);
+        layout.Controls.Add(Buttons(("Reprendre ses installateurs et exceptions…", ImportFrom), ("Rattacher ce parc à un autre…", MergeThis)));
+
         layout.Controls.Add(_status);
         var close = new Button { Text = "Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
         layout.Controls.Add(close);
@@ -79,8 +90,55 @@ internal sealed class FleetForm : Form
         _settings.Value = r.Settings;
         _exceptions.Items.Clear();
         foreach (var e in r.Exceptions) _exceptions.Items.Add($"{e.Label} ({e.Sids.Count} pers.) : {e.Settings.Describe()}");
+        ShowSurvey();
         _installers.Items.Clear();
         foreach (var i in r.Installers) _installers.Items.Add($"{People.Name(i.Sid)} — empreinte {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…");
+    }
+
+    private void ShowSurvey()
+    {
+        var versions = string.Join(", ", _survey.Versions.OrderBy(v => v.Key).Select(v => $"{v.Key} × {v.Value}"));
+        _posts.Text = $"{_survey.Following} poste(s) suivent ce parc" + (versions.Length > 0 ? $" (versions : {versions})" : "")
+                      + $", {_survey.WithoutFleet} sans parc. Autres parcs repérés : {_survey.Others.Count}.";
+        _others.Items.Clear();
+        _otherFleets.Clear();
+        foreach (var (f, posts) in _survey.Others)
+        {
+            FleetDirectory? loaded = null;
+            try { loaded = FleetDirectory.Load(f.Path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+            _otherFleets.Add((f, loaded));
+            var who = loaded is null ? "injoignable" : string.Join(", ", loaded.Current.Installers.Select(i => People.Name(i.Sid)));
+            var merged = f.MergedInto == _fleet.Fingerprint ? " — rattaché à ce parc" : f.MergedInto is not null ? " — rattaché à un autre parc" : "";
+            _others.Items.Add($"{f.Path} — {f.Fingerprint[..8]}… — {posts} poste(s) — installateurs : {who}{merged}");
+        }
+    }
+
+    /// <summary>Rattache ce parc à un autre : ses postes passeront d'eux-mêmes à l'autre parc. Plus aucune modification ensuite.</summary>
+    private void MergeThis()
+    {
+        var target = _others.SelectedIndex >= 0 ? _otherFleets[_others.SelectedIndex].Fleet.Path : "";
+        using var dlg = new FleetMergeDialog(target);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (MessageBox.Show(this, $"Rattacher ce parc à {dlg.TargetPath} ?\n\nTous les postes qui suivent ce parc suivront l'autre parc, ses réglages et ses " +
+                "installateurs (qui valideront leurs mises à jour). Ce parc ne pourra plus être modifié. Pensez à demander ensuite aux installateurs de " +
+                "l'autre parc de reprendre vos installateurs et exceptions.", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        Sign("Parc rattaché : ses postes passeront à l'autre parc dans l'heure.", (r, k, sid) => FleetRules.MergeInto(_fleet, dlg.Target!, dlg.Fingerprint, k, sid));
+        if (_fleet.Current.MergedInto is not null) { MessageBox.Show(this, _status.Text, "Algosafe"); Close(); }
+    }
+
+    /// <summary>Reprend les installateurs et exceptions d'un parc rattaché à celui-ci.</summary>
+    private void ImportFrom()
+    {
+        if (_others.SelectedIndex < 0) { _status.Text = "Choisissez d'abord un parc dans la liste."; return; }
+        var (f, loaded) = _otherFleets[_others.SelectedIndex];
+        if (loaded is null || loaded.Current.MergedInto?.Fingerprint != _fleet.Fingerprint)
+        { _status.Text = "Seul un parc rattaché à celui-ci (par un de ses installateurs) peut être repris."; return; }
+        var newInstallers = loaded.Current.Installers.Where(i => _fleet.Current.Installer(i.Sid) is null).ToList();
+        if (MessageBox.Show(this, $"Reprendre du parc {f.Path} :\n\n• installateurs : {(newInstallers.Count == 0 ? "aucun nouveau" : string.Join(", ", newInstallers.Select(i => People.Name(i.Sid))))}\n" +
+                $"• exceptions : {loaded.Current.Exceptions.Count}\n\nContinuer ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        foreach (var i in newInstallers) Sign($"{People.Name(i.Sid)} est installateur.", (r, k, sid) => FleetRules.AddInstaller(r, i, k, sid));
+        if (loaded.Current.Exceptions.Count > 0)
+            Sign("Exceptions reprises.", (r, k, sid) => FleetRules.ImportExceptions(r, loaded.Current, k, sid));
     }
 
     private FleetException? SelectedException =>
@@ -284,6 +342,39 @@ internal sealed class FleetInstallerDialog : SimpleDialog
         var who = _who.Text.Trim();
         var sid = OffDomainIdentity.IsKeyId(who) ? who : ShareForm.SidOf(who) ?? throw new ArgumentException("Compte introuvable dans le domaine.");
         Installer = FleetRules.InstallerFromStore(_store, sid, People.Name(sid), _fingerprint.Text);
+        return true;
+    }
+}
+
+/// <summary>Parc cible d'un rattachement : emplacement et empreinte donnée par un de ses installateurs.</summary>
+internal sealed class FleetMergeDialog : SimpleDialog
+{
+    private readonly TextBox _path = new() { Width = 360 };
+    private readonly TextBox _fingerprint = new() { Width = 360, CharacterCasing = CharacterCasing.Upper };
+
+    public FleetMergeDialog(string path) : base("Rattacher ce parc à un autre", "Rattacher")
+    {
+        _path.Text = path;
+        AddRow("Parc à rejoindre :", _path, Browse(_path, "Dossier .algosafe-parc de l'autre parc"));
+        AddRow("Son empreinte :", _fingerprint);
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(560, 0),
+            Text = "Demandez l'empreinte à un installateur de l'autre parc (« Gérer le parc… ») et recopiez-en au moins 16 caractères. " +
+                   "Ne vous fiez pas seulement au parc trouvé sur le partage : quelqu'un aurait pu le déposer.",
+        });
+    }
+
+    public string TargetPath => _path.Text.Trim();
+    public string Fingerprint => _fingerprint.Text;
+    public FleetDirectory? Target { get; private set; }
+
+    protected override bool Accept()
+    {
+        Target = FleetDirectory.Load(TargetPath);
+        var expected = Fingerprint.Replace(" ", "").ToUpperInvariant();
+        if (expected.Length < 16) throw new ArgumentException("Recopiez au moins 16 caractères de l'empreinte.");
+        if (!Target.Fingerprint.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidDataException("Ce parc ne correspond pas à l'empreinte donnée.");
         return true;
     }
 }
