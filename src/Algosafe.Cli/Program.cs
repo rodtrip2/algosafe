@@ -931,6 +931,8 @@ public static class Program
             throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Ailleurs, utilisez --simulation <SID> pour tester.");
         if (PcIdentity.Own() is { } own)
             return store is not null ? PcIdentity.For(store) : new IdentityProtector(null, null, own);
+        if (!PcIdentity.IsDomainJoined() && !PcIdentity.OffDomainAllowed)
+            throw new InvalidOperationException("Ce poste n'est pas dans un domaine et le mode sans domaine y est désactivé (réglages de l'agent ou stratégie de l'organisation).");
         if (!PcIdentity.IsDomainJoined())
             throw new InvalidOperationException("Ce poste n'est pas dans un domaine : créez d'abord votre identité avec « algosafe identite sans-domaine creer --nom <nom> » " +
                                                 "(ou retrouvez-la avec « identite sans-domaine restaurer »).");

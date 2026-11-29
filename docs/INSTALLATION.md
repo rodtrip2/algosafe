@@ -57,15 +57,32 @@ algosafe services ajouter --services \\serveur\partage\.algosafe-services --nom 
 
 ## 5. Installation sur chaque poste
 
-Dans la session de l'utilisateur, depuis le dossier où se trouvent les deux programmes :
+Dans la session de l'utilisateur, **double-cliquez sur `algosafe-agent.exe`** (téléchargé ou copié depuis le partage).
+L'assistant « Installer Algosafe » demande :
+
+- le **dossier local** où apparaîtront les dossiers chiffrés (par défaut `%USERPROFILE%\Algosafe`, sur un disque
+  interne du poste) ;
+- si les **personnes sans domaine** sont autorisées (case cochée par défaut ; voir 5 bis) ;
+- facultativement, la **liste des services** et son empreinte (section 4).
+
+L'agent est copié dans `%LOCALAPPDATA%\Algosafe\programme`, démarré, puis lancé à chaque ouverture de session ; la
+liste des services est épinglée : un poste refusera ensuite une autre liste placée au même endroit. Sans liste, elle
+est épinglée à sa première ouverture (moins sûr). Double-cliquer sur une version plus récente met à jour l'agent ;
+sur la même version, cela ouvre simplement l'agent installé. Les réglages se retrouvent ensuite dans le menu de
+l'icône, « Réglages… ».
+
+Déploiement par script (sans fenêtre) :
 
 ```
-algosafe-agent installer --services \\serveur\partage\.algosafe-services --empreinte <empreinte de la section 4>
+algosafe-agent installer --services \\serveur\partage\.algosafe-services --empreinte <empreinte de la section 4> ^
+                         [--dossier-local D:\Algosafe] [--sans-domaine non]
 ```
 
-L'agent est copié dans `%LOCALAPPDATA%\Algosafe\programme`, lancé à chaque ouverture de session, et la
-liste des services est épinglée : un poste refusera ensuite une autre liste placée au même endroit.
-Sans `--services`, la liste est épinglée à sa première ouverture (moins sûr).
+**Désactiver le mode sans domaine** : décochez la case à l'installation ou dans « Réglages… » (par utilisateur), ou,
+pour tout un parc et sans que l'utilisateur puisse le réactiver, posez la valeur DWORD `SansDomaine = 0` dans
+`HKLM\SOFTWARE\Policies\Algosafe` (stratégie de groupe ou script d'administration). Désactivé, l'agent ne propose
+plus de créer d'identité sans domaine ni d'ajouter une personne sans domaine ; les membres déjà présents restent
+visibles et gérables (retrait, rôle).
 
 Ensuite, par le menu de l'icône près de l'horloge :
 

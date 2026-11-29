@@ -185,7 +185,7 @@ $nom = "Global $stamp"
 $local = Join-Path $env:USERPROFILE "Algosafe\$nom"
 $null = Run $agent @("ajouter", $dossier, $nom)
 Check "dossier relie a l'agent" ($script:rc -eq 0)
-$p = Start-Process $agent -PassThru
+$p = Start-Process $agent -ArgumentList "demarrer" -PassThru
 Start-Sleep -Seconds 4
 if ($p.HasExited) { Out-Line ("      l'agent s'est arrete tout seul, code de sortie 0x{0:X8}" -f $p.ExitCode) }
 Check "le fichier apparait dans l'Explorateur" (WaitFor { Test-Path -LiteralPath (Join-Path $local "Compte rendu fictif.txt") } 40)
@@ -231,7 +231,7 @@ Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 $null = Run $agent @("parano", $nom, "oui")
 $null = Run $agent @("hors-ligne", $nom, "oui")
-$p = Start-Process $agent -PassThru
+$p = Start-Process $agent -ArgumentList "demarrer" -PassThru
 $copie = Join-Path $env:LOCALAPPDATA "Algosafe\copie-chiffree"
 Check "copie chiffree creee" (WaitFor { @(Get-ChildItem -LiteralPath $copie -Recurse -Filter *.sec -ErrorAction SilentlyContinue).Count -ge 2 } 90)
 $noms = @(Get-ChildItem -LiteralPath $copie -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "fictif|Compte|Global" })
@@ -254,7 +254,7 @@ if ($renomme) {
 $null = Run $agent @("parano", $nom, "non")
 Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
-$p = Start-Process $agent -PassThru
+$p = Start-Process $agent -ArgumentList "demarrer" -PassThru
 Check "mode parano desactive : copie chiffree effacee" (WaitFor { @(Get-ChildItem -LiteralPath $copie -Recurse -Filter *.sec -ErrorAction SilentlyContinue).Count -eq 0 } 90)
 
 # ---------------------------------------------------------------------------------------------
