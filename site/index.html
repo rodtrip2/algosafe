@@ -36,6 +36,8 @@
   code { background: var(--code); padding: 1px 6px; border-radius: 4px; font-size: 0.9em; }
   ul { padding-left: 20px; }
   li { margin-bottom: 6px; }
+  .card .buttons { margin: 14px 0 4px; }
+  .size { font-size: 0.85rem; }
   footer { border-top: 1px solid var(--border); margin-top: 56px; padding-top: 20px; font-size: 0.9rem; color: var(--muted); }
 </style>
 </head>
@@ -46,8 +48,8 @@
     <p class="lead">Vos dossiers partagés, chiffrés fichier par fichier sur votre poste, avant d'arriver sur le serveur.
       Une erreur de droits sur le partage n'expose plus que des fichiers illisibles, aux noms masqués.</p>
     <div class="buttons">
-      <a class="btn primary" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe-agent.exe">Télécharger l'agent (Windows)</a>
-      <a class="btn" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe.exe">Outil en ligne de commande</a>
+      <a class="btn primary" href="#telechargement">Télécharger</a>
+      <a class="btn" href="https://github.com/rodtrip2/algosafe">Code source</a>
     </div>
     <p class="note">Double-cliquez sur le fichier téléchargé : un assistant installe l'agent dans votre profil (sans droit
       administrateur) et vous laisse choisir le dossier local. Aucune commande à taper. Les mises à jour, validées par l'installateur de votre structure,
@@ -55,6 +57,33 @@
     <p class="note">Dernière version et notes : <a href="https://github.com/rodtrip2/algosafe/releases/latest">page des versions</a>.
       Logiciel libre sous licence EUPL 1.2, en cours de validation : essayez-le d'abord avec des fichiers fictifs.</p>
   </header>
+
+  <h2 id="telechargement">Téléchargement</h2>
+  <p>Dernière version : <strong id="version">voir la page des versions</strong><span id="date"></span>. Windows 10 (1709 ou plus) ou Windows 11, 64 bits.</p>
+  <div class="grid">
+    <div class="card">
+      <h3>Agent Algosafe</h3>
+      <p>Le programme à installer sur chaque poste : l'icône près de l'horloge et les dossiers chiffrés dans l'Explorateur.
+        Double-cliquez sur le fichier téléchargé, un assistant fait le reste.</p>
+      <div class="buttons"><a class="btn primary" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe-agent.exe">algosafe-agent.exe</a></div>
+      <p class="size" id="size-algosafe-agent.exe"></p>
+    </div>
+    <div class="card">
+      <h3>Outil en ligne de commande</h3>
+      <p>Facultatif : pour préparer un déploiement (liste des services, clés de récupération, réglages du parc) ou
+        écrire des scripts. Copié avec l'agent s'il est à côté de lui.</p>
+      <div class="buttons"><a class="btn" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe.exe">algosafe.exe</a></div>
+      <p class="size" id="size-algosafe.exe"></p>
+    </div>
+  </div>
+  <ul class="note">
+    <li>Empreintes SHA-256 des fichiers : <a href="https://github.com/rodtrip2/algosafe/releases/latest/download/manifeste.json">manifeste.json</a>
+      (à partir de la version 0.3.0) ; versions précédentes et notes : <a href="https://github.com/rodtrip2/algosafe/releases">page des versions</a>.</li>
+    <li>Tant que les exécutables ne sont pas signés, Windows peut afficher « Windows a protégé votre ordinateur » :
+      « Informations complémentaires », puis « Exécuter quand même ».</li>
+    <li>Ensuite, les mises à jour arrivent d'elles-mêmes, validées par l'installateur de votre structure.
+      Désinstallation : Paramètres, Applications installées, Algosafe.</li>
+  </ul>
 
   <h2>Ce que fait Algosafe</h2>
   <div class="grid">
@@ -107,12 +136,30 @@
 
   <h2>Confidentialité</h2>
   <p>Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé choisi,
-    sur le poste et sur le disque de sauvegarde de l'utilisateur.</p>
+    sur le poste et sur le disque de sauvegarde de l'utilisateur. Seule exception, en lecture : une fois par jour, l'agent
+    d'un installateur (ou de chaque personne, sans installateur) consulte la page publique des versions sur GitHub pour
+    annoncer les nouvelles versions, sans rien y envoyer sur le poste ni sur la personne.</p>
   <p class="note">This program will not transfer any information to other networked systems unless specifically
     requested by the user or the person installing or operating it.</p>
 
   <footer>Algosafe · licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a> ·
     <a href="https://github.com/rodtrip2/algosafe">GitHub</a></footer>
 </main>
+<script>
+  // Numéro, date et tailles de la dernière version (page publique des versions de GitHub). Sans réponse, les liens marchent quand même.
+  fetch("https://api.github.com/repos/rodtrip2/algosafe/releases/latest")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
+      if (!rel) return;
+      document.getElementById("version").textContent = rel.tag_name;
+      if (rel.published_at) document.getElementById("date").textContent =
+        ", publiée le " + new Date(rel.published_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+      (rel.assets || []).forEach(function (a) {
+        var el = document.getElementById("size-" + a.name);
+        if (el) el.textContent = (a.size / 1048576).toFixed(0) + " Mo";
+      });
+    })
+    .catch(function () {});
+</script>
 </body>
 </html>
