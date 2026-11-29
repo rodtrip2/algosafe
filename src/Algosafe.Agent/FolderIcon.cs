@@ -17,7 +17,44 @@ internal static class FolderIcon
 {
     public const string FileName = "algosafe-dossier.ico";
     private const string Marker = "; Algosafe";
-    private const string UserKey = @"Software\Algosafe", ShareValue = "IconeSurPartage";
+    private const string UserKey = @"Software\Algosafe", ShareValue = "IconeSurPartage", VariantValue = "IconeDossier";
+    public const string DefaultVariant = "a";
+
+    /// <summary>Variantes proposées (même dessin que la maquette validée) ; « a » par défaut.</summary>
+    public static IReadOnlyList<(string Id, string Name)> Variants =>
+    [
+        ("a", Algosafe.Core.Text.Lang.T("A · Dossier jaune et petit bouclier (par défaut)", "A · Yellow folder with a small shield (default)")),
+        ("b", Algosafe.Core.Text.Lang.T("B · Dossier bleu et serrure", "B · Blue folder with a keyhole")),
+        ("c", Algosafe.Core.Text.Lang.T("C · Dossier jaune et bouclier au centre", "C · Yellow folder with a centred shield")),
+        ("d", Algosafe.Core.Text.Lang.T("D · Dossier bleu et bouclier blanc", "D · Blue folder with a white shield")),
+    ];
+
+    /// <summary>Variante imposée par le parc (null : chacun choisit).</summary>
+    public static string? ImposedVariant => Algosafe.Core.Fleet.FleetCache.Read().FolderIcon is { } v && IsKnown(v) ? v : null;
+
+    /// <summary>Variante choisie par l'utilisateur dans « Réglages… » (null : par défaut).</summary>
+    public static string? UserVariant
+    {
+        get
+        {
+            try { using var k = Registry.CurrentUser.OpenSubKey(UserKey); return k?.GetValue(VariantValue) is string v && IsKnown(v) ? v : null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+        }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(UserKey);
+            if (value is null) k.DeleteValue(VariantValue, throwOnMissingValue: false);
+            else k.SetValue(VariantValue, value);
+        }
+    }
+
+    /// <summary>La variante appliquée : celle du parc, sinon celle de l'utilisateur, sinon A.</summary>
+    public static string Variant => ImposedVariant ?? UserVariant ?? DefaultVariant;
+
+    private static bool IsKnown(string v) => Algosafe.Core.Fleet.FleetSettings.FolderIcons.Contains(v);
+
+    /// <summary>Une variante, telle qu'intégrée au programme (aperçu dans les réglages, essais).</summary>
+    public static Stream? OpenVariant(string id) => Assembly.GetExecutingAssembly().GetManifestResourceStream($"algosafe-dossier-{id}.ico");
 
     public static string IconPath => Path.Combine(Installer.InstallDir, FileName);
 
@@ -39,17 +76,35 @@ internal static class FolderIcon
         }
     }
 
-    /// <summary>Copie l'icône intégrée au programme à côté de la copie installée (si elle manque ou a changé).</summary>
+    /// <summary>
+    /// Copie la variante appliquée à côté de la copie installée, sous un nom fixe : changer de variante ne réécrit aucun
+    /// desktop.ini (celui du partage reste le même pour tous les postes, chacun y voit sa propre variante).
+    /// </summary>
     public static bool EnsureIconFile()
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(FileName);
+        using var stream = OpenVariant(Variant) ?? OpenVariant(DefaultVariant);
         if (stream is null) return false;
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         if (File.Exists(IconPath) && File.ReadAllBytes(IconPath).AsSpan().SequenceEqual(bytes)) return true;
+        bool replaced = File.Exists(IconPath);
         Directory.CreateDirectory(Installer.InstallDir);
         File.WriteAllBytes(IconPath, bytes);
+        // L'Explorateur garde les icônes en cache : on lui signale le changement pour qu'il les relise.
+        if (replaced) try { SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0 /* SHCNF_IDLIST */, null, IntPtr.Zero); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
         return true;
+    }
+
+    /// <summary>Après un changement de variante (réglages, parc) : nouvelle icône, dossiers reliés rafraîchis.</summary>
+    public static void Reapply(IEnumerable<(string Local, string Share)> folders, Action<string> log)
+    {
+        try
+        {
+            if (!EnsureIconFile()) return;
+            foreach (var (local, share) in folders) { ApplyTo(local, share, log); Notify(local); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log("Icône de dossier : " + ex.Message); }
     }
 
     /// <summary>Contenu du desktop.ini d'Algosafe : identique sur tous les postes, quelle que soit la langue (sinon deux postes le réécriraient tour à tour).</summary>
@@ -135,5 +190,5 @@ internal static class FolderIcon
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern void SHChangeNotify(int eventId, int flags, string item1, IntPtr item2);
+    private static extern void SHChangeNotify(int eventId, int flags, string? item1, IntPtr item2);
 }

@@ -33,7 +33,8 @@ choose another one in "Settings…"; it applies the next time the agent starts.
 | White check mark on green | The file is kept on the PC ("Always keep on this device" or offline folder). |
 | Blue arrows | Upload or download in progress. |
 
-Algosafe folders have their own icon (a blue folder with a shield), so you can tell them from ordinary folders at a
+Algosafe folders have their own icon (by default a yellow folder with a small shield; three other variants can be
+chosen in "Settings…", or imposed on the whole fleet by the installer), so you can tell them from ordinary folders at a
 glance. On the share, this icon is optional (`algosafe-agent icone-partage oui`): it writes a `desktop.ini` file that
 is visible on the server. PCs without Algosafe see an ordinary folder.
 

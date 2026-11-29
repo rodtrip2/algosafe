@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
@@ -37,6 +37,16 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? SharedAccount { get; init; }
 
+    /// <summary>
+    /// Icône des dossiers Algosafe imposée à tout le parc (0.6.0) : « a », « b », « c » ou « d » (variantes de
+    /// l'agent). Absent du JSON quand chacun choisit la sienne.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FolderIcon { get; init; }
+
+    /// <summary>Variantes d'icône de dossier connues.</summary>
+    public static readonly IReadOnlyList<string> FolderIcons = ["a", "b", "c", "d"];
+
     /// <summary>Un dossier personnel peut-il être créé avec ces réglages ? (calculé : jamais écrit dans le JSON signé)</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool PersonalFolderAllowed => SharedAccount != true && PersonalFolders != false;
@@ -44,7 +54,7 @@ public sealed record FleetSettings(
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount };
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon };
 
     public bool IsEmpty => this == None;
 
@@ -63,6 +73,7 @@ public sealed record FleetSettings(
         if (AutoUpdate is { } u) parts.Add(u ? T("mises à jour automatiques oui", "automatic updates on") : T("mises à jour automatiques non", "automatic updates off"));
         if (AutoStart is { } a) parts.Add(a ? T("démarrage automatique oui", "automatic start on") : T("démarrage automatique non", "automatic start off"));
         if (PersonalFolders is { } pf) parts.Add(pf ? T("dossier personnel autorisé", "personal folder allowed") : T("dossier personnel interdit", "personal folder forbidden"));
+        if (FolderIcon is { } fi) parts.Add(T($"icône des dossiers {fi.ToUpperInvariant()}", $"folder icon {fi.ToUpperInvariant()}"));
         if (SharedAccount is { } sh) parts.Add(sh ? T("compte partagé", "shared account") : T("compte individuel", "individual account"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }

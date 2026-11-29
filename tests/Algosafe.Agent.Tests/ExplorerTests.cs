@@ -53,12 +53,17 @@ public class ExplorerTests
     }
 
     [Fact]
-    public void FolderIconIsEmbedded()
+    public void EveryFolderIconVariantIsEmbedded()
     {
         if (!OperatingSystem.IsWindows()) return;
-        using var stream = typeof(FolderIcon).Assembly.GetManifestResourceStream(FolderIcon.FileName);
-        Assert.NotNull(stream);
-        using var icon = new Icon(stream!, 16, 16);
-        Assert.Equal(16, icon.Width);
+        Assert.Equal(["a", "b", "c", "d"], FolderIcon.Variants.Select(v => v.Id));
+        foreach (var (id, _) in FolderIcon.Variants)
+        {
+            using var stream = FolderIcon.OpenVariant(id);
+            Assert.NotNull(stream);
+            using var icon = new Icon(stream!, 16, 16);
+            Assert.Equal(16, icon.Width);
+        }
+        Assert.Equal("a", FolderIcon.DefaultVariant);
     }
 }

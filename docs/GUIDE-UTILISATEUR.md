@@ -30,8 +30,9 @@ menu de l'icône (et quand on survole l'icône).
 | Coche blanche sur fond vert | Le fichier est gardé sur le poste (« Toujours conserver sur cet appareil » ou dossier hors ligne). |
 | Flèches bleues | Envoi ou réception en cours. |
 
-Les dossiers Algosafe ont leur propre icône (dossier bleu avec un bouclier) : on les distingue d'un coup d'œil des
-dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
+Les dossiers Algosafe ont leur propre icône (par défaut, un dossier jaune avec un petit bouclier ; trois autres
+variantes au choix dans « Réglages… », ou imposées à tout le parc par l'installateur) : on les distingue d'un coup
+d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
 ### Ajouter un dossier depuis l'Explorateur

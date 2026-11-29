@@ -408,6 +408,7 @@ internal sealed class TrayApp : IDisposable
     private FleetRole _fleetRole;
     private readonly IDisposable _explorer;
     private bool _explorerBusy;
+    private string _iconVariant = FolderIcon.Variant;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -610,6 +611,18 @@ internal sealed class TrayApp : IDisposable
             (result?.Failed.Count ?? 1) > 0 || error is not null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }
 
+    /// <summary>Variante d'icône changée (réglages ou parc) : nouvelle icône sur les dossiers reliés.</summary>
+    internal void RefreshFolderIcons()
+    {
+        var variant = FolderIcon.Variant;
+        if (variant == _iconVariant) return;
+        _iconVariant = variant;
+        List<(string, string)> folders;
+        lock (_agents) folders = _agents.Select(a => (a.LocalPath, a.Link.SharePath)).ToList();
+        _log($"Icône des dossiers : variante {variant.ToUpperInvariant()}.");
+        Task.Run(() => FolderIcon.Reapply(folders, _log));
+    }
+
     private static string FormatSize(long bytes) => bytes switch
     {
         < 1024 * 1024 => T($"{Math.Max(1, bytes / 1024):N0} Ko", $"{Math.Max(1, bytes / 1024):N0} KB"),
@@ -731,6 +744,7 @@ internal sealed class TrayApp : IDisposable
             using var dlg = new SetupDialog(_config, install: false);
             if (dlg.ShowDialog() != DialogResult.OK) return;
             Task.Run(() => ApplyFleet()); // empreinte du parc saisie
+            RefreshFolderIcons();
             if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
                 MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -902,6 +916,7 @@ internal sealed class TrayApp : IDisposable
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
+            RefreshFolderIcons();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
             if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
                 _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),
