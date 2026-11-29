@@ -368,22 +368,23 @@ Une version modifiée et redistribuée, y compris sous forme de service en ligne
 licence compatible. Les failles de sécurité se signalent en privé :
 voir [SECURITY.md](SECURITY.md).
 
-## Politique de signature du code (code signing policy)
+## Code signing policy (politique de signature du code)
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/).
 
 - Les exécutables `algosafe.exe` et `algosafe-agent.exe` sont construits uniquement par la CI GitHub de ce
   dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est signé.
-- Auteurs et relecteurs : [membres et propriétaires du dépôt](https://github.com/rodtrip2/algosafe/graphs/contributors).
-  Toute modification passe par une pull request relue et fusionnée par le propriétaire.
-- Approbation : chaque demande de signature est approuvée à la main par le propriétaire du dépôt
-  ([rodtrip2](https://github.com/rodtrip2)).
+- Committers and reviewers (auteurs et relecteurs) : [rodtrip2](https://github.com/rodtrip2). Toute modification
+  passe par une pull request relue et fusionnée par le propriétaire.
+- Approvers : chaque demande de signature est approuvée à la main par [rodtrip2](https://github.com/rodtrip2).
 
 ## Confidentialité
 
 Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé
-choisi par l'organisation, sur le poste de l'utilisateur et sur son disque de sauvegarde. Les rapports de
+choisi par l'organisation, sur le poste de l'utilisateur et sur son disque de sauvegarde. Seule exception, en
+lecture : une fois par jour, l'agent d'un installateur (ou de chaque personne, sans installateur) consulte la page
+publique des versions sur GitHub pour annoncer les nouvelles versions, sans rien y envoyer. Les rapports de
 diagnostic sont créés sur le Bureau, sans noms de fichiers ni contenus, et ne sont envoyés à personne
 automatiquement.
 
