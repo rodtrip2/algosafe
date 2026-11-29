@@ -113,4 +113,27 @@ public class FleetTests
         Assert.Equal("aucun réglage imposé", FleetSettings.None.Describe());
         Assert.Equal("no-domain forbidden, paranoid mode enforced", s.DescribeIn(english: true));
     }
+
+    [Fact]
+    public void AutoStartIsSignedAndAbsentFromTheJsonWhenFree()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-700");
+        var (fleet, pins) = NewFleet(inst);
+        // Libre : le JSON signé reste celui des versions antérieures (aucun champ autoStart).
+        Assert.DoesNotContain("autoStart", System.Text.Encoding.UTF8.GetString(fleet.Current.ToJson()));
+
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(AutoUpdate: true) { AutoStart = false }, inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetException(fleet.Current, "Accueil", ["K-0123"], new FleetSettings { AutoStart = true }, inst.Key, inst.Sid));
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Contains("\"autoStart\": false", System.Text.Encoding.UTF8.GetString(reloaded.Versions[1].ToJson()));
+        Assert.False(reloaded.Current.For("S-1-5-21-7-7-7-999").AutoStart);
+        Assert.True(reloaded.Current.For("K-0123").AutoStart);
+        Assert.True(reloaded.Current.For("K-0123").AutoUpdate);
+        Assert.Equal("mises à jour automatiques oui, démarrage automatique non", reloaded.Current.Settings.DescribeIn(false));
+        Assert.Equal("automatic updates on, automatic start off", reloaded.Current.Settings.DescribeIn(true));
+
+        var path = Path.Combine(TestData.TempDir(), "parc.json");
+        FleetCache.Write(reloaded.Current.For("K-0123"), path);
+        Assert.Equal(reloaded.Current.For("K-0123"), FleetCache.Read(path));
+    }
 }

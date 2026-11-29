@@ -196,10 +196,10 @@ l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore
 
 Double-cliquer sur `algosafe-agent.exe` téléchargé ouvre l'assistant d'installation (dossier local au choix, mode sans
 domaine autorisé ou non, liste des services facultative) ; « Réglages… » dans le menu de l'icône les modifie ensuite.
-`algosafe-agent installer [--services <liste> --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine non]`, pour un
+`algosafe-agent installer [--services <liste> --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine non] [--demarrage-auto non] [--bureau oui]`, pour un
 déploiement par script, copie l'agent dans
 `%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
-ouverture de session et peut épingler la liste des services ; `desinstaller` (ou « Applications installées » de Windows) l'enlève sans toucher à
+ouverture de session (sauf `--demarrage-auto non`), l'ajoute au menu Démarrer et peut épingler la liste des services ; `desinstaller` (ou « Applications installées » de Windows) l'enlève sans toucher à
 l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
 d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`. Menu « Créer un rapport de diagnostic »
 (ou `algosafe-agent rapport`) : un zip sur le Bureau avec la version, l'état des dossiers et la fin du
@@ -303,7 +303,7 @@ automatiquement. Le numéro de version est dans `Directory.Build.props`, à augm
 `.algosafe-parc/NNNNNN.json`, à côté des dossiers : versions chaînées (empreinte de la précédente), chacune signée par
 un installateur de la version précédente (la première par le premier installateur). Contenu : installateurs (SID ou
 identité K-, clé de signature), réglages imposés à tout le parc (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
-`paranoid`, `autoUpdate` ; absent = libre) et exceptions par personne. Un poste ne les suit que s'ils ont été épinglés
+`paranoid`, `autoUpdate`, `autoStart` ; absent = libre ; `autoStart` n'est écrit que s'il est imposé, et un agent antérieur à 0.4.0 refuse une version qui l'impose) et exceptions par personne. Un poste ne les suit que s'ils ont été épinglés
 explicitement (empreinte de la première version, donnée par l'installateur) : jamais à la première ouverture, puisque
 leurs installateurs peuvent faire installer un programme. L'agent applique les réglages de la personne (exceptions
 comprises) toutes les heures et les garde dans `%LOCALAPPDATA%\Algosafe\parc.json` (respecté aussi par `algosafe`).

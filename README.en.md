@@ -199,10 +199,10 @@ the fingerprint of your signing key, and creates it if you do not have one yet.
 
 Double-clicking the downloaded `algosafe-agent.exe` opens the installation wizard (local folder of your choice,
 no-domain mode allowed or not, optional department list); "Settings…" in the icon menu changes them later.
-`algosafe-agent installer [--services <list> --empreinte <hex>] [--dossier-local <path>] [--sans-domaine non]`, for
+`algosafe-agent installer [--services <list> --empreinte <hex>] [--dossier-local <path>] [--sans-domaine non] [--demarrage-auto non] [--bureau oui]`, for
 scripted deployment, copies the agent to
 `%LOCALAPPDATA%\Algosafe\programme` (where signed updates are applied), starts it at each
-sign-in and can pin the department list; `desinstaller` (or Windows "Installed apps") removes it without touching
+sign-in (unless `--demarrage-auto non`), adds it to the Start menu and can pin the department list; `desinstaller` (or Windows "Installed apps") removes it without touching
 the identity, the keys or the share. `ajouter` also registers the agent at session start (`HKCU\...\Run` key, no
 administrator rights). The log is in `%LOCALAPPDATA%\Algosafe\agent.log`. Menu "Create a diagnostic report"
 (or `algosafe-agent rapport`): a zip on the Desktop with the version, the state of the folders and the end of the
@@ -306,7 +306,7 @@ automatically. The version number is in `Directory.Build.props`, to be increased
 `.algosafe-parc/NNNNNN.json`, next to the folders: chained versions (hash of the previous one), each signed by
 an installer of the previous version (the first by the first installer). Content: installers (SID or
 K- identity, signing key), settings imposed on the whole fleet (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
-`paranoid`, `autoUpdate`; absent = left free) and per-person exceptions. A PC follows them only if they were pinned
+`paranoid`, `autoUpdate`, `autoStart`; absent = left free; `autoStart` is written only when imposed, and an agent older than 0.4.0 refuses a version that imposes it) and per-person exceptions. A PC follows them only if they were pinned
 explicitly (fingerprint of the first version, given by the installer): never on first opening, since
 their installers can have a program installed. The agent applies the person's settings (exceptions
 included) every hour and keeps them in `%LOCALAPPDATA%\Algosafe\parc.json` (also respected by `algosafe`).

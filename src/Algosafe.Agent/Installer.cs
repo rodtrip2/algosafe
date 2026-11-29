@@ -7,13 +7,13 @@ namespace Algosafe.Agent;
 /// <summary>
 /// Installation dans le profil de l'utilisateur, sans droit administrateur :
 /// <c>%LOCALAPPDATA%\Algosafe\programme</c> reçoit algosafe-agent.exe (et algosafe.exe s'il est à côté),
-/// la clé HKCU\...\Run lance l'agent à l'ouverture de session. Les mises à jour signées remplacent ensuite ces fichiers.
+/// la clé HKCU\...\Run lance l'agent à l'ouverture de session (désactivable, voir <see cref="Startup"/>), un raccourci est
+/// ajouté au menu Démarrer (et au Bureau si demandé). Les mises à jour signées remplacent ensuite ces fichiers.
 /// La désinstallation ne touche ni à l'identité, ni aux clés, ni au partage : seulement au programme et aux dossiers locaux.
 /// </summary>
 internal static class Installer
 {
     public const string AgentExe = "algosafe-agent.exe", CliExe = "algosafe.exe";
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunValue = "Algosafe";
     /// <summary>Entrée « Applications installées » de Windows, pour ce seul utilisateur (sans droit administrateur).</summary>
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Algosafe";
 
@@ -24,7 +24,7 @@ internal static class Installer
     public static bool IsInstalledCopy =>
         string.Equals(Path.GetFullPath(Environment.ProcessPath ?? ""), Path.GetFullPath(InstalledAgent), StringComparison.OrdinalIgnoreCase);
 
-    public static int Install(bool force, Action<string> say, string? services = null, string? fingerprint = null)
+    public static int Install(bool force, Action<string> say, string? services = null, string? fingerprint = null, bool desktopShortcut = false)
     {
         if (services is not null)
         {
@@ -33,7 +33,7 @@ internal static class Installer
             say(T($"Liste des services épinglée : {services} (version {d.Current.Sequence}).", $"Service list pinned: {services} (version {d.Current.Sequence})."));
         }
         var source = Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException(T("Emplacement du programme inconnu.", "Unknown program location."));
-        if (IsInstalledCopy) { say(T("Ce programme est déjà la copie installée.", "This program is already the installed copy.")); SetAutostart(InstalledAgent); return 0; }
+        if (IsInstalledCopy) { say(T("Ce programme est déjà la copie installée.", "This program is already the installed copy.")); Startup.ApplyAutoStart(InstalledAgent); return 0; }
 
         var current = InstalledVersion();
         var incoming = new Version(Program.Version);
@@ -59,8 +59,17 @@ internal static class Installer
             Unblock(to);
             say(T($"Copié : {to}", $"Copied: {to}"));
         }
-        SetAutostart(InstalledAgent);
-        say(T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on."));
+        Startup.ApplyAutoStart(InstalledAgent);
+        say(Startup.AutoStartEnabled ? T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on.")
+            : T("Lancement automatique à l'ouverture de session : désactivé.", "Automatic start at sign-in: off."));
+        try
+        {
+            Startup.CreateShortcuts(desktopShortcut);
+            say(desktopShortcut ? T("Raccourcis Algosafe : menu Démarrer et Bureau.", "Algosafe shortcuts: Start menu and Desktop.")
+                : T("Raccourci Algosafe : menu Démarrer.", "Algosafe shortcut: Start menu."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        { say(T("Raccourci non créé : ", "Shortcut not created: ") + ex.Message); }
         RegisterUninstall(incoming);
         say(T("Ajouté à « Applications installées » de Windows (désinstallation en un clic).", "Added to Windows \"Installed apps\" (one-click uninstall)."));
         Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
@@ -78,8 +87,9 @@ internal static class Installer
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { say($"{link.LocalName} : {ex.Message}"); }
         }
-        using (var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true)) run?.DeleteValue(RunValue, throwOnMissingValue: false);
+        Startup.RemoveAutoStart();
         say(T("Lancement automatique : retiré.", "Automatic start: removed."));
+        Startup.RemoveShortcuts(say);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         if (!IsInstalledCopy && Directory.Exists(InstallDir))
         {
@@ -100,17 +110,6 @@ internal static class Installer
             $"Kept: your identity and keys ({AgentConfig.AppData}), the folder list (agent.json), "
             + $"the local folders ({config.Root}) and the whole share. Reinstalling the agent finds everything again."));
         return 0;
-    }
-
-    /// <summary>
-    /// Lancement à l'ouverture de session. Une fois l'agent installé, la copie installée reste la seule lancée,
-    /// même si quelqu'un démarre un autre exemplaire (Téléchargements, clé USB).
-    /// </summary>
-    public static void SetAutostart(string? exe = null)
-    {
-        exe ??= File.Exists(InstalledAgent) ? InstalledAgent : Environment.ProcessPath;
-        using var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
-        run?.SetValue(RunValue, $"\"{exe}\"");
     }
 
     /// <summary>Entrée dans Paramètres, Applications installées : « Désinstaller » lance la désinstallation avec fenêtre.</summary>
@@ -136,11 +135,11 @@ internal static class Installer
         Application.EnableVisualStyles();
         if (MessageBox.Show(
                 T("Désinstaller Algosafe de ce PC ?\n\n" +
-                "Le programme, le lancement automatique et les dossiers locaux synchronisés sont retirés.\n" +
+                "Le programme, le lancement automatique, les raccourcis et les dossiers locaux synchronisés sont retirés.\n" +
                 "Restent en place : vos fichiers chiffrés sur le partage, votre identité et vos clés (pour réinstaller plus tard " +
                 "sans rien perdre).\n\nLes fichiers ouverts depuis Algosafe doivent être fermés.",
                 "Uninstall Algosafe from this PC?\n\n" +
-                "The program, the automatic start and the synchronised local folders are removed.\n" +
+                "The program, the automatic start, the shortcuts and the synchronised local folders are removed.\n" +
                 "Kept: your encrypted files on the share, your identity and your keys (to reinstall later " +
                 "without losing anything).\n\nFiles opened from Algosafe must be closed."),
                 T("Désinstaller Algosafe", "Uninstall Algosafe"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 1;

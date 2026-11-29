@@ -84,6 +84,12 @@ algosafe-agent installer --services \\serveur\partage\.algosafe-services --empre
                          [--dossier-local D:\Algosafe] [--sans-domaine non]
 ```
 
+**Raccourci et démarrage automatique** : l'installation ajoute « Algosafe » au menu Démarrer (et au Bureau si la case est
+cochée, ou `--bureau oui` par script) ; la désinstallation les retire. Le démarrage à l'ouverture de session peut être
+désactivé dans « Réglages… » (ou `--demarrage-auto non` par script) : l'agent ne démarre alors que par son raccourci.
+Pour tout un parc : réglage « Démarrage à l'ouverture de session » dans « Gérer le parc… » (section 6, agents 0.4.0 ou plus),
+ou valeur DWORD `DemarrageAuto` (0 ou 1) dans `HKLM\SOFTWARE\Policies\Algosafe`, prioritaire.
+
 **Désactiver le mode sans domaine** : décochez la case à l'installation ou dans « Réglages… » (par utilisateur), ou,
 pour tout un parc et sans que l'utilisateur puisse le réactiver, posez la valeur DWORD `SansDomaine = 0` dans
 `HKLM\SOFTWARE\Policies\Algosafe` (stratégie de groupe ou script d'administration). Désactivé, l'agent ne propose
@@ -136,7 +142,7 @@ dossier. Il peut y en avoir plusieurs.
 3. **« Gérer le parc… »** (installateurs seulement) :
    - réglages pour tout le parc, chacun « Libre » ou imposé : personnes sans domaine (autorisées ou interdites),
      disponible hors ligne (autorisé ou interdit), durée hors ligne maximale (7, 14 ou 30 jours), mode parano (imposé
-     ou interdit), mises à jour automatiques (oui ou non) ;
+     ou interdit), mises à jour automatiques (oui ou non), démarrage à l'ouverture de session (oui ou non, agents 0.4.0 ou plus : un agent plus ancien refuserait les réglages, la fenêtre prévient s'il en reste) ;
    - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages ;
    - ajout et retrait d'installateurs (empreinte lue de vive voix, comme pour un membre de dossier).
 

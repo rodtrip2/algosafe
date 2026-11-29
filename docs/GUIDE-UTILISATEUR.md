@@ -17,7 +17,8 @@ on ne voit que des fichiers aux noms illisibles : ni les noms, ni le contenu ne 
 partie de la liste d'accès du dossier, même pour quelqu'un qui a les droits du serveur.
 
 L'icône Algosafe près de l'horloge donne accès à tous les menus. Si elle n'apparaît pas, l'agent n'est
-pas lancé : fermez puis rouvrez votre session, ou prévenez la personne qui a installé Algosafe.
+pas lancé : ouvrez « Algosafe » dans le menu Démarrer (ou sur le Bureau), ou prévenez la personne qui a installé Algosafe.
+Le démarrage à l'ouverture de session se règle dans « Réglages… ».
 
 ### Les icônes des fichiers
 

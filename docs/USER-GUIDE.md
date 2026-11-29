@@ -17,7 +17,8 @@ neither the names nor the content can be read without being on the folder's acce
 someone with rights on the server.
 
 The Algosafe icon next to the clock gives access to all the menus. If it does not appear, the agent is
-not running: sign out and sign in again, or tell the person who installed Algosafe.
+not running: open "Algosafe" from the Start menu (or the Desktop), or tell the person who installed Algosafe.
+Starting at sign-in is set in "Settings…".
 
 The agent's windows and messages follow the Windows display language (French or English). You can
 choose another one in "Settings…"; it applies the next time the agent starts.

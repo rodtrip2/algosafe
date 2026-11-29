@@ -14,7 +14,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent                                  copie téléchargée : assistant d'installation ; copie installée : démarre l'agent
 ///   algosafe-agent demarrer                         démarre l'agent sans l'installer (essais)
 ///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--parc "\\serveur\partage\.algosafe-parc" --parc-empreinte <hex>]
-///                            [--dossier-local <chemin>] [--sans-domaine oui|non] [--forcer]
+///                            [--dossier-local <chemin>] [--sans-domaine oui|non] [--demarrage-auto oui|non] [--bureau oui] [--forcer]
 ///                                                   installe dans %LOCALAPPDATA%\Algosafe\programme et lance à l'ouverture de session
 ///   algosafe-agent desinstaller                     retire le programme et le lancement automatique (garde identité, clés et partage)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
@@ -43,6 +43,9 @@ internal static class Program
         }
         bool setup = args.Length == 0 && !Installer.IsInstalledCopy;
         if (args is ["demarrer"]) args = [];
+        // Raccourci du menu Démarrer ou du Bureau : si l'agent tourne déjà, on le signale au lieu de ne rien faire.
+        bool fromShortcut = args is [Startup.ShortcutArgument];
+        if (fromShortcut) args = [];
         if (args.Length > 0) return RunCommand(args);
         if (setup) return RunSetup();
 
@@ -52,7 +55,7 @@ internal static class Program
         try
         {
             Log($"Démarrage de l'agent {Version} (Windows {Environment.OSVersion.Version}, {Environment.ProcessPath}).");
-            return RunTray();
+            return RunTray(fromShortcut);
         }
         catch (Exception ex)
         {
@@ -62,10 +65,21 @@ internal static class Program
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int RunTray()
+    private static int RunTray(bool fromShortcut = false)
     {
         using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
-        if (!first) { Log("Un agent est déjà lancé dans cette session : arrêt."); return 0; }
+        if (!first)
+        {
+            Log("Un agent est déjà lancé dans cette session : arrêt.");
+            if (fromShortcut)
+            {
+                ApplicationConfiguration.Initialize();
+                MessageBox.Show(T("Algosafe est déjà démarré : son icône est près de l'horloge (cliquez sur ^ si elle est masquée).",
+                                  "Algosafe is already running: its icon is next to the clock (click ^ if it is hidden)."),
+                    "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return 0;
+        }
         Log("Initialisation de l'interface.");
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Fatal(e.Exception);
@@ -258,7 +272,13 @@ internal static class Program
                         if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine(T($"Mode sans domaine réglé par {by} : option ignorée.", $"No-domain mode set by {by}: option ignored."));
                         else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
                     }
-                    return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
+                    if (OptionValue(args, "--demarrage-auto") is { } auto)
+                    {
+                        if (Startup.AutoStartImposedBy is { } by) Console.WriteLine(T($"Lancement automatique réglé par {by} : option ignorée.", $"Automatic start set by {by}: option ignored."));
+                        else Startup.SetAutoStart(auto is not ("non" or "no" or "0"));
+                    }
+                    return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"),
+                        desktopShortcut: OptionValue(args, "--bureau") is "oui" or "yes" or "1");
                 }
                 case "desinstaller":
                     return args.Contains("--fenetre") ? Installer.UninstallWithWindow(config) : Installer.Uninstall(config, Console.WriteLine);
@@ -276,7 +296,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -295,7 +315,7 @@ internal static class Program
     }
 
     /// <summary>Lancement à l'ouverture de session (clé HKCU\...\Run : aucun droit administrateur).</summary>
-    internal static void EnableAutostart() => Installer.SetAutostart();
+    internal static void EnableAutostart() => Startup.ApplyAutoStart();
 
     internal static void Log(string message)
     {
@@ -353,6 +373,7 @@ internal sealed class TrayApp : IDisposable
         _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
+        Startup.EnsureStartMenuShortcut(_log);
         ApplyFleet(refreshMenu: false);
         _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -693,6 +714,7 @@ internal sealed class TrayApp : IDisposable
                 }
             }
             if (Algosafe.Agent.FleetService.Apply(_config, s)) changed = true;
+            if (Installer.IsInstalledCopy) Startup.ApplyAutoStart(); // lancement automatique imposé ou libéré par l'installateur
             if (changed)
             {
                 SaveConfig();
