@@ -85,6 +85,7 @@ function BonCompte() {
 
 Unblock-File -LiteralPath $cli -ErrorAction SilentlyContinue
 if (-not (Test-Path $cli)) { Write-Host "Introuvable : $cli"; Read-Host "Entree pour fermer"; exit }
+Out-Line ("Programme teste : " + $PSScriptRoot + " | algosafe " + (Get-Item -LiteralPath $cli).VersionInfo.ProductVersion)
 $attendu = BonCompte
 if ($attendu) {
     Write-Host ""

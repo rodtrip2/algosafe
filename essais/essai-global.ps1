@@ -67,6 +67,8 @@ Out-Line ""
 Out-Line ("===== Essai global " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " | " + $env:COMPUTERNAME + " | partage : " + $(if ($Partage.StartsWith("\\")) { "reseau" } else { "local simule" }) + $(if ($HorsDomaine) { " | SANS DOMAINE" } else { "" }))
 foreach ($f in @($cli, $agent)) { if (-not (Test-Path $f)) { Out-Line ("Introuvable : " + $f); if (-not $SansPause) { Read-Host "Entree pour fermer" }; exit } }
 Unblock-File -LiteralPath $cli, $agent -ErrorAction SilentlyContinue
+# Version des exe testés : utile quand plusieurs dossiers d'essai sont côte à côte.
+Out-Line ("Programmes testes : " + $PSScriptRoot + " | algosafe " + (Get-Item -LiteralPath $cli).VersionInfo.ProductVersion + " | agent " + (Get-Item -LiteralPath $agent).VersionInfo.ProductVersion)
 Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
