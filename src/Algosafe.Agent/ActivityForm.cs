@@ -24,7 +24,7 @@ internal sealed class ActivityForm : Form
         Text = T($"Activité — {agent.Name}", $"Activity — {agent.Name}");
         Width = 900; Height = 520;
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         _list.Columns.Add("Date", 130);
         _list.Columns.Add(T("Personne", "Person"), 200);
         _list.Columns.Add("Action", 540);

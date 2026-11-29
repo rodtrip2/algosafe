@@ -38,7 +38,7 @@ internal sealed class FleetForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(12);
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
 
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
         layout.Controls.Add(_version);
@@ -469,6 +469,7 @@ internal sealed class FleetFingerprintDialog : Form
     {
         Text = T("Algosafe — réglages du parc créés", "Algosafe — fleet settings created");
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;

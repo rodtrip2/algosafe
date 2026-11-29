@@ -20,7 +20,7 @@ internal sealed class ConflictForm : Form
         Text = T($"Conflits — {agent.Name}", $"Conflicts — {agent.Name}");
         Width = 760; Height = 380;
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = SystemIcons.Shield;
+        Icon = AppIcons.Main;
         _list.Columns.Add(T("Fichier", "File"), 300);
         _list.Columns.Add(T("Copie de conflit de", "Conflict copy from"), 160);
         _list.Columns.Add(T("Le", "On"), 140);

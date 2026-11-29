@@ -360,7 +360,7 @@ internal sealed class TrayApp : IDisposable
         _log = log;
         _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
+        _icon = new NotifyIcon { Icon = AppIcons.TrayMain, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
@@ -559,7 +559,7 @@ internal sealed class TrayApp : IDisposable
         _icon.ContextMenuStrip = menu;
         old?.Dispose();
         // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
-        _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
+        _icon.Icon = _agents.Any(a => a.HasProblem) ? AppIcons.TrayWarning : AppIcons.TrayMain;
         var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         var tip = $"Algosafe {Program.ShortVersion} — {status}";
         _icon.Text = tip[..Math.Min(127, tip.Length)];
