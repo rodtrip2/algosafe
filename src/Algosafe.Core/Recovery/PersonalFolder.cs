@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Recovery;
 
@@ -31,9 +32,9 @@ public static class PersonalFolder
     public static RecoveryPrivateFile LoadPrivate(string folder)
     {
         var path = PrivatePath(folder);
-        if (!File.Exists(path)) throw new FileNotFoundException("Ce dossier n'a pas de code personnel : " + path);
+        if (!File.Exists(path)) throw new FileNotFoundException(T("Ce dossier n'a pas de code personnel : ", "This folder has no personal code: ") + path);
         return JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllBytes(path), Json.Options)
-            ?? throw new InvalidDataException("Clé personnelle illisible.");
+            ?? throw new InvalidDataException(T("Clé personnelle illisible.", "Unreadable personal key."));
     }
 
     /// <summary>Clés de récupération d'un dossier personnel : le code personnel, plus la clé de dernier recours.</summary>

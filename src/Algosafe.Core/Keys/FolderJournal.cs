@@ -1,4 +1,5 @@
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -53,7 +54,7 @@ public sealed class FolderJournal
         FolderKeys.VerifyGenesis(genesis);
         var dir = JournalDirectory(folder);
         if (Directory.Exists(dir) && Directory.EnumerateFiles(dir).Any())
-            throw new InvalidOperationException("Ce dossier est déjà un dossier Algosafe.");
+            throw new InvalidOperationException(T("Ce dossier est déjà un dossier Algosafe.", "This folder is already an Algosafe folder."));
         Directory.CreateDirectory(dir);
         WriteEntry(dir, genesis);
         return new FolderJournal(folder, [genesis]);
@@ -66,20 +67,20 @@ public sealed class FolderJournal
     public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null, Func<long, Services.ServiceListRecord?>? services = null)
     {
         var dir = JournalDirectory(folder);
-        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException("Ce dossier n'est pas un dossier Algosafe.");
+        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(T("Ce dossier n'est pas un dossier Algosafe.", "This folder is not an Algosafe folder."));
         var files = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).ToList();
-        if (files.Count == 0) throw new InvalidDataException("Journal de clé vide.");
+        if (files.Count == 0) throw new InvalidDataException(T("Journal de clé vide.", "Empty key journal."));
         var entries = new List<FolderKeyRecord>();
         for (int i = 0; i < files.Count; i++)
         {
-            if (Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Entrée {i + 1} manquante dans le journal.");
+            if (Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Entrée {i + 1} manquante dans le journal.", $"Entry {i + 1} missing from the journal."));
             var record = FolderKeyRecord.FromJson(File.ReadAllBytes(files[i]));
             if (i == 0) FolderKeys.VerifyGenesis(record);
             else FolderKeys.VerifySuccessor(entries[^1], record, services);
             entries.Add(record);
         }
         if (pinnedGenesisHash is not null && !entries[0].Hash().AsSpan().SequenceEqual(pinnedGenesisHash))
-            throw new InvalidDataException("Le journal de ce dossier ne correspond pas à celui mémorisé par ce poste.");
+            throw new InvalidDataException(T("Le journal de ce dossier ne correspond pas à celui mémorisé par ce poste.", "This folder's journal does not match the one remembered by this PC."));
         return new FolderJournal(folder, entries, services);
     }
 

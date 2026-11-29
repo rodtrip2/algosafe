@@ -13,6 +13,8 @@
 param([string]$Partage = "", [switch]$HorsDomaine, [switch]$SansPause)
 
 $ErrorActionPreference = "Continue"
+# Les vérifications lisent les messages en français : on les force, quelle que soit la langue de Windows.
+$env:ALGOSAFE_LANGUE = "fr"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $cli = Join-Path $PSScriptRoot "algosafe.exe"
 $agent = Join-Path $PSScriptRoot "algosafe-agent.exe"
