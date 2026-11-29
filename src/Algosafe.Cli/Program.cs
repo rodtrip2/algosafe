@@ -21,6 +21,10 @@ public static class Program
 
           algosafe identite creer                        Crée votre clé de signature dans l'annuaire
           algosafe identite afficher                     Affiche votre SID et l'empreinte de votre clé
+          algosafe identite sans-domaine creer --nom <nom> [--annuaire <dossier>]
+                                                         Poste hors domaine : crée votre identité et affiche son code papier
+          algosafe identite sans-domaine restaurer --annuaire <dossier> --id <K-...>
+                                                         Retrouve votre identité sur un nouveau poste (code papier demandé)
           algosafe recuperation creer --nom <nom> --sortie <dossier>
                                                          Crée une clé de récupération et affiche son code papier
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
@@ -98,6 +102,8 @@ public static class Program
             {
                 case ("identite", "creer"): return CreateIdentity(a);
                 case ("identite", "afficher"): return ShowIdentity(a);
+                case ("identite", "sans-domaine") when a.Positional(2) == "creer": return CreateOffDomainIdentity(a);
+                case ("identite", "sans-domaine") when a.Positional(2) == "restaurer": return RestoreOffDomainIdentity(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
@@ -168,8 +174,41 @@ public static class Program
         var protector = Protector(a);
         var record = new IdentityStore(a.Require("annuaire")).Find(protector.CurrentUserSid)
             ?? throw new InvalidOperationException("Aucune clé de signature pour ce compte dans cet annuaire.");
+        if (record.Name is not null) Console.WriteLine($"Nom : {record.Name}");
         Console.WriteLine($"Compte : {record.Sid}");
         Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
+        return 0;
+    }
+
+    private static int CreateOffDomainIdentity(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.");
+        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException("Ce compte a déjà une identité sans domaine sur ce poste : " + PcIdentity.DefaultFile);
+        var (record, local, code) = OffDomainIdentity.Create(a.Require("nom"), new WindowsAccountKeyProtection());
+        Console.WriteLine($"Identité créée : {record.Name} ({record.Sid})");
+        Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
+        Console.WriteLine();
+        Console.WriteLine("  CODE PAPIER : " + code);
+        Console.WriteLine();
+        Console.WriteLine("Recopiez ce code sur papier et gardez-le en lieu sûr : il permet de retrouver votre identité sur un autre poste.");
+        Console.WriteLine("Il ne sera plus jamais affiché.");
+        var file = new PcIdentityFile(local, record);
+        PcIdentity.Save(file);
+        if (a.Option("annuaire") is { } dir) { new IdentityStore(dir).PublishOffDomain(record); Console.WriteLine("Fiche publiée dans " + dir); }
+        else Console.WriteLine("La fiche sera publiée dans l'annuaire du partage à l'ouverture de votre premier dossier.");
+        return 0;
+    }
+
+    private static int RestoreOffDomainIdentity(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.");
+        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException("Ce compte a déjà une identité sans domaine sur ce poste : " + PcIdentity.DefaultFile);
+        var id = a.Require("id");
+        var record = new IdentityStore(a.Require("annuaire")).Find(id) ?? throw new InvalidOperationException($"Aucune fiche {id} dans cet annuaire.");
+        // Le code est lu au clavier, jamais en argument (il resterait dans l'historique).
+        var local = OffDomainIdentity.Restore(record, Passphrase($"Code papier de {record.Name} : "), new WindowsAccountKeyProtection());
+        PcIdentity.Save(new PcIdentityFile(local, record));
+        Console.WriteLine($"Identité retrouvée sur ce poste : {record.Name} ({record.Sid}).");
         return 0;
     }
 
@@ -197,7 +236,7 @@ public static class Program
     private static int CreateFolder(Args a)
     {
         var folder = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var explicitRecovery = a.Options("recuperation").Select(ReadPublic).ToList();
         var services = explicitRecovery.Count == 0 || a.Flag("personnel") ? LoadServices(a, folder) : null;
         if (!a.Flag("personnel") && explicitRecovery.Count == 0 && services is null)
@@ -226,7 +265,7 @@ public static class Program
     private static int NewPersonalCode(Args a)
     {
         var folder = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
         if (journal.Current.Service is not null) throw new InvalidOperationException("Ce dossier est rattaché à un service : ses clés de récupération viennent de la liste des services.");
         if (journal.Current.Member(protector.CurrentUserSid)?.Role != Role.Owner) throw new UnauthorizedAccessException("Seul le propriétaire change le code personnel.");
@@ -262,7 +301,7 @@ public static class Program
         var folder = a.RequirePositional(2, "dossier");
         var sid = a.Require("sid");
         var role = ParseRole(a.Require("role"));
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var identities = Identities(a, folder);
         var member = identities.Find(sid) ?? throw new InvalidOperationException($"{sid} n'a pas encore de clé de signature dans l'annuaire.");
         if (a.Option("empreinte") is { } spoken && !FolderAccess.FingerprintMatches(member.PublicKey, spoken))
@@ -290,7 +329,7 @@ public static class Program
         var folder = a.RequirePositional(2, "dossier");
         var sid = a.Require("sid");
         var date = a.Require("date");
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
         using var key = Identities(a, folder).OpenOwn(protector);
         DateTimeOffset? until = date is "aucune" or "non" ? null : EndOfDay(date);
@@ -303,7 +342,7 @@ public static class Program
     {
         var folder = a.RequirePositional(2, "dossier");
         var sid = a.Require("sid");
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
         using var key = Identities(a, folder).OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
@@ -317,7 +356,7 @@ public static class Program
     private static int Transfer(Args a)
     {
         var folder = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
         using var key = Identities(a, folder).OpenOwn(protector);
         journal.Append(FolderKeys.TransferOwnership(journal.Current, a.Require("sid"), protector, key));
@@ -332,7 +371,7 @@ public static class Program
         var path = a.RequirePositional(1, "dossier");
         var files = a.PositionalFrom(2);
         if (files.Count == 0) throw new ArgumentException("Aucun fichier à chiffrer.");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         var me = journal.Current.Member(protector.CurrentUserSid);
         if (me is null || !me.Role.CanWrite()) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
@@ -361,7 +400,7 @@ public static class Program
     private static int ListFiles(Args a)
     {
         var path = a.RequirePositional(1, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
         var errors = new List<string>();
@@ -396,7 +435,7 @@ public static class Program
             recoveryLabel = priv.Label;
             ring = FolderKeys.UnlockWithRecovery(journal.Current, recoveryKey);
         }
-        else ring = FolderKeys.Unlock(journal.Current, Protector(a));
+        else ring = FolderKeys.Unlock(journal.Current, Protector(a, path));
 
         using var rsaScope = recoveryKey;
         using var folder = new SecureFolder(path, journal, ring, null, "");
@@ -433,7 +472,7 @@ public static class Program
     private static int PlainFiles(Args a)
     {
         var path = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         bool encrypt = a.Option("chiffrer") is "oui";
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
@@ -451,7 +490,7 @@ public static class Program
     private static int ShowActivity(Args a)
     {
         var path = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
         int days = int.TryParse(a.Option("jours"), out var d) ? d : 30;
@@ -465,7 +504,7 @@ public static class Program
     private static int VerifyFolder(Args a)
     {
         var path = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path); // le journal de clés est vérifié (chaîne et signatures) au chargement
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
         var r = folder.Verify();
@@ -479,7 +518,7 @@ public static class Program
     private static int Reencrypt(Args a)
     {
         var path = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
         var below = journal.RevokedBelow();
@@ -495,7 +534,7 @@ public static class Program
         var restore = a.Positional(1) == "restaurer";
         var path = a.RequirePositional(2, "dossier");
         var name = a.RequirePositional(3, "fichier").Replace('\\', '/');
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
             restore ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
@@ -523,7 +562,7 @@ public static class Program
     {
         var verb = a.Positional(1)!;
         var path = a.RequirePositional(2, "dossier");
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
             verb == "lister" ? null : Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
@@ -603,7 +642,7 @@ public static class Program
     private static int CreateServices(Args a)
     {
         var path = ServicesPath(a);
-        var protector = Protector(a);
+        var protector = Protector(a, path);
         using var key = ServiceIdentities(a).OpenOwn(protector);
         var lastResort = a.Option("dernier-recours") is { } lr ? ReadPublic(lr) : null;
         var directory = ServiceDirectory.Create(path, ServiceRules.Create(key, protector.CurrentUserSid, ReadPublic(a.Require("pole-recuperation")), lastResort));
@@ -676,7 +715,7 @@ public static class Program
     {
         var folder = a.RequirePositional(2, "dossier");
         var services = LoadServices(a, folder) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a, folder));
-        var protector = Protector(a);
+        var protector = Protector(a, folder);
         var journal = SecureFolder.LoadJournal(folder, PinStore.Default(), services.At);
         var service = a.Option("service") ?? journal.Current.Service ?? throw new InvalidOperationException("Dossier personnel : il n'est rattaché à aucun service.");
         var list = services.Current;
@@ -839,20 +878,27 @@ public static class Program
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    private static IMemberKeyProtector Protector(Args a)
+    /// <summary>
+    /// Protecteur des enveloppes. <paramref name="folder"/> (ou --annuaire) donne l'annuaire où lire la clé publique
+    /// des membres sans domaine.
+    /// </summary>
+    private static IMemberKeyProtector Protector(Args a, string? folder = null)
     {
+        var store = folder is not null ? Identities(a, folder) : a.Option("annuaire") is { } d ? new IdentityStore(d) : null;
         var sim = a.Option("simulation");
         if (sim is not null)
         {
             Console.Error.WriteLine("ATTENTION : DPAPI-NG simulé, les clés sont stockées en clair. Tests uniquement.");
-            return new InsecureSimulationProtector(sim);
+            return new IdentityProtector(new InsecureSimulationProtector(sim), store, null);
         }
         if (!OperatingSystem.IsWindows())
             throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Hors domaine, utilisez --simulation <SID> pour tester.");
+        if (PcIdentity.Own() is { } own)
+            return store is not null ? PcIdentity.For(store) : new IdentityProtector(null, null, own);
         var p = DpapiNgProtector.Create();
         if (p.LocalUserOnly && !Console.IsErrorRedirected) // un script qui redirige la sortie d'erreur le sait déjà
             Console.Error.WriteLine($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte. Essais uniquement.");
-        return p;
+        return new IdentityProtector(p, store, null);
     }
 
     private static IdentityStore Identities(Args a, string folder) =>

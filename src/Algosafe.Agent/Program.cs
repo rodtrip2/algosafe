@@ -64,13 +64,30 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Fatal(e.Exception);
         ApplicationConfiguration.Initialize();
+        var config = AgentConfig.Load();
+        if (NeedsOffDomainIdentity())
+        {
+            Log("Poste hors domaine sans identité Algosafe : création ou restauration.");
+            using var dlg = new IdentityDialog(config);
+            if (dlg.ShowDialog() != DialogResult.OK) { Log("Identité non créée : arrêt de l'agent."); return 0; }
+            dlg.Finish();
+        }
         Log("Interface initialisée, ouverture des dossiers.");
-        using var tray = new TrayApp(AgentConfig.Load(), Log);
+        using var tray = new TrayApp(config, Log);
         Log("Icône affichée, agent en attente.");
         Application.Run();
         Log("Agent arrêté.");
         return 0;
     }
+
+    /// <summary>
+    /// Poste hors domaine, sans identité sans domaine, et sans l'ancien mode d'essai (variable ALGOSAFE_ESSAI_HORS_DOMAINE) :
+    /// il faut créer ou retrouver l'identité avant d'ouvrir des dossiers.
+    /// </summary>
+    internal static bool NeedsOffDomainIdentity() =>
+        !PcIdentity.HasOffDomainIdentity
+        && Environment.GetEnvironmentVariable(DpapiNgProtector.OffDomainVariable) != "1"
+        && !PcIdentity.IsDomainJoined();
 
     internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
 
@@ -94,13 +111,12 @@ internal static class Program
         Console.WriteLine($"Agent {Version}, Windows {Environment.OSVersion.Version}, dossier local racine : {config.Root}");
         if (config.Folders.Count == 0) { Console.WriteLine("Aucun dossier relié."); return 1; }
         int failures = 0;
-        var protector = DpapiNgProtector.Create();
         foreach (var link in config.Folders)
         {
             Console.WriteLine($"--- {link.LocalName} ({link.SharePath})");
             try
             {
-                using var agent = new FolderAgent(link, config, protector, m => { Console.WriteLine("  " + m); Log(m); });
+                using var agent = new FolderAgent(link, config, null, m => { Console.WriteLine("  " + m); Log(m); });
                 Console.WriteLine("  Racine Cloud Files enregistrée et connectée : " + agent.LocalPath);
                 agent.SyncNow();
                 Console.WriteLine("  Statut : " + agent.LastStatus);
@@ -136,8 +152,8 @@ internal static class Program
                         throw new InvalidOperationException($"Un dossier local « {name} » existe déjà.");
                     // Vérifie tout de suite que le compte peut ouvrir le dossier.
                     Guid folderId;
-                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, DpapiNgProtector.Create(),
-                               new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire")), PinStore.Default()))
+                    var shareIdentities = new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire"));
+                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, PcIdentity.For(shareIdentities), shareIdentities, PinStore.Default()))
                     {
                         Console.WriteLine($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).");
                         folderId = test.Journal.Current.FolderId;
@@ -274,7 +290,7 @@ internal sealed class TrayApp : IDisposable
             }
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
-        if (_protector.LocalUserOnly) log($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte, essais uniquement.");
+        if (!PcIdentity.HasOffDomainIdentity && DpapiNgProtector.Create().LocalUserOnly) log($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte, essais uniquement.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
@@ -288,11 +304,9 @@ internal sealed class TrayApp : IDisposable
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    private readonly DpapiNgProtector _protector = DpapiNgProtector.Create();
-
     private FolderAgent StartAgent(FolderLink link)
     {
-        var agent = new FolderAgent(link, _config, _protector, _log);
+        var agent = new FolderAgent(link, _config, null, _log);
         agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
         agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
         agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
@@ -596,7 +610,6 @@ internal sealed class TrayApp : IDisposable
 
     private void ShowMyFingerprint()
     {
-        var protector = DpapiNgProtector.Create();
         var store = _agents.Select(a => a.Identities).FirstOrDefault()
             ?? (_config.Directory is { } d ? new IdentityStore(d) : null);
         if (store is null)
@@ -607,7 +620,10 @@ internal sealed class TrayApp : IDisposable
         }
         try
         {
+            var protector = PcIdentity.For(store);
             var record = store.Find(protector.CurrentUserSid);
+            if (record is null && PcIdentity.HasOffDomainIdentity)
+                throw new IOException("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).");
             if (record is null)
             {
                 if (MessageBox.Show("Vous n'avez pas encore de clé de signature Algosafe. La créer maintenant ?", "Algosafe",
@@ -615,7 +631,8 @@ internal sealed class TrayApp : IDisposable
                 record = store.Create(protector);
                 _log("Clé de signature créée dans " + store.Directory);
             }
-            MessageBox.Show($"Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
+            var who = record.Name is { } n ? $"{n} ({record.Sid})\n\n" : "";
+            MessageBox.Show($"{who}Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
                             "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.", "Algosafe — mon empreinte", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

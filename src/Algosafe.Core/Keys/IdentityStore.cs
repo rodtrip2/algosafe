@@ -80,6 +80,7 @@ public sealed class IdentityStore(string directory)
     public IdentityRecord Create(IMemberKeyProtector protector)
     {
         var sid = protector.CurrentUserSid;
+        if (OffDomainIdentity.IsKeyId(sid)) throw new InvalidOperationException("Une identité sans domaine se crée avec OffDomainIdentity.Create.");
         if (File.Exists(PathFor(sid))) throw new InvalidOperationException($"Une identité existe déjà pour {sid}.");
         using var key = SigningKey.Generate();
         var pkcs8 = key.ExportPrivate();
@@ -93,6 +94,13 @@ public sealed class IdentityStore(string directory)
     /// <summary>Ouvre la clé de signature du compte courant.</summary>
     public SigningKey OpenOwn(IMemberKeyProtector protector)
     {
+        // Identité sans domaine : la clé est déjà ouverte sur ce poste ; l'appelant libère sa propre copie.
+        if (protector is IdentityProtector { Own: { } own })
+        {
+            var copy = own.Signing.ExportPrivate();
+            try { return SigningKey.ImportPrivate(copy); }
+            finally { Array.Clear(copy); }
+        }
         var record = Find(protector.CurrentUserSid)
             ?? throw new InvalidOperationException("Aucune clé de signature pour ce compte : créez-la d'abord.");
         var pkcs8 = protector.TryUnprotect(record.ProtectedPrivateKey)
