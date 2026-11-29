@@ -213,4 +213,35 @@ public class OffDomainIdentityTests
         oldFormat = oldFormat with { Signature = _claire.Key.Sign(oldFormat.SignedBytes()) };
         Assert.Throws<InvalidDataException>(() => journal.Append(oldFormat));
     }
+
+    [Fact]
+    public void PcIdentityFilePublishesItsRecordAndOpensOwnSigningKey()
+    {
+        var store = new IdentityStore(TestData.TempDir());
+        var (aliceRec, aliceLocal, _) = NewIdentity("Alice", _pc1);
+        var path = Path.Combine(TestData.TempDir(), "identite-sans-domaine.json");
+        new PcIdentityFile(aliceLocal, aliceRec).Save(path);
+        Assert.Throws<InvalidOperationException>(() => new PcIdentityFile(aliceLocal, aliceRec).Save(path));
+        var file = PcIdentityFile.Load(path)!;
+        Assert.Equal(aliceRec.Sid, file.Public.Sid);
+        Assert.Equal(aliceRec.Backup!.Encrypted, file.Public.Backup!.Encrypted);
+
+        using var alice = OffDomainIdentity.Open(file.Local, _pc1);
+        var protector = file.ProtectorFor(store, alice);
+        Assert.NotNull(store.Find(aliceRec.Sid)); // publiée à la première ouverture
+        Assert.Equal(aliceRec.Sid, protector.CurrentUserSid);
+
+        using var key = store.OpenOwn(protector);
+        Assert.Equal(aliceRec.PublicKey, key.PublicKey);
+        Assert.Throws<InvalidOperationException>(() => store.Create(protector));
+    }
+
+    [Fact]
+    public void ProtectorWithoutDirectoryCannotWrapForOffDomainMember()
+    {
+        var (aliceRec, _, _) = NewIdentity("Alice", _pc1);
+        var p = new IdentityProtector(_claire.Protector, null, null);
+        Assert.Throws<InvalidOperationException>(() => p.Protect(aliceRec.Sid, new byte[32]));
+        Assert.NotNull(p.TryUnprotect(p.Protect(_claire.Sid, new byte[32])));
+    }
 }

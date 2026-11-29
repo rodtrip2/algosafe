@@ -308,15 +308,16 @@ internal sealed class FolderAgent : IDisposable
     public IdentityStore Identities => _identities;
     public event Action<string, string>? Notify;
 
-    public FolderAgent(FolderLink link, AgentConfig config, IMemberKeyProtector protector, Action<string> log)
+    /// <param name="protector">Null : identité de ce poste (compte du domaine ou identité sans domaine).</param>
+    public FolderAgent(FolderLink link, AgentConfig config, IMemberKeyProtector? protector, Action<string> log)
     {
         _link = link;
         _config = config;
-        _protector = protector;
         _log = msg => log($"[{link.LocalName}] {msg}");
         LocalPath = Path.Combine(config.Root, link.LocalName);
         _identities = new IdentityStore(config.Directory
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
+        _protector = protector ?? PcIdentity.For(_identities);
         _servicesPath = config.Services
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
         _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);

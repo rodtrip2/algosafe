@@ -18,12 +18,15 @@ internal static class ShareAcl
 
     private const InheritanceFlags Inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
 
-    /// <summary>Pose les refus pour les lecteurs actuels, retire ceux des anciens lecteurs. Renvoie (ajoutés, retirés).</summary>
+    /// <summary>
+    /// Pose les refus pour les lecteurs actuels, retire ceux des anciens lecteurs. Renvoie (ajoutés, retirés).
+    /// Les membres sans domaine (« K-… ») n'ont pas de compte Windows sur le serveur : seules leurs signatures comptent.
+    /// </summary>
     public static (int Added, int Removed) Apply(string folder, FolderKeyRecord current, IEnumerable<string> everyMember)
     {
         var dir = new DirectoryInfo(folder);
         var security = dir.GetAccessControl(AccessControlSections.Access);
-        var readers = current.Members.Where(m => m.Role == Role.Reader).Select(m => m.Sid).ToHashSet();
+        var readers = current.Members.Where(m => m.Role == Role.Reader && !OffDomainIdentity.IsKeyId(m.Sid)).Select(m => m.Sid).ToHashSet();
         var ours = security.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier))
             .Cast<FileSystemAccessRule>()
             .Where(r => r.AccessControlType == AccessControlType.Deny && r.FileSystemRights == DeniedToReaders && r.InheritanceFlags == Inherit)

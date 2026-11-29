@@ -294,8 +294,14 @@ public static class OffDomainIdentity
 /// <paramref name="domain"/>) et les personnes sans domaine (« K-… », clé publique lue et vérifiée dans l'annuaire).
 /// Sur un poste sans domaine, <paramref name="domain"/> est null et l'identité courante est <paramref name="own"/>.
 /// </summary>
-public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore directory, OpenedIdentity? own) : IMemberKeyProtector
+public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore? directory, OpenedIdentity? own) : IMemberKeyProtector
 {
+    /// <summary>Identité sans domaine de ce poste (null pour un compte du domaine).</summary>
+    public OpenedIdentity? Own => own;
+
+    /// <summary>Protecteur du domaine (null sur un poste sans domaine).</summary>
+    public IMemberKeyProtector? Domain => domain;
+
     public string CurrentUserSid => own?.Id ?? domain?.CurrentUserSid
         ?? throw new InvalidOperationException("Aucune identité sur ce poste : créez-la d'abord.");
 
@@ -303,7 +309,8 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
     {
         if (OffDomainIdentity.IsKeyId(sid))
         {
-            var record = directory.Find(sid) ?? throw new InvalidOperationException($"Fiche introuvable dans l'annuaire pour {sid}.");
+            var record = (directory ?? throw new InvalidOperationException("Annuaire inconnu : impossible de chiffrer pour un membre sans domaine."))
+                .Find(sid) ?? throw new InvalidOperationException($"Fiche introuvable dans l'annuaire pour {sid}.");
             if (record.Sid != sid) throw new InvalidDataException("Fiche de l'annuaire rangée sous un autre identifiant.");
             return OffDomainIdentity.Wrap(sid, OffDomainIdentity.Verify(record), secret);
         }

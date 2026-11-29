@@ -18,11 +18,12 @@ internal static class ShareLayout
     }
 
     /// <summary>Vérifie que le compte courant ouvre le dossier ; renvoie son identifiant et s'il peut écrire.</summary>
-    public static (Guid FolderId, bool CanWrite) Check(AgentConfig c, string share, IMemberKeyProtector protector)
+    public static (Guid FolderId, bool CanWrite) Check(AgentConfig c, string share)
     {
         if (!FolderJournal.Exists(share)) throw new InvalidOperationException("Ce dossier n'est pas un dossier Algosafe.");
         var services = Services(c, share);
-        using var test = SecureFolder.Open(share, protector, Identities(c, share), PinStore.Default(), services is null ? null : services.At);
+        var identities = Identities(c, share);
+        using var test = SecureFolder.Open(share, PcIdentity.For(identities), identities, PinStore.Default(), services is null ? null : services.At);
         return (test.Journal.Current.FolderId, test.CanWrite);
     }
 
@@ -130,7 +131,7 @@ internal sealed class AddFolderDialog : SimpleDialog
     protected override bool Accept()
     {
         var share = Path.GetFullPath(_share.Text.Trim());
-        var (id, canWrite) = ShareLayout.Check(_config, share, DpapiNgProtector.Create());
+        var (id, canWrite) = ShareLayout.Check(_config, share);
         if (_config.Folders.Any(f => f.FolderId == id)) throw new InvalidOperationException("Ce dossier est déjà relié à ce poste.");
         Link = new FolderLink(share, ShareLayout.UniqueLocalName(_config, _name.Text)) { FolderId = id, Offline = _offline.Checked };
         Program.Log($"Dossier ajouté depuis l'agent : {share} ({(canWrite ? "lecture et écriture" : "lecture seule")}).");
@@ -182,7 +183,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
             if (_services is null) { Status.Text = "Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé."; _personalKind.Checked = true; return; }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
-            var mine = FolderCreation.DefaultService(_services.Current, DpapiNgProtector.Create().CurrentUserSid);
+            var mine = FolderCreation.DefaultService(_services.Current, PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Status.Text = "Liste des services illisible : " + ex.Message; }
@@ -194,17 +195,19 @@ internal sealed class CreateFolderDialog : SimpleDialog
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException("Nom de dossier invalide.");
         var folder = Path.Combine(Path.GetFullPath(_parent.Text.Trim()), name);
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException("Un dossier non vide porte déjà ce nom.");
-        var protector = DpapiNgProtector.Create();
         var identities = ShareLayout.Identities(_config, folder);
+        var protector = PcIdentity.For(identities);
         if (identities.Find(protector.CurrentUserSid) is null)
         {
+            if (PcIdentity.HasOffDomainIdentity)
+                throw new IOException("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).");
             identities.Create(protector);
             Program.Log("Clé de signature créée dans " + identities.Directory);
         }
         bool personal = _personalKind.Checked;
         if (!personal && _service.SelectedItem is null) throw new ArgumentException("Choisissez le service du dossier.");
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
-            personal ? null : (string)_service.SelectedItem!, personal, ownerName: Environment.UserName);
+            personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);
         PersonalCode = created.PersonalCode;
         Link = new FolderLink(folder, ShareLayout.UniqueLocalName(_config, name)) { FolderId = created.FolderId };
         Program.Log($"Dossier créé depuis l'agent : {folder} ({(personal ? "personnel" : "service " + created.Service)}).");
@@ -215,16 +218,18 @@ internal sealed class CreateFolderDialog : SimpleDialog
 /// <summary>Affiche le code personnel une seule fois ; on ne ferme qu'après avoir confirmé l'avoir recopié.</summary>
 internal sealed class PersonalCodeDialog : Form
 {
-    public PersonalCodeDialog(string code)
+    public const string FolderCodeText = "Recopiez ce code sur papier et gardez-le chez vous. Lui seul vous rendra vos fichiers si votre compte est perdu. Il ne sera plus jamais affiché.";
+
+    public PersonalCodeDialog(string code, string title = "Votre code personnel — Algosafe", string text = FolderCodeText)
     {
-        Text = "Votre code personnel — Algosafe";
+        Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false; ControlBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(16);
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
-        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = "Recopiez ce code sur papier et gardez-le chez vous. Lui seul vous rendra vos fichiers si votre compte est perdu. Il ne sera plus jamais affiché." });
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = text });
         layout.Controls.Add(new Label { AutoSize = true, Text = code, Font = new Font(FontFamily.GenericMonospace, 14, FontStyle.Bold), Padding = new Padding(0, 12, 0, 12) });
         var copied = new CheckBox { Text = "J'ai recopié le code sur papier", AutoSize = true };
         var ok = new Button { Text = "Fermer", AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
