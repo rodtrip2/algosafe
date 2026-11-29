@@ -87,6 +87,12 @@ algosafe-agent installer --services \\server\share\.algosafe-services --empreint
                          [--dossier-local D:\Algosafe] [--sans-domaine non]
 ```
 
+**Shortcut and automatic start**: installation adds "Algosafe" to the Start menu (and to the Desktop if the box is
+ticked, or `--bureau oui` by script); uninstalling removes them. Starting at sign-in can be turned off in
+"Settings…" (or `--demarrage-auto non` by script): the agent then starts only from its shortcut.
+For a whole fleet: the "Start at sign-in" setting in "Manage the fleet…" (section 6, agents 0.4.0 or later),
+or the DWORD value `DemarrageAuto` (0 or 1) in `HKLM\SOFTWARE\Policies\Algosafe`, which takes precedence.
+
 **Turning off no-domain mode**: untick the box at installation or in "Settings…" (per user), or,
 for a whole fleet and without the user being able to turn it back on, set the DWORD value `SansDomaine = 0` in
 `HKLM\SOFTWARE\Policies\Algosafe` (group policy or administration script). When it is off, the agent no longer offers
@@ -143,7 +149,7 @@ folder. There can be several.
 3. **"Manage the fleet…"** (installers only):
    - settings for the whole fleet, each one left free or imposed: people without a domain (allowed or forbidden),
      available offline (allowed or forbidden), maximum offline duration (7, 14 or 30 days), paranoid mode (imposed
-     or forbidden), automatic updates (yes or no);
+     or forbidden), automatic updates (yes or no), start at sign-in (yes or no, agents 0.4.0 or later: an older agent would refuse the settings, the window warns if any remain);
    - **exceptions** for some people (domain accounts or no-domain identities), which replace these settings;
    - adding and removing installers (fingerprint read out loud, as for a folder member).
 

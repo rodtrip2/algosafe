@@ -19,10 +19,17 @@ public sealed record FleetSettings(
 {
     public static readonly FleetSettings None = new();
 
+    /// <summary>
+    /// Lancement automatique de l'agent à l'ouverture de session (0.4.0). Absent du JSON quand il est libre, pour que les
+    /// versions déjà signées gardent exactement les mêmes octets ; un agent plus ancien refuse une version qui l'impose.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoStart { get; init; }
+
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate);
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart };
 
     public bool IsEmpty => this == None;
 
@@ -39,6 +46,7 @@ public sealed record FleetSettings(
         if (MaxOfflineDays is { } d) parts.Add(T($"durée hors ligne {d} jours au plus", $"offline for {d} days at most"));
         if (Paranoid is { } p) parts.Add(p ? T("mode parano imposé", "paranoid mode enforced") : T("mode parano interdit", "paranoid mode forbidden"));
         if (AutoUpdate is { } u) parts.Add(u ? T("mises à jour automatiques oui", "automatic updates on") : T("mises à jour automatiques non", "automatic updates off"));
+        if (AutoStart is { } a) parts.Add(a ? T("démarrage automatique oui", "automatic start on") : T("démarrage automatique non", "automatic start off"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }
 }

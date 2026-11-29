@@ -13,6 +13,8 @@ internal sealed class SetupDialog : SimpleDialog
     private readonly bool _install;
     private readonly TextBox _root = new() { Width = 360 };
     private readonly CheckBox _offDomain = new() { AutoSize = true, Text = T("Autoriser les personnes sans domaine (identité Algosafe créée sur ce PC, code papier)", "Allow people without a domain (Algosafe identity created on this PC, paper code)") };
+    private readonly CheckBox _autoStart = new() { AutoSize = true, Text = T("Démarrer Algosafe à l'ouverture de session Windows", "Start Algosafe when I sign in to Windows") };
+    private readonly CheckBox _desktop = new() { AutoSize = true, Text = T("Icône Algosafe sur le Bureau (elle est aussi dans le menu Démarrer)", "Algosafe icon on the Desktop (it is also in the Start menu)") };
     private readonly TextBox _services = new() { Width = 360 };
     private readonly TextBox _fingerprint = new() { Width = 360 };
     private readonly TextBox _fleet = new() { Width = 360 };
@@ -30,9 +32,9 @@ internal sealed class SetupDialog : SimpleDialog
             AddFull(new Label
             {
                 AutoSize = true, MaximumSize = new Size(600, 0),
-                Text = T("Algosafe s'installe dans votre profil (sans droit administrateur) et démarre à chaque ouverture de session. " +
+                Text = T("Algosafe s'installe dans votre profil (sans droit administrateur) et s'ajoute au menu Démarrer. " +
                        "Vos dossiers chiffrés apparaîtront dans le dossier local choisi ci-dessous, comme avec OneDrive.",
-                       "Algosafe installs in your profile (no administrator rights) and starts every time you sign in. " +
+                       "Algosafe installs in your profile (no administrator rights) and is added to the Start menu. " +
                        "Your encrypted folders will appear in the local folder chosen below, as with OneDrive."),
             });
         _root.Text = config.Root;
@@ -45,6 +47,15 @@ internal sealed class SetupDialog : SimpleDialog
         _language.Items.AddRange([T("Langue de Windows", "Windows language"), "Français", "English"]);
         _language.SelectedIndex = Choice switch { "fr" => 1, "en" => 2, _ => 0 };
         AddRow(T("Langue :", "Language:"), _language);
+        AddFull(_autoStart);
+        _autoStart.Checked = Startup.AutoStartEnabled;
+        if (Startup.AutoStartImposedBy is { } startBy)
+        {
+            _autoStart.Enabled = false;
+            _autoStart.Text += T(" — réglé par ", " — set by ") + startBy;
+        }
+        AddFull(_desktop);
+        _desktop.Checked = install ? installed is null || Startup.HasDesktopShortcut : Startup.HasDesktopShortcut;
         AddFull(_offDomain);
         _offDomain.Checked = PcIdentity.OffDomainAllowed;
         if (PcIdentity.OffDomainImposedBy is { } by)
@@ -140,16 +151,22 @@ internal sealed class SetupDialog : SimpleDialog
             FleetService.Pin(_config, _fleet.Text.Trim() is { Length: > 0 } fp ? fp : null, ff, Report.Add);
         else if (_fleet.Text.Trim().Length > 0) throw new ArgumentException(T("Saisissez aussi l'empreinte des réglages du parc.", "Also enter the fingerprint of the fleet settings."));
         if (PcIdentity.OffDomainImposedBy is null) PcIdentity.SetOffDomainAllowed(_offDomain.Checked);
+        if (Startup.AutoStartImposedBy is null) Startup.SetAutoStart(_autoStart.Checked);
+        if (!_install && _desktop.Checked != Startup.HasDesktopShortcut)
+            try { Startup.SetDesktopShortcut(_desktop.Checked); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            { Report.Add(T("Icône du Bureau : ", "Desktop icon: ") + ex.Message); }
         string? services = _services.Text.Trim() is { Length: > 0 } s ? s : null;
         string? fingerprint = _fingerprint.Text.Trim() is { Length: > 0 } f ? f : null;
         if (services is not null && fingerprint is null) throw new ArgumentException(T("Saisissez aussi l'empreinte de la liste des services.", "Also enter the fingerprint of the service list."));
         var language = _language.SelectedIndex switch { 1 => "fr", 2 => "en", _ => null };
         if (language != Choice) { Choice = language; LanguageChanged = true; }
         _config.Save();
-        Program.Log($"Réglages : dossier local {_config.Root}, sans domaine {(PcIdentity.OffDomainAllowed ? "autorisé" : "désactivé")}.");
+        Program.Log($"Réglages : dossier local {_config.Root}, sans domaine {(PcIdentity.OffDomainAllowed ? "autorisé" : "désactivé")}, "
+                    + $"démarrage automatique {(Startup.AutoStartEnabled ? "oui" : "non")}.");
         if (_install)
         {
-            var rc = Installer.Install(force: false, Report.Add, services, fingerprint);
+            var rc = Installer.Install(force: false, Report.Add, services, fingerprint, desktopShortcut: _desktop.Checked);
             if (rc != 0) throw new InvalidOperationException(string.Join("\n", Report));
         }
         return true;

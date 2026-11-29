@@ -83,7 +83,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       Ce poste suit les réglages (et les versions validées par l'installateur)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre]
           algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
           algosafe parc installateur ajouter --sid <SID ou K-...> --empreinte <hex lu par la personne>
           algosafe parc installateur retirer --sid <SID ou K-...>
@@ -179,7 +179,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       This PC follows the settings (and the versions approved by the installer)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre]
                                                          (oui = yes, non = no, libre = left to each person)
           algosafe parc exception <name> --personnes <SID or K-...>[,...] [same options] | parc exception <name> --retirer oui
           algosafe parc installateur ajouter --sid <SID or K-...> --empreinte <hex read by the person>
@@ -867,7 +867,7 @@ public static class Program
         return 0;
     }
 
-    /// <summary>Options --sans-domaine, --hors-ligne, --hors-ligne-max, --parano, --mises-a-jour appliquées à <paramref name="current"/>.</summary>
+    /// <summary>Options --sans-domaine, --hors-ligne, --hors-ligne-max, --parano, --mises-a-jour, --demarrage-auto appliquées à <paramref name="current"/>.</summary>
     internal static FleetSettings FleetOptions(Args a, FleetSettings current)
     {
         static bool? Choice(string? v, bool? keep, string yes, string no) => v switch
@@ -890,7 +890,8 @@ public static class Program
             Choice(a.Option("hors-ligne"), current.OfflineAllowed, "oui", "non"),
             days,
             Choice(a.Option("parano"), current.Paranoid, "impose", "interdit"),
-            Choice(a.Option("mises-a-jour"), current.AutoUpdate, "oui", "non"));
+            Choice(a.Option("mises-a-jour"), current.AutoUpdate, "oui", "non"))
+        { AutoStart = Choice(a.Option("demarrage-auto"), current.AutoStart, "oui", "non") };
     }
 
     // ---------- Liste des services ----------

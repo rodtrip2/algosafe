@@ -47,7 +47,11 @@ internal sealed class FleetForm : Form
         layout.Controls.Add(Title(T("Réglages pour tout le parc (« Libre » : chaque personne choisit)", "Settings for the whole fleet (\"Free\": each person chooses)")));
         layout.Controls.Add(_settings);
         var save = new Button { Text = T("Enregistrer les réglages du parc", "Save the fleet settings"), AutoSize = true };
-        save.Click += (_, _) => Sign(T("Réglages enregistrés.", "Settings saved."), (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
+        save.Click += (_, _) =>
+        {
+            if (!ConfirmForOldAgents(_settings.Value, _fleet.Current.Settings)) return;
+            Sign(T("Réglages enregistrés.", "Settings saved."), (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
+        };
         layout.Controls.Add(save);
 
         layout.Controls.Add(Title(T("Exceptions par personne (remplacent les réglages du parc pour ces personnes)", "Exceptions per person (replace the fleet settings for these people)")));
@@ -153,6 +157,26 @@ internal sealed class FleetForm : Form
         _exceptions.SelectedIndex >= 0 ? _fleet.Current.Exceptions[_exceptions.SelectedIndex] : null;
 
     /// <summary>Signe une nouvelle version avec la clé de l'installateur et l'ajoute sur le partage.</summary>
+    /// <summary>
+    /// Imposer le démarrage automatique ajoute un champ que les agents antérieurs à 0.4.0 ne connaissent pas : ils refuseraient
+    /// cette version des réglages du parc (et donc les mises à jour validées par l'installateur). On prévient s'il en reste.
+    /// </summary>
+    private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before)
+    {
+        if (next.AutoStart is null || before?.AutoStart is not null) return true;
+        int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < new Version(0, 4))
+            .Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
+        if (old == 0) return true;
+        return MessageBox.Show(this,
+            T($"{old} poste(s) de ce parc ont un agent antérieur à 0.4.0. Ils ne comprendront pas le réglage « Démarrage à l'ouverture de session » : "
+              + "ils refuseront ces réglages du parc et ne recevront plus les mises à jour que vous validez.\n\n"
+              + "Mieux vaut attendre que tous les postes soient en 0.4.0 ou plus (versions indiquées ci-dessus). Enregistrer quand même ?",
+              $"{old} PC(s) in this fleet run an agent older than 0.4.0. They will not understand the \"Start at sign-in\" setting: "
+              + "they will refuse these fleet settings and will no longer receive the updates you approve.\n\n"
+              + "Better wait until every PC runs 0.4.0 or later (versions shown above). Save anyway?"),
+            "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
     private void Sign(string done, Func<FleetRecord, SigningKey, string, FleetRecord> change)
     {
         _status.ForeColor = SystemColors.ControlText;
@@ -180,6 +204,7 @@ internal sealed class FleetForm : Form
     {
         using var dlg = new FleetExceptionDialog(_store, current);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (!ConfirmForOldAgents(dlg.Settings, current?.Settings)) return;
         if (current is not null && !string.Equals(current.Label, dlg.ExceptionName, StringComparison.OrdinalIgnoreCase))
             Sign(T("Exception renommée.", "Exception renamed."), (r, k, sid) => FleetRules.SetException(r, current.Label, [], FleetSettings.None, k, sid));
         Sign(T($"Exception « {dlg.ExceptionName} » enregistrée.", $"Exception \"{dlg.ExceptionName}\" saved."), (r, k, sid) => FleetRules.SetException(r, dlg.ExceptionName, dlg.Sids, dlg.Settings, k, sid));
@@ -208,10 +233,10 @@ internal sealed class FleetForm : Form
     }
 }
 
-/// <summary>Les cinq réglages, chacun « Libre » ou imposé.</summary>
+/// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart;
 
     public SettingsEditor(bool forException)
     {
@@ -222,11 +247,13 @@ internal sealed class SettingsEditor : TableLayoutPanel
         _days = Box(free, T("7 jours", "7 days"), T("14 jours", "14 days"), T("30 jours", "30 days"));
         _paranoid = Box(free, T("Imposé", "Enforced"), T("Interdit", "Forbidden"));
         _update = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        _autoStart = Box(free, T("Oui", "Yes"), T("Non", "No"));
         Row(T("Personnes sans domaine :", "People without a domain:"), _offDomain);
         Row(T("Disponible hors ligne :", "Available offline:"), _offline);
         Row(T("Durée hors ligne maximale :", "Maximum offline duration:"), _days);
         Row(T("Mode parano :", "Paranoid mode:"), _paranoid);
         Row(T("Mises à jour automatiques :", "Automatic updates:"), _update);
+        Row(T("Démarrage à l'ouverture de session :", "Start at sign-in:"), _autoStart);
     }
 
     private static ComboBox Box(string free, params string[] choices)
@@ -251,7 +278,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
     public FleetSettings Value
     {
         get => new(Bool(_offDomain), Bool(_offline), _days.SelectedIndex switch { 1 => 7, 2 => 14, 3 => 30, _ => null },
-                   Bool(_paranoid), Bool(_update));
+                   Bool(_paranoid), Bool(_update)) { AutoStart = Bool(_autoStart) };
         set
         {
             _offDomain.SelectedIndex = Index(value.OffDomain);
@@ -259,6 +286,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _days.SelectedIndex = value.MaxOfflineDays switch { 7 => 1, 14 => 2, 30 => 3, _ => 0 };
             _paranoid.SelectedIndex = Index(value.Paranoid);
             _update.SelectedIndex = Index(value.AutoUpdate);
+            _autoStart.SelectedIndex = Index(value.AutoStart);
         }
     }
 }
