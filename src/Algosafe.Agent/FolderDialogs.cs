@@ -130,7 +130,7 @@ internal sealed class AddFolderDialog : SimpleDialog
     protected override bool Accept()
     {
         var share = Path.GetFullPath(_share.Text.Trim());
-        var (id, canWrite) = ShareLayout.Check(_config, share, new DpapiNgProtector());
+        var (id, canWrite) = ShareLayout.Check(_config, share, DpapiNgProtector.Create());
         if (_config.Folders.Any(f => f.FolderId == id)) throw new InvalidOperationException("Ce dossier est déjà relié à ce poste.");
         Link = new FolderLink(share, ShareLayout.UniqueLocalName(_config, _name.Text)) { FolderId = id, Offline = _offline.Checked };
         Program.Log($"Dossier ajouté depuis l'agent : {share} ({(canWrite ? "lecture et écriture" : "lecture seule")}).");
@@ -182,7 +182,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
             if (_services is null) { Status.Text = "Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé."; _personalKind.Checked = true; return; }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
-            var mine = FolderCreation.DefaultService(_services.Current, new DpapiNgProtector().CurrentUserSid);
+            var mine = FolderCreation.DefaultService(_services.Current, DpapiNgProtector.Create().CurrentUserSid);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Status.Text = "Liste des services illisible : " + ex.Message; }
@@ -194,7 +194,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException("Nom de dossier invalide.");
         var folder = Path.Combine(Path.GetFullPath(_parent.Text.Trim()), name);
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException("Un dossier non vide porte déjà ce nom.");
-        var protector = new DpapiNgProtector();
+        var protector = DpapiNgProtector.Create();
         var identities = ShareLayout.Identities(_config, folder);
         if (identities.Find(protector.CurrentUserSid) is null)
         {

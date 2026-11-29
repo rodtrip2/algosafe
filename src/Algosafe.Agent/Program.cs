@@ -94,7 +94,7 @@ internal static class Program
         Console.WriteLine($"Agent {Version}, Windows {Environment.OSVersion.Version}, dossier local racine : {config.Root}");
         if (config.Folders.Count == 0) { Console.WriteLine("Aucun dossier relié."); return 1; }
         int failures = 0;
-        var protector = new DpapiNgProtector();
+        var protector = DpapiNgProtector.Create();
         foreach (var link in config.Folders)
         {
             Console.WriteLine($"--- {link.LocalName} ({link.SharePath})");
@@ -136,7 +136,7 @@ internal static class Program
                         throw new InvalidOperationException($"Un dossier local « {name} » existe déjà.");
                     // Vérifie tout de suite que le compte peut ouvrir le dossier.
                     Guid folderId;
-                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, new DpapiNgProtector(),
+                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, DpapiNgProtector.Create(),
                                new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire")), PinStore.Default()))
                     {
                         Console.WriteLine($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).");
@@ -274,6 +274,7 @@ internal sealed class TrayApp : IDisposable
             }
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
+        if (_protector.LocalUserOnly) log($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte, essais uniquement.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
@@ -287,7 +288,7 @@ internal sealed class TrayApp : IDisposable
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    private readonly DpapiNgProtector _protector = new();
+    private readonly DpapiNgProtector _protector = DpapiNgProtector.Create();
 
     private FolderAgent StartAgent(FolderLink link)
     {
@@ -595,7 +596,7 @@ internal sealed class TrayApp : IDisposable
 
     private void ShowMyFingerprint()
     {
-        var protector = new DpapiNgProtector();
+        var protector = DpapiNgProtector.Create();
         var store = _agents.Select(a => a.Identities).FirstOrDefault()
             ?? (_config.Directory is { } d ? new IdentityStore(d) : null);
         if (store is null)
