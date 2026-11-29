@@ -5,6 +5,13 @@ namespace Algosafe.Tests;
 public class ReportMaskerTests
 {
     [Fact]
+    public void OffDomainIdsAreShortened()
+    {
+        var masked = new ReportMasker().Mask("Identité sans domaine créée : K-0123456789abcdef0123456789abcdef.");
+        Assert.Equal("Identité sans domaine créée : K-0123….", masked);
+    }
+
+    [Fact]
     public void NamesPathsSidsAndCodesAreMasked()
     {
         var m = new ReportMasker();

@@ -5,12 +5,12 @@
 #   powershell -ExecutionPolicy Bypass -File .\essai-global.ps1
 #
 # Optionnel : -Partage "\\serveur\partage\essai-algosafe" pour essayer sur un vrai dossier reseau.
-# PC personnel hors domaine : -HorsDomaine (cles protegees pour ce seul compte, voir PR #35) ; -SansPause pour un lancement a distance.
+# PC hors domaine : -HorsDomaine utilise l'identite sans domaine de ce compte (creee au besoin, nom « Essai Algosafe » ;
+#   son code papier est masque dans les resultats). -SansPause pour un lancement a distance.
 # Pendant l'etape 8, l'agent affiche une fenetre « cle de recuperation utilisee » : c'est attendu, cliquez OK.
 # Envoyez le fichier resultats-global.txt indique a la fin.
 
 param([string]$Partage = "", [switch]$HorsDomaine, [switch]$SansPause)
-if ($HorsDomaine) { $env:ALGOSAFE_ESSAI_HORS_DOMAINE = "1" }
 
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -62,7 +62,7 @@ function Joindre-Journal() {
 }
 
 Out-Line ""
-Out-Line ("===== Essai global " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " | " + $env:COMPUTERNAME + " | partage : " + $(if ($Partage.StartsWith("\\")) { "reseau" } else { "local simule" }) + $(if ($HorsDomaine) { " | HORS DOMAINE (essai)" } else { "" }))
+Out-Line ("===== Essai global " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " | " + $env:COMPUTERNAME + " | partage : " + $(if ($Partage.StartsWith("\\")) { "reseau" } else { "local simule" }) + $(if ($HorsDomaine) { " | SANS DOMAINE" } else { "" }))
 foreach ($f in @($cli, $agent)) { if (-not (Test-Path $f)) { Out-Line ("Introuvable : " + $f); if (-not $SansPause) { Read-Host "Entree pour fermer" }; exit } }
 Unblock-File -LiteralPath $cli, $agent -ErrorAction SilentlyContinue
 Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -71,7 +71,16 @@ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "1. Identite et cles de recuperation fictives"
-$null = Run $cli @("identite", "creer", "--annuaire", $annuaire)
+if ($HorsDomaine) {
+    # Identite sans domaine de ce compte : creee une seule fois, puis publiee dans l'annuaire de cet essai.
+    $fichierId = Join-Path $env:LOCALAPPDATA "Algosafe\identite-sans-domaine.json"
+    if (-not (Test-Path $fichierId)) { $null = Run $cli @("identite", "sans-domaine", "creer", "--nom", "Essai Algosafe", "--annuaire", $annuaire) }
+    $null = Run $cli @("identite", "sans-domaine", "publier", "--annuaire", $annuaire)
+    $sid = (Get-Content -LiteralPath $fichierId -Raw | ConvertFrom-Json).public.sid
+    Check "identite sans domaine (K-...)" ($sid -like "K-*")
+} else {
+    $null = Run $cli @("identite", "creer", "--annuaire", $annuaire)
+}
 $id = Quiet $cli @("identite", "afficher", "--annuaire", $annuaire)
 $empreinte = if ($id -match "Empreinte : ([0-9A-F]{4} [0-9A-F]{4})") { $Matches[1] } else { "" }
 Check "identite creee et empreinte lisible" ($empreinte -ne "")

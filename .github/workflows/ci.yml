@@ -27,6 +27,7 @@ jobs:
           dotnet publish src/Algosafe.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
+          Copy-Item essais/essai-sans-domaine.ps1 publish/
       - uses: actions/upload-artifact@v6
         with:
           name: algosafe-win-x64
@@ -34,6 +35,7 @@ jobs:
             publish/algosafe.exe
             publish/algosafe-agent.exe
             publish/essai-global.ps1
+            publish/essai-sans-domaine.ps1
 
   # Seule cette étape, lancée uniquement sur un tag v*, peut écrire (publier la version).
   release:

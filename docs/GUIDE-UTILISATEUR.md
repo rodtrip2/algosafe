@@ -90,11 +90,22 @@ Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé �
 sous clé, loin du poste. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
 seul ouvre les sauvegardes de ce dossier sur votre disque USB.
 
+### Sur un poste hors domaine : votre identité et son code papier
+
+Si votre poste n'est pas dans un domaine d'entreprise, l'agent vous demande au premier lancement de **créer votre
+identité** (votre nom), puis affiche un code papier **une seule fois**. Recopiez-le et rangez-le sous clé : sur un nouveau
+poste, ou après une réinstallation de Windows, « Retrouver mon identité » et ce code vous rendent l'accès à tous vos
+dossiers. Sans lui, il faudrait demander aux administrateurs de chaque dossier de vous ajouter à nouveau.
+
+Le menu « Protection de mon identité… » permet de protéger vos clés par la puce TPM du poste ou par une clé de
+sécurité (YubiKey) au lieu de votre compte Windows.
+
 ## 2. Administrer un dossier
 
 La personne qui crée un dossier en est la propriétaire. Elle peut désigner des co-administrateurs.
 
-- **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Il faut son compte Windows et son
+- **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Il faut son compte Windows (ou, pour une
+  personne sans domaine, son nom dans la liste de l'annuaire) et son
   **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
   Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
 - **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).

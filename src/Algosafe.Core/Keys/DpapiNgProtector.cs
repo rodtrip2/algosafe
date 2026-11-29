@@ -8,26 +8,15 @@ namespace Algosafe.Core.Keys;
 /// DPAPI-NG (CNG Data Protection) avec un descripteur « SID=... » d'un seul compte.
 /// Validé sur le domaine le 26/11 : fonctionne hors ligne (même session et après redémarrage),
 /// mais un descripteur OR est limité à 8 SID, d'où une enveloppe par membre.
+/// Hors domaine, c'est l'identité sans domaine (<see cref="PcIdentity"/>) qui sert.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class DpapiNgProtector : IMemberKeyProtector
 {
     private const uint NCRYPT_SILENT_FLAG = 0x40;
 
-    /// <summary>Variable d'environnement du mode d'essai hors domaine (valeur « 1 »).</summary>
-    public const string OffDomainVariable = "ALGOSAFE_ESSAI_HORS_DOMAINE";
-
-    /// <summary>
-    /// Mode d'essai sur un PC hors domaine : un descripteur « SID=… » a besoin d'Active Directory, on protège donc pour le
-    /// seul compte local (« LOCAL=user »). Un dossier ne peut alors avoir qu'un membre qui ouvre son enveloppe : ce mode
-    /// sert à essayer l'outil sur un PC personnel, jamais en service. Les enveloppes restent illisibles pour tout autre compte.
-    /// </summary>
-    public bool LocalUserOnly { get; }
-
-    public DpapiNgProtector(bool localUserOnly = false) => LocalUserOnly = localUserOnly;
-
-    /// <summary>Protecteur du poste : DPAPI-NG du domaine, ou mode d'essai hors domaine si la variable vaut « 1 ».</summary>
-    public static DpapiNgProtector Create() => new(Environment.GetEnvironmentVariable(OffDomainVariable) == "1");
+    /// <summary>Protecteur DPAPI-NG du domaine pour le compte courant.</summary>
+    public static DpapiNgProtector Create() => new();
 
     public string CurrentUserSid { get; } = WindowsIdentity.GetCurrent().User?.Value
         ?? throw new InvalidOperationException("SID du compte courant introuvable.");
@@ -39,9 +28,7 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
     {
         if (!sid.StartsWith("S-1-", StringComparison.Ordinal) || sid.Any(char.IsWhiteSpace))
             throw new ArgumentException("SID invalide.", nameof(sid));
-        if (LocalUserOnly && sid != CurrentUserSid)
-            throw new InvalidOperationException("Mode d'essai hors domaine : impossible de chiffrer pour un autre compte que le vôtre.");
-        return ProtectWith(LocalUserOnly ? "LOCAL=user" : "SID=" + sid, secret);
+        return ProtectWith("SID=" + sid, secret);
     }
 
     /// <summary>Chiffre pour un descripteur DPAPI-NG (« SID=… », « LOCAL=user »).</summary>

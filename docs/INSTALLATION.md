@@ -5,8 +5,11 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
 
 ## 1. Prérequis
 
-- Postes Windows 10 (1709 ou plus) ou Windows 11, membres du domaine.
-- Domaine avec une clé racine KDS (utilisée par DPAPI-NG) ; contrôleurs de domaine Windows Server 2012 ou plus.
+- Postes Windows 10 (1709 ou plus) ou Windows 11.
+- **Avec un domaine** Active Directory : clé racine KDS (utilisée par DPAPI-NG) ; contrôleurs de domaine Windows Server
+  2012 ou plus. Les comptes du domaine sont reconnus directement.
+- **Sans domaine** : rien à prévoir ; chaque personne crée son identité Algosafe au premier lancement de l'agent
+  (section 5 bis). Domaine et sans domaine peuvent se mélanger dans un même dossier.
 - Un partage réseau où les utilisateurs peuvent lire et écrire. Les droits NTFS restent utiles, mais une
   erreur de droits n'expose plus que des fichiers chiffrés aux noms masqués.
 - `algosafe.exe` et `algosafe-agent.exe` : artefact `algosafe-win-x64` de la CI, ou version publiée et signée
@@ -71,6 +74,24 @@ Ensuite, par le menu de l'icône près de l'horloge :
 3. L'utilisateur relie le dossier par « Ajouter un dossier existant… », ou crée le sien par « Créer un dossier sécurisé… ».
 
 Sauvegarde quotidienne sur le disque USB personnel : `algosafe-agent sauvegarde E:\`.
+
+### 5 bis. Postes hors domaine
+
+Au premier lancement, l'agent ouvre « Algosafe — votre identité » :
+
+- **Créer mon identité** : la personne saisit son nom ; un code papier de 48 chiffres s'affiche une seule fois. Il permet
+  de retrouver l'identité sur un autre poste ou après une réinstallation de Windows : à recopier et ranger sous clé.
+- **Retrouver mon identité** : choisir le dossier du partage (pour trouver l'annuaire), son nom, puis taper le code papier.
+
+L'identité est publiée dans `.algosafe-annuaire` à l'ouverture du premier dossier. Pour l'ajouter à un dossier, un
+administrateur choisit « Personne sans domaine (annuaire) » dans « Partager… », « Ajouter… », et vérifie l'empreinte
+lue de vive voix. Les refus NTFS pour les lecteurs ne s'appliquent pas à ces personnes (pas de compte Windows sur le
+serveur) : seules les signatures protègent alors contre l'écriture.
+
+Par défaut, les clés sont protégées par le compte Windows. Le menu « Protection de mon identité… » permet de passer à la
+puce TPM du poste ou à une clé de sécurité (YubiKey en mode PIV, préparée avec YubiKey Manager : emplacement 9d, clé RSA
+2048, certificat autosigné). L'empreinte et le code papier ne changent pas ; si la clé de sécurité est perdue, le code
+papier rend l'identité.
 
 Pour retirer l'agent : `algosafe-agent desinstaller`. L'identité, les clés, la liste des dossiers et le
 partage sont conservés ; réinstaller retrouve tout.

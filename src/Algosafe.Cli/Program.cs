@@ -25,6 +25,8 @@ public static class Program
                                                          Poste hors domaine : crée votre identité et affiche son code papier
           algosafe identite sans-domaine restaurer --annuaire <dossier> --id <K-...>
                                                          Retrouve votre identité sur un nouveau poste (code papier demandé)
+          algosafe identite sans-domaine publier --annuaire <dossier>
+                                                         Publie votre fiche dans l'annuaire d'un partage (fait aussi à l'ouverture d'un dossier)
           algosafe identite sans-domaine protection compte-windows|tpm|cle-de-securite [--certificat <empreinte>]
                                                          Change ce qui protège vos clés sur ce poste
           algosafe recuperation creer --nom <nom> --sortie <dossier>
@@ -90,7 +92,7 @@ public static class Program
 
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
-          --simulation <SID>     Hors domaine Windows : DPAPI-NG SIMULÉ, NON SÉCURISÉ (tests uniquement)
+          --simulation <SID>     Hors Windows : DPAPI-NG SIMULÉ, NON SÉCURISÉ (tests uniquement)
         """;
 
     public static int Main(string[] args)
@@ -107,6 +109,7 @@ public static class Program
                 case ("identite", "sans-domaine") when a.Positional(2) == "creer": return CreateOffDomainIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "restaurer": return RestoreOffDomainIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "protection": return ChangeOffDomainProtection(a);
+                case ("identite", "sans-domaine") when a.Positional(2) == "publier": return PublishOffDomainIdentity(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
@@ -212,6 +215,15 @@ public static class Program
         var local = OffDomainIdentity.Restore(record, Passphrase($"Code papier de {record.Name} : "), new WindowsAccountKeyProtection());
         PcIdentity.Save(new PcIdentityFile(local, record));
         Console.WriteLine($"Identité retrouvée sur ce poste : {record.Name} ({record.Sid}).");
+        return 0;
+    }
+
+    private static int PublishOffDomainIdentity(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Commande réservée à Windows.");
+        var file = PcIdentityFile.Load(PcIdentity.DefaultFile) ?? throw new InvalidOperationException("Pas d'identité sans domaine sur ce poste.");
+        new IdentityStore(a.Require("annuaire")).PublishOffDomain(file.Public);
+        Console.WriteLine($"Fiche de {file.Public.Name} ({file.Public.Sid}) publiée.");
         return 0;
     }
 
@@ -916,13 +928,13 @@ public static class Program
             return new IdentityProtector(new InsecureSimulationProtector(sim), store, null);
         }
         if (!OperatingSystem.IsWindows())
-            throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Hors domaine, utilisez --simulation <SID> pour tester.");
+            throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Ailleurs, utilisez --simulation <SID> pour tester.");
         if (PcIdentity.Own() is { } own)
             return store is not null ? PcIdentity.For(store) : new IdentityProtector(null, null, own);
-        var p = DpapiNgProtector.Create();
-        if (p.LocalUserOnly && !Console.IsErrorRedirected) // un script qui redirige la sortie d'erreur le sait déjà
-            Console.Error.WriteLine($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte. Essais uniquement.");
-        return new IdentityProtector(p, store, null);
+        if (!PcIdentity.IsDomainJoined())
+            throw new InvalidOperationException("Ce poste n'est pas dans un domaine : créez d'abord votre identité avec « algosafe identite sans-domaine creer --nom <nom> » " +
+                                                "(ou retrouvez-la avec « identite sans-domaine restaurer »).");
+        return new IdentityProtector(DpapiNgProtector.Create(), store, null);
     }
 
     private static IdentityStore Identities(Args a, string folder) =>

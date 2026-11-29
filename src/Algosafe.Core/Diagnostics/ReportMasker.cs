@@ -67,6 +67,7 @@ public sealed partial class ReportMasker
         }
         text = RecoveryCode().Replace(text, "[code masqué]");
         text = DomainSid().Replace(text, m => "S-1-5-21-…-" + m.Groups[1].Value);
+        text = KeyId().Replace(text, m => "K-" + m.Groups[1].Value + "…");
         return text;
     }
 
@@ -84,4 +85,8 @@ public sealed partial class ReportMasker
 
     [GeneratedRegex(@"S-1-5-21-\d+-\d+-\d+-(\d+)")]
     private static partial Regex DomainSid();
+
+    /// <summary>Identifiant d'une personne sans domaine : les 4 premiers caractères suffisent pour s'y retrouver.</summary>
+    [GeneratedRegex(@"\bK-([0-9a-f]{4})[0-9a-f]{28}\b")]
+    private static partial Regex KeyId();
 }
