@@ -115,7 +115,8 @@ internal static class Program
         var installed = Installer.InstalledVersion();
         if (installed is not null && installed >= new Version(Version))
         {
-            Process.Start(new ProcessStartInfo(Installer.InstalledAgent) { UseShellExecute = true });
+            // Même argument que le raccourci : si l'agent tourne déjà, il le dit au lieu de ne rien faire.
+            Process.Start(new ProcessStartInfo(Installer.InstalledAgent, Startup.ShortcutArgument) { UseShellExecute = true });
             return 0;
         }
         try
