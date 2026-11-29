@@ -47,11 +47,18 @@ internal static class Installer
         Directory.CreateDirectory(InstallDir);
         foreach (var name in new[] { AgentExe, CliExe })
         {
-            var from = Path.Combine(source, name);
+            // L'agent copié est le programme en cours, quel que soit son nom : un navigateur nomme le second téléchargement
+            // « algosafe-agent (1).exe », et le « algosafe-agent.exe » voisin peut être une ancienne version.
+            var from = name == AgentExe ? Environment.ProcessPath! : Path.Combine(source, name);
             if (!File.Exists(from))
             {
                 if (name == AgentExe) throw new FileNotFoundException(T("algosafe-agent.exe introuvable à côté de ce programme.", "algosafe-agent.exe not found next to this program."), from);
                 say(T($"{name} absent à côté de l'agent : non installé (facultatif).", $"{name} missing next to the agent: not installed (optional)."));
+                continue;
+            }
+            if (name != AgentExe && FileVersion(from) is { } other && other != incoming)
+            {
+                say(T($"{name} à côté de l'agent est en version {other}, pas {incoming} : non installé.", $"{name} next to the agent is version {other}, not {incoming}: not installed."));
                 continue;
             }
             var to = Path.Combine(InstallDir, name);
@@ -157,12 +164,10 @@ internal static class Installer
         }
     }
 
-    public static Version? InstalledVersion()
-    {
-        if (!File.Exists(InstalledAgent)) return null;
-        var v = FileVersionInfo.GetVersionInfo(InstalledAgent);
-        return Version.TryParse(v.FileVersion, out var parsed) ? parsed : null;
-    }
+    public static Version? InstalledVersion() => File.Exists(InstalledAgent) ? FileVersion(InstalledAgent) : null;
+
+    private static Version? FileVersion(string path) =>
+        Version.TryParse(FileVersionInfo.GetVersionInfo(path).FileVersion, out var parsed) ? parsed : null;
 
     private static void StopOtherAgents(Action<string> say)
     {
