@@ -181,17 +181,25 @@ internal sealed class FleetForm : Form
     /// </summary>
     private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before)
     {
-        if (next.AutoStart is null || before?.AutoStart is not null) return true;
-        int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < new Version(0, 4))
+        // Réglage nouvellement imposé qu'un agent plus ancien ne comprend pas : il refuserait toute la version du parc.
+        var needed = new List<(Version Min, string Name)>();
+        if (next.AutoStart is not null && before?.AutoStart is null) needed.Add((new Version(0, 4), T("Démarrage à l'ouverture de session", "Start at sign-in")));
+        if (next.PersonalFolders is not null && before?.PersonalFolders is null) needed.Add((new Version(0, 5), T("Dossier personnel", "Personal folder")));
+        if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));
+        if (needed.Count == 0) return true;
+        var min = needed.Max(n => n.Min);
+        int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min)
             .Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
         if (old == 0) return true;
+        var names = string.Join(", ", needed.Select(n => $"« {n.Name} »"));
+        var minText = $"{min.Major}.{min.Minor}.0";
         return MessageBox.Show(this,
-            T($"{old} poste(s) de ce parc ont un agent antérieur à 0.4.0. Ils ne comprendront pas le réglage « Démarrage à l'ouverture de session » : "
+            T($"{old} poste(s) de ce parc ont un agent antérieur à {minText}. Ils ne comprendront pas {names} : "
               + "ils refuseront ces réglages du parc et ne recevront plus les mises à jour que vous validez.\n\n"
-              + "Mieux vaut attendre que tous les postes soient en 0.4.0 ou plus (versions indiquées ci-dessus). Enregistrer quand même ?",
-              $"{old} PC(s) in this fleet run an agent older than 0.4.0. They will not understand the \"Start at sign-in\" setting: "
+              + $"Mieux vaut attendre que tous les postes soient en {minText} ou plus (versions indiquées ci-dessus). Enregistrer quand même ?",
+              $"{old} PC(s) in this fleet run an agent older than {minText}. They will not understand {names.Replace("« ", "\"").Replace(" »", "\"")}: "
               + "they will refuse these fleet settings and will no longer receive the updates you approve.\n\n"
-              + "Better wait until every PC runs 0.4.0 or later (versions shown above). Save anyway?"),
+              + $"Better wait until every PC runs {minText} or later (versions shown above). Save anyway?"),
             "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 
@@ -254,7 +262,8 @@ internal sealed class FleetForm : Form
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal;
+    private readonly ComboBox? _sharedAccount;
 
     public SettingsEditor(bool forException)
     {
@@ -272,6 +281,14 @@ internal sealed class SettingsEditor : TableLayoutPanel
         Row(T("Mode parano :", "Paranoid mode:"), _paranoid);
         Row(T("Mises à jour automatiques :", "Automatic updates:"), _update);
         Row(T("Démarrage à l'ouverture de session :", "Start at sign-in:"), _autoStart);
+        _personal = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
+        Row(T("Dossier personnel :", "Personal folder:"), _personal);
+        if (forException)
+        {
+            // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
+            _sharedAccount = Box(T("Non", "No"), T("Oui (dossier personnel interdit)", "Yes (personal folder forbidden)"));
+            Row(T("Compte partagé :", "Shared account:"), _sharedAccount);
+        }
     }
 
     private static ComboBox Box(string free, params string[] choices)
@@ -296,7 +313,11 @@ internal sealed class SettingsEditor : TableLayoutPanel
     public FleetSettings Value
     {
         get => new(Bool(_offDomain), Bool(_offline), _days.SelectedIndex switch { 1 => 7, 2 => 14, 3 => 30, _ => null },
-                   Bool(_paranoid), Bool(_update)) { AutoStart = Bool(_autoStart) };
+                   Bool(_paranoid), Bool(_update))
+        {
+            AutoStart = Bool(_autoStart), PersonalFolders = Bool(_personal),
+            SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
+        };
         set
         {
             _offDomain.SelectedIndex = Index(value.OffDomain);
@@ -305,6 +326,8 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _paranoid.SelectedIndex = Index(value.Paranoid);
             _update.SelectedIndex = Index(value.AutoUpdate);
             _autoStart.SelectedIndex = Index(value.AutoStart);
+            _personal.SelectedIndex = Index(value.PersonalFolders);
+            if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }
 }

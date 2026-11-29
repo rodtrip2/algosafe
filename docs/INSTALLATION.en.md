@@ -157,8 +157,12 @@ folder. There can be several.
 3. **"Manage the fleet…"** (installers only):
    - settings for the whole fleet, each one left free or imposed: people without a domain (allowed or forbidden),
      available offline (allowed or forbidden), maximum offline duration (7, 14 or 30 days), paranoid mode (imposed
-     or forbidden), automatic updates (yes or no), start at sign-in (yes or no, agents 0.4.0 or later: an older agent would refuse the settings, the window warns if any remain);
-   - **exceptions** for some people (domain accounts or no-domain identities), which replace these settings;
+     or forbidden), automatic updates (yes or no), start at sign-in (yes or no, agents 0.4.0 or later: an older agent would refuse the settings, the window warns if any remain), personal folder (allowed or forbidden, agents 0.5.0 or later);
+   - **exceptions** for some people (domain accounts or no-domain identities), which replace these settings.
+     An exception can mark **shared accounts** (common session of a care PC, agents 0.5.0 or later): they appear as
+     "(shared account)" in every agent of the fleet (members, activity) and cannot create a personal folder. Algosafe
+     does not tell apart the people who use that account: for an account outside a domain, the installer receives and
+     keeps the paper code of its identity when installing the PC;
    - adding and removing installers (fingerprint read out loud, as for a folder member).
 
 Each change is a new version signed by an installer; the agents apply it within the hour and

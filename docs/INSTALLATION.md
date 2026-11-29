@@ -151,8 +151,12 @@ dossier. Il peut y en avoir plusieurs.
 3. **« Gérer le parc… »** (installateurs seulement) :
    - réglages pour tout le parc, chacun « Libre » ou imposé : personnes sans domaine (autorisées ou interdites),
      disponible hors ligne (autorisé ou interdit), durée hors ligne maximale (7, 14 ou 30 jours), mode parano (imposé
-     ou interdit), mises à jour automatiques (oui ou non), démarrage à l'ouverture de session (oui ou non, agents 0.4.0 ou plus : un agent plus ancien refuserait les réglages, la fenêtre prévient s'il en reste) ;
-   - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages ;
+     ou interdit), mises à jour automatiques (oui ou non), démarrage à l'ouverture de session (oui ou non, agents 0.4.0 ou plus : un agent plus ancien refuserait les réglages, la fenêtre prévient s'il en reste), dossier personnel (autorisé ou interdit, agents 0.5.0 ou plus) ;
+   - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages.
+     Une exception peut marquer des **comptes partagés** (session commune d'un poste de soins, agents 0.5.0 ou plus) :
+     ils apparaissent « (compte partagé) » chez tous les agents du parc (membres, activité) et ne peuvent pas créer de
+     dossier personnel. Algosafe ne distingue pas les personnes qui utilisent ce compte : pour un compte hors domaine,
+     c'est l'installateur qui reçoit et garde le code papier de son identité, à l'installation du poste ;
    - ajout et retrait d'installateurs (empreinte lue de vive voix, comme pour un membre de dossier).
 
 Chaque modification est une nouvelle version signée par un installateur ; les agents l'appliquent dans l'heure et la

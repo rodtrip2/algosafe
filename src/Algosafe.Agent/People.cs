@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Security.Principal;
 using Algosafe.Core.Keys;
 
+using static Algosafe.Core.Text.Lang;
+
 namespace Algosafe.Agent;
 
 /// <summary>
@@ -11,6 +13,12 @@ namespace Algosafe.Agent;
 internal static class People
 {
     private static readonly ConcurrentDictionary<string, string> Names = new();
+    private static volatile HashSet<string> _shared = [];
+
+    /// <summary>Comptes marqués « compte partagé » par les réglages du parc suivis.</summary>
+    public static void SetShared(IEnumerable<string> sids) => _shared = sids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsShared(string sid) => _shared.Contains(sid);
 
     /// <summary>Apprend les noms des personnes sans domaine d'un annuaire (fiches falsifiées ignorées).</summary>
     public static void Learn(IdentityStore store)
@@ -25,7 +33,10 @@ internal static class People
         foreach (var r in verified) if (r.Name is not null) Names[r.Sid] = r.Name;
     }
 
-    public static string Name(string sid)
+    public static string Name(string sid) =>
+        IsShared(sid) ? BaseName(sid) + T(" (compte partagé)", " (shared account)") : BaseName(sid);
+
+    private static string BaseName(string sid)
     {
         if (OffDomainIdentity.IsKeyId(sid))
             return Names.TryGetValue(sid, out var n) ? $"{n} (sans domaine)" : sid[..Math.Min(sid.Length, 12)] + "…";

@@ -171,6 +171,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
         });
         _parent.Leave += (_, _) => LoadServices();
         _serviceKind.CheckedChanged += (_, _) => _service.Enabled = _serviceKind.Checked;
+        var fleet = Core.Fleet.FleetCache.Read();
+        if (!fleet.PersonalFolderAllowed)
+        {
+            _personalKind.Enabled = false;
+            _personalKind.Text += fleet.SharedAccount == true ? T(" — interdit pour un compte partagé (réglé par l'installateur)", " — forbidden for a shared account (set by the installer)")
+                                                              : T(" — interdit (réglé par l'installateur)", " — forbidden (set by the installer)");
+        }
         Load += (_, _) => LoadServices();
     }
 
@@ -184,7 +191,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
         {
             if (_parent.Text.Length == 0) return;
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
-            if (_services is null) { Status.Text = T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created."); _personalKind.Checked = true; return; }
+            if (_services is null)
+            {
+                Status.Text = _personalKind.Enabled ? T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created.")
+                                                    : T("Pas de liste des services à cet emplacement, et les dossiers personnels sont interdits sur ce poste : aucun dossier ne peut être créé ici.", "No service list at this location, and personal folders are forbidden on this PC: no folder can be created here.");
+                if (_personalKind.Enabled) _personalKind.Checked = true;
+                return;
+            }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
             var mine = FolderCreation.DefaultService(_services.Current, PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
@@ -208,6 +221,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
             Program.Log("Clé de signature créée dans " + identities.Directory);
         }
         bool personal = _personalKind.Checked;
+        if (personal && !Core.Fleet.FleetCache.Read().PersonalFolderAllowed) throw new InvalidOperationException(T("Les dossiers personnels sont interdits sur ce poste par l'installateur.", "Personal folders are forbidden on this PC by the installer."));
         if (!personal && _service.SelectedItem is null) throw new ArgumentException(T("Choisissez le service du dossier.", "Choose the folder's service."));
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
             personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);
