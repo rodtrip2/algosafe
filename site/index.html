@@ -5,161 +5,120 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Algosafe</title>
 <meta name="description" content="Algosafe chiffre vos dossiers partagés sous Windows, fichier par fichier, avant qu'ils n'arrivent sur le serveur. Logiciel libre (EUPL 1.2).">
-<style>
-  :root {
-    --bg: #f7f8fa; --surface: #ffffff; --text: #1b1f24; --muted: #57606a;
-    --accent: #1f6f5c; --accent-text: #ffffff; --border: #d8dee4; --code: #eef1f4;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f1214; --surface: #171b1f; --text: #e6e8ea; --muted: #9aa4ad;
-      --accent: #3fb39a; --accent-text: #0b0d0e; --border: #2a3036; --code: #20262b; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 0 16px 64px; }
-  header { padding: 56px 0 32px; }
-  h1 { font-size: 2.4rem; margin: 0 0 8px; letter-spacing: -0.02em; }
-  h2 { font-size: 1.4rem; margin: 48px 0 12px; }
-  h3 { font-size: 1.05rem; margin: 0 0 6px; }
-  p { margin: 0 0 14px; }
-  .lead { font-size: 1.2rem; color: var(--muted); max-width: 640px; }
-  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
-  .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-  .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0 8px; }
-  .btn { display: inline-block; padding: 12px 18px; border-radius: 8px; text-decoration: none; font-weight: 600;
-    border: 1px solid var(--accent); color: var(--accent); background: transparent; }
-  .btn.primary { background: var(--accent); color: var(--accent-text); }
-  .note { font-size: 0.9rem; color: var(--muted); }
-  a { color: var(--accent); }
-  code { background: var(--code); padding: 1px 6px; border-radius: 4px; font-size: 0.9em; }
-  ul { padding-left: 20px; }
-  li { margin-bottom: 6px; }
-  .card .buttons { margin: 14px 0 4px; }
-  .size { font-size: 0.85rem; }
-  footer { border-top: 1px solid var(--border); margin-top: 56px; padding-top: 20px; font-size: 0.9rem; color: var(--muted); }
-</style>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
+    <nav class="tabs" aria-label="Navigation principale"><a href="index.html" aria-current="page">Accueil</a><a href="securite.html">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="telechargements.html" class="cta">Téléchargements</a></nav>
+  </div>
+</header>
 <main>
-  <header>
-    <h1>Algosafe</h1>
-    <p class="lead">Vos dossiers partagés, chiffrés fichier par fichier sur votre poste, avant d'arriver sur le serveur.
-      Une erreur de droits sur le partage n'expose plus que des fichiers illisibles, aux noms masqués.</p>
+
+  <div class="hero">
+    <a class="badge" href="telechargements.html">Version <span data-version>actuelle</span> disponible</a>
+    <h1>Vos dossiers partagés, chiffrés avant d'arriver sur le serveur.</h1>
+    <p class="lead">Algosafe chiffre chaque fichier sur votre poste. Une erreur de droits sur le partage n'expose plus que des
+      fichiers illisibles, aux noms masqués. Vous continuez à travailler dans l'Explorateur, comme d'habitude.</p>
     <div class="buttons">
-      <a class="btn primary" href="#telechargement">Télécharger</a>
-      <a class="btn" href="https://github.com/rodtrip2/algosafe">Code source</a>
+      <a class="btn primary big" href="telechargements.html">Télécharger pour Windows</a>
+      <a class="btn big" href="#comment">Comment ça marche</a>
     </div>
-    <p class="note">Double-cliquez sur le fichier téléchargé : un assistant installe l'agent dans votre profil (sans droit
-      administrateur) et vous laisse choisir le dossier local. Aucune commande à taper. Les mises à jour, validées par l'installateur de votre structure,
-      s'installent seules ; la désinstallation se fait depuis « Applications installées » de Windows.</p>
-    <p class="note">Dernière version et notes : <a href="https://github.com/rodtrip2/algosafe/releases/latest">page des versions</a>.
-      Logiciel libre sous licence EUPL 1.2, en cours de validation : essayez-le d'abord avec des fichiers fictifs.</p>
-  </header>
-
-  <h2 id="telechargement">Téléchargement</h2>
-  <p>Dernière version : <strong id="version">voir la page des versions</strong><span id="date"></span>. Windows 10 (1709 ou plus) ou Windows 11, 64 bits.</p>
-  <div class="grid">
-    <div class="card">
-      <h3>Agent Algosafe</h3>
-      <p>Le programme à installer sur chaque poste : l'icône près de l'horloge et les dossiers chiffrés dans l'Explorateur.
-        Double-cliquez sur le fichier téléchargé, un assistant fait le reste.</p>
-      <div class="buttons"><a class="btn primary" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe-agent.exe">algosafe-agent.exe</a></div>
-      <p class="size" id="size-algosafe-agent.exe"></p>
-    </div>
-    <div class="card">
-      <h3>Outil en ligne de commande</h3>
-      <p>Facultatif : pour préparer un déploiement (liste des services, clés de récupération, réglages du parc) ou
-        écrire des scripts. Copié avec l'agent s'il est à côté de lui.</p>
-      <div class="buttons"><a class="btn" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe.exe">algosafe.exe</a></div>
-      <p class="size" id="size-algosafe.exe"></p>
-    </div>
-  </div>
-  <ul class="note">
-    <li>Empreintes SHA-256 des fichiers : <a href="https://github.com/rodtrip2/algosafe/releases/latest/download/manifeste.json">manifeste.json</a>
-      (à partir de la version 0.3.0) ; versions précédentes et notes : <a href="https://github.com/rodtrip2/algosafe/releases">page des versions</a>.</li>
-    <li>Tant que les exécutables ne sont pas signés, Windows peut afficher « Windows a protégé votre ordinateur » :
-      « Informations complémentaires », puis « Exécuter quand même ».</li>
-    <li>Ensuite, les mises à jour arrivent d'elles-mêmes, validées par l'installateur de votre structure.
-      Désinstallation : Paramètres, Applications installées, Algosafe.</li>
-  </ul>
-
-  <h2>Ce que fait Algosafe</h2>
-  <div class="grid">
-    <div class="card"><h3>Transparent</h3><p>Les dossiers apparaissent dans l'Explorateur, comme avec OneDrive. On ouvre, enregistre et renomme comme d'habitude.</p></div>
-    <div class="card"><h3>Chiffré sur le poste</h3><p>Chaque fichier est chiffré (AES-256-GCM) et signé avant d'être envoyé. Le serveur ne voit que des fichiers aux noms illisibles.</p></div>
-    <div class="card"><h3>Liste d'accès signée</h3><p>Le propriétaire du dossier décide qui lit ou modifie. Retirer quelqu'un rechiffre les fichiers : une ancienne copie ne lui sert plus.</p></div>
-    <div class="card"><h3>Récupération prévue</h3><p>Des clés de récupération permettent de rouvrir un dossier si son propriétaire part. Chaque usage est signalé aux administrateurs.</p></div>
-    <div class="card"><h3>Versions et corbeille</h3><p>Dix versions par fichier, corbeille de 90 jours, conflits gardés côte à côte, sauvegarde chiffrée sur disque USB.</p></div>
-    <div class="card"><h3>Sans serveur ni administrateur</h3><p>Aucun service à installer : l'agent s'installe dans le profil de l'utilisateur, sur un simple partage réseau existant.</p></div>
+    <p class="muted small">Gratuit et libre (EUPL 1.2). Sans serveur ni droit d'administrateur. En cours de validation :
+      essayez-le d'abord avec des fichiers fictifs.</p>
   </div>
 
-  <h2>Pour qui</h2>
-  <p>Pour toute structure qui range des documents sensibles sur un partage Windows et veut qu'ils restent protégés,
-    même quand les droits du serveur sont mal réglés :</p>
-  <ul>
-    <li>entreprises et cabinets (juridique, comptable, ressources humaines) ;</li>
-    <li>associations et ONG qui protègent des données de personnes accompagnées ;</li>
-    <li>administrations et collectivités ;</li>
-    <li>établissements de santé et médico-sociaux ;</li>
-    <li>particuliers et indépendants, avec ou sans domaine d'entreprise : chacun crée son identité Algosafe sur son PC.</li>
-  </ul>
+  <section id="comment">
+    <h2>Comment ça marche</h2>
+    <ol class="steps">
+      <li><h3>Installez l'agent</h3><p>Téléchargez <code>algosafe-agent.exe</code> et double-cliquez : un assistant l'installe dans
+        votre profil et vous laisse choisir le dossier local.</p></li>
+      <li><h3>Créez ou ajoutez un dossier</h3><p>Depuis l'icône près de l'horloge : un dossier sécurisé sur le partage
+        commun apparaît dans l'Explorateur, comme avec OneDrive.</p></li>
+      <li><h3>Partagez avec vos collègues</h3><p>Ajoutez une personne et vérifiez son empreinte de vive voix. Elle seule,
+        avec vous, pourra lire les fichiers.</p></li>
+    </ol>
+  </section>
 
-  <h2>Prérequis</h2>
-  <ul>
-    <li>Windows 10 (version 1709 ou plus) ou Windows 11.</li>
-    <li>Un dossier commun aux personnes qui partagent (partage réseau, NAS, PC qui partage un dossier).</li>
-    <li>Avec un domaine Active Directory (clé racine KDS présente), les comptes du domaine sont reconnus directement.
-      Sans domaine, chaque personne crée son identité au premier lancement et garde un code papier pour la retrouver
-      sur un autre PC ; ses clés peuvent être protégées par la puce TPM ou une clé de sécurité (YubiKey).</li>
-    <li>Aucun droit d'administrateur sur les postes, aucun serveur supplémentaire.</li>
-  </ul>
-  <p>Pas à pas : <a href="https://github.com/rodtrip2/algosafe/blob/main/docs/INSTALLATION.md">guide d'installation</a> ·
-    <a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">guide de l'utilisateur</a> ·
-    <a href="https://github.com/rodtrip2/algosafe">code source</a>.</p>
+  <section>
+    <h2>Ce que fait Algosafe</h2>
+    <div class="grid">
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h3>Transparent</h3><p>Ouvrir, enregistrer, renommer : rien ne change. Les fichiers
+        s'ouvrent à la demande et ne restent pas en clair sur le poste.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h3>Chiffré sur le poste</h3><p>Chaque fichier est chiffré (AES-256-GCM) et signé avant
+        d'être envoyé. Le serveur ne voit que des noms illisibles.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M16 4a3 3 0 0 1 0 6M21 20c0-2-1.5-3.6-3.5-4.4"/></svg></div><h3>Liste d'accès signée</h3><p>Le propriétaire décide qui lit ou modifie. Retirer
+        quelqu'un rechiffre les fichiers : une ancienne copie ne lui sert plus.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="3.5"/><path d="m10 13 9-9M16 7l2 2M14 9l2 2"/></svg></div><h3>Récupération prévue</h3><p>Des clés de récupération rouvrent un dossier si son
+        propriétaire part. Chaque usage est signalé aux administrateurs.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><h3>Versions et corbeille</h3><p>Dix versions par fichier, corbeille de 90 jours, conflits
+        gardés côte à côte, sauvegarde chiffrée sur disque USB.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><h3>Sans serveur</h3><p>Aucun service à installer : un simple partage réseau existant
+        suffit. Un installateur peut régler tout le parc et valider les mises à jour.</p></div>
+    </div>
+  </section>
 
-  <h2>Sécurité</h2>
-  <p>Le format des fichiers, la liste d'accès et les clés de récupération sont décrits dans le
-    <a href="https://github.com/rodtrip2/algosafe#principes">README</a>. Une faille se signale en privé :
-    voir <a href="https://github.com/rodtrip2/algosafe/security/policy">la politique de sécurité</a>.</p>
+  <section>
+    <h2>Pour qui</h2>
+    <p>Pour toute structure qui range des documents sensibles sur un partage Windows et veut qu'ils restent protégés, même
+      quand les droits du serveur sont mal réglés :</p>
+    <ul class="clean">
+      <li>entreprises et cabinets (juridique, comptable, ressources humaines) ;</li>
+      <li>associations et ONG qui protègent des données de personnes accompagnées ;</li>
+      <li>administrations, collectivités, établissements de santé et médico-sociaux ;</li>
+      <li>particuliers et indépendants, avec ou sans domaine d'entreprise.</li>
+    </ul>
+  </section>
 
-  <h2 id="signature">Politique de signature du code</h2>
-  <p>Free code signing provided by <a href="https://about.signpath.io/">SignPath.io</a>, certificate by
-    <a href="https://signpath.org/">SignPath Foundation</a>.</p>
-  <ul>
-    <li>Les exécutables sont construits uniquement par la CI GitHub du dépôt, à partir du code publié.</li>
-    <li>Auteurs et relecteurs : <a href="https://github.com/rodtrip2/algosafe/graphs/contributors">contributeurs du dépôt</a>.
-      Toute modification passe par une pull request relue et fusionnée par le propriétaire.</li>
-    <li>Approbation des signatures : le propriétaire du dépôt, <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
-  </ul>
-
-  <h2>Confidentialité</h2>
-  <p>Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé choisi,
-    sur le poste et sur le disque de sauvegarde de l'utilisateur. Seule exception, en lecture : une fois par jour, l'agent
-    d'un installateur (ou de chaque personne, sans installateur) consulte la page publique des versions sur GitHub pour
-    annoncer les nouvelles versions, sans rien y envoyer sur le poste ni sur la personne.</p>
-  <p class="note">This program will not transfer any information to other networked systems unless specifically
-    requested by the user or the person installing or operating it.</p>
-
-  <footer>Algosafe · licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a> ·
-    <a href="https://github.com/rodtrip2/algosafe">GitHub</a></footer>
+  <section>
+    <h2>Questions fréquentes</h2>
+    <details><summary>Faut-il un serveur ou un domaine Active Directory ?</summary>
+      <p>Non. Il suffit d'un dossier commun (partage réseau, NAS, PC qui partage un dossier). Avec un domaine, les comptes sont
+        reconnus directement ; sans domaine, chaque personne crée son identité Algosafe au premier lancement et garde un code
+        papier pour la retrouver sur un autre PC.</p></details>
+    <details><summary>Que se passe-t-il si je perds mon PC ?</summary>
+      <p>Sur un nouveau PC, votre compte du domaine (ou votre code papier, sans domaine) vous redonne accès. Les dossiers restent
+        sur le partage ; les clés de récupération permettent aussi de les rouvrir.</p></details>
+    <details><summary>Et sans réseau ?</summary>
+      <p>Un dossier peut être gardé « disponible hors ligne » sur le poste, 7 jours par défaut. Les modifications partent au
+        retour du réseau.</p></details>
+    <details><summary>Comment le désinstaller ?</summary>
+      <p>Paramètres de Windows, Applications installées, Algosafe, Désinstaller. Vos dossiers restent sur le partage et votre
+        identité est gardée.</p></details>
+  </section>
 </main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · logiciel libre, licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a></span>
+    <a href="https://github.com/rodtrip2/algosafe">Code source</a>
+    <a href="securite.html#signature">Politique de signature</a>
+    <a href="securite.html#confidentialite">Confidentialité</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Signaler une faille</a>
+  </div>
+</footer>
 <script>
-  // Numéro, date et tailles de la dernière version (page publique des versions de GitHub). Sans réponse, les liens marchent quand même.
+  // Numéro, date et tailles de la dernière version, lus sur la page publique des versions de GitHub.
+  // Sans réponse, les liens de téléchargement marchent quand même.
   fetch("https://api.github.com/repos/rodtrip2/algosafe/releases/latest")
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (rel) {
       if (!rel) return;
-      document.getElementById("version").textContent = rel.tag_name;
-      if (rel.published_at) document.getElementById("date").textContent =
-        ", publiée le " + new Date(rel.published_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+      document.querySelectorAll("[data-version]").forEach(function (el) { el.textContent = rel.tag_name; });
+      if (rel.published_at) document.querySelectorAll("[data-date]").forEach(function (el) {
+        el.textContent = "publiée le " + new Date(rel.published_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+      });
       (rel.assets || []).forEach(function (a) {
-        var el = document.getElementById("size-" + a.name);
-        if (el) el.textContent = (a.size / 1048576).toFixed(0) + " Mo";
+        var el = document.querySelector('[data-size="' + a.name + '"]');
+        if (el) el.textContent = Math.round(a.size / 1048576) + " Mo";
       });
     })
     .catch(function () {});
+</script>
+<script>
+  // Ancien lien vers la politique de signature (index.html#signature) : elle est maintenant sur la page Sécurité.
+  if (location.hash === "#signature" || location.hash === "#telechargement") location.replace(location.hash === "#signature" ? "securite.html#signature" : "telechargements.html");
 </script>
 </body>
 </html>

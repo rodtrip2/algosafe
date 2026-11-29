@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Téléchargements — Algosafe</title>
+<meta name="description" content="Télécharger l'agent Algosafe pour Windows et l'outil en ligne de commande.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
+    <nav class="tabs" aria-label="Navigation principale"><a href="index.html">Accueil</a><a href="securite.html">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="telechargements.html" class="cta" aria-current="page">Téléchargements</a></nav>
+  </div>
+</header>
+<main>
+
+  <div class="hero">
+    <h1>Téléchargements</h1>
+    <p class="lead">Dernière version : <strong data-version>la plus récente</strong> <span class="muted" data-date></span>.
+      Windows 10 (version 1709 ou plus) ou Windows 11, 64 bits.</p>
+  </div>
+
+  <section style="margin-top:24px">
+    <div class="grid">
+      <div class="card download main">
+        <h2 style="margin:0">Agent Algosafe</h2>
+        <p>Le programme à installer sur chaque poste : l'icône près de l'horloge et vos dossiers chiffrés dans l'Explorateur.
+          C'est le seul fichier nécessaire pour utiliser Algosafe.</p>
+        <div class="buttons"><a class="btn primary big" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe-agent.exe">Télécharger algosafe-agent.exe</a></div>
+        <span class="meta"><span data-size="algosafe-agent.exe">environ 110 Mo</span> · s'installe dans votre profil, sans droit d'administrateur</span>
+      </div>
+      <div class="card download">
+        <h2 style="margin:0">Outil en ligne de commande</h2>
+        <p>Facultatif, pour les personnes qui déploient Algosafe : liste des services, clés de récupération, réglages du parc,
+          scripts. Placé à côté de l'agent, il est installé avec lui.</p>
+        <div class="buttons"><a class="btn big" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe.exe">Télécharger algosafe.exe</a></div>
+        <span class="meta"><span data-size="algosafe.exe">environ 70 Mo</span></span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Installer</h2>
+    <ol class="steps">
+      <li><h3>Double-cliquez</h3><p>sur <code>algosafe-agent.exe</code> téléchargé. L'assistant « Installer Algosafe » s'ouvre.</p></li>
+      <li><h3>Choisissez le dossier local</h3><p>où apparaîtront vos dossiers chiffrés (par défaut <code>Algosafe</code> dans votre
+        dossier personnel). Votre organisation peut aussi vous donner une liste des services et des réglages du parc.</p></li>
+      <li><h3>C'est prêt</h3><p>L'icône Algosafe apparaît près de l'horloge. Créez ou ajoutez vos dossiers par son menu. Les mises
+        à jour s'installeront ensuite d'elles-mêmes.</p></li>
+    </ol>
+    <div class="note" style="margin-top:16px">
+      <p><strong>Windows a protégé votre ordinateur ?</strong> Tant que les exécutables ne sont pas signés, SmartScreen peut
+        afficher cet avertissement : cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+        La signature est en cours de mise en place (<a href="securite.html#signature">politique de signature</a>).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Vérifier et déployer</h2>
+    <ul class="clean">
+      <li>Empreintes SHA-256 de chaque version : <a href="https://github.com/rodtrip2/algosafe/releases/latest/download/manifeste.json">manifeste.json</a>, joint par la CI qui compile les
+        exécutables depuis le code publié.</li>
+      <li>Déploiement par script, pour tout un parc :
+        <code>algosafe-agent installer --parc \\serveur\partage\.algosafe-parc --parc-empreinte &lt;empreinte&gt;</code>
+        (voir le <a href="https://github.com/rodtrip2/algosafe/blob/main/docs/INSTALLATION.md">guide d'installation</a>).</li>
+      <li>Versions précédentes et notes de version : <a href="https://github.com/rodtrip2/algosafe/releases">page des versions</a>.</li>
+      <li>Désinstallation : Paramètres de Windows, Applications installées, Algosafe.</li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · logiciel libre, licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a></span>
+    <a href="https://github.com/rodtrip2/algosafe">Code source</a>
+    <a href="securite.html#signature">Politique de signature</a>
+    <a href="securite.html#confidentialite">Confidentialité</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Signaler une faille</a>
+  </div>
+</footer>
+<script>
+  // Numéro, date et tailles de la dernière version, lus sur la page publique des versions de GitHub.
+  // Sans réponse, les liens de téléchargement marchent quand même.
+  fetch("https://api.github.com/repos/rodtrip2/algosafe/releases/latest")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
+      if (!rel) return;
+      document.querySelectorAll("[data-version]").forEach(function (el) { el.textContent = rel.tag_name; });
+      if (rel.published_at) document.querySelectorAll("[data-date]").forEach(function (el) {
+        el.textContent = "publiée le " + new Date(rel.published_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+      });
+      (rel.assets || []).forEach(function (a) {
+        var el = document.querySelector('[data-size="' + a.name + '"]');
+        if (el) el.textContent = Math.round(a.size / 1048576) + " Mo";
+      });
+    })
+    .catch(function () {});
+</script>
+</body>
+</html>
