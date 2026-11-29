@@ -1,5 +1,7 @@
 # Déployer Algosafe
 
+*[English version](INSTALLATION.en.md)*
+
 Guide pour une première mise en place dans un service. Rien n'est installé sur le serveur et aucun droit
 administrateur n'est nécessaire sur les postes : tout se fait dans la session de chaque utilisateur.
 

@@ -1,5 +1,7 @@
 # Algosafe
 
+*[English version](README.en.md)*
+
 Chiffrement transparent des dossiers partagés sous Windows, sans serveur ni droits d'administrateur.
 Chaque fichier est chiffré sur le poste avant d'arriver sur le partage réseau : une erreur de droits
 sur le partage n'expose plus que des fichiers illisibles, aux noms masqués.
@@ -12,6 +14,9 @@ Ce dépôt contient :
   `%USERPROFILE%\Algosafe\<nom>` comme avec OneDrive. Les fichiers y sont des espaces réservés
   (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
   après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
+
+L'agent et l'outil suivent la langue d'affichage de Windows (français ou anglais). Pour en forcer une :
+`ALGOSAFE_LANGUE=fr` ou `en`, ou « Réglages… » dans l'agent. Les noms des commandes et options restent en français.
 
 Présentation et téléchargement : [rodtrip2.github.io/algosafe](https://rodtrip2.github.io/algosafe/).
 

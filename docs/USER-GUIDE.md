@@ -1,0 +1,164 @@
+# Algosafe: user guide
+
+*[Version française](GUIDE-UTILISATEUR.md)*
+
+This guide is for the people who use secure folders every day. Part 2 is for the administrators of a
+folder, part 3 for the managers who hold a recovery key. Deployment is described in
+[INSTALLATION.en.md](INSTALLATION.en.md).
+
+## 1. Day to day
+
+### What Algosafe does
+
+Your secure folders appear in File Explorer, under `Algosafe` in your Windows user folder. You work
+there as in any other folder: open, save, rename, move, delete. Algosafe encrypts each file before
+sending it to the department's share. On the server, all anyone sees are files with unreadable names:
+neither the names nor the content can be read without being on the folder's access list, even by
+someone with rights on the server.
+
+The Algosafe icon next to the clock gives access to all the menus. If it does not appear, the agent is
+not running: sign out and sign in again, or tell the person who installed Algosafe.
+
+The agent's windows and messages follow the Windows display language (French or English). You can
+choose another one in "Settings…"; it applies the next time the agent starts.
+
+### File icons
+
+| Icon in File Explorer | Meaning |
+| --- | --- |
+| Cloud | The file is only on the share. It is decrypted when opened (a network is needed). |
+| Green check mark on white | A decrypted copy is on the PC. It is erased one hour after it is closed. |
+| White check mark on green | The file is kept on the PC ("Always keep on this device" or offline folder). |
+| Blue arrows | Upload or download in progress. |
+
+### Sharing a file
+
+You do not share a single file: you add a person to a folder's access list (see part 2).
+Sending a file by email takes it out of Algosafe unencrypted: avoid it for sensitive documents.
+
+### Two people on the same file
+
+If the file is already open on another PC, a notification tells you ("already open by … since 9:12").
+If two people save anyway, nothing is lost: the share's version keeps its name and yours is
+saved next to it, as "name (conflit Your name date)". Folder menu, "Conflicts to resolve":
+keep both, keep yours, or keep the share's.
+
+### Finding a file again
+
+- **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions
+  are kept. Restoring a version does not destroy the current one: it joins the history.
+- **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
+  goes back to its place, or to "name (restored)" if the name has been taken.
+- **Backup drive**: see "Backing up to your USB drive" below.
+
+### Working without a network
+
+Folder menu, "Available offline": the files stay on the PC and open without a network. Changes are
+sent when the network comes back. For safety, the copies are erased from the PC after 7 days without
+seeing the share (duration adjustable in the same menu: 14 days, 30 days or no limit).
+
+### Paranoid mode
+
+For a very sensitive folder, the folder menu offers "Paranoid mode (no plaintext copy on this PC)":
+a file is erased from the PC 2 minutes after it is closed, and at once when you lock the session
+or put the PC to sleep. Offline, the folder is kept encrypted on the PC. Opening is a little slower.
+
+### Backing up to your USB drive
+
+Plug in your personal backup drive: the agent makes one backup a day, without asking anything. The
+drive contains only encrypted files: if it is lost, it reveals neither names nor contents. The agent
+reminds you to plug in the drive after 3 days without a backup.
+
+If the agent shows "Backup stopped as a precaution" (more than 20% of the files changed), do not click
+"Back up anyway" right away: open a few recent files. If they are unreadable or have a strange
+name, it may be ransomware; tell IT immediately and keep the drive unplugged.
+
+### Alerts to take seriously
+
+| Agent message | What to do |
+| --- | --- |
+| "Suspicious deletions" | Many files disappeared from the server without going through Algosafe. The agent kept them on your PC. Do not confirm the deletion: tell a folder administrator. |
+| "Unencrypted files on the share" | Someone dropped a file directly on the server. An editor can encrypt it from this menu. |
+| "unsigned location" or "version refused" | A file was modified or moved on the server outside Algosafe. Your copy is kept. Tell a folder administrator. |
+| "Recovery notices" (administrators) | A recovery key was used to open a file in the folder. Check with the manager that it was planned. |
+
+After an incident on the server, folder menu, "Check folder integrity": every signature
+is checked, without changing anything, and the list of damaged files is shown.
+
+When in doubt, icon menu, "Create a diagnostic report": a zip file is left on the Desktop.
+It contains no file names, no content and no key, and can be sent to the person who provides support.
+
+### Your paper code (personal folder)
+
+When a personal folder is created, a paper code is shown **only once**. Write it down and lock it
+away, far from the PC. Only it lets you reopen your files if your Windows account is recreated, and only it
+opens this folder's backups on your USB drive.
+
+### On a PC outside a domain: your identity and its paper code
+
+If your PC is not in a company domain, the agent asks you on first launch to **create your
+identity** (your name), then shows a paper code **only once**. Write it down and lock it away: on a new
+PC, or after reinstalling Windows, "Recover my identity" and this code give you back access to all your
+folders. Without it, you would have to ask the administrators of each folder to add you again.
+
+The "Protect my identity…" menu lets you protect your keys with the PC's TPM chip or with a security
+key (YubiKey) instead of your Windows account.
+
+### Updates and uninstalling
+
+Updates install themselves: the agent restarts on the new version, without asking you anything. They
+were approved beforehand by your organization's installer.
+
+Some boxes may be greyed out with the note "set by the installer" (offline, paranoid mode, people
+without a domain): the installer has set them for the whole fleet or for you.
+
+**If you are an installer**, the agent announces each new published version, with its notes. "Yes"
+approves it: it is checked, signed with your key and installed by all the PCs. "No" offers it again later,
+"Cancel" ignores this version. "Manage the fleet…" sets the agents of the whole fleet, with per-person
+exceptions. Without an installer (personal use), each person gets the announcement and approves for their own PC.
+
+To remove Algosafe: Windows Settings, Installed apps, **Algosafe**, Uninstall (or icon menu,
+"Uninstall Algosafe…"). Your folders stay on the share, and your identity is kept: reinstalling
+finds everything again.
+
+## 2. Administering a folder
+
+The person who creates a folder is its owner. They can designate co-administrators.
+
+- **Adding someone**: folder menu, "Share…", "Add…". You need their Windows account (or, for a
+  person without a domain, their name in the directory list) and their
+  **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
+  Never accept it by email or chat: this check is what stops another key being slipped in in its place.
+- **Roles**: reader (read only), editor (read and modify), administrator (manages the list).
+- **Temporary access**: tick "Temporary access" when adding, or "End date…" later. The person
+  is warned 3 days before and removed automatically the day after the date. Only for readers and editors.
+- **Removing someone**: "Share…", "Remove". The files are then re-encrypted automatically, little by
+  little (a few minutes to a few hours depending on the size of the folder): the removed person can no longer
+  open them, even with an old copy from the server.
+- **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
+  remove the owner.
+- **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
+
+## 3. Managers: using a recovery key
+
+A recovery key is for when nobody can open a folder any more: a member away for a long time, an account
+deleted, a PC replaced. Every use is **reported to the folder's administrators** by a signed notice
+that nobody can delete or forge.
+
+Procedure:
+
+1. Write down who is asking for access, for which folder, and why.
+2. Bring your key (USB key, YubiKey or `.prive.json` file) and your paper code.
+3. On your PC, in a command prompt:
+   `algosafe dechiffrer "\\server\share\Folder" "File name.docx" --recuperation <your key> --motif "reason" --sortie <folder>`
+   You are asked for the code. The notice is sent **before** the file is decrypted.
+4. Hand the file to the authorized person, then delete the decrypted copy.
+5. If the folder must go on being used, ask an administrator to add the new person rather than
+   repeating the recovery.
+
+Never give out your paper code, not even to IT. If you think it has been seen, tell the departments
+manager: they replace your key, and the old one does not open files written afterwards.
+
+**Personal folder**: only its owner can recover it, with their personal paper code. The last-resort
+key, held by a person designated by management, is used only on management's written request, and access to the
+folder on the server must also be opened by IT. It cannot open personal backups on a USB drive.
