@@ -69,15 +69,27 @@ public static class PcIdentity
     /// Désactivé : pas de création d'identité sans domaine, pas d'ajout de personne sans domaine, et une identité déjà
     /// créée n'est plus utilisée (le fichier est gardé ; réactiver le mode la retrouve).
     /// </summary>
-    public static bool OffDomainAllowed => !OffDomainForbiddenByPolicy && ReadSetting(Microsoft.Win32.Registry.CurrentUser, UserKey) != 0;
+    public static bool OffDomainAllowed => !OffDomainForbiddenByPolicy
+        && (Fleet.FleetCache.Read().OffDomain ?? ReadSetting(Microsoft.Win32.Registry.CurrentUser, UserKey) != 0);
 
-    /// <summary>Active ou désactive le mode sans domaine pour ce compte (sans effet si la stratégie l'interdit).</summary>
+    /// <summary>
+    /// Réglage imposé (stratégie Windows, prioritaire, ou réglages du parc signés par un installateur) : l'utilisateur ne
+    /// peut pas le changer. Null si l'utilisateur est libre.
+    /// </summary>
+    public static string? OffDomainImposedBy =>
+        OffDomainForbiddenByPolicy ? "votre organisation (stratégie Windows)"
+        : Fleet.FleetCache.Read().OffDomain is not null ? "l'installateur (réglages du parc)" : null;
+
+    /// <summary>Active ou désactive le mode sans domaine pour ce compte (sans effet si la stratégie ou le parc l'impose).</summary>
     public static void SetOffDomainAllowed(bool allowed)
     {
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UserKey);
         key.SetValue(SettingValue, allowed ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
-        lock (Gate) { _own = null; _file = null; }
+        Forget();
     }
+
+    /// <summary>Oublie l'identité ouverte (réglage changé) : elle sera relue au prochain usage.</summary>
+    public static void Forget() { lock (Gate) { _own = null; _file = null; } }
 
     private static int? ReadSetting(Microsoft.Win32.RegistryKey root, string path)
     {

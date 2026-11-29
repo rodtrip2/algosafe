@@ -1,19 +1,18 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
-using Algosafe.Core.Keys;
 using Algosafe.Core.Updates;
 
 namespace Algosafe.Agent;
 
 /// <summary>
-/// Versions publiées sur la page GitHub : une fois par jour, l'agent d'un responsable (responsable des services ou
-/// responsable de service de la liste des services) ou, sans liste des services, de chaque personne, regarde la dernière
-/// version publiée. Plus récente que la version installée, elle est annoncée ; le responsable la valide (elle part alors
-/// aux agents du partage, signée de sa clé), la remet à plus tard ou l'ignore.
+/// Versions publiées sur la page GitHub : une fois par jour, l'agent d'un installateur (réglages du parc épinglés) ou,
+/// sans réglages du parc, de chaque personne, regarde la dernière version publiée. Plus récente que la version installée,
+/// elle est annoncée ; l'installateur la valide (elle part alors aux agents du partage, signée de sa clé), la remet à plus
+/// tard ou l'ignore.
 /// </summary>
 internal sealed class ReleaseWatcher : IDisposable
 {
-    public enum Role { None, Responsible, Self }
+    public enum Role { None, Installer, Self }
 
     private readonly AgentConfig _config;
     private readonly Action<string> _log;
@@ -36,18 +35,12 @@ internal sealed class ReleaseWatcher : IDisposable
         _timer = new System.Threading.Timer(_ => _ = CheckAsync(manual: false), null, TimeSpan.FromMinutes(5), TimeSpan.FromHours(6));
     }
 
-    /// <summary>Rôle de cette personne : responsable (liste des services), seule pour son poste (pas de liste), ou rien.</summary>
-    public Role CurrentRole(out string me)
+    /// <summary>Rôle de cette personne : installateur du parc, seule pour son poste (pas de réglages du parc épinglés), ou rien.</summary>
+    public Role CurrentRole()
     {
-        me = "";
-        var share = _config.Folders.FirstOrDefault()?.SharePath;
-        if (share is null) return Role.Self;
-        var store = ShareLayout.Identities(_config, share);
-        me = PcIdentity.For(store).CurrentUserSid;
-        var list = ShareLayout.Services(_config, share)?.Current;
-        if (list is null) return Role.Self;
-        var sid = me;
-        return list.PoleSid == sid || list.Services.Any(s => s.CadreSid == sid) ? Role.Responsible : Role.None;
+        var fleet = FleetService.Load(_config);
+        if (fleet is null) return Role.Self;
+        return fleet.Current.Installer(FleetService.CurrentSid(_config)) is not null ? Role.Installer : Role.None;
     }
 
     public async Task CheckAsync(bool manual)
@@ -57,14 +50,14 @@ internal sealed class ReleaseWatcher : IDisposable
         {
             var state = Load();
             if (!manual && state.LastCheck is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromHours(20)) return;
-            var role = CurrentRole(out _);
+            var role = CurrentRole();
             if (role == Role.None) return; // les autres agents reçoivent les versions validées par le partage
             var release = ReleaseRelay.Parse(await _http.GetStringAsync(ReleaseRelay.LatestRelease));
             Save(state with { LastCheck = DateTimeOffset.UtcNow });
             var manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download);
             if (manifest is null) { if (manual) _log("Aucune version plus récente sur la page GitHub."); return; }
             if (!manual && state.Ignored == manifest.Version) return;
-            _log($"Version {manifest.Version} publiée sur GitHub : annoncée ({(role == Role.Responsible ? "responsable" : "ce poste seulement")}).");
+            _log($"Version {manifest.Version} publiée sur GitHub : annoncée ({(role == Role.Installer ? "installateur" : "ce poste seulement")}).");
             _announce(release, manifest, role);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException

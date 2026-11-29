@@ -7,7 +7,7 @@ namespace Algosafe.Agent;
 /// <summary>
 /// Mises à jour automatiques : toutes les heures, l'agent lit le dossier des mises à jour sur le partage
 /// (par défaut « algosafe\mises-a-jour » à côté des dossiers), vérifie la signature (clé de publication épinglée, ou
-/// clé d'un responsable de la liste des services épinglée, qui a validé une version publiée sur GitHub), refuse tout
+/// clé d'un installateur des réglages du parc épinglés, qui a validé une version publiée sur GitHub), refuse tout
 /// retour en arrière, copie et vérifie les fichiers, les installe à côté de lui et redémarre.
 /// </summary>
 internal sealed class UpdateService : IDisposable
@@ -37,24 +37,19 @@ internal sealed class UpdateService : IDisposable
 
     public string UpdatesDir => _updatesDir;
 
-    /// <summary>Clés admises pour signer une version : l'éditeur (si épinglé) et les responsables de la liste des services.</summary>
+    /// <summary>
+    /// Clés admises pour signer une version : l'éditeur (si sa clé est intégrée) et les installateurs des réglages du parc
+    /// épinglés sur ce poste, qui valident les versions publiées sur GitHub.
+    /// </summary>
     public Func<byte[], bool> Trusted()
     {
         var keys = new List<byte[]>();
         if (_publisherKey is not null) keys.Add(_publisherKey);
-        var share = _config.Folders.FirstOrDefault()?.SharePath;
-        if (share is not null)
+        try
         {
-            try
-            {
-                if (ShareLayout.Services(_config, share)?.Current is { } list)
-                {
-                    keys.Add(list.PoleSigningKey);
-                    keys.AddRange(list.Services.Select(x => x.CadreSigningKey));
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+            if (FleetService.Load(_config)?.Current is { } fleet) keys.AddRange(fleet.Installers.Select(i => i.SigningKey));
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
         return k => keys.Any(t => t.AsSpan().SequenceEqual(k));
     }
 
@@ -91,6 +86,7 @@ internal sealed class UpdateService : IDisposable
         if (_updatesDir == "" || Interlocked.Exchange(ref _running, 1) == 1) return;
         try
         {
+            if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) return; // désactivé par l'installateur pour ce poste
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
             var manifest = Updater.Check(_updatesDir, Trusted(), Installed, _log);
             if (manifest is null) return;

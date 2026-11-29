@@ -271,12 +271,11 @@ sans sauvegarde.
 
 Deux sources, toutes deux signées avant d'arriver aux agents :
 
-- **Versions GitHub validées par un responsable.** La CI joint `manifeste.json` (taille et SHA-256 des exécutables) à
-  chaque version publiée. L'agent d'un responsable (responsable des services ou responsable d'un service de la liste
-  des services) consulte une fois par jour `api.github.com/repos/rodtrip2/algosafe/releases/latest`, annonce la
-  nouvelle version, et, si le responsable la valide, la télécharge, vérifie les empreintes, signe le manifeste avec sa
-  propre clé de signature et le dépose dans `algosafe\mises-a-jour`. Sans liste des services, chacun valide pour son
-  poste seulement.
+- **Versions GitHub validées par un installateur.** La CI joint `manifeste.json` (taille et SHA-256 des exécutables) à
+  chaque version publiée. L'agent d'un installateur (voir ci-dessous) consulte une fois par jour
+  `api.github.com/repos/rodtrip2/algosafe/releases/latest`, annonce la nouvelle version, et, si l'installateur la
+  valide, la télécharge, vérifie les empreintes, signe le manifeste avec sa propre clé de signature et le dépose dans
+  `algosafe\mises-a-jour`. Sans réglages du parc, chacun valide pour son poste seulement.
 - **Versions signées par l'éditeur**, avec une clé de publication créée sur son poste (jamais dans la CI) :
 
 ```
@@ -289,10 +288,30 @@ intégrée à l'agent à la compilation (ou `PublisherKey` en base64 dans `agent
 
 Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
 `algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient de la clé de l'éditeur
-ou d'un responsable de la liste des services épinglée, refuse toute version inférieure ou égale à la version
+ou d'un installateur des réglages du parc épinglés, refuse toute version inférieure ou égale à la version
 installée, copie les fichiers sur le poste en vérifiant leurs empreintes, les installe à côté de lui (l'ancien
 exécutable devient `.ancien`) et redémarre. L'agent installé hors du profil utilisateur n'est pas mis à jour
 automatiquement. Le numéro de version est dans `Directory.Build.props`, à augmenter avant chaque publication.
+
+## Installateur et réglages du parc
+
+`.algosafe-parc/NNNNNN.json`, à côté des dossiers : versions chaînées (empreinte de la précédente), chacune signée par
+un installateur de la version précédente (la première par le premier installateur). Contenu : installateurs (SID ou
+identité K-, clé de signature), réglages imposés à tout le parc (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
+`paranoid`, `autoUpdate` ; absent = libre) et exceptions par personne. Un poste ne les suit que s'ils ont été épinglés
+explicitement (empreinte de la première version, donnée par l'installateur) : jamais à la première ouverture, puisque
+leurs installateurs peuvent faire installer un programme. L'agent applique les réglages de la personne (exceptions
+comprises) toutes les heures et les garde dans `%LOCALAPPDATA%\Algosafe\parc.json` (respecté aussi par `algosafe`).
+L'installateur n'a aucune clé de dossier.
+
+```
+algosafe parc creer --annuaire \\serveur\partage\.algosafe-annuaire          empreinte affichée
+algosafe parc epingler --empreinte <hex> --annuaire …                       sur un poste (ou installer --parc-empreinte)
+algosafe parc regler --sans-domaine non --hors-ligne-max 14 --annuaire …    libre = ne plus imposer
+algosafe parc exception "Équipe de nuit" --personnes S-1-5-…,K-… --hors-ligne-max 30 --annuaire …
+algosafe parc installateur ajouter --sid <SID ou K-…> --empreinte <hex lu par la personne> --annuaire …
+algosafe parc afficher --annuaire …
+```
 
 **Désinstallation** : « Applications installées » de Windows (entrée Algosafe), menu « Désinstaller Algosafe… » ou
 `algosafe-agent desinstaller`. Identité, clés et partage sont conservés.

@@ -1,0 +1,92 @@
+using Algosafe.Core.Fleet;
+using Algosafe.Core.Keys;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Réglages du parc (rôle installateur) vus de l'agent : lus sur le partage seulement s'ils sont épinglés sur ce poste,
+/// ramenés aux réglages de cette personne (exceptions comprises), gardés dans %LOCALAPPDATA%\Algosafe\parc.json pour
+/// rester appliqués sans partage, puis appliqués aux dossiers reliés.
+/// </summary>
+internal static class FleetService
+{
+    public static string PathFor(AgentConfig c, string share) => c.Fleet ?? Path.Combine(ShareLayout.Parent(share), FleetDirectory.DefaultName);
+
+    /// <summary>Emplacement des réglages du parc : réglage explicite, sinon à côté du premier dossier relié.</summary>
+    public static string? PathFor(AgentConfig c) =>
+        c.Fleet ?? (c.Folders.FirstOrDefault()?.SharePath is { } share ? PathFor(c, share) : null);
+
+    /// <summary>Réglages épinglés (null : aucun, ou pas épinglés sur ce poste).</summary>
+    public static FleetDirectory? Load(AgentConfig c) =>
+        PathFor(c) is { } p ? FleetDirectory.LoadPinned(p, PinStore.Default()) : null;
+
+    /// <summary>Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter).</summary>
+    public static IdentityStore? Identities(AgentConfig c) =>
+        c.Folders.FirstOrDefault()?.SharePath is { } share ? ShareLayout.Identities(c, share) : null;
+
+    /// <summary>Identifiant de la personne : identité sans domaine de ce poste, sinon compte Windows.</summary>
+    public static string CurrentSid(AgentConfig c) =>
+        Identities(c) is { } store ? PcIdentity.For(store).CurrentUserSid
+        : System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+
+    /// <summary>
+    /// Relit les réglages du parc et met à jour le cache. Partage injoignable : le cache reste tel quel.
+    /// Renvoie les réglages de cette personne (ceux du cache si le partage ne répond pas).
+    /// </summary>
+    public static FleetSettings Refresh(AgentConfig c, Action<string> log)
+    {
+        var before = FleetCache.Read();
+        try
+        {
+            var fleet = Load(c);
+            var now = fleet?.Current.For(CurrentSid(c)) ?? FleetSettings.None;
+            if (now != before)
+            {
+                FleetCache.Write(now);
+                PcIdentity.Forget();
+                log($"[Parc] Réglages imposés : {now.Describe()}" + (fleet is null ? "" : $" (version {fleet.Current.Sequence})."));
+            }
+            return now;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return before; // hors ligne : on garde les derniers réglages connus
+        }
+        catch (InvalidDataException ex)
+        {
+            log("[Parc] Réglages du parc refusés : " + ex.Message);
+            return before;
+        }
+    }
+
+    /// <summary>Épingle les réglages du parc avec l'empreinte donnée par l'installateur (installation ou « Réglages… »).</summary>
+    public static FleetDirectory Pin(AgentConfig c, string? path, string fingerprint, Action<string> say)
+    {
+        path ??= PathFor(c) ?? throw new ArgumentException("Indiquez l'emplacement des réglages du parc (dossier .algosafe-parc du partage).");
+        var d = FleetDirectory.PinExplicit(path, PinStore.Default(), fingerprint);
+        if (PathFor(c) is not { } usual || !string.Equals(Path.GetFullPath(usual), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+        {
+            c.Fleet = path;
+            c.Save();
+        }
+        say($"Réglages du parc épinglés : {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installateur(s)).");
+        return d;
+    }
+
+    /// <summary>Applique les réglages imposés aux dossiers reliés ; vrai si quelque chose a changé.</summary>
+    public static bool Apply(AgentConfig c, FleetSettings s)
+    {
+        bool changed = false;
+        foreach (var link in c.Folders)
+        {
+            if (s.OfflineAllowed == false && link.Offline) { link.Offline = false; changed = true; }
+            if (s.Paranoid is { } p && link.Paranoid != p) { link.Paranoid = p; changed = true; }
+            if (s.MaxOfflineDays is { } max)
+            {
+                var days = link.OfflineDays ?? 7;
+                if (days == 0 || days > max) { link.OfflineDays = max == 7 ? null : max; changed = true; }
+            }
+        }
+        return changed;
+    }
+}
