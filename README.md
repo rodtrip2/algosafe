@@ -16,6 +16,9 @@ Ce dépôt contient :
 Déploiement pas à pas (clés de récupération, liste des services, installation des postes) :
 [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
+Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont la procédure de récupération) :
+[docs/GUIDE-UTILISATEUR.md](docs/GUIDE-UTILISATEUR.md).
+
 ## Principes
 
 | Élément | Choix |
