@@ -801,6 +801,42 @@ public sealed class SecureFolder : IDisposable
         return count;
     }
 
+    // ---------- Restes d'opérations interrompues ----------
+
+    /// <summary>Âge à partir duquel un fichier temporaire ou une marque « ouvert » est considéré comme abandonné.</summary>
+    public static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Efface ce qu'un poste éteint ou planté au milieu d'une opération a laissé sur le partage : fichiers temporaires
+    /// chiffrés de <c>.algosafe/tmp</c> (un envoi interrompu peut y laisser un gros fichier) et marques « ouvert »
+    /// expirées. Seuls les éléments non modifiés depuis <see cref="LeftoverAge"/> sont effacés : une opération en cours
+    /// réécrit son fichier en permanence. Renvoie le nombre d'éléments effacés.
+    /// </summary>
+    public int PurgeLeftovers(DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        var limit = ((now ?? DateTimeOffset.UtcNow) - LeftoverAge).UtcDateTime;
+        int count = 0;
+        void Sweep(string dir, string pattern)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.EnumerateFiles(dir, pattern))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(f) > limit) continue;
+                    File.Delete(f);
+                    count++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // encore ouvert : au prochain passage
+            }
+        }
+        Sweep(System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "tmp"), "*.tmp");
+        Sweep(OpenMarksDir, "*.json");
+        Sweep(OpenMarksDir, "*.tmp");
+        return count;
+    }
+
     // ---------- Fichiers ouverts ----------
 
     /// <summary>Durée de validité d'une marque « ouvert » : l'agent la renouvelle tant que le fichier reste ouvert.</summary>

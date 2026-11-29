@@ -242,7 +242,7 @@ internal sealed class FolderAgent : IDisposable
 
     private DateTimeOffset _lastTrashPurge = DateTimeOffset.MinValue;
 
-    /// <summary>Une fois par jour, l'agent d'un administrateur vide la corbeille des éléments supprimés depuis plus de 90 jours.</summary>
+    /// <summary>Une fois par jour, l'agent d'un administrateur vide la corbeille (plus de 90 jours), le journal d'activité (plus de 13 mois) et les restes d'opérations interrompues.</summary>
     private void PurgeTrash()
     {
         if (_folder is null || !IsAdmin || !_folder.CanWrite || DateTimeOffset.UtcNow - _lastTrashPurge < TimeSpan.FromDays(1)) return;
@@ -253,6 +253,8 @@ internal sealed class FolderAgent : IDisposable
             if (n > 0) _log($"Corbeille : {n} élément(s) supprimé(s) depuis plus de 90 jours retiré(s).");
             var months = _folder.PurgeActivity(SecureFolder.ActivityRetention);
             if (months > 0) _log($"Journal d'activité : {months} mois de plus de 13 mois retiré(s).");
+            var left = _folder.PurgeLeftovers();
+            if (left > 0) _log($"Partage : {left} fichier(s) temporaire(s) ou marque(s) abandonné(s) par une opération interrompue effacé(s).");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Corbeille non vidée : " + ex.Message); }
     }
