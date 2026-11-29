@@ -216,7 +216,7 @@ public partial class SyncEngineTests : IDisposable
         mv.Remove("Note.txt");
         Assert.Contains(marc.Reconcile(), a => a.Kind == SyncActionKind.DeletedRemote);
         Assert.Empty(Directory.GetFiles(_dir, "*.sec"));
-        Assert.Single(Directory.GetFiles(Path.Combine(_dir, ".algosafe", "corbeille")));
+        Assert.Single(Directory.GetFiles(Path.Combine(_dir, ".algosafe", "corbeille"), "*.sec"));
         Assert.Contains(claire.Reconcile(), a => a.Kind == SyncActionKind.DeletedLocal);
         Assert.Empty(cv.Files);
     }

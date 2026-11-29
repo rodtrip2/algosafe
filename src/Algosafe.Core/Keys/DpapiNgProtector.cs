@@ -14,6 +14,21 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
 {
     private const uint NCRYPT_SILENT_FLAG = 0x40;
 
+    /// <summary>Variable d'environnement du mode d'essai hors domaine (valeur « 1 »).</summary>
+    public const string OffDomainVariable = "ALGOSAFE_ESSAI_HORS_DOMAINE";
+
+    /// <summary>
+    /// Mode d'essai sur un PC hors domaine : un descripteur « SID=… » a besoin d'Active Directory, on protège donc pour le
+    /// seul compte local (« LOCAL=user »). Un dossier ne peut alors avoir qu'un membre qui ouvre son enveloppe : ce mode
+    /// sert à essayer l'outil sur un PC personnel, jamais en service. Les enveloppes restent illisibles pour tout autre compte.
+    /// </summary>
+    public bool LocalUserOnly { get; }
+
+    public DpapiNgProtector(bool localUserOnly = false) => LocalUserOnly = localUserOnly;
+
+    /// <summary>Protecteur du poste : DPAPI-NG du domaine, ou mode d'essai hors domaine si la variable vaut « 1 ».</summary>
+    public static DpapiNgProtector Create() => new(Environment.GetEnvironmentVariable(OffDomainVariable) == "1");
+
     public string CurrentUserSid { get; } = WindowsIdentity.GetCurrent().User?.Value
         ?? throw new InvalidOperationException("SID du compte courant introuvable.");
 
@@ -24,7 +39,9 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
     {
         if (!sid.StartsWith("S-1-", StringComparison.Ordinal) || sid.Any(char.IsWhiteSpace))
             throw new ArgumentException("SID invalide.", nameof(sid));
-        int status = NCryptCreateProtectionDescriptor("SID=" + sid, 0, out var hDesc);
+        if (LocalUserOnly && sid != CurrentUserSid)
+            throw new InvalidOperationException("Mode d'essai hors domaine : impossible de chiffrer pour un autre compte que le vôtre.");
+        int status = NCryptCreateProtectionDescriptor(LocalUserOnly ? "LOCAL=user" : "SID=" + sid, 0, out var hDesc);
         if (status != 0) throw new ExternalException($"NCryptCreateProtectionDescriptor : 0x{status:X8}", status);
         try
         {

@@ -13,6 +13,12 @@ Ce dépôt contient :
   (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
   après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
 
+Déploiement pas à pas (clés de récupération, liste des services, installation des postes) :
+[docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont la procédure de récupération) :
+[docs/GUIDE-UTILISATEUR.md](docs/GUIDE-UTILISATEUR.md).
+
 ## Principes
 
 | Élément | Choix |
@@ -76,45 +82,249 @@ Un second compte crée son identité, puis le propriétaire l'ajoute avec
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
 
+### Essai sur un PC hors domaine
+
+DPAPI-NG avec un descripteur `SID=…` a besoin d'Active Directory. Pour essayer l'outil sur un PC personnel, la variable
+d'environnement `ALGOSAFE_ESSAI_HORS_DOMAINE=1` protège les clés pour le seul compte local (`LOCAL=user`) : un dossier ne
+peut alors pas être partagé avec un autre compte. L'outil et l'agent l'affichent en avertissement. Essais uniquement ; le
+script `essai-global.ps1 -HorsDomaine` l'active.
+
+## Services et cadres
+
+La liste des services est dans `.algosafe-services` à côté des dossiers (une version par fichier, chaînée
+et signée). Le premier cadre de pôle la crée dans sa session (`algosafe services creer`), désigné par le
+déployeur. Ensuite :
+
+| Qui | Peut |
+| --- | --- |
+| Cadre de pôle | ajouter un service, changer un cadre de santé, gérer les membres, changer la clé de dernier recours, transmettre son rôle |
+| Cadre de santé | ajouter ou retirer les membres de son service |
+| Deux cadres de santé ensemble | remplacer un cadre de pôle qui a perdu sa clé (et rien d'autre) |
+
+Désigner un cadre demande l'empreinte de sa clé de signature (`--empreinte`, vérifiée de vive voix) :
+une clé substituée dans l'annuaire est refusée. Être membre d'un service ne donne aucun accès : cela
+choisit seulement le service par défaut d'un nouveau dossier.
+
+`algosafe dossier creer <dossier> [--service X]` prend les clés de récupération dans la liste : cadre de
+santé du service, cadre de pôle et clé de dernier recours. Quand la liste change, l'agent d'un
+administrateur du dossier ré-emballe automatiquement (nouvelle version de clé, pour que l'ancienne clé de
+récupération n'ouvre pas les fichiers écrits ensuite) ; `algosafe dossier service <dossier>` fait de même
+à la main, et `--service Y` rattache le dossier à un autre service (propriétaire seulement). Le journal du
+dossier refuse des clés de récupération qui ne correspondent pas à la liste.
+
+L'agent rouvre aussi un dossier dont la liste d'accès a été modifiée par un autre poste, sans redémarrer.
+
+## Dossier personnel
+
+`algosafe dossier creer <dossier> --personnel` crée un dossier rattaché à aucun service, récupérable par
+un **code papier personnel** affiché une seule fois (sa clé privée, inutilisable sans le code, est rangée
+dans `.algosafe` du dossier), et par la clé de dernier recours de la liste des services si elle existe.
+Récupération : `algosafe dechiffrer <dossier> <fichier> --recuperation personnelle --sortie …` (un avis
+est déposé comme pour toute clé de récupération). `algosafe dossier code-personnel <dossier>` remplace le
+code (propriétaire seulement ; l'ancien n'ouvre pas les fichiers écrits ensuite). L'agent du propriétaire
+ajoute ou remplace la clé de dernier recours quand la liste des services change. Un dossier personnel ne
+peut pas être rattaché à un service.
+
+## Fichiers déposés en clair sur le partage
+
+Un fichier déposé directement sur le partage (sans passer par Algosafe) est lisible par quiconque a les
+droits du serveur. L'agent le détecte (toutes les 10 minutes) et prévient les membres ; un rédacteur le
+chiffre à son emplacement et retire la copie en clair par le menu du dossier, « Fichiers en clair sur le
+partage ». En ligne de commande : `algosafe dossier en-clair <dossier> [--chiffrer oui]`.
+
+## Avis d'utilisation d'une clé de récupération
+
+`algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,
+un avis dans `.algosafe\avis` du dossier : clé utilisée, date, poste, compte, fichier, motif. L'avis est
+signé par la clé de récupération elle-même (RSA-PSS) : personne ne peut en fabriquer un au nom d'une clé
+sans son code. Si le dossier est injoignable, l'avis attend dans `%LOCALAPPDATA%\Algosafe\avis-en-attente`
+et part à la prochaine utilisation de l'outil ou de l'agent.
+
+L'agent d'un administrateur du dossier affiche une fenêtre à chaque nouvel avis (et une alerte si un
+avis est falsifié ou illisible) ; la liste reste dans le menu du dossier, « Avis de récupération ».
+En ligne de commande : `algosafe dossier avis <dossier>`.
+
 ## Agent dans l'Explorateur
 
 ```
 algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
 algosafe-agent                                         démarre l'agent (icône près de l'horloge)
 algosafe-agent liste | retirer <nom>
-algosafe-agent hors-ligne <nom> oui|non                 dossier disponible hors ligne (aussi dans le menu de l'icône)
+algosafe-agent hors-ligne <nom> oui|non [--jours 7|14|30|illimite]
+                                                       dossier disponible hors ligne (aussi dans le menu de l'icône)
 algosafe-agent diagnostic                              agent arrêté : ouvre chaque dossier, synchronise une fois, affiche le détail
 ```
 
-`ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
-d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
+Menu de l'icône : « Ajouter un dossier existant… » (dossier dont vous êtes membre) et « Créer un dossier
+sécurisé… » (emplacement sur le partage, nom, dossier de service avec le service choisi dans la liste,
+ou dossier personnel dont le code papier s'affiche une seule fois). Le dossier est relié aussitôt, sans
+redémarrer l'agent ; « Retirer de cet ordinateur » le détache (les fichiers du partage ne sont pas touchés).
+
+Pour chaque dossier : « Partager… » (administrateurs ; « Membres du dossier… » pour
+les autres) affiche les membres, leurs rôles et l'empreinte de leur clé, et permet d'ajouter une
+personne (compte du domaine + empreinte qu'elle lit de vive voix), de changer un rôle, de retirer
+quelqu'un (nouvelle version de clé) et de transmettre la propriété. Un lecteur ou un rédacteur peut avoir un
+**accès temporaire** (« Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ; en ligne de commande
+`--jusqu-au AAAA-MM-JJ` et `algosafe dossier fin-acces`) : la date est signée dans la liste d'accès, l'agent d'un
+administrateur retire la personne le lendemain (puis rechiffre les fichiers), et la personne est prévenue 3 jours avant.
+« Mon empreinte… » affiche
+l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
+
+`algosafe-agent installer [--services <liste> --empreinte <hex>]` copie l'agent dans
+`%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
+ouverture de session et peut épingler la liste des services ; `desinstaller` l'enlève sans toucher à
+l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
+d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`. Menu « Créer un rapport de diagnostic »
+(ou `algosafe-agent rapport`) : un zip sur le Bureau avec la version, l'état des dossiers et la fin du
+journal, où noms de fichiers et de dossiers, chemins, serveur, poste, utilisateur, SID et codes sont
+masqués ; aucun contenu ni aucune clé.
 
 Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 
 | Situation | Résultat |
 | --- | --- |
-| Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées) |
-| Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext » |
-| Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage |
+| Fichier modifié sur le poste | renvoyé chiffré, même identifiant ; l'ancienne version va dans `.algosafe\versions` (10 gardées). Menu du dossier « Versions précédentes d'un fichier… » (ou `algosafe versions lister/restaurer`) : un rédacteur remet une version, celle qu'elle remplace reste dans l'historique |
+| Modifié sur le poste **et** ailleurs | la version du partage garde le nom ; la vôtre est enregistrée en « nom (conflit Utilisateur date).ext ». Menu du dossier « Conflits à résoudre » : garder les deux, la vôtre (elle remplace le fichier, même identifiant) ou celle du partage (la copie va dans la corbeille) |
+| Supprimé sur le poste | déplacé dans `.algosafe\corbeille` du partage, avec son emplacement d'origine et qui l'a supprimé. Menu du dossier « Corbeille du dossier… » (ou `algosafe corbeille lister/restaurer`) : un rédacteur le remet à sa place (« nom (restauré) » si le nom est repris). L'agent d'un administrateur vide la corbeille après 90 jours |
 | Fichier ouvert | ni envoyé ni remplacé tant qu'il est ouvert |
+| Fichier ouvert sur un autre poste | l'agent de ce poste dépose une marque signée (identifiant du fichier et SID, jamais le nom) dans `.algosafe\ouverts`, renouvelée tant qu'il reste ouvert (10 min de validité) ; les autres postes préviennent à l'ouverture (« déjà ouvert par DOMAINE\nom depuis 9 h 12 ») et si les deux l'ont ouvert en même temps. Menu du dossier « Ouverts sur d'autres postes » |
+| Journal d'activité | chaque création, modification, ouverture, déplacement, suppression et restauration est notée dans `.algosafe\activite` (un petit fichier par événement, chiffré avec la clé du dossier et signé par son auteur ; gardé 13 mois, rechiffré après un retrait). Menu du dossier « Activité du dossier… » (administrateurs) ou `algosafe dossier activite <dossier> [--jours 30]`. Un lecteur sans droit d'écriture NTFS sur le partage n'y laisse pas ses ouvertures |
+| Opération interrompue | un poste éteint ou planté au milieu d'un envoi laisse un fichier temporaire chiffré dans `.algosafe\tmp` (ou une marque « ouvert » périmée). L'agent d'un administrateur efface une fois par jour ceux qui n'ont pas bougé depuis 24 h |
+| Doute sur l'intégrité du partage (droits modifiés, restauration du serveur, rançongiciel) | Menu du dossier « Vérifier l'intégrité du dossier » ou `algosafe dossier verifier <dossier>` : relit tout le dossier sans rien modifier et vérifie chaque signature jusqu'au dernier octet : journal de clés, fichiers et sous-dossiers (emplacement compris), versions, corbeille, journal d'activité. Code de sortie 1 s'il y a un problème |
 | Fichiers temporaires (`~$…`, `.tmp`) | ignorés |
-| Lecteur seul | fichiers en lecture seule, aucune modification envoyée |
-| Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; aucun fichier rechiffré |
+| Lecteur seul | fichiers en lecture seule, aucune modification envoyée ; sur le partage, l'agent d'un administrateur pose en plus un refus NTFS d'écrire et de supprimer pour chaque lecteur (s'il a le droit de modifier les autorisations du dossier), retiré quand le lecteur devient rédacteur |
+| Version refusée sur le partage (signée par un lecteur, fichier ou sous-dossier altéré) | pas prise pour une suppression : la version précédente reste sur le poste, l'utilisateur est prévenu |
+| Nombreux éléments disparus du partage sans passer par la corbeille d'Algosafe (au moins 3, et au moins 10 ou 20 % du dossier) | garde-fou : rien n'est effacé du poste ; menu « Suppressions suspectes (N) » pour confirmer ou garder |
+| Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; seul son nom et son emplacement signé sont réécrits, aucun fichier rechiffré |
+| Fichier ou sous-dossier déplacé à la main sur le partage (hors d'Algosafe) | refusé : son emplacement n'est pas celui signé par son auteur ; la copie du poste est gardée |
 | Sous-dossier supprimé | déplacé avec son contenu dans `.algosafe\corbeille` ; supprimé ailleurs alors que vous l'aviez modifié, il est recréé avec vos modifications |
 | Même sous-dossier renommé des deux côtés | le nom du partage l'emporte |
-| Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours, les copies non modifiées sont effacées |
+| Dossier « disponible hors ligne », fichier « Toujours conserver » | gardé déchiffré sur le poste ; sans partage pendant 7 jours (14, 30 ou sans limite au choix, menu du dossier), les copies non modifiées sont effacées |
+
+## Mode parano (facultatif, par dossier)
+
+Menu du dossier « Mode parano (aucune copie en clair sur ce poste) », ou `algosafe-agent parano <nom local> oui|non`.
+
+- Un fichier n'est déchiffré qu'à l'ouverture et effacé du poste 2 minutes après sa fermeture (au lieu d'une heure).
+  « Toujours conserver sur cet appareil » n'a plus d'effet.
+- « Disponible hors ligne » ne garde plus les fichiers en clair : l'agent tient à jour une **copie chiffrée** du dossier
+  (les `.sec` tels quels, le journal de clés et les en-têtes des sous-dossiers, ni corbeille ni versions) dans
+  `%LOCALAPPDATA%\Algosafe\copie-chiffree\<identifiant>`. Sans réseau, un fichier s'ouvre depuis cette copie, avec les
+  mêmes vérifications (journal épinglé, signatures, emplacements signés), puis il est effacé une fois fermé.
+- Au verrouillage de la session, à la mise en veille et à l'arrêt de l'agent, les copies en clair fermées sont
+  effacées tout de suite.
+- Limites : un fichier ouvert est en clair sur le disque le temps de son utilisation (BitLocker reste conseillé), et un
+  fichier modifié y reste jusqu'à son envoi. La copie chiffrée occupe la taille du dossier ; elle est effacée quand le
+  mode ou la disponibilité hors ligne est désactivé, quand le dossier est retiré du poste, et après la durée maximale
+  sans partage (7 jours par défaut).
+
+## Sauvegarde sur disque USB
+
+```
+algosafe-agent sauvegarde E:\                          sauvegarde quotidienne dès que le disque est branché
+algosafe sauvegarde faire E:\ \\serveur\partage\Cardio     instantané à la main
+algosafe sauvegarde lister E:\ F:\
+algosafe sauvegarde restaurer E:\ F:\ --vers D:\restauration [--dossier <UUID>] [--date 2026-11-20] [--code personnel]
+```
+
+Le disque reçoit `Algosafe-sauvegardes\<dossier>\objets` (contenu dédoublonné : seul ce qui a changé est
+copié) et `instantanes\<date>.json` (le dernier de chacun des 14 derniers jours, puis de chacune des 8
+semaines précédentes). **Garde-fou rançongiciel** : si plus de 20 % des fichiers ont changé depuis
+l'instantané précédent, la sauvegarde s'arrête et l'agent prévient ; « Sauvegarder quand même » (ou
+`--forcer oui`) la relance une fois les fichiers vérifiés. Chaque sauvegarde laisse une trace dans
+`.algosafe\sauvegardes` du partage : l'agent d'un administrateur prévient si personne n'a sauvegardé le
+dossier depuis 7 jours. Les fichiers sont déjà chiffrés et copiés avec le
+journal : le disque ne révèle ni noms ni contenus, et chacun ne sauvegarde que les dossiers dont il est
+membre. La restauration combine les disques de plusieurs personnes, faits à des dates différentes : pour
+chaque dossier, l'instantané le plus récent (ou le plus récent avant `--date`) ; chaque fichier est
+vérifié par son empreinte, puis le journal du dossier restauré. Le dossier restauré est chiffré : il
+suffit de le replacer sur le partage.
+
+Dossier personnel : chaque objet est en plus chiffré par une clé de sauvegarde emballée pour le code
+personnel et le compte de l'utilisateur, **pas** pour la clé de dernier recours (décision du 26/11) :
+seul l'utilisateur ou son code rouvrent la copie. L'agent rappelle de brancher le disque après 3 jours
+sans sauvegarde.
+
+## Mises à jour signées
+
+Seul l'éditeur signe les versions, avec une clé de publication créée **sur son poste** (jamais dans la CI) :
+
+```
+algosafe publication cle --nom "Éditeur" --sortie D:\cle-publication     phrase secrète demandée (12 caractères au moins)
+algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle D:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
+```
+
+La clé publique (`publication.pub.json`) est ajoutée au dépôt dans `src/Algosafe.Agent/` : elle est alors
+intégrée à l'agent à la compilation (ou, à défaut, `PublisherKey` en base64 dans `agent.json`). Sans clé
+épinglée, l'agent n'installe rien.
+
+Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
+`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie la signature, refuse toute
+version inférieure ou égale à la version installée, copie les fichiers sur le poste en vérifiant leurs
+empreintes, les installe à côté de lui (l'ancien exécutable devient `.ancien`) et redémarre. L'agent
+installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le numéro de version est dans
+`Directory.Build.props`, à augmenter avant chaque publication.
 
 ## Limites connues du prototype
 
-- Un membre retiré garde la clé des anciennes versions : il peut encore lire les fichiers qu'il lisait
-  (pas de re-chiffrement, choix de conception) et pourrait déposer un fichier daté de l'ancienne version.
-  L'agent devra signaler un fichier d'ancienne version modifié après le retrait.
-- Les clés de récupération d'un dossier ne peuvent pas encore être changées : la liste des services
-  signée par le cadre de pôle (changement de cadre, ré-emballage) est l'étape suivante.
-- La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout :
-  l'administrateur doit vérifier son empreinte de vive voix.
-- Pas encore d'avis automatique aux administrateurs quand une clé de récupération est utilisée.
-- Agent : l'ajout d'un dossier se fait en ligne de commande. L'emplacement d'un fichier ou d'un
-  sous-dossier sur le partage n'est pas signé : un membre peut déplacer un fichier d'un sous-dossier à un
-  autre sans pouvoir en changer le contenu ni le nom.
-- Clé de dernier recours, dossiers personnels, sauvegarde : à venir.
+- Un membre retiré (ou un cadre dont la clé de récupération est remplacée) garde la clé des anciennes versions.
+  L'agent d'un administrateur rechiffre donc ensuite, peu à peu (256 Mo par passage), tout ce qui est chiffré avec
+  ces anciennes clés : fichiers, noms des sous-dossiers, versions précédentes et corbeille (ou
+  `algosafe dossier rechiffrer <dossier>`). Le contenu ne change pas : les autres postes reconnaissent un fichier
+  rechiffré et n'ont rien à télécharger. Ce qu'il avait copié ou gardé hors ligne avant son retrait reste lisible pour
+  lui, et entre le retrait et la fin du rechiffrement les anciens fichiers restent lisibles. S'il dépose un fichier chiffré avec une ancienne version
+  de clé, les agents le refusent (nouveauté écrite avec une clé dépassée par quelqu'un qui n'a plus le
+  droit d'écrire) et le signalent dans le journal.
+- La liste des services est épinglée à la première ouverture sur chaque poste (empreinte affichée par
+  `services creer`, à vérifier au déploiement). Sans liste des services à côté des dossiers, un changement
+  de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
+  il est vérifié dès que la liste est disponible.
+- La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout : la fenêtre
+  « Partager » exige l'empreinte lue par la personne (8 caractères au moins) ; en ligne de commande,
+  `--empreinte` est conseillé.
+- L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans
+  l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
+  qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur
+  l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même.
+- Emplacement signé : chaque fichier et chaque sous-dossier porte, chiffré et signé avec son nom, l'identifiant du
+  sous-dossier qui le contient. Un élément déplacé à la main sur le partage (hors d'Algosafe) est refusé : il n'apparaît
+  pas ailleurs et n'est pas pris pour une suppression (la copie du poste est gardée). Un déplacement fait par Algosafe
+  rechiffre et resigne le fichier en flux, sans créer de version précédente. Les fichiers écrits avant cette protection
+  n'ont pas d'emplacement et restent acceptés partout jusqu'à leur prochaine modification.
+- Partage réseau : un en-tête de fichier n'est relu que si la taille ou les dates du fichier ont changé, ou s'il a été écrit il y a moins de 2 s (cache par
+  dossier ouvert, vidé à chaque changement de liste d'accès) ; un passage sans changement de structure ne parcourt le
+  partage qu'une fois.
+- Gros fichiers : l'envoi, l'ouverture et la sauvegarde se font en flux (blocs de 64 Kio à 1 Mio). Le renommage
+  (le nom est chiffré dans l'en-tête), le choix après un conflit, la restauration d'une version ou d'un élément de la
+  corbeille rechiffrent aussi en flux (`SecureFolder.WriteFrom`) : rien n'est chargé en mémoire ni écrit en clair, et
+  la signature de la source est vérifiée avant que le résultat ne remplace quoi que ce soit.
+
+## Licence
+
+Algosafe est distribué sous [licence publique de l'Union européenne (EUPL) 1.2](LICENSE), dont le texte fait foi en
+français comme dans les autres langues de l'Union ([version française](https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32017D0863)).
+Une version modifiée et redistribuée, y compris sous forme de service en ligne, doit rester sous EUPL ou une
+licence compatible. Les failles de sécurité se signalent en privé :
+voir [SECURITY.md](SECURITY.md).
+
+## Politique de signature du code (code signing policy)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+- Les exécutables `algosafe.exe` et `algosafe-agent.exe` sont construits uniquement par la CI GitHub de ce
+  dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est signé.
+- Auteurs et relecteurs : [membres et propriétaires du dépôt](https://github.com/rodtrip2/algosafe/graphs/contributors).
+  Toute modification passe par une pull request relue et fusionnée par le propriétaire.
+- Approbation : chaque demande de signature est approuvée à la main par le propriétaire du dépôt
+  ([rodtrip2](https://github.com/rodtrip2)).
+
+## Confidentialité
+
+Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé
+choisi par l'établissement, sur le poste de l'utilisateur et sur son disque de sauvegarde. Les rapports de
+diagnostic sont créés sur le Bureau, sans noms de fichiers ni contenus, et ne sont envoyés à personne
+automatiquement.
+
+This program will not transfer any information to other networked systems unless specifically requested by
+the user or the person installing or operating it.

@@ -8,18 +8,50 @@ namespace Algosafe.Core.Sync;
 /// <param name="Name">Chemin réel relatif au dossier, séparé par « / » (« Comptes rendus/janvier.docx »).</param>
 /// <param name="ParentId">Sous-dossier qui le contient (null : à la racine du dossier).</param>
 public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTimeOffset Modified,
-    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null)
+    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null, string? ReencryptedFrom = null)
 {
     public string Leaf => FolderPaths.Leaf(Name);
 }
 
 /// <summary>Un sous-dossier chiffré du partage : un répertoire &lt;UUID&gt; dont le nom réel est chiffré.</summary>
+/// <summary>Version précédente d'un fichier, gardée dans <c>.algosafe\versions\&lt;id&gt;</c> (les 10 dernières).</summary>
+public sealed record FileVersion(DateTimeOffset ReplacedAt, long Length, DateTimeOffset Modified, string? AuthorSid, string PhysicalPath);
+
+/// <summary>Élément de la corbeille d'un dossier : fichier ou sous-dossier supprimé, avec son contenu.</summary>
+public sealed record TrashItem(string Key, bool IsDirectory, string Name, long Length, int Files, DateTimeOffset DeletedAt,
+    string? DeletedBy, Guid? OriginalParent, string PhysicalPath);
+
 public sealed record RemoteDirectory(Guid DirId, string Path, Guid? ParentId, string VersionTag, string PhysicalPath)
 {
     public string Leaf => FolderPaths.Leaf(Path);
 }
 
 /// <summary>Le fichier .sec a changé sur le partage depuis la version attendue.</summary>
+/// <summary>Fichier ouvert sur un poste (marque signée déposée par son agent).</summary>
+public sealed record OpenMark(Guid FileId, string Sid, DateTimeOffset At);
+
+/// <summary>Type d'événement du journal d'activité.</summary>
+public enum ActivityKind { Created, Modified, Moved, Deleted, Restored, VersionRestored, FolderCreated, FolderMoved, FolderDeleted, Opened }
+
+/// <summary>Un événement du journal d'activité, signé par son auteur.</summary>
+public sealed record ActivityEntry(DateTimeOffset At, string Sid, ActivityKind Kind, Guid ItemId, string Path, string? From = null, string? Detail = null)
+{
+    public string Describe() => Kind switch
+    {
+        ActivityKind.Created => $"a créé « {Path} »",
+        ActivityKind.Modified => $"a modifié « {Path} »",
+        ActivityKind.Moved => $"a déplacé « {From} » vers « {Path} »",
+        ActivityKind.Deleted => $"a supprimé « {Path} » (corbeille)",
+        ActivityKind.Restored => $"a restauré « {Path} » depuis la corbeille",
+        ActivityKind.VersionRestored => $"a remis une version précédente de « {Path} »",
+        ActivityKind.FolderCreated => $"a créé le sous-dossier « {Path} »",
+        ActivityKind.FolderMoved => $"a renommé ou déplacé le sous-dossier « {From} » en « {Path} »",
+        ActivityKind.FolderDeleted => $"a supprimé le sous-dossier « {Path} » (corbeille)",
+        ActivityKind.Opened => $"a ouvert « {Path} »",
+        _ => $"{Kind} « {Path} »",
+    };
+}
+
 public sealed class RemoteChangedException(string message) : IOException(message);
 
 /// <summary>Chemins relatifs d'un dossier Algosafe : séparateur « / », comparaison sans casse (comme Windows).</summary>
@@ -35,10 +67,25 @@ public static class FolderPaths
         dir.Length == 0 || Same(path, dir) || path.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase);
     public static int Depth(string path) => path.Length == 0 ? 0 : path.Count(c => c == '/') + 1;
 
+    /// <summary>
+    /// Refuse un nom que Windows ne permet pas de créer. Le nom vient de l'en-tête d'un fichier du partage, que tout membre
+    /// peut fabriquer : « C:x » ferait sortir le chemin du dossier local, « a:b » viserait un flux NTFS caché, « NUL » ou
+    /// « nom. » donneraient un fichier inaccessible.
+    /// </summary>
     public static void CheckLeaf(string leaf)
     {
-        if (leaf.Length == 0 || leaf.IndexOfAny(['/', '\\']) >= 0 || leaf is "." or "..")
+        if (leaf.Length == 0 || leaf.Length > 255 || leaf is "." or ".." || leaf.IndexOfAny(Forbidden) >= 0 || leaf.Any(char.IsControl)
+            || leaf.EndsWith('.') || leaf.EndsWith(' ') || IsDeviceName(leaf))
             throw new ArgumentException($"Nom invalide : « {leaf} ».");
+    }
+
+    private static readonly char[] Forbidden = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+
+    private static bool IsDeviceName(string leaf)
+    {
+        var stem = leaf.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] is >= '0' and <= '9' or '¹' or '²' or '³');
     }
 }
 
@@ -58,6 +105,13 @@ public sealed class SecureFolder : IDisposable
     private readonly object _indexGate = new();
     private Dictionary<Guid, string> _files = [];
     private Dictionary<Guid, RemoteDirectory> _dirs = [];
+    private HashSet<Guid> _unreadable = [];
+
+    /// <summary>
+    /// Fichiers et sous-dossiers présents mais refusés au dernier parcours (signature d'une personne sans droit d'écriture,
+    /// fichier altéré…). Ils ne doivent pas être pris pour des suppressions : la version précédente est conservée.
+    /// </summary>
+    public IReadOnlyCollection<Guid> Unreadable { get { lock (_indexGate) return _unreadable; } }
 
     /// <param name="me">Clé de signature de l'utilisateur ; null pour une lecture seule (clé de récupération…).</param>
     public SecureFolder(string path, FolderJournal journal, FolderKeyRing ring, SigningKey? me, string mySid)
@@ -71,20 +125,98 @@ public sealed class SecureFolder : IDisposable
     public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true;
 
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
-    public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null)
+    /// <param name="services">Versions de la liste des services, pour vérifier les changements de clés de récupération.</param>
+    public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null,
+        Func<long, Services.ServiceListRecord?>? services = null)
     {
-        FolderJournal journal;
-        if (pins is null) journal = FolderJournal.Load(path);
-        else
-        {
-            var first = FolderJournal.Load(path);
-            var pinned = pins.Get(first.Current.FolderId);
-            if (pinned is null) { pins.Set(first.Current.FolderId, first.Entries[0].Hash()); journal = first; }
-            else journal = FolderJournal.Load(path, pinned);
-        }
+        var journal = LoadJournal(path, pins, services);
         var ring = FolderKeys.Unlock(journal.Current, protector);
         var me = identities.OpenOwn(protector);
         return new SecureFolder(path, journal, ring, me, protector.CurrentUserSid);
+    }
+
+    /// <summary>Un fichier déposé en clair sur le partage, sans passer par Algosafe.</summary>
+    public sealed record PlainFile(string PhysicalPath, string LogicalPath, long Length);
+
+    private static readonly HashSet<string> ShellNoise = new(StringComparer.OrdinalIgnoreCase) { "desktop.ini", "thumbs.db", ".ds_store" };
+
+    /// <summary>
+    /// Fichiers en clair dans le dossier du partage (déposés directement, par exemple par l'Explorateur sur le serveur) :
+    /// ils sont lisibles par quiconque a les droits du serveur. <see cref="EncryptPlainFile"/> les chiffre et les retire.
+    /// </summary>
+    public List<PlainFile> FindPlainFiles()
+    {
+        var found = new List<PlainFile>();
+        var (dirs, _) = Scan();
+        var roots = new List<(string Phys, string Logical)> { (Path, "") };
+        roots.AddRange(dirs.Select(d => (d.PhysicalPath, d.Path)));
+        foreach (var (phys, logical) in roots) Collect(phys, logical, encryptedDir: true, found);
+        return found;
+    }
+
+    private static void Collect(string phys, string logical, bool encryptedDir, List<PlainFile> found)
+    {
+        if (!Directory.Exists(phys)) return;
+        foreach (var f in Directory.GetFiles(phys))
+        {
+            var name = System.IO.Path.GetFileName(f);
+            if (encryptedDir && (name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) || name == DirectoryMetaFile)) continue;
+            if (ShellNoise.Contains(name)) continue;
+            found.Add(new PlainFile(f, FolderPaths.Combine(logical, name), new FileInfo(f).Length));
+        }
+        foreach (var sub in Directory.GetDirectories(phys))
+        {
+            var name = System.IO.Path.GetFileName(sub);
+            if (encryptedDir && (Guid.TryParse(name, out _) || name == FolderJournal.MetaDirectory)) continue; // parcourus à part, ou métadonnées
+            Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found);
+        }
+    }
+
+    /// <summary>Chiffre un fichier déposé en clair à son emplacement logique, puis efface la copie en clair du partage.</summary>
+    public RemoteEntry EncryptPlainFile(PlainFile plain)
+    {
+        var parent = "";
+        foreach (var part in FolderPaths.Parent(plain.LogicalPath).Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            parent = FolderPaths.Combine(parent, part);
+            if (FindDirectory(parent) is null) CreateDirectory(parent);
+        }
+        var existing = List().FirstOrDefault(e => FolderPaths.Same(e.Name, plain.LogicalPath));
+        RemoteEntry entry;
+        using (var input = File.OpenRead(plain.PhysicalPath))
+            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), input, File.GetLastWriteTimeUtc(plain.PhysicalPath));
+        File.Delete(plain.PhysicalPath);
+        // Répertoire en clair devenu vide : retiré aussi.
+        var dir = System.IO.Path.GetDirectoryName(plain.PhysicalPath)!;
+        while (!string.Equals(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar), Path.TrimEnd(System.IO.Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+               && !Guid.TryParse(System.IO.Path.GetFileName(dir), out _) && Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+        {
+            Directory.Delete(dir);
+            dir = System.IO.Path.GetDirectoryName(dir)!;
+        }
+        return entry;
+    }
+
+    private string ConflictFree(string path)
+    {
+        var parent = FolderPaths.Parent(path);
+        var stem = System.IO.Path.GetFileNameWithoutExtension(FolderPaths.Leaf(path));
+        var ext = System.IO.Path.GetExtension(path);
+        for (int i = 2; ; i++)
+        {
+            var candidate = FolderPaths.Combine(parent, $"{stem} (déposé en clair {i}){ext}");
+            if (!List().Any(e => FolderPaths.Same(e.Name, candidate))) return candidate;
+        }
+    }
+
+    /// <summary>Charge le journal en épinglant sa première entrée à la première ouverture.</summary>
+    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null)
+    {
+        if (pins is null) return FolderJournal.Load(path, null, services);
+        var first = FolderJournal.Load(path, null, services);
+        var pinned = pins.Get(first.Current.FolderId);
+        if (pinned is null) { pins.Set(first.Current.FolderId, first.Entries[0].Hash()); return first; }
+        return FolderJournal.Load(path, pinned, services);
     }
 
     // ---------- Lecture ----------
@@ -104,26 +236,32 @@ public sealed class SecureFolder : IDisposable
         var dirs = new List<RemoteDirectory>();
         var files = new List<RemoteEntry>();
         var fileIndex = new Dictionary<Guid, string>();
+        var unreadable = new HashSet<Guid>();
         var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
         queue.Enqueue((Path, "", null));
         while (queue.Count > 0)
         {
             var (phys, rel, parentId) = queue.Dequeue();
-            foreach (var sec in Directory.GetFiles(phys, "*.sec"))
+            foreach (var fi in new DirectoryInfo(phys).EnumerateFiles("*.sec"))
             {
+                var sec = fi.FullName;
                 try
                 {
-                    var e = Read(sec, rel, parentId);
+                    var e = Read(fi, rel, parentId);
                     if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
                     else errors?.Add($"{RelativeShare(sec)} : identifiant en double, ignoré");
                 }
-                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sec)} : {ex.Message}"); }
+                catch (Exception ex) when (IsReadError(ex))
+                {
+                    errors?.Add($"{RelativeShare(sec)} : {ex.Message}");
+                    if (Guid.TryParse(System.IO.Path.GetFileNameWithoutExtension(sec), out var badId)) unreadable.Add(badId);
+                }
             }
             foreach (var sub in Directory.GetDirectories(phys))
             {
                 if (!Guid.TryParse(System.IO.Path.GetFileName(sub), out var dirId)) continue; // .algosafe, etc.
-                var meta = System.IO.Path.Combine(sub, DirectoryMetaFile);
-                if (!File.Exists(meta)) continue;
+                var meta = new FileInfo(System.IO.Path.Combine(sub, DirectoryMetaFile));
+                if (!meta.Exists) continue;
                 try
                 {
                     var d = ReadDirectory(meta, rel, parentId);
@@ -131,13 +269,18 @@ public sealed class SecureFolder : IDisposable
                     dirs.Add(d);
                     queue.Enqueue((sub, d.Path, d.DirId));
                 }
-                catch (Exception ex) when (IsReadError(ex)) { errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}"); }
+                catch (Exception ex) when (IsReadError(ex))
+                {
+                    errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}");
+                    unreadable.Add(dirId);
+                }
             }
         }
         lock (_indexGate)
         {
             _files = fileIndex;
             _dirs = dirs.ToDictionary(d => d.DirId);
+            _unreadable = unreadable;
         }
         return (dirs, files);
     }
@@ -186,7 +329,6 @@ public sealed class SecureFolder : IDisposable
         var leaf = FolderPaths.Leaf(path);
         FolderPaths.CheckLeaf(leaf);
         var parentId = ResolveDirectory(FolderPaths.Parent(path));
-        var targetDir = PhysicalDirectory(parentId);
         var id = fileId ?? Guid.NewGuid();
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
@@ -200,27 +342,61 @@ public sealed class SecureFolder : IDisposable
                     content.CopyTo(buffer);
                     buffer.Position = 0; content = buffer; length = buffer.Length;
                 }
-                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified), _ring.Current, _ring.CurrentVersion, _me!, id);
+                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, id);
             }
-            var existing = fileId is null ? null : Locate(id);
-            if (existing is not null)
-            {
-                if (expectedTag is not null && TagOf(existing) != expectedTag)
-                    throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
-                ArchiveVersion(id, existing);
-            }
-            else if (expectedTag is not null)
-                throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
-            var sec = System.IO.Path.Combine(targetDir, $"{id}.sec");
-            File.Move(tmp, sec, overwrite: true);
-            lock (_indexGate) _files[id] = sec;
-            return Read(sec, FolderPaths.Parent(path), parentId);
+            return Commit(tmp, path, parentId, id, fileId is not null, expectedTag);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
 
     /// <summary>
-    /// Déplace un fichier vers un autre sous-dossier sans le rechiffrer (même nom réel, même version).
+    /// Comme <see cref="Write"/>, mais le contenu vient d'un autre fichier du partage (<paramref name="sourceId"/>),
+    /// rechiffré en flux sans passer par la mémoire ni par le disque en clair. La signature de la source est vérifiée :
+    /// si elle est invalide, rien n'est écrit. Sert à renommer un fichier et à garder sa version après un conflit.
+    /// </summary>
+    /// <param name="modified">Date de modification à enregistrer ; par défaut celle de la source.</param>
+    public RemoteEntry WriteFrom(Guid sourceId, string path, Guid fileId, string? expectedTag = null, DateTimeOffset? modified = null)
+    {
+        RequireWrite();
+        var source = Locate(sourceId) ?? throw new RemoteChangedException("Le fichier source a été supprimé du partage entre-temps.");
+        var from = sourceId == fileId ? Find(fileId)?.Name : null;
+        return WriteFromSec(source, path, fileId, expectedTag, modified, from);
+    }
+
+    private RemoteEntry WriteFromSec(string sourceSec, string path, Guid fileId, string? expectedTag, DateTimeOffset? modified, string? renamedFrom = null)
+    {
+        var leaf = FolderPaths.Leaf(path);
+        FolderPaths.CheckLeaf(leaf);
+        var parentId = ResolveDirectory(FolderPaths.Parent(path));
+        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty));
+        try { return Commit(tmp, path, parentId, fileId, replace: true, expectedTag, renamedFrom); }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    /// <summary>Met en place un fichier chiffré prêt (<paramref name="tmp"/>) : contrôle de version, historique, index, journal.</summary>
+    private RemoteEntry Commit(string tmp, string path, Guid? parentId, Guid id, bool replace, string? expectedTag, string? renamedFrom = null)
+    {
+        var leaf = FolderPaths.Leaf(path);
+        var existing = replace ? Locate(id) : null;
+        if (existing is not null)
+        {
+            if (expectedTag is not null && TagOf(existing) != expectedTag)
+                throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
+            ArchiveVersion(id, existing);
+        }
+        else if (expectedTag is not null)
+            throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
+        var sec = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{id}.sec");
+        File.Move(tmp, sec, overwrite: true);
+        lock (_indexGate) _files[id] = sec;
+        if (renamedFrom is not null && existing is not null && !FolderPaths.Same(renamedFrom, path)) Activity(ActivityKind.Moved, id, path, renamedFrom);
+        else Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
+        return Read(sec, FolderPaths.Parent(path), parentId);
+    }
+
+    /// <summary>
+    /// Déplace un fichier vers un autre sous-dossier (même nom réel, même contenu). Son emplacement étant signé dans
+    /// l'en-tête, le fichier est rechiffré et resigné pour son nouveau sous-dossier, sans créer de version précédente.
     /// Pour changer de nom, utiliser <see cref="Write"/> (le nom est chiffré dans l'en-tête).
     /// </summary>
     public RemoteEntry Move(Guid fileId, string newPath, string? expectedTag = null)
@@ -234,9 +410,36 @@ public sealed class SecureFolder : IDisposable
             throw new InvalidOperationException("Move ne change pas le nom d'un fichier : utilisez Write.");
         var parentId = ResolveDirectory(FolderPaths.Parent(newPath));
         var dest = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{fileId}.sec");
-        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase)) File.Move(sec, dest);
+        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase))
+        {
+            var tmp = Reencrypt(sec, fileId, m => m with { Location = parentId ?? Guid.Empty });
+            try
+            {
+                File.Move(tmp, dest);
+                File.Delete(sec);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
         lock (_indexGate) _files[fileId] = dest;
+        if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase)) Activity(ActivityKind.Moved, fileId, newPath, FolderPaths.Combine(rel, FolderPaths.Leaf(newPath)));
         return Read(dest, FolderPaths.Parent(newPath), parentId);
+    }
+
+    /// <summary>
+    /// Identifiants des fichiers et sous-dossiers passés par la corbeille du dossier (suppression faite par Algosafe),
+    /// y compris ceux rangés dans un sous-dossier supprimé.
+    /// </summary>
+    public HashSet<Guid> TrashedIds()
+    {
+        var ids = new HashSet<Guid>();
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return ids;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(trash, "*", SearchOption.AllDirectories))
+        {
+            var name = System.IO.Path.GetFileName(entry);
+            if (name.Length >= 36 && Guid.TryParse(name.AsSpan(0, 36), out var id)) ids.Add(id);
+        }
+        return ids;
     }
 
     /// <summary>Déplace un fichier vers la corbeille du dossier (si encore à la version attendue).</summary>
@@ -247,8 +450,14 @@ public sealed class SecureFolder : IDisposable
         if (sec is null) return;
         if (expectedTag is not null && TagOf(sec) != expectedTag)
             throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
-        File.Move(sec, System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec"));
+        var (rel, parent) = DirectoryOf(sec);
+        string? name = null;
+        try { name = Read(sec, rel, parent).Name; } catch (Exception ex) when (IsReadError(ex)) { }
+        var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{fileId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec");
+        File.Move(sec, trashed);
+        WriteOrigin(trashed, parent);
         lock (_indexGate) _files.Remove(fileId);
+        Activity(ActivityKind.Deleted, fileId, name ?? fileId.ToString());
     }
 
     // ---------- Sous-dossiers ----------
@@ -266,9 +475,10 @@ public sealed class SecureFolder : IDisposable
         var id = Guid.NewGuid();
         var phys = System.IO.Path.Combine(PhysicalDirectory(parentId), id.ToString());
         Directory.CreateDirectory(phys);
-        WriteDirectoryMeta(phys, id, leaf);
+        WriteDirectoryMeta(phys, id, leaf, parentId);
         var d = ReadDirectory(System.IO.Path.Combine(phys, DirectoryMetaFile), parentPath, parentId);
         lock (_indexGate) _dirs[id] = d;
+        Activity(ActivityKind.FolderCreated, id, path);
         return d;
     }
 
@@ -293,12 +503,14 @@ public sealed class SecureFolder : IDisposable
             Directory.Move(phys, dest);
             phys = dest;
         }
-        if (!string.Equals(d.Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
+        // L'emplacement du sous-dossier est signé avec son nom : un nouveau parent demande aussi de le réécrire.
+        if (newParentId != d.ParentId || !string.Equals(d.Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
         {
             FolderPaths.CheckLeaf(FolderPaths.Leaf(newPath));
-            WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath));
+            WriteDirectoryMeta(phys, dirId, FolderPaths.Leaf(newPath), newParentId);
         }
         Scan(); // les chemins de tout le contenu ont changé
+        Activity(ActivityKind.FolderMoved, dirId, newPath, d.Path);
         return DirectoryById(dirId)!;
     }
 
@@ -310,14 +522,539 @@ public sealed class SecureFolder : IDisposable
         if (d is null) return;
         if (expectedTag is not null && TagOf(System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile)) != expectedTag)
             throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été modifié sur le partage entre-temps.");
-        Directory.Move(d.PhysicalPath, System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}"));
+        var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}");
+        Directory.Move(d.PhysicalPath, trashed);
+        WriteOrigin(trashed, d.ParentId);
         Scan();
+        Activity(ActivityKind.FolderDeleted, dirId, d.Path);
     }
 
     public RemoteDirectory? FindDirectory(string path)
     {
         lock (_indexGate) return _dirs.Values.FirstOrDefault(d => FolderPaths.Same(d.Path, path));
     }
+
+    // ---------- Versions précédentes ----------
+
+    /// <summary>Versions précédentes d'un fichier, la plus récente d'abord. Les versions illisibles ou altérées sont ignorées.</summary>
+    public List<FileVersion> ListVersions(Guid fileId)
+    {
+        var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", fileId.ToString());
+        var list = new List<FileVersion>();
+        if (!Directory.Exists(dir)) return list;
+        foreach (var v in Directory.GetFiles(dir, "*.sec"))
+        {
+            try
+            {
+                var e = Read(v, "", null, checkLocation: false);
+                if (e.FileId != fileId) continue;
+                var stamp = DateTime.TryParseExact(System.IO.Path.GetFileNameWithoutExtension(v), "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
+                    ? new DateTimeOffset(t, TimeSpan.Zero) : File.GetLastWriteTimeUtc(v);
+                list.Add(new FileVersion(stamp, e.Length, e.Modified, e.AuthorSid, v));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        return list.OrderByDescending(v => v.ReplacedAt).ToList();
+    }
+
+    /// <summary>
+    /// Remet une version précédente : son contenu (signature vérifiée) devient la version courante, sous le nom actuel
+    /// du fichier. La version courante rejoint l'historique : rien n'est perdu.
+    /// </summary>
+    public RemoteEntry RestoreVersion(Guid fileId, FileVersion version, string? expectedTag = null)
+    {
+        RequireWrite();
+        var current = Find(fileId) ?? throw new FileNotFoundException("Fichier absent du partage (voir la corbeille).");
+        using (var head = new FileStream(version.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            if (EncryptedFile.ReadInfo(head, _ring.ForVersion).FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
+        RemoteEntry restored;
+        using (Quiet()) restored = WriteFromSec(version.PhysicalPath, current.Name, fileId, expectedTag ?? current.VersionTag, DateTimeOffset.UtcNow);
+        Activity(ActivityKind.VersionRestored, fileId, current.Name, detail: version.ReplacedAt.ToString("O"));
+        return restored;
+    }
+
+    // ---------- Corbeille ----------
+
+    private sealed record TrashOrigin(Guid? Parent, string? DeletedBy, DateTimeOffset DeletedAt);
+    private const string OriginSuffix = ".origine.json";
+    /// <summary>Durée de conservation par défaut de la corbeille, avant que l'agent d'un administrateur ne la vide.</summary>
+    public static readonly TimeSpan DefaultTrashRetention = TimeSpan.FromDays(90);
+
+    /// <summary>Emplacement d'origine (identifiant du sous-dossier, rien de nominatif), auteur et date de la suppression.</summary>
+    private void WriteOrigin(string trashed, Guid? parent)
+    {
+        try { File.WriteAllBytes(trashed + OriginSuffix, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new TrashOrigin(parent, MySid, DateTimeOffset.UtcNow), Json.Options)); }
+        catch (IOException) { } // sans origine, l'élément sera restauré à la racine du dossier
+    }
+
+    private static TrashOrigin? ReadOrigin(string trashed)
+    {
+        try { return File.Exists(trashed + OriginSuffix) ? System.Text.Json.JsonSerializer.Deserialize<TrashOrigin>(File.ReadAllBytes(trashed + OriginSuffix), Json.Options) : null; }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { return null; }
+    }
+
+    private static DateTimeOffset StampOf(string trashed)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(trashed.EndsWith(".sec") ? trashed : trashed + ".x");
+        return name.Length >= 54 && DateTime.TryParseExact(name.AsSpan(37, 17), "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
+            ? new DateTimeOffset(t, TimeSpan.Zero) : File.GetLastWriteTimeUtc(trashed);
+    }
+
+    /// <summary>Contenu de la corbeille, le plus récent d'abord. Les éléments illisibles (altérés) sont ignorés.</summary>
+    public List<TrashItem> ListTrash()
+    {
+        var items = new List<TrashItem>();
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return items;
+        foreach (var f in Directory.GetFiles(trash, "*.sec"))
+        {
+            try
+            {
+                var e = Read(f, "", null, checkLocation: false);
+                var o = ReadOrigin(f);
+                items.Add(new TrashItem(System.IO.Path.GetFileName(f), false, e.Leaf, e.Length, 1, o?.DeletedAt ?? StampOf(f), o?.DeletedBy, o?.Parent, f));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        foreach (var d in Directory.GetDirectories(trash))
+        {
+            var meta = System.IO.Path.Combine(d, DirectoryMetaFile);
+            if (!File.Exists(meta)) continue;
+            try
+            {
+                var rd = ReadDirectory(meta, "", null, checkLocation: false);
+                var secs = Directory.GetFiles(d, "*.sec", SearchOption.AllDirectories);
+                var o = ReadOrigin(d);
+                items.Add(new TrashItem(System.IO.Path.GetFileName(d), true, rd.Leaf, secs.Sum(x => new FileInfo(x).Length), secs.Length,
+                    o?.DeletedAt ?? StampOf(d), o?.DeletedBy, o?.Parent, d));
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        return items.OrderByDescending(i => i.DeletedAt).ToList();
+    }
+
+    /// <summary>
+    /// Remet un élément de la corbeille à son emplacement d'origine (à la racine si son sous-dossier n'existe plus).
+    /// Un fichier dont le nom est déjà pris revient sous « nom (restauré).ext » ; un sous-dossier dont le nom est pris est refusé.
+    /// </summary>
+    /// <returns>Chemin réel de l'élément restauré.</returns>
+    public string RestoreFromTrash(TrashItem item)
+    {
+        RequireWrite();
+        if (!Guid.TryParse(item.Key.AsSpan(0, Math.Min(36, item.Key.Length)), out var id)) throw new InvalidDataException("Élément de corbeille inconnu.");
+        Guid? parent = item.OriginalParent is { } p && DirectoryById(p) is not null ? p : null;
+        var parentPath = parent is { } pp ? DirectoryById(pp)!.Path : "";
+        var target = FolderPaths.Combine(parentPath, item.Name);
+        if (item.IsDirectory)
+        {
+            if (DirectoryById(id) is not null) throw new InvalidOperationException("Ce sous-dossier est déjà sur le partage.");
+            if (FindDirectory(target) is not null)
+                throw new InvalidOperationException($"Un sous-dossier « {item.Name} » existe déjà à cet endroit : renommez-le, puis recommencez.");
+            var dest = System.IO.Path.Combine(PhysicalDirectory(parent), id.ToString());
+            Directory.Move(item.PhysicalPath, dest);
+            Guid? signedAt;
+            using (var s0 = new FileStream(System.IO.Path.Combine(dest, DirectoryMetaFile), FileMode.Open, FileAccess.Read, FileShare.Read))
+                signedAt = EncryptedFile.ReadInfo(s0, _ring.ForVersion).Metadata.Location;
+            if (signedAt is not null && signedAt != (parent ?? Guid.Empty)) WriteDirectoryMeta(dest, id, item.Name, parent); // son sous-dossier d'origine n'existe plus
+        }
+        else
+        {
+            if (Locate(id) is not null) throw new InvalidOperationException("Ce fichier est déjà sur le partage.");
+            Guid? signedAt;
+            using (var s0 = new FileStream(item.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                signedAt = EncryptedFile.ReadInfo(s0, _ring.ForVersion).Metadata.Location;
+            bool sameLocation = signedAt is null || signedAt == (parent ?? Guid.Empty);
+            if (sameLocation && !List().Any(e => FolderPaths.Same(e.Name, target)))
+                File.Move(item.PhysicalPath, System.IO.Path.Combine(PhysicalDirectory(parent), $"{id}.sec"));
+            else
+            {
+                // Le nom et l'emplacement sont chiffrés dans l'en-tête : un autre nom ou un autre sous-dossier
+                // demande de rechiffrer (même identifiant).
+                var stem = System.IO.Path.GetFileNameWithoutExtension(item.Name);
+                var ext = System.IO.Path.GetExtension(item.Name);
+                string candidate = target;
+                if (List().Any(e => FolderPaths.Same(e.Name, candidate))) candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré){ext}");
+                for (int i = 2; List().Any(e => FolderPaths.Same(e.Name, candidate)); i++)
+                    candidate = FolderPaths.Combine(parentPath, $"{stem} (restauré {i}){ext}");
+                using (Quiet()) WriteFromSec(item.PhysicalPath, candidate, id, expectedTag: null, modified: null);
+                File.Delete(item.PhysicalPath);
+                target = candidate;
+            }
+        }
+        try { File.Delete(item.PhysicalPath + OriginSuffix); } catch (IOException) { }
+        Scan();
+        Activity(ActivityKind.Restored, id, target);
+        return target;
+    }
+
+    /// <summary>Vide la corbeille des éléments supprimés depuis plus de <paramref name="olderThan"/>. Renvoie leur nombre.</summary>
+    public int PurgeTrash(TimeSpan olderThan, DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        var limit = (now ?? DateTimeOffset.UtcNow) - olderThan;
+        var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (!Directory.Exists(trash)) return 0;
+        int count = 0;
+        foreach (var entry in Directory.GetFileSystemEntries(trash).Where(e => !e.EndsWith(OriginSuffix, StringComparison.OrdinalIgnoreCase)))
+        {
+            var at = ReadOrigin(entry)?.DeletedAt ?? StampOf(entry);
+            if (at >= limit) continue;
+            try
+            {
+                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry);
+                if (File.Exists(entry + OriginSuffix)) File.Delete(entry + OriginSuffix);
+                count++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return count;
+    }
+
+    // ---------- Journal d'activité ----------
+
+    /// <summary>Durée de conservation du journal d'activité (purgé par l'agent d'un administrateur).</summary>
+    public static readonly TimeSpan ActivityRetention = TimeSpan.FromDays(400);
+    /// <param name="ResealedBy">Rechiffré après un retrait par cet administrateur, qui le resigne (l'auteur reste <paramref name="Sid"/>).</param>
+    private sealed record ActivityFile(uint KeyVersion, byte[] Sealed, string Sid, byte[] Signature, string? ResealedBy = null);
+    private readonly AsyncLocal<int> _quiet = new();
+    private string ActivityDir => System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "activite");
+
+    /// <summary>Opération composée : un seul événement (le sien), pas ceux des écritures internes.</summary>
+    private IDisposable Quiet()
+    {
+        _quiet.Value++;
+        return new Unquiet(this);
+    }
+    private sealed class Unquiet(SecureFolder f) : IDisposable { public void Dispose() => f._quiet.Value--; }
+
+    private static byte[] ActivityAad(uint keyVersion) => Algosafe.Core.Crypto.Primitives.Concat("ALGS-activite-v1"u8.ToArray(), Algosafe.Core.Crypto.Primitives.UInt32BE(keyVersion));
+
+    /// <summary>
+    /// Note un événement dans <c>.algosafe\activite\AAAA-MM\</c> : un petit fichier par événement (pas de verrou partagé),
+    /// chiffré avec la clé du dossier (les noms restent cachés) et signé par son auteur. Sans effet en cas d'échec : le
+    /// journal d'activité ne doit jamais bloquer une écriture.
+    /// </summary>
+    private void Activity(ActivityKind kind, Guid itemId, string path, string? from = null, string? detail = null)
+    {
+        if (_quiet.Value > 0 || _me is null) return;
+        try { LogActivity(kind, itemId, path, from, detail, DateTimeOffset.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Note un événement venu de l'extérieur du dossier (ouverture d'un fichier par l'agent, par exemple).</summary>
+    public void LogActivity(ActivityKind kind, Guid itemId, string path, string? from = null, string? detail = null, DateTimeOffset? at = null)
+    {
+        if (_me is null) return;
+        var when = at ?? DateTimeOffset.UtcNow;
+        var entry = new ActivityEntry(when, MySid, kind, itemId, path, from, detail);
+        var plain = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entry, Json.Options);
+        var sealedBytes = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
+        var file = new ActivityFile(_ring.CurrentVersion, sealedBytes, MySid, _me.Sign(Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(_ring.CurrentVersion), sealedBytes)));
+        var dir = System.IO.Path.Combine(ActivityDir, when.UtcDateTime.ToString("yyyy-MM"));
+        Directory.CreateDirectory(dir);
+        var name = $"{when.UtcDateTime:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}.json";
+        File.WriteAllText(System.IO.Path.Combine(dir, name), System.Text.Json.JsonSerializer.Serialize(file));
+    }
+
+    /// <summary>
+    /// Événements depuis <paramref name="since"/>, du plus récent au plus ancien. Seuls ceux signés par un membre (actuel
+    /// ou passé) dont l'identité correspond sont gardés ; les autres sont comptés dans <paramref name="rejected"/>.
+    /// </summary>
+    public List<ActivityEntry> ReadActivity(DateTimeOffset since, List<string>? rejected = null)
+    {
+        var list = new List<ActivityEntry>();
+        if (!Directory.Exists(ActivityDir)) return list;
+        foreach (var month in Directory.GetDirectories(ActivityDir))
+        {
+            if (DateTime.TryParseExact(System.IO.Path.GetFileName(month), "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var m)
+                && m.AddMonths(1) < since.UtcDateTime) continue;
+            foreach (var f in Directory.EnumerateFiles(month, "*.json"))
+            {
+                try
+                {
+                    var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f))
+                        ?? throw new InvalidDataException("vide");
+                    var signer = file.ResealedBy ?? file.Sid;
+                    var keys = Journal.Entries.SelectMany(e => e.Members)
+                        .Where(x => x.Sid == signer && (file.ResealedBy is null || x.Role.IsAdmin())).Select(x => x.SigningPublicKey)
+                        .GroupBy(Convert.ToBase64String).Select(g => g.First());
+                    var signed = Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(file.KeyVersion), file.Sealed);
+                    if (!keys.Any(k => Signing.SigningPublicKey.Verify(k, signed, file.Signature))) throw new InvalidDataException("signature invalide");
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    var entry = System.Text.Json.JsonSerializer.Deserialize<ActivityEntry>(Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion)), Json.Options)
+                        ?? throw new InvalidDataException("vide");
+                    if (entry.Sid != file.Sid) throw new InvalidDataException("auteur incohérent");
+                    if (entry.At >= since) list.Add(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                                               or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                {
+                    rejected?.Add($"{System.IO.Path.GetFileName(f)} : {ex.Message}");
+                }
+            }
+        }
+        return list.OrderByDescending(e => e.At).ToList();
+    }
+
+    /// <summary>Supprime les mois du journal d'activité plus anciens que <paramref name="olderThan"/>. Renvoie leur nombre.</summary>
+    public int PurgeActivity(TimeSpan olderThan, DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        if (!Directory.Exists(ActivityDir)) return 0;
+        var limit = ((now ?? DateTimeOffset.UtcNow) - olderThan).UtcDateTime;
+        int count = 0;
+        foreach (var month in Directory.GetDirectories(ActivityDir))
+        {
+            if (!DateTime.TryParseExact(System.IO.Path.GetFileName(month), "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var m)) continue;
+            if (m.AddMonths(1) > limit) continue;
+            try { Directory.Delete(month, recursive: true); count++; } catch (IOException) { }
+        }
+        return count;
+    }
+
+    // ---------- Vérification complète ----------
+
+    /// <summary>Résultat de <see cref="Verify"/> : nombre d'éléments vérifiés et problèmes trouvés (un par ligne).</summary>
+    public sealed record VerifyReport(int Files, int Versions, int TrashFiles, int ActivityEntries, List<string> Problems)
+    {
+        public bool Ok => Problems.Count == 0;
+    }
+
+    /// <summary>
+    /// Relit tout le dossier et vérifie chaque signature jusqu'au dernier octet : fichiers et sous-dossiers (emplacement
+    /// signé compris), versions précédentes, corbeille et journal d'activité. Ne modifie rien ; utile après un incident
+    /// sur le serveur (droits modifiés, restauration, rançongiciel). Lit tout le contenu chiffré du dossier.
+    /// </summary>
+    public VerifyReport Verify(IProgress<string>? progress = null)
+    {
+        var problems = new List<string>();
+        var (_, files) = Scan(problems);
+        int versions = 0, trash = 0;
+        foreach (var f in files)
+        {
+            progress?.Report(f.Name);
+            try { DecryptTo(f.FileId, Stream.Null); }
+            catch (Exception ex) when (ex is IOException || IsReadError(ex)) { problems.Add($"{f.Name} : {ex.Message}"); }
+            var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", f.FileId.ToString());
+            if (!Directory.Exists(dir)) continue;
+            foreach (var v in Directory.GetFiles(dir, "*.sec"))
+            {
+                versions++;
+                if (CheckWhole(v, f.FileId) is { } err) problems.Add($"{f.Name}, version {System.IO.Path.GetFileNameWithoutExtension(v)} : {err}");
+            }
+        }
+        var trashDir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (Directory.Exists(trashDir))
+            foreach (var t in Directory.EnumerateFiles(trashDir, "*.sec", SearchOption.AllDirectories))
+            {
+                trash++;
+                if (CheckWhole(t, null) is { } err) problems.Add($"corbeille, {RelativeShare(t)} : {err}");
+            }
+        var rejected = new List<string>();
+        var activity = ReadActivity(DateTimeOffset.MinValue, rejected);
+        problems.AddRange(rejected.Select(r => $"journal d'activité : {r}"));
+        return new VerifyReport(files.Count, versions, trash, activity.Count, problems);
+    }
+
+    /// <summary>Déchiffre <paramref name="sec"/> sans rien garder ; renvoie l'erreur, ou null si la signature est valide.</summary>
+    private string? CheckWhole(string sec, Guid? expectedId)
+    {
+        try
+        {
+            using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var keyVersion = KeyVersionOf(input);
+            input.Position = 0;
+            var info = EncryptedFile.Decrypt(input, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+            return expectedId is { } id && info.FileId != id ? "appartient à un autre fichier" : null;
+        }
+        catch (Exception ex) when (ex is IOException || IsReadError(ex)) { return ex.Message; }
+    }
+
+    // ---------- Restes d'opérations interrompues ----------
+
+    /// <summary>Âge à partir duquel un fichier temporaire ou une marque « ouvert » est considéré comme abandonné.</summary>
+    public static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Efface ce qu'un poste éteint ou planté au milieu d'une opération a laissé sur le partage : fichiers temporaires
+    /// chiffrés de <c>.algosafe/tmp</c> (un envoi interrompu peut y laisser un gros fichier) et marques « ouvert »
+    /// expirées. Seuls les éléments non modifiés depuis <see cref="LeftoverAge"/> sont effacés : une opération en cours
+    /// réécrit son fichier en permanence. Renvoie le nombre d'éléments effacés.
+    /// </summary>
+    public int PurgeLeftovers(DateTimeOffset? now = null)
+    {
+        RequireWrite();
+        var limit = ((now ?? DateTimeOffset.UtcNow) - LeftoverAge).UtcDateTime;
+        int count = 0;
+        void Sweep(string dir, string pattern)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.EnumerateFiles(dir, pattern))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(f) > limit) continue;
+                    File.Delete(f);
+                    count++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // encore ouvert : au prochain passage
+            }
+        }
+        Sweep(System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "tmp"), "*.tmp");
+        Sweep(OpenMarksDir, "*.json");
+        Sweep(OpenMarksDir, "*.tmp");
+        return count;
+    }
+
+    // ---------- Fichiers ouverts ----------
+
+    /// <summary>Durée de validité d'une marque « ouvert » : l'agent la renouvelle tant que le fichier reste ouvert.</summary>
+    public static readonly TimeSpan OpenMarkLifetime = TimeSpan.FromMinutes(10);
+    private sealed record OpenMarkFile(Guid FileId, string Sid, long At, byte[] Signature);
+
+    private string OpenMarksDir => System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "ouverts");
+    private string OpenMarkPath(Guid fileId, string sid) => System.IO.Path.Combine(OpenMarksDir, $"{fileId}_{sid}.json");
+    private static byte[] OpenMarkBytes(Guid fileId, string sid, long at) =>
+        Algosafe.Core.Crypto.Primitives.Concat("ALGS-ouvert-v1"u8.ToArray(), fileId.ToByteArray(), System.Text.Encoding.UTF8.GetBytes(sid), Algosafe.Core.Crypto.Primitives.UInt32BE((uint)(at >> 32)), Algosafe.Core.Crypto.Primitives.UInt32BE((uint)at));
+
+    /// <summary>
+    /// Signale aux autres postes que ce fichier est ouvert ici (identifiant du fichier et SID, jamais son nom), pour
+    /// qu'ils préviennent avant une modification en parallèle. Signé : seul un membre peut déposer une marque.
+    /// </summary>
+    public void MarkOpen(Guid fileId, DateTimeOffset now)
+    {
+        RequireWrite();
+        Directory.CreateDirectory(OpenMarksDir);
+        long at = now.ToUnixTimeMilliseconds();
+        var mark = new OpenMarkFile(fileId, MySid, at, _me!.Sign(OpenMarkBytes(fileId, MySid, at)));
+        var path = OpenMarkPath(fileId, MySid);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(mark));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>Retire la marque « ouvert » de ce poste.</summary>
+    public void ClearOpen(Guid fileId)
+    {
+        try { File.Delete(OpenMarkPath(fileId, MySid)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Marques valides : signées par un membre actuel, et pas plus anciennes que <see cref="OpenMarkLifetime"/>.</summary>
+    public List<OpenMark> OpenMarks(DateTimeOffset now)
+    {
+        var marks = new List<OpenMark>();
+        if (!Directory.Exists(OpenMarksDir)) return marks;
+        foreach (var f in Directory.EnumerateFiles(OpenMarksDir, "*.json"))
+        {
+            try
+            {
+                var m = System.Text.Json.JsonSerializer.Deserialize<OpenMarkFile>(File.ReadAllText(f));
+                if (m?.Signature is null || m.Sid is null) continue;
+                var at = DateTimeOffset.FromUnixTimeMilliseconds(m.At);
+                if (now - at > OpenMarkLifetime || at - now > OpenMarkLifetime) continue;
+                var key = Journal.Current.Member(m.Sid)?.SigningPublicKey;
+                if (key is null || !Signing.SigningPublicKey.Verify(key, OpenMarkBytes(m.FileId, m.Sid, m.At), m.Signature)) continue;
+                marks.Add(new OpenMark(m.FileId, m.Sid, at));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        }
+        return marks;
+    }
+
+    // ---------- Rechiffrement après un retrait ----------
+
+    /// <summary>Résultat d'un passage de rechiffrement.</summary>
+    public sealed record ReencryptResult(int Done, int Remaining, List<string> Errors);
+
+    /// <summary>
+    /// Rechiffre avec la clé actuelle les éléments chiffrés avec une version de clé inférieure à <paramref name="below"/>
+    /// (voir <see cref="FolderJournal.RevokedBelow"/>) : fichiers, en-têtes des sous-dossiers, versions précédentes et
+    /// corbeille. Le contenu, le nom et l'emplacement ne changent pas ; la signature d'origine est vérifiée avant, et le
+    /// fichier est resigné par l'administrateur. Les postes qui avaient la version d'avant la reconnaissent
+    /// (<see cref="FileMetadata.ReencryptedFrom"/>) : rien à télécharger, pas de conflit.
+    /// </summary>
+    /// <param name="maxBytes">Volume traité au plus par passage (le reste attend le passage suivant).</param>
+    public ReencryptResult ReencryptOldFiles(uint below, long maxBytes = long.MaxValue)
+    {
+        RequireWrite();
+        var errors = new List<string>();
+        if (below == 0) return new(0, 0, errors);
+        var candidates = new List<string>();
+        var meta = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory);
+        foreach (var f in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+        {
+            var name = System.IO.Path.GetFileName(f);
+            if (!name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) && !name.Equals(DirectoryMetaFile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(Path))) continue;
+            try
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (s.Length >= 28 && KeyVersionOf(s) < below) candidates.Add(f);
+            }
+            catch (IOException) { }
+        }
+        int done = 0;
+        long bytes = 0;
+        foreach (var f in candidates)
+        {
+            if (bytes >= maxBytes) break;
+            try
+            {
+                long length = new FileInfo(f).Length;
+                string tag = TagOf(f);
+                Guid id;
+                using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    id = EncryptedFile.ReadInfo(s, _ring.ForVersion).FileId;
+                var tmp = Reencrypt(f, id, m => m with { ReencryptedFrom = m.ReencryptedFrom ?? tag });
+                try
+                {
+                    if (TagOf(f) != tag) { errors.Add($"{RelativeShare(f)} : modifié pendant le rechiffrement, repris plus tard"); continue; }
+                    File.Move(tmp, f, overwrite: true);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                done++;
+                bytes += length;
+            }
+            catch (Exception ex) when (IsReadError(ex) || ex is IOException)
+            {
+                errors.Add($"{RelativeShare(f)} : {ex.Message}");
+            }
+        }
+        // Journal d'activité : il contient des noms, il est donc rechiffré aussi (et resigné par l'administrateur).
+        int filesLeft = candidates.Count - done, activityLeft = 0;
+        if (Directory.Exists(ActivityDir))
+            foreach (var f in Directory.EnumerateFiles(ActivityDir, "*.json", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f));
+                    if (file is null || file.KeyVersion >= below) continue;
+                    if (bytes >= maxBytes) { activityLeft++; continue; }
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    var plain = Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion));
+                    var resealed = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
+                    var next = new ActivityFile(_ring.CurrentVersion, resealed, file.Sid,
+                        _me!.Sign(Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(_ring.CurrentVersion), resealed)), MySid);
+                    var tmp = f + ".tmp";
+                    File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(next));
+                    File.Move(tmp, f, overwrite: true);
+                    done++;
+                    bytes += plain.Length;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                {
+                    errors.Add($"journal d'activité {System.IO.Path.GetFileName(f)} : {ex.Message}");
+                }
+            }
+        return new(done, filesLeft + activityLeft, errors);
+    }
+
+    private static bool IsUnder(string file, string dir) =>
+        System.IO.Path.GetFullPath(file).StartsWith(System.IO.Path.GetFullPath(dir).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // ---------- Outils ----------
 
@@ -361,43 +1098,145 @@ public sealed class SecureFolder : IDisposable
         throw new InvalidDataException("Fichier hors de l'arborescence du dossier.");
     }
 
-    private void WriteDirectoryMeta(string phys, Guid dirId, string leaf)
+    /// <summary>
+    /// Rechiffre et resigne un fichier du partage avec des métadonnées modifiées, en flux (rien en clair sur le disque,
+    /// pas tout le fichier en mémoire). Le contenu n'est accepté que si la signature d'origine est valide : sinon le
+    /// déchiffrement échoue en fin de lecture et le fichier temporaire est effacé. Renvoie ce fichier temporaire.
+    /// </summary>
+    private string Reencrypt(string sec, Guid fileId, Func<FileMetadata, FileMetadata> change)
+    {
+        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
+        try
+        {
+            FileInfoSec head0;
+            using (var head = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read))
+                head0 = EncryptedFile.ReadInfo(head, _ring.ForVersion);
+            var meta = head0.Metadata;
+            var pipe = new System.IO.Pipelines.Pipe();
+            var producer = Task.Run(() =>
+            {
+                var writer = pipe.Writer.AsStream();
+                try
+                {
+                    using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var keyVersion = KeyVersionOf(input);
+                    var verified = EncryptedFile.Decrypt(input, writer, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    // Les métadonnées reprises ont été lues avant la vérification : elles doivent être celles que l'auteur a signées
+                    // (fichier remplacé entre les deux lectures sinon).
+                    if (verified.FileId != head0.FileId || verified.Metadata != meta)
+                        throw new InvalidDataException("Fichier remplacé pendant sa lecture.");
+                    pipe.Writer.Complete();
+                }
+                catch (Exception ex) { pipe.Writer.Complete(ex); throw; }
+            });
+            Exception? encryptError = null;
+            using (var reader = pipe.Reader.AsStream()) // fermé : le déchiffrement n'attend plus personne
+            using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            {
+                try { EncryptedFile.Encrypt(reader, output, change(meta), _ring.Current, _ring.CurrentVersion, _me!, fileId); }
+                catch (Exception ex) { encryptError = ex; }
+            }
+            producer.GetAwaiter().GetResult(); // l'erreur d'origine d'abord (signature invalide…)
+            if (encryptError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(encryptError);
+            return tmp;
+        }
+        catch
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+            throw;
+        }
+    }
+
+    private void WriteDirectoryMeta(string phys, Guid dirId, string leaf, Guid? parentId)
     {
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
         {
             using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
-                EncryptedFile.Encrypt(new MemoryStream(), output, new FileMetadata(leaf, 0, DateTimeOffset.UtcNow), _ring.Current, _ring.CurrentVersion, _me!, dirId);
+                EncryptedFile.Encrypt(new MemoryStream(), output, new FileMetadata(leaf, 0, DateTimeOffset.UtcNow, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, dirId);
             File.Move(tmp, System.IO.Path.Combine(phys, DirectoryMetaFile), overwrite: true);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
 
-    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId)
+    // En-têtes déjà lus, par fichier : sur un partage réseau, chaque passage relisait (et déchiffrait) l'en-tête de tous
+    // les fichiers. Un en-tête n'est relu que si la taille ou la date du fichier a changé. Le cache vit avec cette
+    // instance : un changement de liste d'accès rouvre le dossier, donc revérifie tout.
+    private readonly Dictionary<string, (long Length, DateTime Written, DateTime Created, FileInfoSec Info, string Tag)> _headerCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _cacheGate = new();
+    private static readonly TimeSpan FreshWrite = TimeSpan.FromSeconds(2);
+    /// <summary>Nombre d'en-têtes réellement lus sur le partage (pour les essais).</summary>
+    public int HeaderReads { get; private set; }
+
+    private (FileInfoSec Info, string Tag) Header(FileInfo fi, Func<FileStream, (FileInfoSec, string)> read)
     {
-        using var s = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var tag = EncryptedFile.VersionTag(s);
-        var keyVersion = KeyVersionOf(s);
-        s.Position = 0;
-        // Le nom d'un sous-dossier est signé comme un fichier : un lecteur ne peut pas le changer.
-        var info = EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-        FolderPaths.CheckLeaf(info.Metadata.Name);
-        return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, System.IO.Path.GetDirectoryName(meta)!);
+        long length = fi.Length;
+        var written = fi.LastWriteTimeUtc;
+        var created = fi.CreationTimeUtc; // chaque version est un nouveau fichier : même taille et même date ne suffisent pas
+        lock (_cacheGate)
+            if (_headerCache.TryGetValue(fi.FullName, out var c) && c.Length == length && c.Written == written && c.Created == created) return (c.Info, c.Tag);
+        using var s = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var (info, tag) = read(s);
+        lock (_cacheGate)
+        {
+            HeaderReads++;
+            // Fichier écrit il y a moins de 2 s : une nouvelle écriture dans le même intervalle d'horloge du système de
+            // fichiers garderait la même date. Pas mis en cache tant qu'il est aussi récent (comme git pour son index).
+            if (DateTime.UtcNow - written >= FreshWrite)
+                _headerCache[fi.FullName] = (length, written, created, info, tag);
+            else _headerCache.Remove(fi.FullName);
+        }
+        return (info, tag);
     }
 
-    private RemoteEntry Read(string sec, string dirPath, Guid? parentId)
+    private RemoteDirectory ReadDirectory(string meta, string parentPath, Guid? parentId, bool checkLocation = true) =>
+        ReadDirectory(new FileInfo(meta), parentPath, parentId, checkLocation);
+
+    private RemoteDirectory ReadDirectory(FileInfo meta, string parentPath, Guid? parentId, bool checkLocation = true)
     {
-        using var s = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var tag = EncryptedFile.VersionTag(s);
-        s.Position = 0;
-        return ToEntry(EncryptedFile.ReadInfo(s, _ring.ForVersion), tag, sec, dirPath, parentId);
+        var (info, tag) = Header(meta, s =>
+        {
+            var t = EncryptedFile.VersionTag(s);
+            var keyVersion = KeyVersionOf(s);
+            s.Position = 0;
+            // Le nom d'un sous-dossier est signé comme un fichier : un lecteur ne peut pas le changer.
+            return (EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion)), t);
+        });
+        FolderPaths.CheckLeaf(info.Metadata.Name);
+        if (checkLocation) CheckLocation(info.Metadata, parentId);
+        return new RemoteDirectory(info.FileId, FolderPaths.Combine(parentPath, info.Metadata.Name), parentId, tag, meta.DirectoryName!);
     }
 
-    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId)
+    private RemoteEntry Read(string sec, string dirPath, Guid? parentId, bool checkLocation = true) =>
+        Read(new FileInfo(sec), dirPath, parentId, checkLocation);
+
+    private RemoteEntry Read(FileInfo sec, string dirPath, Guid? parentId, bool checkLocation = true)
+    {
+        var (info, tag) = Header(sec, s =>
+        {
+            var t = EncryptedFile.VersionTag(s);
+            s.Position = 0;
+            return (EncryptedFile.ReadInfo(s, _ring.ForVersion), t);
+        });
+        return ToEntry(info, tag, sec.FullName, dirPath, parentId, checkLocation);
+    }
+
+    private RemoteEntry ToEntry(FileInfoSec info, string tag, string sec, string dirPath, Guid? parentId, bool checkLocation = true)
     {
         FolderPaths.CheckLeaf(info.Metadata.Name);
+        if (checkLocation) CheckLocation(info.Metadata, parentId);
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
-            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId);
+            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom);
+    }
+
+    /// <summary>
+    /// Un fichier ou un sous-dossier déplacé à la main sur le partage (hors d'Algosafe) n'est pas à l'emplacement signé
+    /// par son auteur : il est refusé (le poste garde sa copie) au lieu d'apparaître ailleurs.
+    /// </summary>
+    private static void CheckLocation(FileMetadata m, Guid? parentId)
+    {
+        if (m.Location is { } signed && signed != (parentId ?? Guid.Empty))
+            throw new InvalidDataException("emplacement non signé : déplacé hors d'Algosafe");
     }
 
     private void RequireWrite()
@@ -410,7 +1249,11 @@ public sealed class SecureFolder : IDisposable
     private void ArchiveVersion(Guid id, string sec)
     {
         var dir = MetaDir(System.IO.Path.Combine("versions", id.ToString()));
-        File.Move(sec, System.IO.Path.Combine(dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}.sec"));
+        // Deux enregistrements dans la même milliseconde : la version suivante prend la milliseconde d'après.
+        var at = DateTime.UtcNow;
+        string target;
+        while (File.Exists(target = System.IO.Path.Combine(dir, $"{at:yyyyMMddHHmmssfff}.sec"))) at = at.AddMilliseconds(1);
+        File.Move(sec, target);
         foreach (var old in Directory.GetFiles(dir, "*.sec").Order(StringComparer.Ordinal).SkipLast(KeptVersions))
             File.Delete(old);
     }

@@ -1,3 +1,4 @@
+using Algosafe.Core.Keys;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -63,6 +64,8 @@ public sealed class SyncItem
     public string? LocalHash { get; set; }
     public DateTimeOffset? HydratedAt { get; set; }
     public DateTimeOffset? LastSeenInUse { get; set; }
+    /// <summary>Version adoptée par rechiffrement : étiquette du dernier enregistrement réel de ce contenu.</summary>
+    public string? ContentTag { get; set; }
 }
 
 /// <summary>Ce que le moteur sait d'un sous-dossier synchronisé.</summary>
@@ -120,11 +123,32 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     private readonly System.Collections.Concurrent.ConcurrentQueue<(Guid Id, RemoteEntry Entry, string Hash, DateTimeOffset At)> _hydrated = new();
 
     public TimeSpan PurgeDelay { get; init; } = TimeSpan.FromHours(1);
-    /// <summary>Dossier disponible hors ligne : tous les fichiers restent déchiffrés sur le poste.</summary>
+    /// <summary>Dossier disponible hors ligne : tous les fichiers restent déchiffrés sur le poste (sauf en mode parano).</summary>
     public bool KeepOffline { get; set; }
+    /// <summary>
+    /// Mode parano (facultatif, par dossier) : aucune copie en clair n'est gardée sur le poste. Un fichier n'est déchiffré
+    /// qu'à l'ouverture et effacé <see cref="ParanoidPurgeDelay"/> après sa fermeture, même « disponible hors ligne » ou
+    /// « toujours conservé » ; la disponibilité hors ligne passe par une copie chiffrée (<see cref="EncryptedMirror"/>).
+    /// </summary>
+    public bool Paranoid { get; set; }
+    public static readonly TimeSpan ParanoidPurgeDelay = TimeSpan.FromMinutes(2);
+    private bool KeepPlain(LocalFile lf) => !Paranoid && (KeepOffline || lf.Pinned);
+    private TimeSpan EffectivePurgeDelay => Paranoid && PurgeDelay > ParanoidPurgeDelay ? ParanoidPurgeDelay : PurgeDelay;
     /// <summary>Durée maximale sans joindre le partage avant d'effacer les copies hors ligne.</summary>
     public static readonly TimeSpan OfflineLimit = TimeSpan.FromDays(7);
     public SyncState State => state;
+
+    /// <summary>
+    /// Garde-fou : des éléments qui disparaissent du partage sans passer par la corbeille d'Algosafe (suppression directe
+    /// dans l'Explorateur du serveur, droits NTFS modifiés, rançongiciel) ne sont pas effacés du poste s'ils sont nombreux.
+    /// Ils restent en attente jusqu'à <see cref="ConfirmMassDeletion"/>.
+    /// </summary>
+    public int HeldDeletions { get; private set; }
+    /// <summary>L'utilisateur a confirmé : le prochain passage applique les suppressions retenues, puis l'option retombe.</summary>
+    public bool ConfirmMassDeletion { get; set; }
+    public const int MassDeletionMin = 3, MassDeletionAlways = 10;
+    public const string HeldText = "absent du partage sans passer par la corbeille : conservé sur ce poste en attente de confirmation";
+    private HashSet<Guid> _held = [];
 
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
     public void SaveState(string path)
@@ -153,11 +177,16 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// N'attend jamais la fin d'un passage de synchronisation : un passage peut lui-même lire un fichier local, ce qui
     /// déclenche ce rappel ; l'attendre bloquerait les deux jusqu'à l'abandon de la lecture par Windows (60 s).
     /// </remarks>
-    public RemoteEntry Hydrate(Guid fileId, Stream output)
+    /// <param name="logOpened">Faux quand l'agent lit lui-même le fichier (remise hors ligne) : pas une ouverture à noter.</param>
+    public RemoteEntry Hydrate(Guid fileId, Stream output, bool logOpened = true)
     {
         using var hashing = new HashingStream(output);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
+        // Journal d'activité : qui a ouvert quoi (sans effet si le partage refuse l'écriture, par exemple à un lecteur).
+        if (logOpened)
+            try { folder.LogActivity(ActivityKind.Opened, fileId, entry.Name, at: _clock.GetUtcNow()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (Monitor.TryEnter(_gate))
         {
             try { ApplyHydrated(); } finally { Monitor.Exit(_gate); }
@@ -188,12 +217,14 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var actions = new List<SyncAction>();
             var errors = new List<string>();
             var now = _clock.GetUtcNow();
-            var (remoteDirs, _) = folder.Scan(errors);
+            var (remoteDirs, remoteFiles) = folder.Scan(errors);
             state.LastOnline = now;
+            HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
 
-            ReconcileDirectories(remoteDirs, actions);
+            var structure = ReconcileDirectories(remoteDirs, actions);
 
-            var remote = folder.List().ToDictionary(e => e.FileId);
+            // Les chemins des fichiers ne changent que si la structure a changé pendant ce passage : sinon, pas de second parcours.
+            var remote = (structure ? folder.List() : remoteFiles).ToDictionary(e => e.FileId);
             foreach (var e in errors) actions.Add(new(SyncActionKind.Error, e));
             var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
             var claimed = new HashSet<string>(FolderPaths.Comparer);
@@ -205,6 +236,22 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                          ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
                 if (lf is not null) claimed.Add(lf.Name);
                 remote.TryGetValue(item.FileId, out var r);
+                if (r is null && Rejected(item.FileId, item.Name))
+                {
+                    actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
+                    continue;
+                }
+                if (r is null && Held(item.FileId, item.Name))
+                {
+                    actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
+                    continue;
+                }
+                if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
+                {
+                    actions.Add(new(SyncActionKind.Error, item.Name, why));
+                    remote.Remove(item.FileId);
+                    continue;
+                }
                 try { ReconcileKnown(item, lf, r, actions, now); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
                 {
@@ -216,6 +263,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             // 2. Nouveaux fichiers du partage.
             foreach (var r in remote.Values)
             {
+                if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
                 var clash = localFiles.FirstOrDefault(f => !claimed.Contains(f.Name) && f.FileId is null && FolderPaths.Same(f.Name, r.Name));
                 try
                 {
@@ -229,7 +277,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     local.CreatePlaceholder(r);
                     state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag };
                     actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name));
-                    if (KeepOffline) HydrateForOffline(r.Name, actions);
+                    if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
                 {
@@ -259,17 +307,54 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     actions.Add(new(SyncActionKind.Error, lf.Name, ex.Message));
                 }
             }
+            UpdateOpenMarks(localFiles, now);
             return actions;
         }
     }
 
+    /// <summary>Fichiers de ce dossier ouverts sur d'autres postes (selon le dernier passage).</summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<OpenMark>> OpenElsewhere { get; private set; } = new Dictionary<Guid, IReadOnlyList<OpenMark>>();
+    /// <summary>Fichiers ouverts ici et ailleurs en même temps (risque de copie en conflit), par nom local.</summary>
+    public IReadOnlyList<(string Name, IReadOnlyList<OpenMark> Others)> OpenedTogether { get; private set; } = [];
+
+    /// <summary>
+    /// Marques « ouvert » : déposées pour les fichiers ouverts sur ce poste (renouvelées à mi-vie), retirées une fois
+    /// fermés ; celles des autres postes sont lues pour prévenir l'utilisateur.
+    /// </summary>
+    private void UpdateOpenMarks(List<LocalFile> localFiles, DateTimeOffset now)
+    {
+        try
+        {
+            var marks = folder.OpenMarks(now);
+            var openHere = localFiles.Where(f => f.InUse && f.IsHydrated && f.FileId is not null).ToDictionary(f => f.FileId!.Value);
+            if (folder.CanWrite)
+            {
+                var mine = marks.Where(m => m.Sid == folder.MySid).ToDictionary(m => m.FileId);
+                foreach (var id in openHere.Keys)
+                    if (!mine.TryGetValue(id, out var m) || now - m.At >= SecureFolder.OpenMarkLifetime / 2) folder.MarkOpen(id, now);
+                foreach (var id in mine.Keys.Where(id => !openHere.ContainsKey(id))) folder.ClearOpen(id);
+                foreach (var id in _markedOpen.Where(id => !openHere.ContainsKey(id) && !mine.ContainsKey(id))) folder.ClearOpen(id); // marque expirée laissée
+                _markedOpen = openHere.Keys.ToHashSet();
+            }
+            var others = marks.Where(m => m.Sid != folder.MySid).GroupBy(m => m.FileId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<OpenMark>)g.OrderBy(m => m.At).ToList());
+            OpenElsewhere = others;
+            OpenedTogether = openHere.Where(kv => others.ContainsKey(kv.Key)).Select(kv => (kv.Value.Name, others[kv.Key])).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private HashSet<Guid> _markedOpen = [];
+
     // ---------- Sous-dossiers ----------
 
-    private void ReconcileDirectories(List<RemoteDirectory> remoteDirs, List<SyncAction> actions)
+    /// <returns>Vrai si la structure du partage a pu changer (les chemins des fichiers sont alors à relire).</returns>
+    private bool ReconcileDirectories(List<RemoteDirectory> remoteDirs, List<SyncAction> actions)
     {
         var localDirs = local.EnumerateDirectories().ToList();
+        bool changed = false;
         // Après chaque changement de structure, les chemins des deux côtés sont relus.
-        void Refresh() { localDirs = local.EnumerateDirectories().ToList(); remoteDirs = folder.ListDirectories(); }
+        void Refresh() { localDirs = local.EnumerateDirectories().ToList(); remoteDirs = folder.ListDirectories(); changed = true; }
         var claimed = new HashSet<Guid>();
 
         // 1. Sous-dossiers déjà connus, parents d'abord.
@@ -278,6 +363,18 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (!state.Directories.TryGetValue(id, out var item)) continue; // retiré avec son parent
             var ld = localDirs.FirstOrDefault(d => d.DirId == id);
             var rd = remoteDirs.FirstOrDefault(d => d.DirId == id);
+            if (rd is null && Rejected(id, item.Path))
+            {
+                if (ld is not null) claimed.Add(id);
+                actions.Add(new(SyncActionKind.Error, item.Path, RejectedText));
+                continue;
+            }
+            if (rd is null && Held(id, item.Path))
+            {
+                if (ld is not null) claimed.Add(id);
+                actions.Add(new(SyncActionKind.Skipped, item.Path, HeldText));
+                continue;
+            }
             if (ld is not null) claimed.Add(id);
             try
             {
@@ -391,6 +488,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 actions.Add(new(SyncActionKind.Error, ld.Path, ex.Message));
             }
         }
+        return changed;
     }
 
     /// <summary>Chemins enregistrés sous <paramref name="from"/> déplacés sous <paramref name="to"/>.</summary>
@@ -438,6 +536,17 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private void ReconcileKnown(SyncItem item, LocalFile? lf, RemoteEntry? r, List<SyncAction> actions, DateTimeOffset now)
     {
+        // Rechiffré par un administrateur (nouvelle clé après un retrait), même contenu : la nouvelle version est adoptée
+        // sans rien télécharger ni comparer.
+        // Seul un administrateur rechiffre : la mention d'un rédacteur ne suffit pas (il pourrait cacher une modification
+        // aux postes qui ont gardé le fichier, et une modification locale l'écraserait ensuite sans conflit).
+        if (r is not null && r.VersionTag != item.BaseTag && r.ReencryptedFrom is { } from
+            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal)
+            && r.AuthorSid is { } by && folder.Journal.Current.Member(by)?.Role.IsAdmin() == true)
+        {
+            item.ContentTag = from;
+            item.BaseTag = r.VersionTag;
+        }
         if (lf is { InUse: true })
         {
             item.LastSeenInUse = now;
@@ -500,7 +609,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             local.ReplacePlaceholder(lf.Name, r);
             Reset(item, r);
             actions.Add(new(SyncActionKind.PlaceholderUpdated, r.Name));
-            if (KeepOffline) HydrateForOffline(r.Name, actions);
+            if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
             return;
         }
 
@@ -533,11 +642,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 moved = folder.Move(item.FileId, lf.Name, item.BaseTag); // même nom : simple déplacement, rien à rechiffrer
             else
             {
-                // Le nom est chiffré dans l'en-tête : on rechiffre sous le nouveau nom (même identifiant).
-                var plain = new MemoryStream();
-                folder.DecryptTo(item.FileId, plain);
-                plain.Position = 0;
-                moved = folder.Write(lf.Name, plain, r.Modified, item.FileId, item.BaseTag);
+                // Le nom est chiffré dans l'en-tête : on rechiffre en flux sous le nouveau nom (même identifiant).
+                moved = folder.WriteFrom(item.FileId, lf.Name, item.FileId, item.BaseTag, r.Modified);
             }
             item.Name = moved.Name;
             item.BaseTag = moved.VersionTag;
@@ -559,6 +665,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 using var s = local.OpenRead(lf.Name);
                 var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
                 item.BaseTag = entry.VersionTag;
+                item.ContentTag = null;
                 item.LocalHash = hash;
                 item.Name = entry.Name;
                 item.HydratedAt = now;
@@ -576,7 +683,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             // Rien n'a changé : effacer la copie en clair après le délai, sauf si elle doit rester disponible hors ligne.
             var last = new[] { item.HydratedAt, item.LastSeenInUse, lf.LastWrite }.Max() ?? now;
-            if (!KeepOffline && !lf.Pinned && now - last >= PurgeDelay)
+            if (!KeepPlain(lf) && now - last >= EffectivePurgeDelay)
             {
                 local.Dehydrate(lf.Name);
                 item.LocalHash = null;
@@ -584,7 +691,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 actions.Add(new(SyncActionKind.Purged, lf.Name));
             }
         }
-        else if (KeepOffline || lf.Pinned) HydrateForOffline(lf.Name, actions);
+        else if (KeepPlain(lf)) HydrateForOffline(lf.Name, actions);
     }
 
     private void HydrateForOffline(string name, List<SyncAction> actions)
@@ -598,12 +705,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// Partage injoignable depuis plus de <see cref="OfflineLimit"/> : on efface les copies en clair qui n'ont pas de
     /// modification à envoyer (le contenu reste sur le partage). Fonctionne sans le partage.
     /// </summary>
-    public static List<SyncAction> PurgeOfflineCopies(ILocalView local, SyncState state)
+    /// <param name="closedFor">
+    /// Mode parano : seulement les copies fermées depuis au moins ce délai (sans partage, l'agent continue d'effacer les
+    /// fichiers ouverts hors ligne une fois fermés). Null : toutes.
+    /// </param>
+    public static List<SyncAction> PurgeOfflineCopies(ILocalView local, SyncState state, TimeSpan? closedFor = null,
+        DateTimeOffset? now = null, string detail = "hors ligne depuis plus de 7 jours")
     {
         var actions = new List<SyncAction>();
+        var at = now ?? DateTimeOffset.UtcNow;
         foreach (var lf in local.Enumerate().Where(f => f.IsHydrated && !f.InUse && f.FileId is not null))
         {
             if (!state.Items.TryGetValue(lf.FileId!.Value, out var item) || item.LocalHash is null) continue;
+            if (closedFor is { } wait && at - (new[] { item.HydratedAt, item.LastSeenInUse, lf.LastWrite }.Max() ?? at) < wait) continue;
             try
             {
                 string hash;
@@ -612,7 +726,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 local.Dehydrate(lf.Name);
                 item.LocalHash = null;
                 item.HydratedAt = null;
-                actions.Add(new(SyncActionKind.Purged, lf.Name, "hors ligne depuis plus de 7 jours"));
+                actions.Add(new(SyncActionKind.Purged, lf.Name, detail));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -623,6 +737,63 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     }
 
     /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
+    public const string RejectedText = "refusé sur le partage (fichier altéré, déplacé hors d'Algosafe, ou signé par une personne sans droit d'écriture) : la version précédente est conservée sur ce poste";
+
+    private void HoldSuspiciousDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
+    {
+        _held = [];
+        HeldDeletions = 0;
+        var present = new HashSet<Guid>(remoteFiles.Select(f => f.FileId).Concat(remoteDirs.Select(d => d.DirId)));
+        var known = state.Items.Values.Select(i => (Id: i.FileId, Path: i.Name))
+            .Concat(state.Directories.Values.Select(d => (Id: d.DirId, Path: d.Path))).ToList();
+        var missing = known.Where(k => !present.Contains(k.Id) && !Rejected(k.Id, k.Path)).ToList();
+        if (missing.Count < MassDeletionMin) return;
+        var trashed = folder.TrashedIds();
+        var suspicious = missing.Where(k => !trashed.Contains(k.Id)).Select(k => k.Id).ToHashSet();
+        if (suspicious.Count < MassDeletionMin || (suspicious.Count < MassDeletionAlways && suspicious.Count * 5 < known.Count)) return;
+        if (ConfirmMassDeletion)
+        {
+            ConfirmMassDeletion = false;
+            actions.Add(new(SyncActionKind.Skipped, "", $"{suspicious.Count} suppression(s) faites hors Algosafe, confirmées : appliquées sur ce poste"));
+            return;
+        }
+        _held = suspicious;
+        HeldDeletions = suspicious.Count;
+        actions.Add(new(SyncActionKind.Error, "", $"{suspicious.Count} élément(s) ont disparu du partage sans passer par la corbeille d'Algosafe. "
+            + "Rien n'est effacé sur ce poste tant que vous n'avez pas confirmé."));
+    }
+
+    /// <summary>Retenu par le garde-fou, directement ou parce que rangé dans un sous-dossier retenu.</summary>
+    private bool Held(Guid id, string path)
+    {
+        if (_held.Count == 0) return false;
+        if (_held.Contains(id)) return true;
+        return state.Directories.Values.Any(d => _held.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path) && !FolderPaths.Same(path, d.Path));
+    }
+
+    /// <summary>
+    /// Élément présent sur le partage mais refusé à la lecture (ou rangé dans un sous-dossier refusé) : ce n'est pas une suppression.
+    /// </summary>
+    private bool Rejected(Guid id, string path)
+    {
+        var bad = folder.Unreadable;
+        if (bad.Count == 0) return false;
+        if (bad.Contains(id)) return true;
+        return state.Directories.Values.Any(d => bad.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path) && !FolderPaths.Same(path, d.Path));
+    }
+
+    /// <summary>
+    /// Un membre retiré garde les anciennes clés : il pourrait déposer un fichier chiffré avec une ancienne version de clé.
+    /// Une nouveauté écrite avec une version de clé dépassée par quelqu'un qui n'a plus le droit d'écrire est refusée.
+    /// </summary>
+    private string? StaleWriter(RemoteEntry r)
+    {
+        var current = folder.Journal.Current;
+        if (r.KeyVersion >= current.KeyVersion) return null;
+        if (r.AuthorSid is not null && Keys.RoleExtensions.CanWrite(current.Member(r.AuthorSid)?.Role ?? Keys.Role.Reader)) return null;
+        return $"refusé : écrit avec une ancienne clé (v{r.KeyVersion}) par {r.AuthorSid ?? "un auteur inconnu"}, qui n'a plus le droit d'écrire";
+    }
+
     private bool LocallyModified(SyncItem item, LocalFile lf)
     {
         if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
@@ -635,11 +806,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)
     {
-        var buffer = new MemoryStream();
-        content.CopyTo(buffer);
-        var hash = Convert.ToHexString(SHA256.HashData(buffer.ToArray()));
-        buffer.Position = 0;
-        return (folder.Write(name, buffer, modified, id, expectedTag), hash);
+        // Le fichier est lu une seule fois, en flux : l'empreinte se calcule pendant le chiffrement.
+        using var hashing = new Crypto.HashingReadStream(content);
+        var entry = folder.Write(name, hashing, modified, id, expectedTag);
+        return (entry, Convert.ToHexString(hashing.Hash()));
     }
 
     private void UploadConflictCopy(string localName, List<SyncAction> actions)
@@ -675,6 +845,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         item.Name = r.Name;
         item.BaseTag = r.VersionTag;
+        item.ContentTag = null;
         item.LocalHash = null;
         item.HydratedAt = null;
     }

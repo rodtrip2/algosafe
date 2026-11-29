@@ -1,0 +1,312 @@
+using System.Text.Json;
+using Algosafe.Core.Crypto;
+using Algosafe.Core.Keys;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Core.Services;
+
+/// <summary>
+/// Un service : son cadre de santé (identité de signature + clé de récupération) et ses membres.
+/// Être membre d'un service ne donne aucun accès : cela sert seulement de service par défaut à la création d'un dossier.
+/// </summary>
+public sealed record ServiceEntry(string Name, string CadreSid, byte[] CadreSigningKey, RecoveryPublicKey CadreRecovery,
+    IReadOnlyList<string> Members);
+
+/// <summary>Signature d'une entrée de la liste des services.</summary>
+public sealed record ServiceSignature(string Sid, byte[] Signature);
+
+/// <summary>
+/// Une version de la liste des services, stockée dans <c>.algosafe-services/NNNNNN.json</c> à côté des dossiers.
+/// Le cadre de pôle la signe ; un cadre de santé peut seulement changer les membres de son service ;
+/// deux cadres de santé ensemble peuvent remplacer un cadre de pôle qui a perdu sa clé (décision du 25/11).
+/// </summary>
+public sealed record ServiceListRecord(
+    int Format,
+    long Sequence,
+    string PoleSid,
+    byte[] PoleSigningKey,
+    RecoveryPublicKey PoleRecovery,
+    RecoveryPublicKey? LastResort,
+    IReadOnlyList<ServiceEntry> Services,
+    string Change,
+    byte[]? PreviousHash,
+    DateTimeOffset Timestamp,
+    IReadOnlyList<ServiceSignature> Signatures)
+{
+    public ServiceEntry? Service(string? name) =>
+        name is null ? null : Services.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
+    public static ServiceListRecord FromJson(byte[] json) =>
+        JsonSerializer.Deserialize<ServiceListRecord>(json, Json.Options) ?? throw new InvalidDataException("Liste des services vide.");
+    public byte[] SignedBytes() => Primitives.Concat("ALGS-services-v1"u8.ToArray(), (this with { Signatures = [] }).ToJson());
+    public byte[] Hash() => Primitives.Sha256(ToJson());
+
+    /// <summary>
+    /// Clés de récupération attendues pour un dossier de ce service : cadre de santé, cadre de pôle,
+    /// et clé de dernier recours si elle existe. Null si le service est inconnu.
+    /// </summary>
+    public IReadOnlyList<RecoveryPublicKey>? RecoveryFor(string service)
+    {
+        var s = Service(service);
+        if (s is null) return null;
+        var keys = new List<RecoveryPublicKey> { s.CadreRecovery, PoleRecovery };
+        if (LastResort is not null) keys.Add(LastResort);
+        return keys;
+    }
+
+    /// <summary>Services dont le compte est cadre ou membre (pour choisir le service par défaut d'un nouveau dossier).</summary>
+    public IEnumerable<ServiceEntry> ServicesOf(string sid) => Services.Where(s => s.CadreSid == sid || s.Members.Contains(sid));
+}
+
+/// <summary>Règles de modification de la liste des services.</summary>
+public static class ServiceRules
+{
+    public const int CurrentFormat = 1;
+
+    /// <summary>Première version, créée et signée par le premier cadre de pôle, désigné par le déployeur.</summary>
+    public static ServiceListRecord Create(SigningKey poleKey, string poleSid, RecoveryPublicKey poleRecovery, RecoveryPublicKey? lastResort)
+    {
+        var record = new ServiceListRecord(CurrentFormat, 1, poleSid, poleKey.PublicKey, poleRecovery, lastResort, [],
+            "Création de la liste des services", null, DateTimeOffset.UtcNow, []);
+        return Sign(record, poleSid, poleKey);
+    }
+
+    /// <summary>Prépare la version suivante (non signée) à partir de la version courante.</summary>
+    public static ServiceListRecord Next(ServiceListRecord current, string change, Func<ServiceListRecord, ServiceListRecord> edit)
+    {
+        var next = edit(current) with
+        {
+            Sequence = current.Sequence + 1, PreviousHash = current.Hash(), Timestamp = DateTimeOffset.UtcNow,
+            Change = change, Signatures = [],
+        };
+        CheckShape(next);
+        return next;
+    }
+
+    public static ServiceListRecord Sign(ServiceListRecord record, string sid, SigningKey key)
+    {
+        if (record.Signatures.Any(s => s.Sid == sid)) throw new InvalidOperationException("Vous avez déjà signé cette modification.");
+        return record with { Signatures = record.Signatures.Append(new ServiceSignature(sid, key.Sign(record.SignedBytes()))).ToList() };
+    }
+
+    // ---------- Modifications courantes ----------
+
+    public static ServiceListRecord AddService(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
+    {
+        if (current.Service(name) is not null) throw new InvalidOperationException($"Le service « {name} » existe déjà.");
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Nom de service vide.");
+        return Next(current, $"Service « {name} » ajouté", c => c with
+        {
+            Services = c.Services.Append(new ServiceEntry(name.Trim(), cadreSid, cadreSigningKey, cadreRecovery, [])).ToList(),
+        });
+    }
+
+    public static ServiceListRecord ChangeCadre(ServiceListRecord current, string service, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
+    {
+        var s = current.Service(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        return Next(current, $"Nouveau cadre de santé pour « {s.Name} »", c => c with
+        {
+            Services = c.Services.Select(x => x.Name == s.Name
+                ? x with { CadreSid = cadreSid, CadreSigningKey = cadreSigningKey, CadreRecovery = cadreRecovery } : x).ToList(),
+        });
+    }
+
+    public static ServiceListRecord SetMember(ServiceListRecord current, string service, string sid, bool member)
+    {
+        var s = current.Service(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        var members = s.Members.Where(m => m != sid).ToList();
+        if (member) members.Add(sid);
+        return Next(current, $"{sid} {(member ? "ajouté au" : "retiré du")} service « {s.Name} »", c => c with
+        {
+            Services = c.Services.Select(x => x.Name == s.Name ? x with { Members = members } : x).ToList(),
+        });
+    }
+
+    /// <summary>Passation du rôle de cadre de pôle (signée par le cadre de pôle sortant, ou par deux cadres de santé si sa clé est perdue).</summary>
+    public static ServiceListRecord ChangePole(ServiceListRecord current, string sid, byte[] signingKey, RecoveryPublicKey recovery) =>
+        Next(current, $"Nouveau cadre de pôle : {sid}", c => c with { PoleSid = sid, PoleSigningKey = signingKey, PoleRecovery = recovery });
+
+    public static ServiceListRecord SetLastResort(ServiceListRecord current, RecoveryPublicKey? lastResort) =>
+        Next(current, lastResort is null ? "Clé de dernier recours retirée" : $"Clé de dernier recours « {lastResort.Label} »",
+            c => c with { LastResort = lastResort });
+
+    // ---------- Vérification ----------
+
+    public static void VerifyGenesis(ServiceListRecord first)
+    {
+        Require(first.Format == CurrentFormat, "Format de liste des services non pris en charge.");
+        Require(first.Sequence == 1 && first.PreviousHash is null, "Première version de la liste des services invalide.");
+        CheckShape(first);
+        Require(ValidSigners(first, s => s == first.PoleSid ? first.PoleSigningKey : null).Contains(first.PoleSid),
+            "La première version doit être signée par le cadre de pôle.");
+    }
+
+    /// <summary>Qui peut faire quoi : voir la description de <see cref="ServiceListRecord"/>.</summary>
+    public static void VerifySuccessor(ServiceListRecord previous, ServiceListRecord next)
+    {
+        Require(next.Format == CurrentFormat, "Format de liste des services non pris en charge.");
+        Require(next.Sequence == previous.Sequence + 1, "Numéro de version inattendu.");
+        Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
+            "La version ne cite pas la précédente : liste falsifiée ou incomplète.");
+        CheckShape(next);
+        var signers = ValidSigners(next, sid => KeyIn(previous, sid));
+        Require(signers.Count > 0, "Aucune signature valide.");
+        if (signers.Contains(previous.PoleSid)) return; // le cadre de pôle peut tout modifier
+
+        var cadres = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid)).ToHashSet();
+        bool poleOnly = Same(next.Services, previous.Services) && Same(next.LastResort, previous.LastResort);
+        if (cadres.Count >= 2 && poleOnly && next.PoleSid != previous.PoleSid) return; // clé de pôle perdue
+
+        // Un cadre de santé : seulement les membres de son service.
+        foreach (var sid in cadres)
+        {
+            var expected = next.Services.Select(s =>
+            {
+                var before = previous.Service(s.Name);
+                return before is not null && before.CadreSid == sid ? s with { Members = before.Members } : s;
+            }).ToList();
+            if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort)) return;
+        }
+        throw new InvalidDataException("Modification de la liste des services non autorisée pour ses signataires.");
+    }
+
+    private static byte[]? KeyIn(ServiceListRecord r, string sid) =>
+        sid == r.PoleSid ? r.PoleSigningKey : r.Services.FirstOrDefault(s => s.CadreSid == sid)?.CadreSigningKey;
+
+    private static HashSet<string> ValidSigners(ServiceListRecord r, Func<string, byte[]?> keyOf)
+    {
+        var bytes = r.SignedBytes();
+        return r.Signatures.Where(s => keyOf(s.Sid) is { } k && SigningPublicKey.Verify(k, bytes, s.Signature))
+            .Select(s => s.Sid).ToHashSet();
+    }
+
+    private static void CheckShape(ServiceListRecord r)
+    {
+        Require(r.Services.Select(s => s.Name.ToUpperInvariant()).Distinct().Count() == r.Services.Count, "Service en double.");
+        Require(r.Services.All(s => s.Members.Distinct().Count() == s.Members.Count), "Membre en double dans un service.");
+    }
+
+    private static bool SamePole(ServiceListRecord a, ServiceListRecord b) =>
+        a.PoleSid == b.PoleSid && a.PoleSigningKey.AsSpan().SequenceEqual(b.PoleSigningKey) && Same(a.PoleRecovery, b.PoleRecovery);
+
+    private static bool Same<T>(T a, T b) =>
+        JsonSerializer.SerializeToUtf8Bytes(a, Json.Options).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(b, Json.Options));
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+}
+
+/// <summary>
+/// La liste des services sur le partage : toutes les versions, vérifiées depuis la première, dont l'empreinte
+/// est épinglée sur chaque poste (à l'installation, ou à la première ouverture).
+/// </summary>
+public sealed class ServiceDirectory
+{
+    public const string DefaultName = ".algosafe-services";
+    public const string ProposalFile = "proposition.json";
+    private readonly List<ServiceListRecord> _versions;
+
+    private ServiceDirectory(string path, List<ServiceListRecord> versions) { Path = path; _versions = versions; }
+
+    public string Path { get; }
+    public IReadOnlyList<ServiceListRecord> Versions => _versions;
+    public ServiceListRecord Current => _versions[^1];
+    public ServiceListRecord? At(long sequence) => sequence >= 1 && sequence <= _versions.Count ? _versions[(int)sequence - 1] : null;
+
+    public static bool Exists(string path) => File.Exists(System.IO.Path.Combine(path, FileName(1)));
+
+    public static ServiceDirectory Create(string path, ServiceListRecord genesis)
+    {
+        ServiceRules.VerifyGenesis(genesis);
+        if (Exists(path)) throw new InvalidOperationException("La liste des services existe déjà.");
+        Directory.CreateDirectory(path);
+        Write(path, genesis);
+        return new ServiceDirectory(path, [genesis]);
+    }
+
+    public static ServiceDirectory Load(string path, byte[]? pinnedGenesisHash = null)
+    {
+        if (!Exists(path)) throw new DirectoryNotFoundException("Pas de liste des services à cet emplacement : " + path);
+        var files = Directory.GetFiles(path, "??????.json").Order(StringComparer.Ordinal).ToList();
+        var versions = new List<ServiceListRecord>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Version {i + 1} manquante dans la liste des services.");
+            var r = ServiceListRecord.FromJson(File.ReadAllBytes(files[i]));
+            if (i == 0) ServiceRules.VerifyGenesis(r); else ServiceRules.VerifySuccessor(versions[^1], r);
+            versions.Add(r);
+        }
+        if (pinnedGenesisHash is not null && !versions[0].Hash().AsSpan().SequenceEqual(pinnedGenesisHash))
+            throw new InvalidDataException("La liste des services ne correspond pas à celle épinglée sur ce poste.");
+        return new ServiceDirectory(path, versions);
+    }
+
+    /// <summary>Ouvre la liste en l'épinglant à la première ouverture (comme les dossiers).</summary>
+    public static ServiceDirectory LoadPinned(string path, PinStore pins)
+    {
+        var first = Load(path);
+        var pinned = pins.GetNamed(PinName(path));
+        if (pinned is null) { pins.SetNamed(PinName(path), first.Versions[0].Hash()); return first; }
+        return Load(path, pinned);
+    }
+
+    /// <summary>
+    /// Épingle la liste au déploiement, avec l'empreinte affichée par <c>services creer</c> (au moins 16 caractères,
+    /// comparée en entier si elle est complète) : la première ouverture ne fait plus confiance à ce qu'elle trouve.
+    /// Refuse une liste différente de l'empreinte, ou d'une liste déjà épinglée sur ce poste.
+    /// </summary>
+    public static ServiceDirectory PinExplicit(string path, PinStore pins, string fingerprint)
+    {
+        var expected = fingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
+        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        var directory = Load(path);
+        var actual = Convert.ToHexString(directory.Versions[0].Hash());
+        if (!actual.StartsWith(expected, StringComparison.Ordinal))
+            throw new InvalidDataException("Cette liste des services ne correspond pas à l'empreinte donnée : elle n'est pas épinglée.");
+        if (pins.GetNamed(PinName(path)) is { } already && !already.AsSpan().SequenceEqual(directory.Versions[0].Hash()))
+            throw new InvalidDataException("Une autre liste des services est déjà épinglée sur ce poste pour cet emplacement.");
+        pins.SetNamed(PinName(path), directory.Versions[0].Hash());
+        return directory;
+    }
+
+    /// <summary>Nom de l'épingle d'une liste, propre à son emplacement (une liste remplacée au même endroit est refusée).</summary>
+    public static string PinName(string path) =>
+        "services-" + Convert.ToHexString(Primitives.Sha256(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).TrimEnd('\\', '/').ToUpperInvariant())))[..16];
+
+    public void Append(ServiceListRecord next)
+    {
+        ServiceRules.VerifySuccessor(Current, next);
+        Write(Path, next);
+        _versions.Add(next);
+        var proposal = System.IO.Path.Combine(Path, ProposalFile);
+        if (File.Exists(proposal)) File.Delete(proposal);
+    }
+
+    // ---------- Proposition en attente d'une seconde signature (remplacement du cadre de pôle) ----------
+
+    public ServiceListRecord? Proposal
+    {
+        get
+        {
+            var p = System.IO.Path.Combine(Path, ProposalFile);
+            if (!File.Exists(p)) return null;
+            var r = ServiceListRecord.FromJson(File.ReadAllBytes(p));
+            return r.Sequence == Current.Sequence + 1 ? r : null;
+        }
+    }
+
+    public void Propose(ServiceListRecord partiallySigned) =>
+        File.WriteAllBytes(System.IO.Path.Combine(Path, ProposalFile), partiallySigned.ToJson());
+
+    private static string FileName(long sequence) => $"{sequence:D6}.json";
+
+    private static void Write(string path, ServiceListRecord r)
+    {
+        using var fs = new FileStream(System.IO.Path.Combine(path, FileName(r.Sequence)), FileMode.CreateNew, FileAccess.Write);
+        fs.Write(r.ToJson());
+    }
+}

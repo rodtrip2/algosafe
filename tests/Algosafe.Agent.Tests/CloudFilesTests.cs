@@ -93,7 +93,48 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         File.Delete(renamed);
         _agent.SyncNow();
         Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
-        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille")));
+        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
+    }
+
+    [Fact]
+    public void LargeFileOpensInSeveralBlocksAndGoesBackEncrypted()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        var content = new byte[5 * 1024 * 1024 + 4321]; // plusieurs blocs de 1 Mio, dernier bloc partiel
+        new Random(7).NextBytes(content);
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            FolderJournal.Create(folderPath, record);
+            using var folder = new SecureFolder(folderPath, FolderJournal.Load(folderPath), ring, identities.OpenOwn(protector), protector.CurrentUserSid);
+            folder.Write("Grand fichier fictif.bin", new MemoryStream(content), DateTimeOffset.UtcNow);
+        }
+
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+        var config = new AgentConfig { LocalRoot = Path.Combine(_base, "local"), PurgeMinutes = 0 };
+        _agent = new FolderAgent(new FolderLink(folderPath, "Essai"), config, protector, output.WriteLine);
+        _agent.SyncNow();
+        var local = Path.Combine(_base, "local", "Essai", "Grand fichier fictif.bin");
+        Assert.Equal(content.Length, new FileInfo(local).Length);
+        Assert.Equal(content, File.ReadAllBytes(local));
+
+        // Modifié localement (un octet au milieu) : renvoyé, puis relu depuis le partage à l'identique.
+        content[3 * 1024 * 1024] ^= 0xFF;
+        File.WriteAllBytes(local, content);
+        _agent.SyncNow();
+        using var check = new SecureFolder(folderPath, FolderJournal.Load(folderPath),
+            FolderKeys.Unlock(FolderJournal.Load(folderPath).Current, protector), identities.OpenOwn(protector), protector.CurrentUserSid);
+        var back = new MemoryStream();
+        check.DecryptTo(check.List().Single().FileId, back);
+        Assert.Equal(content, back.ToArray());
     }
 
     [Fact]

@@ -19,6 +19,11 @@
     <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.371" PrivateAssets="all" />
   </ItemGroup>
 
+  <!-- Clé publique de publication de l'éditeur, épinglée dans l'agent (fichier ajouté au dépôt par l'éditeur). -->
+  <ItemGroup Condition="Exists('publication.pub.json')">
+    <EmbeddedResource Include="publication.pub.json" LogicalName="publication.pub.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Algosafe.Agent.Tests" />
   </ItemGroup>

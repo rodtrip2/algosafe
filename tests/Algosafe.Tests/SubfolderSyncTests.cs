@@ -61,7 +61,7 @@ public partial class SyncEngineTests
     }
 
     [Fact]
-    public void MovingAFileBetweenSubfoldersDoesNotReencrypt()
+    public void MovingAFileBetweenSubfoldersKeepsItsIdAndSignsTheNewLocation()
     {
         var (claire, cv) = Agent(_claireFolder, "Claire");
         var (marc, mv) = Agent(_marcFolder, "Marc");
@@ -70,13 +70,15 @@ public partial class SyncEngineTests
         cv.UserWrites("A/note.txt", "contenu");
         claire.Reconcile();
         marc.Reconcile();
-        var tag = _claireFolder.List().Single().VersionTag;
+        var before = _claireFolder.List().Single();
 
         cv.Move("A/note.txt", "B/note.txt");
         claire.Reconcile();
         var e = _claireFolder.List().Single();
         Assert.Equal("B/note.txt", e.Name);
-        Assert.Equal(tag, e.VersionTag);
+        Assert.Equal(before.FileId, e.FileId);
+        Assert.NotEqual(before.VersionTag, e.VersionTag); // resigné pour son nouvel emplacement
+        Assert.Empty(_claireFolder.ListVersions(e.FileId)); // un déplacement ne crée pas de version précédente
 
         marc.Reconcile();
         Assert.Equal(["B/note.txt"], mv.Files.Keys);
