@@ -146,14 +146,14 @@ folder. There can be several.
    the installation wizard, `algosafe-agent installer --parc \\server\share\.algosafe-parc --parc-empreinte <hex>`,
    or "Settings…" on a PC already installed. Without a pin, the fleet settings are ignored: an installer can
    have a program installed on the PCs, so they are never adopted on first opening.
-   **The simplest way**: in "Manage the fleet…", **"Create the installation program for the PCs…"** creates a folder
-   (by default `\\server\share\algosafe-installation`) with the agent of your version and `installer-algosafe.cmd`,
+   **The simplest way**: in "Manage the fleet…", **"Create the installation program for the PCs…"** directly opens the choice
+   of location (a folder on the share or a USB drive) and saves there the agent of your version and `installer-algosafe.cmd`,
    which already contains the location and fingerprint of the fleet (and of the department list if your PC follows
    one; a network drive is replaced by its `\\server\share` path). On each PC, double-clicking this script installs
    Algosafe without administrator rights; details are shown only if it fails (also in
-   `%TEMP%\algosafe-installation.txt`). Once per person: later versions arrive through approved updates. The folder
-   holds no secret, but **only installers must be able to modify it**: anyone who can write there could replace the
-   program installed on the PCs.
+   `%TEMP%\algosafe-installation.txt`). Once per person: later versions arrive through approved updates. It
+   holds no secret, but on the share **only installers must be able to modify the folder** (anyone who can write there
+   could replace the program installed on the PCs); a USB drive stays under the installer's control.
 3. **"Manage the fleet…"** (installers only):
    - settings for the whole fleet, each one left free or imposed: people without a domain (allowed or forbidden),
      available offline (allowed or forbidden), maximum offline duration (7, 14 or 30 days), paranoid mode (imposed

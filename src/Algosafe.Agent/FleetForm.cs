@@ -81,7 +81,15 @@ internal sealed class FleetForm : Form
     /// <summary>Dossier prêt à l'emploi : l'agent de cette version et un script qui l'installe relié à ce parc.</summary>
     private void CreateInstallKit()
     {
-        using var dlg = new InstallKitDialog(_config, _fleet);
+        // Choix direct de l'emplacement : un dossier (partage, PC) ou une clé USB.
+        using var pick = new FolderBrowserDialog
+        {
+            Description = T("Où enregistrer le programme d'installation ? Un dossier du partage ou une clé USB.", "Where to save the installation program? A folder on the share or a USB drive."),
+            UseDescriptionForTitle = true, ShowNewFolderButton = true,
+            InitialDirectory = Path.GetDirectoryName(Path.GetFullPath(_fleet.Path).TrimEnd('\\')) ?? "",
+        };
+        if (pick.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new InstallKitDialog(_config, _fleet, pick.SelectedPath);
         if (dlg.ShowDialog(this) == DialogResult.OK) _status.Text = dlg.Done ?? "";
     }
 
@@ -474,7 +482,7 @@ internal sealed class InstallKitDialog : SimpleDialog
     private readonly TextBox _target = new() { Width = 420 };
     private readonly CheckBox _desktop = new() { AutoSize = true, Text = T("Icône Algosafe sur le Bureau des postes", "Algosafe icon on the PCs' Desktop") };
 
-    public InstallKitDialog(AgentConfig config, FleetDirectory fleet)
+    public InstallKitDialog(AgentConfig config, FleetDirectory fleet, string target)
         : base(T("Programme d'installation des postes", "Installation program for the PCs"), T("Créer", "Create"))
     {
         _fleet = fleet;
@@ -484,16 +492,16 @@ internal sealed class InstallKitDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
-            Text = T($"Un dossier est créé avec l'agent {Program.Version} et « {ScriptName} ». Sur chaque poste, un double-clic sur ce script installe Algosafe " +
+            Text = T($"L'agent {Program.Version} et « {ScriptName} » sont enregistrés à l'emplacement choisi. Sur chaque poste, un double-clic sur ce script installe Algosafe " +
                      "(sans droit administrateur) et le relie à ce parc : il suivra vos réglages et les versions que vous validez. " +
-                     "Choisissez un dossier que les postes peuvent lire, par exemple sur le partage.\n\n" +
-                     "Ce dossier ne doit être modifiable que par les installateurs : quiconque peut y écrire pourrait remplacer le programme installé sur les postes.",
-                     $"A folder is created with agent {Program.Version} and \"{ScriptName}\". On each PC, double-clicking this script installs Algosafe " +
+                     "Sur le partage, ce dossier ne doit être modifiable que par les installateurs : quiconque peut y écrire pourrait remplacer le programme installé sur les postes. " +
+                     "Une clé USB doit rester sous votre contrôle, pour la même raison.",
+                     $"Agent {Program.Version} and \"{ScriptName}\" are saved in the chosen location. On each PC, double-clicking this script installs Algosafe " +
                      "(no administrator rights) and links it to this fleet: it will follow your settings and the versions you approve. " +
-                     "Choose a folder the PCs can read, for example on the share.\n\n" +
-                     "Only installers must be able to modify this folder: anyone who can write there could replace the program installed on the PCs."),
+                     "On the share, only installers must be able to modify this folder: anyone who can write there could replace the program installed on the PCs. " +
+                     "A USB drive must stay under your control, for the same reason."),
         });
-        _target.Text = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(fleet.Path).TrimEnd('\\'))!, "algosafe-installation");
+        _target.Text = target;
         var browse = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
         browse.Click += (_, _) =>
         {

@@ -139,14 +139,15 @@ dossier. Il peut y en avoir plusieurs.
    l'assistant d'installation, `algosafe-agent installer --parc \\serveur\partage\.algosafe-parc --parc-empreinte <hex>`,
    ou « Réglages… » sur un poste déjà installé. Sans épingle, les réglages du parc sont ignorés : un installateur peut
    faire installer un programme sur les postes, ils ne sont donc jamais adoptés à la première ouverture.
-   **Le plus simple** : dans « Gérer le parc… », **« Créer le programme d'installation des postes… »** crée un dossier
-   (par défaut `\\serveur\partage\algosafe-installation`) avec l'agent de votre version et `installer-algosafe.cmd`,
+   **Le plus simple** : dans « Gérer le parc… », **« Créer le programme d'installation des postes… »** ouvre directement le choix
+   de l'emplacement (dossier du partage ou clé USB) et y enregistre l'agent de votre version et `installer-algosafe.cmd`,
    qui contient déjà l'emplacement et l'empreinte du parc (et de la liste des services si votre poste en suit une ; un
    lecteur réseau est remplacé par son chemin `\\serveur\partage`). Sur chaque poste, un double-clic sur ce script
    installe Algosafe sans droit administrateur ; le détail ne s'affiche qu'en cas d'échec (aussi dans
    `%TEMP%\algosafe-installation.txt`). Une fois par personne : les versions suivantes arrivent par les mises à jour
-   validées. Le dossier ne contient aucun secret, mais il ne doit être **modifiable que par les installateurs** :
-   quiconque peut y écrire pourrait remplacer le programme installé sur les postes.
+   validées. Il ne contient aucun secret, mais sur le partage le dossier ne doit être **modifiable que par les
+   installateurs** (quiconque peut y écrire pourrait remplacer le programme installé sur les postes) ; une clé USB
+   reste sous le contrôle de l'installateur.
 3. **« Gérer le parc… »** (installateurs seulement) :
    - réglages pour tout le parc, chacun « Libre » ou imposé : personnes sans domaine (autorisées ou interdites),
      disponible hors ligne (autorisé ou interdit), durée hors ligne maximale (7, 14 ou 30 jours), mode parano (imposé
