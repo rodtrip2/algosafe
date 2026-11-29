@@ -25,6 +25,8 @@ public static class Program
                                                          Poste hors domaine : crée votre identité et affiche son code papier
           algosafe identite sans-domaine restaurer --annuaire <dossier> --id <K-...>
                                                          Retrouve votre identité sur un nouveau poste (code papier demandé)
+          algosafe identite sans-domaine protection compte-windows|tpm|cle-de-securite [--certificat <empreinte>]
+                                                         Change ce qui protège vos clés sur ce poste
           algosafe recuperation creer --nom <nom> --sortie <dossier>
                                                          Crée une clé de récupération et affiche son code papier
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
@@ -104,6 +106,7 @@ public static class Program
                 case ("identite", "afficher"): return ShowIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "creer": return CreateOffDomainIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "restaurer": return RestoreOffDomainIdentity(a);
+                case ("identite", "sans-domaine") when a.Positional(2) == "protection": return ChangeOffDomainProtection(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
@@ -209,6 +212,27 @@ public static class Program
         var local = OffDomainIdentity.Restore(record, Passphrase($"Code papier de {record.Name} : "), new WindowsAccountKeyProtection());
         PcIdentity.Save(new PcIdentityFile(local, record));
         Console.WriteLine($"Identité retrouvée sur ce poste : {record.Name} ({record.Sid}).");
+        return 0;
+    }
+
+    private static int ChangeOffDomainProtection(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Commande réservée à Windows.");
+        ILocalKeyProtection to = a.RequirePositional(3, "protection") switch
+        {
+            "compte-windows" => new WindowsAccountKeyProtection(),
+            "tpm" => TpmKeyProtection.IsAvailable() ? new TpmKeyProtection() : throw new InvalidOperationException("Aucune puce TPM utilisable sur ce poste."),
+            "cle-de-securite" => new SmartCardKeyProtection(a.Option("certificat")
+                ?? SmartCardKeyProtection.Candidates() switch
+                {
+                    [var only] => only.Thumbprint,
+                    [] => throw new InvalidOperationException("Aucune clé de sécurité trouvée (certificat RSA sur carte à puce, ex. YubiKey PIV 9d)."),
+                    var many => throw new ArgumentException("Plusieurs certificats : précisez --certificat parmi " + string.Join(", ", many.Select(c => $"{c.Thumbprint} ({c.Subject})"))),
+                }),
+            var other => throw new ArgumentException($"Protection inconnue : {other}."),
+        };
+        PcIdentity.ChangeProtection(to);
+        Console.WriteLine($"Clés de votre identité désormais protégées par : {to.Kind}.");
         return 0;
     }
 

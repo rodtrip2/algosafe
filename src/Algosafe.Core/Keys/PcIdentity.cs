@@ -58,6 +58,8 @@ public static class PcIdentity
     public static ILocalKeyProtection Protection(string kind) => kind switch
     {
         "compte-windows" => new WindowsAccountKeyProtection(),
+        TpmKeyProtection.KindName => new TpmKeyProtection(),
+        _ when kind.StartsWith(SmartCardKeyProtection.KindPrefix, StringComparison.Ordinal) => new SmartCardKeyProtection(kind[SmartCardKeyProtection.KindPrefix.Length..]),
         _ => throw new NotSupportedException($"Protection « {kind} » non disponible dans cette version d'Algosafe."),
     };
 
@@ -92,9 +94,29 @@ public static class PcIdentity
         lock (Gate)
         {
             file.Save(DefaultFile);
-            _own?.Dispose();
-            _own = null;
+            _own = null; // pas de Dispose : un protecteur déjà remis peut encore la tenir
             _file = null;
+        }
+    }
+
+    /// <summary>Protection actuelle de l'identité sans domaine de ce poste (null s'il n'y en a pas).</summary>
+    public static string? CurrentProtection => PcIdentityFile.Load(DefaultFile)?.Local.Protection;
+
+    /// <summary>
+    /// Change la protection des clés privées (compte Windows, TPM, clé de sécurité) sans changer d'identité.
+    /// Le nouveau fichier est vérifié (rouvert avec la nouvelle protection) avant de remplacer l'ancien.
+    /// </summary>
+    public static void ChangeProtection(ILocalKeyProtection to)
+    {
+        lock (Gate)
+        {
+            var file = PcIdentityFile.Load(DefaultFile) ?? throw new InvalidOperationException("Pas d'identité sans domaine sur ce poste.");
+            var moved = OffDomainIdentity.Reprotect(file.Local, Protection(file.Local.Protection), to);
+            using (OffDomainIdentity.Open(moved, to)) { }
+            var updated = file with { Local = moved };
+            updated.Save(DefaultFile, replace: true);
+            // Mêmes clés : l'identité déjà ouverte (et tenue par les dossiers ouverts) reste valable.
+            if (_own is not null) _file = updated;
         }
     }
 
