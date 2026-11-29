@@ -3,6 +3,7 @@ using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Services;
 
@@ -39,7 +40,7 @@ public sealed record ServiceListRecord(
 
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static ServiceListRecord FromJson(byte[] json) =>
-        JsonSerializer.Deserialize<ServiceListRecord>(json, Json.Options) ?? throw new InvalidDataException("Liste des services vide.");
+        JsonSerializer.Deserialize<ServiceListRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Liste des services vide.", "Empty department list."));
     public byte[] SignedBytes() => Primitives.Concat("ALGS-services-v1"u8.ToArray(), (this with { Signatures = [] }).ToJson());
     public byte[] Hash() => Primitives.Sha256(ToJson());
 
@@ -87,7 +88,7 @@ public static class ServiceRules
 
     public static ServiceListRecord Sign(ServiceListRecord record, string sid, SigningKey key)
     {
-        if (record.Signatures.Any(s => s.Sid == sid)) throw new InvalidOperationException("Vous avez déjà signé cette modification.");
+        if (record.Signatures.Any(s => s.Sid == sid)) throw new InvalidOperationException(T("Vous avez déjà signé cette modification.", "You have already signed this change."));
         return record with { Signatures = record.Signatures.Append(new ServiceSignature(sid, key.Sign(record.SignedBytes()))).ToList() };
     }
 
@@ -95,8 +96,8 @@ public static class ServiceRules
 
     public static ServiceListRecord AddService(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
     {
-        if (current.Service(name) is not null) throw new InvalidOperationException($"Le service « {name} » existe déjà.");
-        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Nom de service vide.");
+        if (current.Service(name) is not null) throw new InvalidOperationException(T($"Le service « {name} » existe déjà.", $"The department \"{name}\" already exists."));
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException(T("Nom de service vide.", "Empty department name."));
         return Next(current, $"Service « {name} » ajouté", c => c with
         {
             Services = c.Services.Append(new ServiceEntry(name.Trim(), cadreSid, cadreSigningKey, cadreRecovery, [])).ToList(),
@@ -105,7 +106,7 @@ public static class ServiceRules
 
     public static ServiceListRecord ChangeCadre(ServiceListRecord current, string service, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
     {
-        var s = current.Service(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
         return Next(current, $"Nouveau responsable de service pour « {s.Name} »", c => c with
         {
             Services = c.Services.Select(x => x.Name == s.Name
@@ -115,7 +116,7 @@ public static class ServiceRules
 
     public static ServiceListRecord SetMember(ServiceListRecord current, string service, string sid, bool member)
     {
-        var s = current.Service(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
         var members = s.Members.Where(m => m != sid).ToList();
         if (member) members.Add(sid);
         return Next(current, $"{sid} {(member ? "ajouté au" : "retiré du")} service « {s.Name} »", c => c with
@@ -137,19 +138,19 @@ public static class ServiceRules
     public static void VerifyGenesis(ServiceListRecord first)
     {
         Require(first.Format == CurrentFormat, "Format de liste des services non pris en charge.");
-        Require(first.Sequence == 1 && first.PreviousHash is null, "Première version de la liste des services invalide.");
+        Require(first.Sequence == 1 && first.PreviousHash is null, T("Première version de la liste des services invalide.", "Invalid first version of the department list."));
         CheckShape(first);
         Require(ValidSigners(first, s => s == first.PoleSid ? first.PoleSigningKey : null).Contains(first.PoleSid),
-            "La première version doit être signée par le responsable des services.");
+            T("La première version doit être signée par le responsable des services.", "The first version must be signed by the departments manager."));
     }
 
     /// <summary>Qui peut faire quoi : voir la description de <see cref="ServiceListRecord"/>.</summary>
     public static void VerifySuccessor(ServiceListRecord previous, ServiceListRecord next)
     {
         Require(next.Format == CurrentFormat, "Format de liste des services non pris en charge.");
-        Require(next.Sequence == previous.Sequence + 1, "Numéro de version inattendu.");
+        Require(next.Sequence == previous.Sequence + 1, T("Numéro de version inattendu.", "Unexpected version number."));
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
-            "La version ne cite pas la précédente : liste falsifiée ou incomplète.");
+            T("La version ne cite pas la précédente : liste falsifiée ou incomplète.", "The version does not cite the previous one: list forged or incomplete."));
         CheckShape(next);
         var signers = ValidSigners(next, sid => KeyIn(previous, sid));
         Require(signers.Count > 0, "Aucune signature valide.");
@@ -169,7 +170,7 @@ public static class ServiceRules
             }).ToList();
             if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort)) return;
         }
-        throw new InvalidDataException("Modification de la liste des services non autorisée pour ses signataires.");
+        throw new InvalidDataException(T("Modification de la liste des services non autorisée pour ses signataires.", "Change to the department list not allowed for its signers."));
     }
 
     private static byte[]? KeyIn(ServiceListRecord r, string sid) =>
@@ -222,7 +223,7 @@ public sealed class ServiceDirectory
     public static ServiceDirectory Create(string path, ServiceListRecord genesis)
     {
         ServiceRules.VerifyGenesis(genesis);
-        if (Exists(path)) throw new InvalidOperationException("La liste des services existe déjà.");
+        if (Exists(path)) throw new InvalidOperationException(T("La liste des services existe déjà.", "The department list already exists."));
         Directory.CreateDirectory(path);
         Write(path, genesis);
         return new ServiceDirectory(path, [genesis]);
@@ -230,18 +231,18 @@ public sealed class ServiceDirectory
 
     public static ServiceDirectory Load(string path, byte[]? pinnedGenesisHash = null)
     {
-        if (!Exists(path)) throw new DirectoryNotFoundException("Pas de liste des services à cet emplacement : " + path);
+        if (!Exists(path)) throw new DirectoryNotFoundException(T("Pas de liste des services à cet emplacement : ", "No department list at this location: ") + path);
         var files = Directory.GetFiles(path, "??????.json").Order(StringComparer.Ordinal).ToList();
         var versions = new List<ServiceListRecord>();
         for (int i = 0; i < files.Count; i++)
         {
-            if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Version {i + 1} manquante dans la liste des services.");
+            if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Version {i + 1} manquante dans la liste des services.", $"Version {i + 1} missing from the department list."));
             var r = ServiceListRecord.FromJson(File.ReadAllBytes(files[i]));
             if (i == 0) ServiceRules.VerifyGenesis(r); else ServiceRules.VerifySuccessor(versions[^1], r);
             versions.Add(r);
         }
         if (pinnedGenesisHash is not null && !versions[0].Hash().AsSpan().SequenceEqual(pinnedGenesisHash))
-            throw new InvalidDataException("La liste des services ne correspond pas à celle épinglée sur ce poste.");
+            throw new InvalidDataException(T("La liste des services ne correspond pas à celle épinglée sur ce poste.", "The department list does not match the one pinned on this PC."));
         return new ServiceDirectory(path, versions);
     }
 
@@ -262,13 +263,13 @@ public sealed class ServiceDirectory
     public static ServiceDirectory PinExplicit(string path, PinStore pins, string fingerprint)
     {
         var expected = fingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
-        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        if (expected.Length < 16) throw new ArgumentException(T("Empreinte trop courte : recopiez au moins 16 caractères.", "Fingerprint too short: copy at least 16 characters."));
         var directory = Load(path);
         var actual = Convert.ToHexString(directory.Versions[0].Hash());
         if (!actual.StartsWith(expected, StringComparison.Ordinal))
-            throw new InvalidDataException("Cette liste des services ne correspond pas à l'empreinte donnée : elle n'est pas épinglée.");
+            throw new InvalidDataException(T("Cette liste des services ne correspond pas à l'empreinte donnée : elle n'est pas épinglée.", "This department list does not match the fingerprint given: it is not pinned."));
         if (pins.GetNamed(PinName(path)) is { } already && !already.AsSpan().SequenceEqual(directory.Versions[0].Hash()))
-            throw new InvalidDataException("Une autre liste des services est déjà épinglée sur ce poste pour cet emplacement.");
+            throw new InvalidDataException(T("Une autre liste des services est déjà épinglée sur ce poste pour cet emplacement.", "Another department list is already pinned on this PC for this location."));
         pins.SetNamed(PinName(path), directory.Versions[0].Hash());
         return directory;
     }

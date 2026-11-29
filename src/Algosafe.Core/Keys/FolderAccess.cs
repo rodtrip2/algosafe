@@ -1,4 +1,5 @@
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -47,9 +48,9 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
 
     public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint, DateTimeOffset? expires = null)
     {
-        var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.");
+        var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.", "This person has no Algosafe signing key yet: they must first run the agent or the tool once."));
         if (!FingerprintMatches(publicKey, spokenFingerprint))
-            throw new UnauthorizedAccessException("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.");
+            throw new UnauthorizedAccessException(T("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.", "The fingerprint does not match this person's key in the directory. Do not add them, and tell the department manager."));
         return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key, expires));
     }
 
@@ -64,7 +65,7 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         return Change((journal, ring, key) =>
         {
             var (record, newRing) = FolderKeys.RemoveExpired(journal.Current, ring, now, protector, key)
-                ?? throw new IOException("Accès déjà retirés par un autre administrateur.");
+                ?? throw new IOException(T("Accès déjà retirés par un autre administrateur.", "Access already removed by another administrator."));
             newRing.Dispose();
             return record;
         });
@@ -89,12 +90,12 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     {
         var journal = loadJournal();
         var me = journal.Current.Member(protector.CurrentUserSid);
-        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.");
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.", "Only the folder's administrators can change the access list."));
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
         var next = edit(journal, ring, key);
         try { journal.Append(next); }
-        catch (IOException) { throw new IOException("Un autre administrateur vient de modifier la liste d'accès : recommencez."); }
+        catch (IOException) { throw new IOException(T("Un autre administrateur vient de modifier la liste d'accès : recommencez.", "Another administrator has just changed the access list: try again.")); }
         return next;
     }
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Backup;
 
@@ -21,8 +22,8 @@ public sealed record BackupKeyFile(Guid FolderId, IReadOnlyList<BackupEnvelope> 
 
 /// <summary>Sauvegarde arrêtée : trop de fichiers ont changé depuis l'instantané précédent (rançongiciel ?).</summary>
 public sealed class SuspiciousChangeException(int changed, int total)
-    : IOException($"{changed} fichier(s) sur {total} ont changé depuis la dernière sauvegarde (plus de 20 %) : sauvegarde arrêtée par précaution. " +
-                  "Vérifiez que les fichiers s'ouvrent normalement, puis forcez la sauvegarde.")
+    : IOException(T($"{changed} fichier(s) sur {total} ont changé depuis la dernière sauvegarde (plus de 20 %) : sauvegarde arrêtée par précaution. ", $"{changed} of {total} file(s) changed since the last backup (more than 20%): backup stopped as a precaution. ") +
+                  T("Vérifiez que les fichiers s'ouvrent normalement, puis forcez la sauvegarde.", "Check that the files open normally, then force the backup."))
 {
     public int Changed { get; } = changed;
     public int Total { get; } = total;
@@ -116,7 +117,7 @@ public static class BackupStore
                         if (key is null) input.CopyTo(output, 1 << 20);
                         else BackupObject.Seal(key, input, output, Convert.FromHexString(hash));
                         if (Convert.ToHexString(input.Hash()).ToLowerInvariant() != hash)
-                            throw new IOException($"{rel} a changé pendant la sauvegarde : il sera repris la prochaine fois.");
+                            throw new IOException(T($"{rel} a changé pendant la sauvegarde : il sera repris la prochaine fois.", $"{rel} changed during the backup: it will be picked up next time."));
                     }
                     newBytes += new FileInfo(tmp).Length;
                     File.Move(tmp, obj, overwrite: true);
@@ -200,7 +201,7 @@ public static class BackupStore
     {
         var root = FolderRoot(disk, snapshot.FolderId);
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
-            throw new InvalidOperationException("Le dossier de destination n'est pas vide : " + destination);
+            throw new InvalidOperationException(T("Le dossier de destination n'est pas vide : ", "The destination folder is not empty: ") + destination);
         byte[]? key = snapshot.Personal ? OpenPersonalKey(root, protector, personalCode) : null;
         try
         {
@@ -209,10 +210,10 @@ public static class BackupStore
                 // L'instantané vient d'un disque USB : un chemin avec « \ » passerait sous Windows pour un séparateur
                 // (« a\..\..\x ») et sortirait du dossier de destination.
                 if (e.Path.Split('/').Any(p => p is "" or "." or ".." || p.IndexOfAny([':', '\\']) >= 0))
-                    throw new InvalidDataException("Chemin interdit dans l'instantané : " + e.Path);
+                    throw new InvalidDataException(T("Chemin interdit dans l'instantané : ", "Forbidden path in the snapshot: ") + e.Path);
                 var dest = Path.GetFullPath(Path.Combine(destination, e.Path.Replace('/', Path.DirectorySeparatorChar)));
                 if (!dest.StartsWith(Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Chemin interdit dans l'instantané : " + e.Path);
+                    throw new InvalidDataException(T("Chemin interdit dans l'instantané : ", "Forbidden path in the snapshot: ") + e.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 var partial = dest + ".partiel";
                 try
@@ -224,16 +225,16 @@ public static class BackupStore
                         if (key is null) input.CopyTo(hashing, 1 << 20);
                         else BackupObject.Open(key, input, hashing, Convert.FromHexString(e.Hash));
                         if (Convert.ToHexString(hashing.Hash()).ToLowerInvariant() != e.Hash)
-                            throw new InvalidDataException("Fichier de sauvegarde altéré : " + e.Path);
+                            throw new InvalidDataException(T("Fichier de sauvegarde altéré : ", "Altered backup file: ") + e.Path);
                     }
                     File.Move(partial, dest);
                 }
-                catch (System.Security.Cryptography.CryptographicException) { throw new InvalidDataException("Fichier de sauvegarde altéré : " + e.Path); }
+                catch (System.Security.Cryptography.CryptographicException) { throw new InvalidDataException(T("Fichier de sauvegarde altéré : ", "Altered backup file: ") + e.Path); }
                 finally { if (File.Exists(partial)) File.Delete(partial); }
             }
             // Le dossier restauré doit avoir un journal valide.
             var journal = FolderJournal.Load(destination);
-            if (journal.Current.FolderId != snapshot.FolderId) throw new InvalidDataException("Le journal restauré concerne un autre dossier.");
+            if (journal.Current.FolderId != snapshot.FolderId) throw new InvalidDataException(T("Le journal restauré concerne un autre dossier.", "The restored journal belongs to another folder."));
             return snapshot.Entries.Count;
         }
         finally { if (key is not null) CryptographicOperations.ZeroMemory(key); }
@@ -245,7 +246,7 @@ public static class BackupStore
     private static string ObjectPath(string root, string hash)
     {
         if (hash.Length != 64 || !hash.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f'))
-            throw new InvalidDataException("Empreinte invalide.");
+            throw new InvalidDataException(T("Empreinte invalide.", "Invalid fingerprint."));
         return Path.Combine(root, "objets", hash[..2], hash);
     }
 
@@ -317,7 +318,7 @@ public static class BackupStore
 
     private static byte[] PersonalKey(string root, Guid folderId, IMemberKeyProtector protector, IReadOnlyList<RecoveryPublicKey> personalKeys)
     {
-        if (personalKeys.Count == 0) throw new ArgumentException("Aucune clé personnelle pour ce dossier personnel.");
+        if (personalKeys.Count == 0) throw new ArgumentException(T("Aucune clé personnelle pour ce dossier personnel.", "No personal key for this personal folder."));
         var path = Path.Combine(root, KeyFileName);
         byte[] key;
         BackupKeyFile? existing = File.Exists(path) ? JsonSerializer.Deserialize<BackupKeyFile>(File.ReadAllBytes(path), Json.Options) : null;
@@ -325,7 +326,7 @@ public static class BackupStore
         else
         {
             key = existing.Envelopes.Where(e => e.Sid == protector.CurrentUserSid).Select(e => protector.TryUnprotect(e.Envelope)).FirstOrDefault(k => k is not null)
-                ?? throw new UnauthorizedAccessException("La clé de sauvegarde de ce dossier personnel a été créée par un autre compte.");
+                ?? throw new UnauthorizedAccessException(T("La clé de sauvegarde de ce dossier personnel a été créée par un autre compte.", "The backup key of this personal folder was created by another account."));
         }
         // Emballée pour le code personnel (actuel) et pour le compte qui sauvegarde ; jamais pour la clé de dernier recours.
         var envelopes = personalKeys.Select(k => new BackupEnvelope(k.Label, k.PublicKey, null, RecoveryKeys.Wrap(k.PublicKey, key))).ToList();
@@ -339,18 +340,18 @@ public static class BackupStore
     private static byte[] OpenPersonalKey(string root, IMemberKeyProtector? protector, RSA? personalCode)
     {
         var path = Path.Combine(root, KeyFileName);
-        var file = JsonSerializer.Deserialize<BackupKeyFile>(File.ReadAllBytes(path), Json.Options) ?? throw new InvalidDataException("Clé de sauvegarde illisible.");
+        var file = JsonSerializer.Deserialize<BackupKeyFile>(File.ReadAllBytes(path), Json.Options) ?? throw new InvalidDataException(T("Clé de sauvegarde illisible.", "Unreadable backup key."));
         if (personalCode is not null)
         {
             var pub = personalCode.ExportSubjectPublicKeyInfo();
             var e = file.Envelopes.FirstOrDefault(x => x.RecoveryPublicKey is not null && x.RecoveryPublicKey.AsSpan().SequenceEqual(pub))
-                ?? throw new UnauthorizedAccessException("Ce code personnel n'ouvre pas cette sauvegarde (code remplacé depuis ?).");
+                ?? throw new UnauthorizedAccessException(T("Ce code personnel n'ouvre pas cette sauvegarde (code remplacé depuis ?).", "This personal code does not open this backup (code replaced since?)."));
             return RecoveryKeys.Unwrap(personalCode, e.Envelope);
         }
         if (protector is not null)
             foreach (var e in file.Envelopes.Where(x => x.Sid == protector.CurrentUserSid))
                 if (protector.TryUnprotect(e.Envelope) is { } k) return k;
-        throw new UnauthorizedAccessException("Sauvegarde d'un dossier personnel : il faut le compte de son propriétaire ou son code personnel.");
+        throw new UnauthorizedAccessException(T("Sauvegarde d'un dossier personnel : il faut le compte de son propriétaire ou son code personnel.", "Backup of a personal folder: it needs its owner's account or personal code."));
     }
 
     /// <summary>

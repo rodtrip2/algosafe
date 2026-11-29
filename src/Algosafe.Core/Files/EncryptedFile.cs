@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Files;
 
@@ -115,9 +116,9 @@ public static class EncryptedFile
     {
         var fixedPart = new byte[FixedHeaderSize];
         input.ReadExactly(fixedPart);
-        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException("Ce n'est pas un fichier Algosafe.");
+        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException(T("Ce n'est pas un fichier Algosafe.", "This is not an Algosafe file."));
         var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
-        if (metaLen > 64 * 1024) throw new InvalidDataException("Métadonnées trop grandes.");
+        if (metaLen > 64 * 1024) throw new InvalidDataException(T("Métadonnées trop grandes.", "Metadata too large."));
         var encMeta = new byte[metaLen];
         input.ReadExactly(encMeta);
         return Convert.ToHexString(Primitives.Sha256(Primitives.Concat(fixedPart, encMeta)));
@@ -139,20 +140,20 @@ public static class EncryptedFile
     public static FileInfoSec Decrypt(Stream input, Stream output, Func<uint, byte[]?> folderKeyForVersion,
         Func<byte[], byte[]?> authorPublicKey)
     {
-        if (!input.CanSeek) throw new ArgumentException("Le flux d'entrée doit permettre le déplacement.", nameof(input));
+        if (!input.CanSeek) throw new ArgumentException(T("Le flux d'entrée doit permettre le déplacement.", "The input stream must be seekable."), nameof(input));
         var (header, info, fek) = ReadHeader(input, folderKeyForVersion);
         try
         {
             long bodyStart = input.Position;
             long bodyLength = input.Length - bodyStart - SignatureSize;
-            if (bodyLength < Primitives.TagSize) throw new InvalidDataException("Fichier tronqué.");
+            if (bodyLength < Primitives.TagSize) throw new InvalidDataException(T("Fichier tronqué.", "Truncated file."));
             var headerHash = Primitives.Sha256(header);
 
             // 1er passage : signature de l'auteur, avant de livrer le moindre octet en clair.
             var pub = authorPublicKey(info.AuthorFingerprint)
-                ?? throw new UnauthorizedAccessException("Auteur inconnu ou sans droit d'écriture dans ce dossier.");
+                ?? throw new UnauthorizedAccessException(T("Auteur inconnu ou sans droit d'écriture dans ce dossier.", "Unknown author, or author without write access to this folder."));
             if (!SigningPublicKey.FingerprintOf(pub).AsSpan().SequenceEqual(info.AuthorFingerprint))
-                throw new UnauthorizedAccessException("La clé publique fournie ne correspond pas à l'auteur.");
+                throw new UnauthorizedAccessException(T("La clé publique fournie ne correspond pas à l'auteur.", "The public key given does not match the author."));
             using (var bodyHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 var buffer = new byte[81920];
@@ -160,14 +161,14 @@ public static class EncryptedFile
                 while (remaining > 0)
                 {
                     int n = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                    if (n == 0) throw new InvalidDataException("Fichier tronqué.");
+                    if (n == 0) throw new InvalidDataException(T("Fichier tronqué.", "Truncated file."));
                     bodyHash.AppendData(buffer, 0, n);
                     remaining -= n;
                 }
                 var signature = new byte[SignatureSize];
                 input.ReadExactly(signature);
                 if (!SigningPublicKey.Verify(pub, SignedData(headerHash, bodyHash.GetHashAndReset()), signature))
-                    throw new CryptographicException("Signature de l'auteur invalide : fichier modifié ou falsifié.");
+                    throw new CryptographicException(T("Signature de l'auteur invalide : fichier modifié ou falsifié.", "Invalid author signature: file modified or forged."));
             }
 
             // 2e passage : déchiffrement bloc par bloc.
@@ -181,7 +182,7 @@ public static class EncryptedFile
             while (left > 0)
             {
                 int len = (int)Math.Min(chunk.Length, left);
-                if (len < Primitives.TagSize) throw new InvalidDataException("Bloc tronqué.");
+                if (len < Primitives.TagSize) throw new InvalidDataException(T("Bloc tronqué.", "Truncated block."));
                 input.ReadExactly(chunk, 0, len);
                 left -= len;
                 bool isFinal = left == 0;
@@ -193,7 +194,7 @@ public static class EncryptedFile
                 written += plainLen;
                 index++;
             }
-            if (written != info.Metadata.Length) throw new InvalidDataException("Taille déchiffrée incohérente.");
+            if (written != info.Metadata.Length) throw new InvalidDataException(T("Taille déchiffrée incohérente.", "Inconsistent decrypted size."));
             return info;
         }
         finally { CryptographicOperations.ZeroMemory(fek); }
@@ -203,20 +204,20 @@ public static class EncryptedFile
     {
         var fixedPart = new byte[FixedHeaderSize];
         input.ReadExactly(fixedPart);
-        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException("Ce n'est pas un fichier Algosafe.");
+        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException(T("Ce n'est pas un fichier Algosafe.", "This is not an Algosafe file."));
         var version = BinaryPrimitives.ReadUInt16BigEndian(fixedPart.AsSpan(4));
-        if (version != FormatVersion) throw new InvalidDataException($"Version de format non prise en charge : {version}.");
+        if (version != FormatVersion) throw new InvalidDataException(T($"Version de format non prise en charge : {version}.", $"Unsupported format version: {version}."));
         if (BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(28)) != ChunkSize)
-            throw new InvalidDataException("Taille de bloc non prise en charge.");
+            throw new InvalidDataException(T("Taille de bloc non prise en charge.", "Unsupported block size."));
         var fileId = new Guid(fixedPart.AsSpan(8, 16), bigEndian: true);
         var keyVersion = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(24));
         var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
-        if (metaLen > 64 * 1024) throw new InvalidDataException("Métadonnées trop grandes.");
+        if (metaLen > 64 * 1024) throw new InvalidDataException(T("Métadonnées trop grandes.", "Metadata too large."));
         var encMeta = new byte[metaLen];
         input.ReadExactly(encMeta);
 
         var folderKey = folderKeyForVersion(keyVersion)
-            ?? throw new UnauthorizedAccessException($"Clé de dossier version {keyVersion} indisponible.");
+            ?? throw new UnauthorizedAccessException(T($"Clé de dossier version {keyVersion} indisponible.", $"Folder key version {keyVersion} unavailable."));
         var fek = Primitives.Open(folderKey, fixedPart.AsSpan(40, 60), fixedPart.AsSpan(0, 40));
         var metadata = OpenMetadata(fek, fixedPart, encMeta);
         var info = new FileInfoSec(fileId, keyVersion, fixedPart.AsSpan(100, 32).ToArray(), metadata);
@@ -228,9 +229,9 @@ public static class EncryptedFile
     private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, FileMetadata m)
     {
         var name = Encoding.UTF8.GetBytes(m.Name);
-        if (name.Length > ushort.MaxValue) throw new ArgumentException("Nom de fichier trop long.");
+        if (name.Length > ushort.MaxValue) throw new ArgumentException(T("Nom de fichier trop long.", "File name too long."));
         byte[]? from = m.ReencryptedFrom is null ? null : Convert.FromHexString(m.ReencryptedFrom);
-        if (from is { Length: not 32 }) throw new ArgumentException("Étiquette de version invalide.");
+        if (from is { Length: not 32 }) throw new ArgumentException(T("Étiquette de version invalide.", "Invalid version tag."));
         int raw = 8 + 8 + 2 + name.Length + (m.Location is null ? 0 : 1 + 16) + (from is null ? 0 : 1 + 32);
         int padded = (raw + NamePadding - 1) / NamePadding * NamePadding;
         var plain = new byte[padded];
@@ -264,7 +265,7 @@ public static class EncryptedFile
 
     private static FileMetadata OpenMetadata(byte[] fek, byte[] fixedHeader, byte[] encMeta)
     {
-        if (encMeta.Length < Primitives.TagSize + 18) throw new InvalidDataException("Métadonnées tronquées.");
+        if (encMeta.Length < Primitives.TagSize + 18) throw new InvalidDataException(T("Métadonnées tronquées.", "Truncated metadata."));
         int len = encMeta.Length - Primitives.TagSize;
         var plain = new byte[len];
         using var aes = new AesGcm(fek, Primitives.TagSize);
@@ -273,7 +274,7 @@ public static class EncryptedFile
         var length = BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(0));
         var modified = DateTimeOffset.FromUnixTimeMilliseconds(BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(8)));
         int nameLen = BinaryPrimitives.ReadUInt16BigEndian(plain.AsSpan(16));
-        if (18 + nameLen > len) throw new InvalidDataException("Nom de fichier corrompu.");
+        if (18 + nameLen > len) throw new InvalidDataException(T("Nom de fichier corrompu.", "Corrupted file name."));
         Guid? location = null;
         string? reencryptedFrom = null;
         int ext = 18 + nameLen;

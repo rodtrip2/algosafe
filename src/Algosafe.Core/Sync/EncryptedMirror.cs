@@ -1,4 +1,5 @@
 using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
 
@@ -18,7 +19,7 @@ public static class EncryptedMirror
     public static (int Copied, int Removed) Refresh(string share, string mirror)
     {
         if (!Directory.Exists(FolderJournal.JournalDirectory(share)) || !Directory.EnumerateFiles(FolderJournal.JournalDirectory(share)).Any())
-            throw new InvalidDataException("Pas de journal de clés sur le partage.");
+            throw new InvalidDataException(T("Pas de journal de clés sur le partage.", "No key journal on the share."));
         int copied = 0, removed = 0;
         var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

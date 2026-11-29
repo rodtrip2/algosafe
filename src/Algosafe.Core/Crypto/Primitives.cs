@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Crypto;
 
@@ -28,7 +29,7 @@ public static class Primitives
     public static byte[] Open(ReadOnlySpan<byte> key, ReadOnlySpan<byte> sealedData, ReadOnlySpan<byte> aad)
     {
         if (sealedData.Length < NonceSize + TagSize)
-            throw new CryptographicException("Données chiffrées tronquées.");
+            throw new CryptographicException(T("Données chiffrées tronquées.", "Truncated encrypted data."));
         int len = sealedData.Length - NonceSize - TagSize;
         var plaintext = new byte[len];
         using var aes = new AesGcm(key, TagSize);

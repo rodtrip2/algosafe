@@ -1,5 +1,6 @@
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -23,14 +24,14 @@ public static class FolderCreation
         ServiceDirectory? services, string? service, bool personal, IReadOnlyList<RecoveryPublicKey>? explicitRecovery = null,
         string? ownerName = null, Argon2Parameters? argon2 = null)
     {
-        if (FolderJournal.Exists(folder)) throw new InvalidOperationException("Ce dossier est déjà un dossier Algosafe.");
+        if (FolderJournal.Exists(folder)) throw new InvalidOperationException(T("Ce dossier est déjà un dossier Algosafe.", "This folder is already an Algosafe folder."));
         IReadOnlyList<RecoveryPublicKey> recovery;
         long? listSequence = null;
         string? code = null;
         RecoveryPrivateFile? personalPrivate = null;
         if (personal)
         {
-            if (service is not null || explicitRecovery is { Count: > 0 }) throw new ArgumentException("Un dossier personnel n'a ni service ni clé de récupération de cadre.");
+            if (service is not null || explicitRecovery is { Count: > 0 }) throw new ArgumentException(T("Un dossier personnel n'a ni service ni clé de récupération de cadre.", "A personal folder has neither a department nor a manager's recovery key."));
             var (pub, priv, c) = PersonalFolder.NewKey(ownerName ?? Environment.UserName, argon2);
             recovery = PersonalFolder.Recovery(pub, services?.Current.LastResort);
             code = c;
@@ -40,12 +41,12 @@ public static class FolderCreation
             recovery = explicitRecovery;
         else
         {
-            var list = (services ?? throw new ArgumentException("Aucune liste des services : impossible de choisir les clés de récupération.")).Current;
+            var list = (services ?? throw new ArgumentException(T("Aucune liste des services : impossible de choisir les clés de récupération.", "No department list: cannot choose the recovery keys."))).Current;
             service ??= DefaultService(list, protector.CurrentUserSid)
                 ?? throw new ArgumentException(list.ServicesOf(protector.CurrentUserSid).Any()
-                    ? "Vous êtes dans plusieurs services : choisissez le service du dossier."
-                    : "Vous n'êtes membre d'aucun service : choisissez le service du dossier.");
-            recovery = list.RecoveryFor(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+                    ? T("Vous êtes dans plusieurs services : choisissez le service du dossier.", "You are in several departments: choose the folder's department.")
+                    : T("Vous n'êtes membre d'aucun service : choisissez le service du dossier.", "You are not a member of any department: choose the folder's department."));
+            recovery = list.RecoveryFor(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
             service = list.Service(service)!.Name;
             listSequence = list.Sequence;
         }

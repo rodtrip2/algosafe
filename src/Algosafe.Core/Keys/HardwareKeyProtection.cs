@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Algosafe.Core.Crypto;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -45,17 +46,17 @@ public abstract class RsaKeyProtection : ILocalKeyProtection
 
     public byte[] Unprotect(byte[] blob)
     {
-        if (!blob.AsSpan().StartsWith(Magic) || blob.Length < Magic.Length + 2) throw new InvalidDataException("Clé protégée illisible.");
+        if (!blob.AsSpan().StartsWith(Magic) || blob.Length < Magic.Length + 2) throw new InvalidDataException(T("Clé protégée illisible.", "Unreadable protected key."));
         int len = BinaryPrimitives.ReadUInt16BigEndian(blob.AsSpan(Magic.Length));
         int start = Magic.Length + 2;
-        if (blob.Length < start + len + Primitives.NonceSize + Primitives.TagSize) throw new InvalidDataException("Clé protégée illisible.");
+        if (blob.Length < start + len + Primitives.NonceSize + Primitives.TagSize) throw new InvalidDataException(T("Clé protégée illisible.", "Unreadable protected key."));
         byte[]? aes = null;
         try
         {
             using (var rsa = OpenPrivate()) aes = rsa.Decrypt(blob.AsSpan(start, len).ToArray(), Padding);
             return Primitives.Open(aes, blob.AsSpan(start + len), Aad);
         }
-        catch (CryptographicException ex) { throw new UnauthorizedAccessException($"La protection « {Kind} » ne s'ouvre pas : {ex.Message}", ex); }
+        catch (CryptographicException ex) { throw new UnauthorizedAccessException(T($"La protection « {Kind} » ne s'ouvre pas : {ex.Message}", $"The \"{Kind}\" protection does not open: {ex.Message}"), ex); }
         finally { if (aes is not null) CryptographicOperations.ZeroMemory(aes); }
     }
 }
@@ -107,7 +108,7 @@ public sealed class TpmKeyProtection(string? keyName = null) : RsaKeyProtection
 
     protected override RSA OpenPrivate()
     {
-        if (!CngKey.Exists(_keyName, Provider)) throw new CryptographicException("Clé absente de la puce TPM de ce poste.");
+        if (!CngKey.Exists(_keyName, Provider)) throw new CryptographicException(T("Clé absente de la puce TPM de ce poste.", "Key missing from this PC's TPM chip."));
         return new RSACng(CngKey.Open(_keyName, Provider));
     }
 }
@@ -153,19 +154,19 @@ public sealed class SmartCardKeyProtection(string thumbprint) : RsaKeyProtection
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadOnly);
         var found = store.Certificates.Find(X509FindType.FindByThumbprint, Thumbprint, validOnly: false);
-        if (found.Count == 0) throw new CryptographicException("Certificat de la clé de sécurité introuvable : branchez la clé.");
+        if (found.Count == 0) throw new CryptographicException(T("Certificat de la clé de sécurité introuvable : branchez la clé.", "Security key certificate not found: plug in the key."));
         return found[0];
     }
 
     protected override RSA OpenPublic()
     {
         using var cert = Certificate();
-        return cert.GetRSAPublicKey() ?? throw new CryptographicException("Ce certificat n'a pas de clé RSA.");
+        return cert.GetRSAPublicKey() ?? throw new CryptographicException(T("Ce certificat n'a pas de clé RSA.", "This certificate has no RSA key."));
     }
 
     protected override RSA OpenPrivate()
     {
         using var cert = Certificate();
-        return cert.GetRSAPrivateKey() ?? throw new CryptographicException("Clé privée inaccessible : branchez la clé de sécurité.");
+        return cert.GetRSAPrivateKey() ?? throw new CryptographicException(T("Clé privée inaccessible : branchez la clé de sécurité.", "Private key unreachable: plug in the security key."));
     }
 }
