@@ -78,6 +78,9 @@ suite sur « Sauvegarder quand même » : ouvrez quelques fichiers récents. S'i
 | « emplacement non signé » ou « version refusée » | Un fichier a été modifié ou déplacé sur le serveur hors d'Algosafe. Votre copie est gardée. Prévenez un administrateur du dossier. |
 | « Avis de récupération » (administrateurs) | Une clé de récupération a servi à ouvrir un fichier du dossier. Vérifiez auprès du cadre que c'était prévu. |
 
+Après un incident sur le serveur, menu du dossier, « Vérifier l'intégrité du dossier » : toutes les signatures
+sont contrôlées, sans rien modifier, et la liste des fichiers abîmés s'affiche.
+
 En cas de doute, menu de l'icône, « Créer un rapport de diagnostic » : un fichier zip est déposé sur le Bureau.
 Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé à la personne qui assure le support.
 

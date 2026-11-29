@@ -801,6 +801,64 @@ public sealed class SecureFolder : IDisposable
         return count;
     }
 
+    // ---------- Vérification complète ----------
+
+    /// <summary>Résultat de <see cref="Verify"/> : nombre d'éléments vérifiés et problèmes trouvés (un par ligne).</summary>
+    public sealed record VerifyReport(int Files, int Versions, int TrashFiles, int ActivityEntries, List<string> Problems)
+    {
+        public bool Ok => Problems.Count == 0;
+    }
+
+    /// <summary>
+    /// Relit tout le dossier et vérifie chaque signature jusqu'au dernier octet : fichiers et sous-dossiers (emplacement
+    /// signé compris), versions précédentes, corbeille et journal d'activité. Ne modifie rien ; utile après un incident
+    /// sur le serveur (droits modifiés, restauration, rançongiciel). Lit tout le contenu chiffré du dossier.
+    /// </summary>
+    public VerifyReport Verify(IProgress<string>? progress = null)
+    {
+        var problems = new List<string>();
+        var (_, files) = Scan(problems);
+        int versions = 0, trash = 0;
+        foreach (var f in files)
+        {
+            progress?.Report(f.Name);
+            try { DecryptTo(f.FileId, Stream.Null); }
+            catch (Exception ex) when (ex is IOException || IsReadError(ex)) { problems.Add($"{f.Name} : {ex.Message}"); }
+            var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", f.FileId.ToString());
+            if (!Directory.Exists(dir)) continue;
+            foreach (var v in Directory.GetFiles(dir, "*.sec"))
+            {
+                versions++;
+                if (CheckWhole(v, f.FileId) is { } err) problems.Add($"{f.Name}, version {System.IO.Path.GetFileNameWithoutExtension(v)} : {err}");
+            }
+        }
+        var trashDir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
+        if (Directory.Exists(trashDir))
+            foreach (var t in Directory.EnumerateFiles(trashDir, "*.sec", SearchOption.AllDirectories))
+            {
+                trash++;
+                if (CheckWhole(t, null) is { } err) problems.Add($"corbeille, {RelativeShare(t)} : {err}");
+            }
+        var rejected = new List<string>();
+        var activity = ReadActivity(DateTimeOffset.MinValue, rejected);
+        problems.AddRange(rejected.Select(r => $"journal d'activité : {r}"));
+        return new VerifyReport(files.Count, versions, trash, activity.Count, problems);
+    }
+
+    /// <summary>Déchiffre <paramref name="sec"/> sans rien garder ; renvoie l'erreur, ou null si la signature est valide.</summary>
+    private string? CheckWhole(string sec, Guid? expectedId)
+    {
+        try
+        {
+            using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var keyVersion = KeyVersionOf(input);
+            input.Position = 0;
+            var info = EncryptedFile.Decrypt(input, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+            return expectedId is { } id && info.FileId != id ? "appartient à un autre fichier" : null;
+        }
+        catch (Exception ex) when (ex is IOException || IsReadError(ex)) { return ex.Message; }
+    }
+
     // ---------- Restes d'opérations interrompues ----------
 
     /// <summary>Âge à partir duquel un fichier temporaire ou une marque « ouvert » est considéré comme abandonné.</summary>

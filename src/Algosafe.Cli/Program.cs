@@ -49,9 +49,12 @@ public static class Program
           algosafe corbeille restaurer <dossier> <numéro ou nom>
                                                          Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
           algosafe dossier en-clair <dossier> [--chiffrer oui]
-          algosafe dossier rechiffrer <dossier>
-          algosafe dossier activite <dossier> [--jours 30]
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
+          algosafe dossier rechiffrer <dossier>          Rechiffre avec la clé actuelle après un retrait
+          algosafe dossier activite <dossier> [--jours 30]
+                                                         Journal d'activité signé (qui a fait quoi)
+          algosafe dossier verifier <dossier>            Vérifie toutes les signatures (fichiers, versions, corbeille,
+                                                         journal d'activité) sans rien modifier
 
         Liste des services (signée par le cadre de pôle) :
           algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
@@ -107,6 +110,7 @@ public static class Program
                 case ("dossier", "en-clair"): return PlainFiles(a);
                 case ("dossier", "rechiffrer"): return Reencrypt(a);
                 case ("dossier", "activite"): return ShowActivity(a);
+                case ("dossier", "verifier"): return VerifyFolder(a);
                 case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
                 case ("versions", "lister" or "restaurer"): return Versions(a);
                 case ("dossier", "code-personnel"): return NewPersonalCode(a);
@@ -456,6 +460,20 @@ public static class Program
             Console.WriteLine($"{e.At.LocalDateTime:dd/MM/yyyy HH:mm}  {e.Sid}  {e.Describe()}");
         foreach (var r in rejected) Console.WriteLine($"ignoré : {r}");
         return 0;
+    }
+
+    private static int VerifyFolder(Args a)
+    {
+        var path = a.RequirePositional(2, "dossier");
+        var protector = Protector(a);
+        var journal = LoadJournal(path); // le journal de clés est vérifié (chaîne et signatures) au chargement
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
+        var r = folder.Verify();
+        foreach (var p in r.Problems) Console.WriteLine($"PROBLÈME : {p}");
+        Console.WriteLine($"Journal de clés : {journal.Entries.Count} entrée(s), chaîne et signatures valides.");
+        Console.WriteLine($"Vérifiés : {r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille, {r.ActivityEntries} événement(s) d'activité.");
+        Console.WriteLine(r.Ok ? "Aucun problème." : $"{r.Problems.Count} problème(s).");
+        return r.Ok ? 0 : 1;
     }
 
     private static int Reencrypt(Args a)
