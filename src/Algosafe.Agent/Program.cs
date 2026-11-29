@@ -565,26 +565,14 @@ internal sealed class TrayApp : IDisposable
         }
         if (choice != encrypt) return;
         if (survey.Files > 0 && MessageBox.Show(
-                T("Avant de chiffrer :
-
-" +
-                  "• Les personnes qui ouvrent aujourd'hui ce dossier ne pourront plus lire ses fichiers : ajoutez-les ensuite comme membres (menu « Partager »).
-" +
-                  "• Les fichiers ouverts ailleurs restent en clair ; Algosafe les signalera pour les chiffrer plus tard.
-" +
-                  "• Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes du serveur.
-
-Continuer ?",
-                  "Before encrypting:
-
-" +
-                  "• People who open this folder today will no longer be able to read its files: add them afterwards as members (\"Share\" menu).
-" +
-                  "• Files open elsewhere stay unencrypted; Algosafe will flag them so you can encrypt them later.
-" +
-                  "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.
-
-Continue?"),
+                T("Avant de chiffrer :\n\n" +
+                  "• Les personnes qui ouvrent aujourd'hui ce dossier ne pourront plus lire ses fichiers : ajoutez-les ensuite comme membres (menu « Partager »).\n" +
+                  "• Les fichiers ouverts ailleurs restent en clair ; Algosafe les signalera pour les chiffrer plus tard.\n" +
+                  "• Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes du serveur.\n\nContinuer ?",
+                  "Before encrypting:\n\n" +
+                  "• People who open this folder today will no longer be able to read its files: add them afterwards as members (\"Share\" menu).\n" +
+                  "• Files open elsewhere stay unencrypted; Algosafe will flag them so you can encrypt them later.\n" +
+                  "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.\n\nContinue?"),
                 T("Chiffrer un dossier existant", "Encrypt an existing folder"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         using var secure = new CreateFolderDialog(_config, existing: path);
         if (secure.ShowDialog() != DialogResult.OK || secure.Link is not { } link2) return;
