@@ -56,14 +56,14 @@ public static class Program
           algosafe dossier verifier <dossier>            Vérifie toutes les signatures (fichiers, versions, corbeille,
                                                          journal d'activité) sans rien modifier
 
-        Liste des services (signée par le cadre de pôle) :
+        Liste des services (signée par le responsable des services) :
           algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
           algosafe services afficher
           algosafe services ajouter --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services cadre --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services membre --nom <service> --sid <SID> [--retirer oui]
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
-                     (cadre de pôle sortant, ou deux cadres de santé si sa clé est perdue)
+                     (responsable des services sortant, ou deux responsables de service si sa clé est perdue)
           algosafe services dernier-recours --recuperation <x.pub.json>
           algosafe services epingler --empreinte <hex>   Au déploiement : épingle la liste sur ce poste (empreinte de « services creer »)
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
@@ -218,7 +218,7 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("Recopiez ce code sur papier et gardez-le chez vous : lui seul vous rendra vos fichiers si votre compte");
         Console.WriteLine("est perdu. Il ne sera plus jamais affiché." + (lastResort
-            ? " La clé de dernier recours du directeur des soins peut aussi l'ouvrir, sur une procédure écrite (vous en seriez averti)."
+            ? " La clé de dernier recours de la direction peut aussi l'ouvrir, sur une procédure écrite (vous en seriez averti)."
             : ""));
     }
 
@@ -608,7 +608,7 @@ public static class Program
         var lastResort = a.Option("dernier-recours") is { } lr ? ReadPublic(lr) : null;
         var directory = ServiceDirectory.Create(path, ServiceRules.Create(key, protector.CurrentUserSid, ReadPublic(a.Require("pole-recuperation")), lastResort));
         PinStore.Default().SetNamed(ServiceDirectory.PinName(path), directory.Versions[0].Hash());
-        Console.WriteLine($"Liste des services créée dans {path}. Vous êtes cadre de pôle.");
+        Console.WriteLine($"Liste des services créée dans {path}. Vous êtes responsable des services.");
         Console.WriteLine($"Empreinte à épingler sur chaque poste : {Convert.ToHexString(directory.Versions[0].Hash())}");
         return 0;
     }
@@ -618,12 +618,12 @@ public static class Program
         var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
         var l = services.Current;
         Console.WriteLine($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}");
-        Console.WriteLine($"Cadre de pôle : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »");
+        Console.WriteLine($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »");
         Console.WriteLine(l.LastResort is null ? "Clé de dernier recours : aucune" : $"Clé de dernier recours : « {l.LastResort.Label} »");
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             Console.WriteLine($"Service {s.Name}");
-            Console.WriteLine($"  cadre de santé : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »");
+            Console.WriteLine($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »");
             foreach (var m in s.Members) Console.WriteLine($"  membre : {m}");
         }
         if (services.Proposal is { } p)
@@ -643,7 +643,7 @@ public static class Program
         return 0;
     }
 
-    /// <summary>Passation par le cadre de pôle, ou remplacement co-signé par deux cadres de santé (clé de pôle perdue).</summary>
+    /// <summary>Passation par le responsable des services, ou remplacement co-signé par deux responsables de service (clé de pôle perdue).</summary>
     private static int ChangePole(Args a)
     {
         var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
@@ -655,7 +655,7 @@ public static class Program
         if (me == current.PoleSid)
             return EditServices(a, (l, _) => ServiceRules.ChangePole(l, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation"))));
         if (!current.Services.Any(s => s.CadreSid == me))
-            throw new UnauthorizedAccessException("Seuls le cadre de pôle ou deux cadres de santé peuvent changer le cadre de pôle.");
+            throw new UnauthorizedAccessException("Seuls le responsable des services ou deux responsables de service peuvent changer le responsable des services.");
         var proposal = services.Proposal;
         var draft = ServiceRules.ChangePole(current, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation")));
         if (proposal is not null && proposal.PoleSid == sid && proposal.PoleSigningKey.AsSpan().SequenceEqual(draft.PoleSigningKey)
@@ -663,11 +663,11 @@ public static class Program
         {
             var signed = ServiceRules.Sign(proposal, me, key);
             services.Append(signed);
-            Console.WriteLine($"Seconde signature apposée : {sid} est le nouveau cadre de pôle (version {signed.Sequence}).");
+            Console.WriteLine($"Seconde signature apposée : {sid} est le nouveau responsable des services (version {signed.Sequence}).");
             return 0;
         }
         services.Propose(ServiceRules.Sign(draft, me, key));
-        Console.WriteLine("Proposition signée. Un second cadre de santé doit lancer la même commande pour la valider.");
+        Console.WriteLine("Proposition signée. Un second responsable de service doit lancer la même commande pour la valider.");
         return 0;
     }
 

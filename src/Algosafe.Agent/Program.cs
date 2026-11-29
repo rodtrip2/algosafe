@@ -635,7 +635,7 @@ internal sealed class TrayApp : IDisposable
             ? $"Une clé de récupération a été utilisée sur le dossier « {a.Name} », dont vous êtes administrateur :"
             : $"Utilisations des clés de récupération sur « {a.Name} » :";
         var footer = notices.Any(r => !r.Valid)
-            ? "\n\nUn avis non vérifiable peut signaler une tentative de falsification : prévenez le cadre de santé."
+            ? "\n\nUn avis non vérifiable peut signaler une tentative de falsification : prévenez le responsable de service."
             : "\n\nSi cette utilisation n'était pas prévue, contactez le détenteur de la clé.";
         MessageBox.Show(header + "\n\n" + string.Join("\n", lines) + footer, "Algosafe — clé de récupération",
             MessageBoxButtons.OK, isNew ? MessageBoxIcon.Warning : MessageBoxIcon.Information);

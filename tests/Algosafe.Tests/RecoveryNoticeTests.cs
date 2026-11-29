@@ -20,7 +20,7 @@ public class RecoveryNoticeTests
         using var owner = new User("S-1-5-21-1-1-1-1001");
         var (dir, journal) = NewFolder(owner);
         using var rsa = RecoveryKeys.Open(TestData.Recovery.Private, TestData.Recovery.Code);
-        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Cadre de santé", "Comptes rendus/janvier.txt", "Congé maladie");
+        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Responsable de service", "Comptes rendus/janvier.txt", "Congé maladie");
         RecoveryNotices.Write(dir, notice);
 
         var report = Assert.Single(RecoveryNotices.Read(dir, journal));
@@ -37,13 +37,13 @@ public class RecoveryNoticeTests
         using var rsa = RecoveryKeys.Open(TestData.Recovery.Private, TestData.Recovery.Code);
 
         // Contenu modifié après signature.
-        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Cadre de santé", "a.txt", null);
+        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Responsable de service", "a.txt", null);
         RecoveryNotices.Write(dir, notice with { NoticeId = Guid.NewGuid(), Target = "autre.txt" });
         // Clé étrangère au dossier.
         using var other = RSA.Create(2048);
         RecoveryNotices.Write(dir, RecoveryNotices.Create(journal.Current.FolderId, other, "Inconnu", "a.txt", null));
         // Avis d'un autre dossier.
-        RecoveryNotices.Write(dir, RecoveryNotices.Create(Guid.NewGuid(), rsa, "Cadre de santé", "a.txt", null));
+        RecoveryNotices.Write(dir, RecoveryNotices.Create(Guid.NewGuid(), rsa, "Responsable de service", "a.txt", null));
         // Fichier illisible.
         File.WriteAllText(Path.Combine(RecoveryNotices.DirectoryOf(dir), "zz.json"), "{ pas du json");
 
@@ -63,7 +63,7 @@ public class RecoveryNoticeTests
         var (dir, journal) = NewFolder(owner);
         using var rsa = RecoveryKeys.Open(TestData.Recovery.Private, TestData.Recovery.Code);
         var queue = TestData.TempDir();
-        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Cadre de santé", "a.txt", null);
+        var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Responsable de service", "a.txt", null);
 
         // Partage « injoignable » : le dossier avis est remplacé par un fichier, l'écriture échoue.
         var avis = RecoveryNotices.DirectoryOf(dir);

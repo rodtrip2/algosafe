@@ -7,7 +7,7 @@ using Algosafe.Core.Signing;
 namespace Algosafe.Core.Services;
 
 /// <summary>
-/// Un service : son cadre de santé (identité de signature + clé de récupération) et ses membres.
+/// Un service : son responsable de service (identité de signature + clé de récupération) et ses membres.
 /// Être membre d'un service ne donne aucun accès : cela sert seulement de service par défaut à la création d'un dossier.
 /// </summary>
 public sealed record ServiceEntry(string Name, string CadreSid, byte[] CadreSigningKey, RecoveryPublicKey CadreRecovery,
@@ -18,8 +18,8 @@ public sealed record ServiceSignature(string Sid, byte[] Signature);
 
 /// <summary>
 /// Une version de la liste des services, stockée dans <c>.algosafe-services/NNNNNN.json</c> à côté des dossiers.
-/// Le cadre de pôle la signe ; un cadre de santé peut seulement changer les membres de son service ;
-/// deux cadres de santé ensemble peuvent remplacer un cadre de pôle qui a perdu sa clé (décision du 25/11).
+/// Le responsable des services la signe ; un responsable de service peut seulement changer les membres de son service ;
+/// deux responsables de service ensemble peuvent remplacer un responsable des services qui a perdu sa clé (décision du 25/11).
 /// </summary>
 public sealed record ServiceListRecord(
     int Format,
@@ -44,7 +44,7 @@ public sealed record ServiceListRecord(
     public byte[] Hash() => Primitives.Sha256(ToJson());
 
     /// <summary>
-    /// Clés de récupération attendues pour un dossier de ce service : cadre de santé, cadre de pôle,
+    /// Clés de récupération attendues pour un dossier de ce service : responsable de service, responsable des services,
     /// et clé de dernier recours si elle existe. Null si le service est inconnu.
     /// </summary>
     public IReadOnlyList<RecoveryPublicKey>? RecoveryFor(string service)
@@ -65,7 +65,7 @@ public static class ServiceRules
 {
     public const int CurrentFormat = 1;
 
-    /// <summary>Première version, créée et signée par le premier cadre de pôle, désigné par le déployeur.</summary>
+    /// <summary>Première version, créée et signée par le premier responsable des services, désigné par le déployeur.</summary>
     public static ServiceListRecord Create(SigningKey poleKey, string poleSid, RecoveryPublicKey poleRecovery, RecoveryPublicKey? lastResort)
     {
         var record = new ServiceListRecord(CurrentFormat, 1, poleSid, poleKey.PublicKey, poleRecovery, lastResort, [],
@@ -106,7 +106,7 @@ public static class ServiceRules
     public static ServiceListRecord ChangeCadre(ServiceListRecord current, string service, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
     {
         var s = current.Service(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
-        return Next(current, $"Nouveau cadre de santé pour « {s.Name} »", c => c with
+        return Next(current, $"Nouveau responsable de service pour « {s.Name} »", c => c with
         {
             Services = c.Services.Select(x => x.Name == s.Name
                 ? x with { CadreSid = cadreSid, CadreSigningKey = cadreSigningKey, CadreRecovery = cadreRecovery } : x).ToList(),
@@ -124,9 +124,9 @@ public static class ServiceRules
         });
     }
 
-    /// <summary>Passation du rôle de cadre de pôle (signée par le cadre de pôle sortant, ou par deux cadres de santé si sa clé est perdue).</summary>
+    /// <summary>Passation du rôle de responsable des services (signée par le responsable des services sortant, ou par deux responsables de service si sa clé est perdue).</summary>
     public static ServiceListRecord ChangePole(ServiceListRecord current, string sid, byte[] signingKey, RecoveryPublicKey recovery) =>
-        Next(current, $"Nouveau cadre de pôle : {sid}", c => c with { PoleSid = sid, PoleSigningKey = signingKey, PoleRecovery = recovery });
+        Next(current, $"Nouveau responsable des services : {sid}", c => c with { PoleSid = sid, PoleSigningKey = signingKey, PoleRecovery = recovery });
 
     public static ServiceListRecord SetLastResort(ServiceListRecord current, RecoveryPublicKey? lastResort) =>
         Next(current, lastResort is null ? "Clé de dernier recours retirée" : $"Clé de dernier recours « {lastResort.Label} »",
@@ -140,7 +140,7 @@ public static class ServiceRules
         Require(first.Sequence == 1 && first.PreviousHash is null, "Première version de la liste des services invalide.");
         CheckShape(first);
         Require(ValidSigners(first, s => s == first.PoleSid ? first.PoleSigningKey : null).Contains(first.PoleSid),
-            "La première version doit être signée par le cadre de pôle.");
+            "La première version doit être signée par le responsable des services.");
     }
 
     /// <summary>Qui peut faire quoi : voir la description de <see cref="ServiceListRecord"/>.</summary>
@@ -153,13 +153,13 @@ public static class ServiceRules
         CheckShape(next);
         var signers = ValidSigners(next, sid => KeyIn(previous, sid));
         Require(signers.Count > 0, "Aucune signature valide.");
-        if (signers.Contains(previous.PoleSid)) return; // le cadre de pôle peut tout modifier
+        if (signers.Contains(previous.PoleSid)) return; // le responsable des services peut tout modifier
 
         var cadres = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid)).ToHashSet();
         bool poleOnly = Same(next.Services, previous.Services) && Same(next.LastResort, previous.LastResort);
         if (cadres.Count >= 2 && poleOnly && next.PoleSid != previous.PoleSid) return; // clé de pôle perdue
 
-        // Un cadre de santé : seulement les membres de son service.
+        // Un responsable de service : seulement les membres de son service.
         foreach (var sid in cadres)
         {
             var expected = next.Services.Select(s =>
@@ -286,7 +286,7 @@ public sealed class ServiceDirectory
         if (File.Exists(proposal)) File.Delete(proposal);
     }
 
-    // ---------- Proposition en attente d'une seconde signature (remplacement du cadre de pôle) ----------
+    // ---------- Proposition en attente d'une seconde signature (remplacement du responsable des services) ----------
 
     public ServiceListRecord? Proposal
     {

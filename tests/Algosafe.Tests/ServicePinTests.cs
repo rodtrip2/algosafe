@@ -9,7 +9,7 @@ public class ServicePinTests
     private static ServiceDirectory NewList(User pole)
     {
         using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var recovery = new RecoveryPublicKey("Cadre de pôle", rsa.ExportSubjectPublicKeyInfo());
+        var recovery = new RecoveryPublicKey("Responsable des services", rsa.ExportSubjectPublicKeyInfo());
         return ServiceDirectory.Create(Path.Combine(TestData.TempDir(), ServiceDirectory.DefaultName), ServiceRules.Create(pole.Key, pole.Sid, recovery, null));
     }
 

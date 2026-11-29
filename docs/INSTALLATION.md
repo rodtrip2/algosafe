@@ -17,39 +17,39 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
 ```
 \\serveur\partage\
   .algosafe-annuaire\        clés de signature des utilisateurs (créé par « identite creer »)
-  .algosafe-services\        liste des services, signée par le cadre de pôle
+  .algosafe-services\        liste des services, signée par le responsable des services
   algosafe\mises-a-jour\     versions signées de l'agent (facultatif, section 6)
-  Cardiologie\               un dossier chiffré par service ou par équipe
+  Comptabilite\               un dossier chiffré par service ou par équipe
   Personnel - Dupont\        dossiers personnels
 ```
 
 ## 3. Clés de récupération (une fois, hors ligne)
 
-Chaque cadre de santé, le cadre de pôle et le directeur des soins (clé de dernier recours) créent leur clé
+Chaque responsable de service, le responsable des services et la direction (clé de dernier recours) créent leur clé
 sur leur propre poste :
 
 ```
-algosafe recuperation creer --nom "Cadre de pôle" --sortie E:\cles
+algosafe recuperation creer --nom "Responsable des services" --sortie E:\cles
 ```
 
 Le code papier de 48 chiffres s'affiche **une seule fois** : il est imprimé ou recopié, puis rangé sous clé.
 Seul le fichier `.pub.json` circule ; le fichier `.prive.json` reste sur la clé USB du détenteur.
 
-## 4. Liste des services (cadre de pôle désigné par le déployeur)
+## 4. Liste des services (responsable des services désigné par le déployeur)
 
-Dans la session du cadre de pôle :
+Dans la session du responsable des services :
 
 ```
 algosafe identite creer --annuaire \\serveur\partage\.algosafe-annuaire
-algosafe services creer --annuaire \\serveur\partage\.algosafe-annuaire --pole-recuperation "E:\cles\Cadre de pôle.pub.json" --dernier-recours "E:\cles\Directeur des soins.pub.json"
+algosafe services creer --annuaire \\serveur\partage\.algosafe-annuaire --pole-recuperation "E:\cles\Responsable des services.pub.json" --dernier-recours "E:\cles\Dernier recours.pub.json"
 ```
 
 Notez l'**empreinte à épingler** affichée : elle sert à installer chaque poste (section 5). Puis, pour
-chaque service, une fois que le cadre de santé a créé son identité et lu son empreinte de vive voix
+chaque service, une fois que le responsable de service a créé son identité et lu son empreinte de vive voix
 (`algosafe identite afficher`) :
 
 ```
-algosafe services ajouter --services \\serveur\partage\.algosafe-services --nom Cardiologie --cadre S-1-5-21-… --empreinte <empreinte lue> --recuperation "E:\cles\Cadre cardio.pub.json"
+algosafe services ajouter --services \\serveur\partage\.algosafe-services --nom Comptabilite --cadre S-1-5-21-… --empreinte <empreinte lue> --recuperation "E:\cles\Responsable compta.pub.json"
 ```
 
 ## 5. Installation sur chaque poste
@@ -96,9 +96,9 @@ et redémarre. Une version plus ancienne que celle installée est toujours refus
 ## 7. Vérifications après déploiement
 
 - `algosafe-agent diagnostic` (agent arrêté) ouvre chaque dossier, synchronise une fois et affiche le détail.
-- `algosafe lister \\serveur\partage\Cardiologie` affiche les noms réels ; dans l'Explorateur du serveur,
+- `algosafe lister \\serveur\partage\Comptabilite` affiche les noms réels ; dans l'Explorateur du serveur,
   on ne voit que des `<UUID>.sec`.
-- `algosafe dossier en-clair \\serveur\partage\Cardiologie` liste les fichiers déposés en clair par erreur.
+- `algosafe dossier en-clair \\serveur\partage\Comptabilite` liste les fichiers déposés en clair par erreur.
 - Le journal de l'agent est dans `%LOCALAPPDATA%\Algosafe\agent.log`.
 
 ## Que faire si…
@@ -108,5 +108,5 @@ et redémarre. Une version plus ancienne que celle installée est toujours refus
 | Un utilisateur a perdu l'accès (compte recréé, autre SID) | un administrateur du dossier le retire puis l'ajoute avec son nouveau compte |
 | Fichiers à récupérer sans l'utilisateur | `algosafe dechiffrer … --recuperation <clé>.prive.json --motif "…"` : un avis est déposé pour les administrateurs |
 | Dossier vidé ou abîmé sur le serveur | l'agent garde les copies du poste (« Suppressions suspectes ») ; restaurer avec `algosafe sauvegarde restaurer` depuis les disques USB |
-| Cadre de santé remplacé | le cadre de pôle lance `algosafe services cadre …` ; les agents des administrateurs ré-emballent les dossiers du service |
-| Clé du cadre de pôle perdue | deux cadres de santé signent ensemble `algosafe services pole …` |
+| Responsable de service remplacé | le responsable des services lance `algosafe services cadre …` ; les agents des administrateurs ré-emballent les dossiers du service |
+| Clé du responsable des services perdue | deux responsables de service signent ensemble `algosafe services pole …` |

@@ -128,6 +128,6 @@ Ne communiquez jamais votre code papier, même à l'informatique. Si vous pensez
 de pôle : il remplace votre clé, et l'ancienne n'ouvre pas les fichiers écrits ensuite.
 
 **Dossier personnel** : seul son propriétaire peut le récupérer, avec son code papier personnel. La clé de dernier
-recours, détenue par le directeur des soins, n'est utilisée que sur demande écrite de la direction, et l'accès au
+recours, détenue par une personne désignée par la direction, n'est utilisée que sur demande écrite de la direction, et l'accès au
 dossier sur le serveur doit en plus être ouvert par l'informatique. Elle ne permet pas d'ouvrir les sauvegardes
 personnelles sur disque USB.

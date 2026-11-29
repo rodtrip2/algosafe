@@ -5,7 +5,7 @@ using Konscious.Security.Cryptography;
 
 namespace Algosafe.Core.Recovery;
 
-/// <summary>Partie publique d'une clé de récupération (cadre de santé, cadre de pôle, directeur des soins…).</summary>
+/// <summary>Partie publique d'une clé de récupération (responsable de service, responsable des services, direction…).</summary>
 public sealed record RecoveryPublicKey(string Label, byte[] PublicKey)
 {
     [System.Text.Json.Serialization.JsonIgnore] public byte[] Fingerprint => Primitives.Sha256(PublicKey);
