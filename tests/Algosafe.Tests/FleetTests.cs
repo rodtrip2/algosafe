@@ -1,0 +1,115 @@
+using Algosafe.Core.Fleet;
+using Algosafe.Core.Keys;
+using Algosafe.Core.Signing;
+
+namespace Algosafe.Tests;
+
+public class FleetTests
+{
+    private static (FleetDirectory Fleet, PinStore Pins) NewFleet(User installer)
+    {
+        var pins = new PinStore(TestData.TempDir());
+        var fleet = FleetDirectory.Create(Path.Combine(TestData.TempDir(), FleetDirectory.DefaultName),
+            FleetRules.Create(installer.Key, installer.Sid, "Installateur"), pins);
+        return (fleet, pins);
+    }
+
+    [Fact]
+    public void InstallerSetsFleetSettingsAndExceptions()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-700");
+        var (fleet, pins) = NewFleet(inst);
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(OffDomain: false, MaxOfflineDays: 14, AutoUpdate: true), inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetException(fleet.Current, "Équipe de nuit", ["S-1-5-21-7-7-7-801", "K-0123"],
+            new FleetSettings(MaxOfflineDays: 30, Paranoid: true), inst.Key, inst.Sid));
+
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Equal(3, reloaded.Current.Sequence);
+        Assert.Equal(new FleetSettings(OffDomain: false, MaxOfflineDays: 14, AutoUpdate: true), reloaded.Current.For("S-1-5-21-7-7-7-999"));
+        Assert.Equal(new FleetSettings(OffDomain: false, MaxOfflineDays: 30, Paranoid: true, AutoUpdate: true), reloaded.Current.For("K-0123"));
+
+        // Retirer l'exception.
+        fleet.Append(FleetRules.SetException(fleet.Current, "équipe de nuit", [], FleetSettings.None, inst.Key, inst.Sid));
+        Assert.Empty(FleetDirectory.LoadPinned(fleet.Path, pins)!.Current.Exceptions);
+    }
+
+    [Fact]
+    public void OnlyInstallersCanSignAndTheChainCannotBeRewritten()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-701");
+        using var intruder = new User("S-1-5-21-7-7-7-702");
+        var (fleet, pins) = NewFleet(inst);
+
+        Assert.Throws<UnauthorizedAccessException>(() => FleetRules.SetSettings(fleet.Current, new FleetSettings(AutoUpdate: false), intruder.Key, intruder.Sid));
+        // Un intrus qui se fait passer pour l'installateur (même SID, autre clé) est refusé lui aussi.
+        Assert.Throws<UnauthorizedAccessException>(() => FleetRules.SetSettings(fleet.Current, FleetSettings.None, intruder.Key, inst.Sid));
+
+        // Version écrite à la main sur le partage, signée par l'intrus avec ses propres installateurs.
+        var forged = fleet.Current with
+        {
+            Sequence = 2, PreviousHash = fleet.Current.Hash(), Installers = [new FleetInstaller(intruder.Sid, "Intrus", intruder.Key.PublicKey)],
+            SignerSid = intruder.Sid, Signature = [],
+        };
+        forged = forged with { Signature = intruder.Key.Sign(forged.SignedBytes()) };
+        File.WriteAllBytes(Path.Combine(fleet.Path, "000002.json"), forged.ToJson());
+        Assert.Throws<InvalidDataException>(() => FleetDirectory.LoadPinned(fleet.Path, pins));
+    }
+
+    [Fact]
+    public void InstallersCanBeAddedWithTheSpokenFingerprintThenSign()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-703");
+        using var second = new User("S-1-5-21-7-7-7-704");
+        var (fleet, pins) = NewFleet(inst);
+        var store = new IdentityStore(TestData.TempDir());
+        var record = store.Create(second.Protector);
+        using var secondKey = store.OpenOwn(second.Protector);
+        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..8];
+
+        Assert.Throws<InvalidDataException>(() => FleetRules.InstallerFromStore(store, second.Sid, "Second", "00000000"));
+        fleet.Append(FleetRules.AddInstaller(fleet.Current, FleetRules.InstallerFromStore(store, second.Sid, "Second", spoken), inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(OfflineAllowed: false), secondKey, second.Sid));
+        fleet.Append(FleetRules.RemoveInstaller(fleet.Current, inst.Sid, secondKey, second.Sid));
+
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Equal([second.Sid], reloaded.Current.Installers.Select(i => i.Sid));
+        // Le dernier installateur ne peut pas être retiré.
+        Assert.Throws<InvalidDataException>(() => FleetRules.RemoveInstaller(reloaded.Current, second.Sid, secondKey, second.Sid));
+    }
+
+    [Fact]
+    public void FleetIsIgnoredUntilPinnedExplicitly()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-705");
+        using var intruder = new User("S-1-5-21-7-7-7-706");
+        var (fleet, _) = NewFleet(inst);
+        var fake = NewFleet(intruder).Fleet;
+        var pins = new PinStore(TestData.TempDir()); // un autre poste
+
+        Assert.Null(FleetDirectory.LoadPinned(fleet.Path, pins)); // jamais d'épinglage à la première ouverture
+        Assert.Throws<ArgumentException>(() => FleetDirectory.PinExplicit(fleet.Path, pins, "ABCD"));
+        Assert.Throws<InvalidDataException>(() => FleetDirectory.PinExplicit(fake.Path, pins, fleet.Fingerprint));
+        FleetDirectory.PinExplicit(fleet.Path, pins, fleet.Fingerprint[..16].ToLowerInvariant());
+        Assert.NotNull(FleetDirectory.LoadPinned(fleet.Path, pins));
+    }
+
+    [Fact]
+    public void InvalidOfflineDurationIsRefused()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-707");
+        var (fleet, _) = NewFleet(inst);
+        Assert.Throws<InvalidDataException>(() => FleetRules.SetSettings(fleet.Current, new FleetSettings(MaxOfflineDays: 3), inst.Key, inst.Sid));
+    }
+
+    [Fact]
+    public void CacheRoundTripsAndDescribes()
+    {
+        var path = Path.Combine(TestData.TempDir(), "parc.json");
+        Assert.Equal(FleetSettings.None, FleetCache.Read(path));
+        var s = new FleetSettings(OffDomain: false, Paranoid: true);
+        FleetCache.Write(s, path);
+        Assert.Equal(s, FleetCache.Read(path));
+        Assert.Equal("sans domaine interdit, mode parano imposé", s.Describe());
+        Assert.Equal("aucun réglage imposé", FleetSettings.None.Describe());
+    }
+}

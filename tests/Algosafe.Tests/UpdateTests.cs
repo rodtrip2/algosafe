@@ -49,7 +49,7 @@ public class UpdateTests
             Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "agent pirate"), "", key);
         var log = new List<string>();
         Assert.Null(Updater.Check(updates, pub.PublicKey, new Version(0, 2), log.Add));
-        Assert.Contains(log, l => l.Contains("clé de publication inconnue"));
+        Assert.Contains(log, l => l.Contains("signataire inconnu"));
         Assert.NotNull(Updater.Check(updates, otherPub.PublicKey, new Version(0, 2)));
     }
 

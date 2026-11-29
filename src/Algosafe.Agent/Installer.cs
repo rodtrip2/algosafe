@@ -13,6 +13,8 @@ internal static class Installer
 {
     public const string AgentExe = "algosafe-agent.exe", CliExe = "algosafe.exe";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunValue = "Algosafe";
+    /// <summary>Entrée « Applications installées » de Windows, pour ce seul utilisateur (sans droit administrateur).</summary>
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Algosafe";
 
     public static string InstallDir => Path.Combine(AgentConfig.AppData, "programme");
     public static string InstalledAgent => Path.Combine(InstallDir, AgentExe);
@@ -58,6 +60,8 @@ internal static class Installer
         }
         SetAutostart(InstalledAgent);
         say("Lancement automatique à l'ouverture de session : activé.");
+        RegisterUninstall(incoming);
+        say("Ajouté à « Applications installées » de Windows (désinstallation en un clic).");
         Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
         say($"Agent {incoming} installé et démarré (icône près de l'horloge).");
         return 0;
@@ -75,12 +79,21 @@ internal static class Installer
         }
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true)) run?.DeleteValue(RunValue, throwOnMissingValue: false);
         say("Lancement automatique : retiré.");
+        Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         if (!IsInstalledCopy && Directory.Exists(InstallDir))
         {
             foreach (var f in Directory.GetFiles(InstallDir))
                 try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { say($"Non supprimé : {f} ({ex.Message})"); }
         }
-        else if (IsInstalledCopy) say($"Supprimez à la main le dossier {InstallDir} (ce programme y tourne).");
+        else if (IsInstalledCopy)
+        {
+            // Ce programme tourne depuis le dossier à supprimer : un processus détaché l'efface juste après sa fin.
+            var script = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; " +
+                         $"Remove-Item -LiteralPath '{InstallDir.Replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue";
+            Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"")
+            { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+            say("Programme : supprimé dès la fermeture de cette fenêtre.");
+        }
         say($"Conservés : votre identité et vos clés ({AgentConfig.AppData}), la liste des dossiers (agent.json), "
             + $"les dossiers locaux ({config.Root}) et tout le partage. Réinstaller l'agent retrouve tout.");
         return 0;
@@ -95,6 +108,47 @@ internal static class Installer
         exe ??= File.Exists(InstalledAgent) ? InstalledAgent : Environment.ProcessPath;
         using var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
         run?.SetValue(RunValue, $"\"{exe}\"");
+    }
+
+    /// <summary>Entrée dans Paramètres, Applications installées : « Désinstaller » lance la désinstallation avec fenêtre.</summary>
+    private static void RegisterUninstall(Version version)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
+        key.SetValue("DisplayName", "Algosafe");
+        key.SetValue("DisplayVersion", version.ToString());
+        key.SetValue("Publisher", "Algosafe (logiciel libre, EUPL 1.2)");
+        key.SetValue("DisplayIcon", InstalledAgent);
+        key.SetValue("InstallLocation", InstallDir);
+        key.SetValue("UninstallString", $"\"{InstalledAgent}\" desinstaller --fenetre");
+        key.SetValue("URLInfoAbout", "https://rodtrip2.github.io/algosafe/");
+        key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+        key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        try { key.SetValue("EstimatedSize", (int)(Directory.GetFiles(InstallDir).Sum(f => new FileInfo(f).Length) / 1024), RegistryValueKind.DWord); }
+        catch (IOException) { }
+    }
+
+    /// <summary>Désinstallation avec fenêtres (Applications installées, menu de l'icône) : confirmation, puis compte rendu.</summary>
+    public static int UninstallWithWindow(AgentConfig config)
+    {
+        Application.EnableVisualStyles();
+        if (MessageBox.Show(
+                "Désinstaller Algosafe de ce PC ?\n\n" +
+                "Le programme, le lancement automatique et les dossiers locaux synchronisés sont retirés.\n" +
+                "Restent en place : vos fichiers chiffrés sur le partage, votre identité et vos clés (pour réinstaller plus tard " +
+                "sans rien perdre).\n\nLes fichiers ouverts depuis Algosafe doivent être fermés.",
+                "Désinstaller Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 1;
+        var lines = new List<string>();
+        try
+        {
+            Uninstall(config, lines.Add);
+            MessageBox.Show("Algosafe est désinstallé.\n\n" + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show("Désinstallation incomplète : " + ex.Message + "\n\n" + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return 1;
+        }
     }
 
     public static Version? InstalledVersion()

@@ -2,6 +2,7 @@
 using System.Text.Json;
 using Algosafe.Core.Backup;
 using Algosafe.Core.Files;
+using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
@@ -76,6 +77,17 @@ public static class Program
           algosafe services epingler --empreinte <hex>   Au déploiement : épingle la liste sur ce poste (empreinte de « services creer »)
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
+        Réglages du parc (signés par un installateur ; aucun accès aux dossiers) :
+          algosafe parc creer                            Crée les réglages ; vous êtes le premier installateur (empreinte affichée)
+          algosafe parc afficher
+          algosafe parc epingler --empreinte <hex>       Ce poste suit les réglages (et les versions validées par l'installateur)
+          algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre]
+          algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
+          algosafe parc installateur ajouter --sid <SID ou K-...> --empreinte <hex lu par la personne>
+          algosafe parc installateur retirer --sid <SID ou K-...>
+          --parc <dossier>       Emplacement des réglages (défaut : .algosafe-parc à côté de l'annuaire)
+
         Sauvegarde chiffrée et versionnée (disque USB) :
           algosafe sauvegarde faire <disque> <dossier> [...] [--forcer oui]
                                                          Instantané des dossiers (déjà chiffrés) ; arrêt si plus
@@ -136,6 +148,30 @@ public static class Program
                     a.Option("retirer") is not ("oui" or "1")));
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
+                case ("parc", "creer"): return CreateFleet(a);
+                case ("parc", "afficher"): return ShowFleet(a);
+                case ("parc", "epingler"):
+                {
+                    var d = FleetDirectory.PinExplicit(FleetPath(a), PinStore.Default(), a.Require("empreinte"));
+                    Console.WriteLine($"Réglages du parc épinglés sur ce poste ({d.Path}, version {d.Current.Sequence}). L'agent les applique dans l'heure.");
+                    return 0;
+                }
+                case ("parc", "regler"): return EditFleet(a, (r, k, me) => FleetRules.SetSettings(r, FleetOptions(a, r.Settings), k, me));
+                case ("parc", "exception"):
+                {
+                    var name = a.RequirePositional(2, "nom de l'exception");
+                    var existing = LoadFleet(a).Current.Exceptions.FirstOrDefault(e => string.Equals(e.Label, name, StringComparison.OrdinalIgnoreCase));
+                    if (a.Option("retirer") is "oui" or "1")
+                        return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, [], FleetSettings.None, k, me));
+                    var sids = a.Option("personnes") is { } list ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+                        : existing?.Sids.ToList() ?? throw new ArgumentException("Option manquante : --personnes.");
+                    return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, sids, FleetOptions(a, existing?.Settings ?? FleetSettings.None), k, me));
+                }
+                case ("parc", "installateur") when a.Positional(2) == "ajouter":
+                    return EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r,
+                        FleetRules.InstallerFromStore(FleetIdentities(a), a.Require("sid"), a.Require("sid"), a.Require("empreinte")), k, me));
+                case ("parc", "installateur") when a.Positional(2) == "retirer":
+                    return EditFleet(a, (r, k, me) => FleetRules.RemoveInstaller(r, a.Require("sid"), k, me));
                 case ("services", "epingler"):
                 {
                     var path = ServicesPath(a);
@@ -638,6 +674,90 @@ public static class Program
         return reports.All(r => r.Valid) ? 0 : 1;
     }
 
+    // ---------- Réglages du parc ----------
+
+    private static string FleetPath(Args a)
+    {
+        if (a.Option("parc") is { } explicitPath) return explicitPath;
+        if (a.Option("annuaire") is { } dir) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, FleetDirectory.DefaultName);
+        throw new ArgumentException("Précisez --parc <dossier des réglages du parc> (ou --annuaire).");
+    }
+
+    private static IdentityStore FleetIdentities(Args a) =>
+        new(a.Option("annuaire") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(FleetPath(a)))!, ".algosafe-annuaire"));
+
+    /// <summary>Réglages épinglés sur ce poste (l'installateur qui les a créés ici les a épinglés à la création).</summary>
+    private static FleetDirectory LoadFleet(Args a)
+    {
+        var path = FleetPath(a);
+        if (!FleetDirectory.Exists(path)) throw new DirectoryNotFoundException("Pas de réglages du parc à " + path);
+        return FleetDirectory.LoadPinned(path, PinStore.Default())
+            ?? throw new InvalidOperationException("Ces réglages du parc ne sont pas épinglés sur ce poste : « algosafe parc epingler --empreinte <hex> ».");
+    }
+
+    private static int CreateFleet(Args a)
+    {
+        var path = FleetPath(a);
+        var store = FleetIdentities(a);
+        var protector = Protector(a, null, store);
+        using var key = store.OpenOwn(protector);
+        var sid = protector.CurrentUserSid;
+        var d = FleetDirectory.Create(path, FleetRules.Create(key, sid, a.Option("nom") ?? sid), PinStore.Default());
+        Console.WriteLine($"Réglages du parc créés dans {path}. Vous êtes installateur.");
+        Console.WriteLine($"Empreinte à donner pour chaque installation (--parc-empreinte) : {d.Fingerprint}");
+        return 0;
+    }
+
+    private static int ShowFleet(Args a)
+    {
+        var d = LoadFleet(a);
+        var r = d.Current;
+        Console.WriteLine($"Réglages du parc, version {r.Sequence} ({r.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {r.SignerSid}) : {r.Change}");
+        Console.WriteLine($"Empreinte : {d.Fingerprint}");
+        foreach (var i in r.Installers) Console.WriteLine($"Installateur : {i.Name} ({i.Sid})  empreinte {Fingerprint(i.SigningKey)}");
+        Console.WriteLine($"Tout le parc : {r.Settings.Describe()}");
+        foreach (var e in r.Exceptions) Console.WriteLine($"Exception « {e.Label} » ({string.Join(", ", e.Sids)}) : {e.Settings.Describe()}");
+        return 0;
+    }
+
+    private static int EditFleet(Args a, Func<FleetRecord, Algosafe.Core.Signing.SigningKey, string, FleetRecord> edit)
+    {
+        var d = LoadFleet(a);
+        var store = FleetIdentities(a);
+        var protector = Protector(a, null, store);
+        using var key = store.OpenOwn(protector);
+        var next = edit(d.Current, key, protector.CurrentUserSid);
+        d.Append(next);
+        Console.WriteLine($"Réglages du parc, version {next.Sequence} : {next.Change}. Les agents les appliquent dans l'heure.");
+        return 0;
+    }
+
+    /// <summary>Options --sans-domaine, --hors-ligne, --hors-ligne-max, --parano, --mises-a-jour appliquées à <paramref name="current"/>.</summary>
+    internal static FleetSettings FleetOptions(Args a, FleetSettings current)
+    {
+        static bool? Choice(string? v, bool? keep, string yes, string no) => v switch
+        {
+            null => keep,
+            "libre" => null,
+            _ when v == yes || v == "oui" => true,
+            _ when v == no || v == "non" => false,
+            _ => throw new ArgumentException($"Valeur inconnue : {v} (attendu {yes}, {no} ou libre)."),
+        };
+        int? days = a.Option("hors-ligne-max") switch
+        {
+            null => current.MaxOfflineDays,
+            "libre" => null,
+            "7" => 7, "14" => 14, "30" => 30,
+            var v => throw new ArgumentException($"Durée hors ligne maximale : 7, 14, 30 ou libre (pas {v})."),
+        };
+        return new FleetSettings(
+            Choice(a.Option("sans-domaine"), current.OffDomain, "oui", "non"),
+            Choice(a.Option("hors-ligne"), current.OfflineAllowed, "oui", "non"),
+            days,
+            Choice(a.Option("parano"), current.Paranoid, "impose", "interdit"),
+            Choice(a.Option("mises-a-jour"), current.AutoUpdate, "oui", "non"));
+    }
+
     // ---------- Liste des services ----------
 
     private static string ServicesPath(Args a, string? folder = null)
@@ -918,9 +1038,9 @@ public static class Program
     /// Protecteur des enveloppes. <paramref name="folder"/> (ou --annuaire) donne l'annuaire où lire la clé publique
     /// des membres sans domaine.
     /// </summary>
-    private static IMemberKeyProtector Protector(Args a, string? folder = null)
+    private static IMemberKeyProtector Protector(Args a, string? folder = null, IdentityStore? explicitStore = null)
     {
-        var store = folder is not null ? Identities(a, folder) : a.Option("annuaire") is { } d ? new IdentityStore(d) : null;
+        var store = explicitStore ?? (folder is not null ? Identities(a, folder) : a.Option("annuaire") is { } d ? new IdentityStore(d) : null);
         var sim = a.Option("simulation");
         if (sim is not null)
         {

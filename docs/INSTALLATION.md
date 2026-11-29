@@ -21,6 +21,7 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
 \\serveur\partage\
   .algosafe-annuaire\        clés de signature des utilisateurs (créé par « identite creer »)
   .algosafe-services\        liste des services, signée par le responsable des services
+  .algosafe-parc\            réglages du parc, signés par un installateur (facultatif, section 6)
   algosafe\mises-a-jour\     versions signées de l'agent (facultatif, section 6)
   Comptabilite\               un dossier chiffré par service ou par équipe
   Personnel - Dupont\        dossiers personnels
@@ -64,6 +65,7 @@ L'assistant « Installer Algosafe » demande :
   interne du poste) ;
 - si les **personnes sans domaine** sont autorisées (case cochée par défaut ; voir 5 bis) ;
 - facultativement, la **liste des services** et son empreinte (section 4).
+- facultativement, les **réglages du parc** et leur empreinte, donnés par l'installateur (section 6).
 
 L'agent est copié dans `%LOCALAPPDATA%\Algosafe\programme`, démarré, puis lancé à chaque ouverture de session ; la
 liste des services est épinglée : un poste refusera ensuite une autre liste placée au même endroit. Sans liste, elle
@@ -75,6 +77,7 @@ Déploiement par script (sans fenêtre) :
 
 ```
 algosafe-agent installer --services \\serveur\partage\.algosafe-services --empreinte <empreinte de la section 4> ^
+                         [--parc \\serveur\partage\.algosafe-parc --parc-empreinte <empreinte de la section 6>] ^
                          [--dossier-local D:\Algosafe] [--sans-domaine non]
 ```
 
@@ -113,7 +116,52 @@ papier rend l'identité.
 Pour retirer l'agent : `algosafe-agent desinstaller`. L'identité, les clés, la liste des dossiers et le
 partage sont conservés ; réinstaller retrouve tout.
 
-## 6. Mises à jour signées (facultatif)
+## 6. Installateur et mises à jour
+
+### Le rôle d'installateur
+
+L'installateur règle le comportement des agents de tout le parc et valide les mises à jour. Il n'a accès à aucun
+dossier. Il peut y en avoir plusieurs.
+
+1. Sur le poste du premier installateur (agent installé, un dossier relié) : menu de l'icône, **« Devenir installateur
+   du parc… »** (ou `algosafe parc creer --annuaire \\serveur\partage\.algosafe-annuaire`). Les réglages sont créés
+   dans `.algosafe-parc` sur le partage, et une **empreinte** s'affiche.
+2. Chaque poste doit épingler cette empreinte pour suivre les réglages du parc : champ « Réglages du parc » de
+   l'assistant d'installation, `algosafe-agent installer --parc \\serveur\partage\.algosafe-parc --parc-empreinte <hex>`,
+   ou « Réglages… » sur un poste déjà installé. Sans épingle, les réglages du parc sont ignorés : un installateur peut
+   faire installer un programme sur les postes, ils ne sont donc jamais adoptés à la première ouverture.
+3. **« Gérer le parc… »** (installateurs seulement) :
+   - réglages pour tout le parc, chacun « Libre » ou imposé : personnes sans domaine (autorisées ou interdites),
+     disponible hors ligne (autorisé ou interdit), durée hors ligne maximale (7, 14 ou 30 jours), mode parano (imposé
+     ou interdit), mises à jour automatiques (oui ou non) ;
+   - **exceptions** pour certaines personnes (comptes du domaine ou identités sans domaine), qui remplacent ces réglages ;
+   - ajout et retrait d'installateurs (empreinte lue de vive voix, comme pour un membre de dossier).
+
+Chaque modification est une nouvelle version signée par un installateur ; les agents l'appliquent dans l'heure et la
+gardent sans partage. Un réglage imposé grise la case correspondante chez l'utilisateur. La stratégie Windows
+(`HKLM\SOFTWARE\Policies\Algosafe`, section 5) reste prioritaire pour le mode sans domaine.
+
+En ligne de commande : `algosafe parc afficher | regler | exception | installateur ajouter|retirer` (voir le README).
+
+### Versions publiées sur GitHub, validées par l'installateur
+
+À chaque version publiée sur la [page des versions](https://github.com/rodtrip2/algosafe/releases), la CI joint
+`algosafe.exe`, `algosafe-agent.exe` et `manifeste.json` (version, taille et empreinte SHA-256 de chaque fichier).
+Une fois par jour (et par le menu « Rechercher une mise à jour »), l'agent consulte cette page :
+
+- **Chez un installateur**, une fenêtre annonce la nouvelle version et ses notes : « Oui » la valide, « Non » la
+  repropose plus tard, « Annuler » ignore cette version. Validée, elle est téléchargée, vérifiée (taille et empreinte
+  du manifeste), **signée avec la clé de l'installateur**, puis déposée dans `algosafe\mises-a-jour` sur le partage.
+- **Chez les autres personnes**, rien n'est annoncé : leur agent installe ce qui est déposé sur le partage, seulement
+  si la signature est celle d'un installateur des réglages du parc épinglés (ou de la clé de l'éditeur, si elle est
+  intégrée à l'agent). L'installateur peut couper les mises à jour automatiques pour certaines personnes (exception).
+- **Sans réglages du parc** (particulier, petite structure), chacun valide pour son propre poste : la version
+  annoncée est vérifiée puis installée sur ce poste uniquement.
+
+Une version inférieure ou égale à celle installée est toujours refusée. Aucune donnée n'est envoyée à GitHub : l'agent
+lit seulement la page publique des versions.
+
+### Versions signées par l'éditeur (facultatif)
 
 Sur le poste de l'éditeur uniquement (jamais dans la CI) :
 
@@ -121,15 +169,22 @@ Sur le poste de l'éditeur uniquement (jamais dans la CI) :
 algosafe publication cle --nom "Éditeur" --sortie E:\cle-publication
 ```
 
-`publication.pub.json` est ajouté au dépôt dans `src/Algosafe.Agent/` avant la compilation ; les agents
-compilés ensuite n'acceptent que les versions signées par cette clé :
+`publication.pub.json` est ajouté au dépôt dans `src/Algosafe.Agent/` avant la compilation ; les agents compilés
+ensuite acceptent aussi les versions signées par cette clé :
 
 ```
 algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle E:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
 ```
 
-Chaque agent vérifie toutes les heures, installe la nouvelle version dans `%LOCALAPPDATA%\Algosafe\programme`
-et redémarre. Une version plus ancienne que celle installée est toujours refusée.
+Chaque agent vérifie toutes les heures le dossier `algosafe\mises-a-jour`, installe la nouvelle version dans
+`%LOCALAPPDATA%\Algosafe\programme` et redémarre.
+
+### Désinstaller
+
+Paramètres Windows › Applications › Applications installées › **Algosafe** › Désinstaller, ou menu de l'icône
+« Désinstaller Algosafe… ». Par script : `algosafe-agent desinstaller`. L'agent et son lancement à l'ouverture de
+session sont retirés ; l'identité, les clés, le dossier local et le partage ne sont pas touchés (une réinstallation
+retrouve tout).
 
 ## 7. Vérifications après déploiement
 

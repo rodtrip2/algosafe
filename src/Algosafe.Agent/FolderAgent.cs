@@ -51,6 +51,8 @@ public sealed class AgentConfig
     public string? Updates { get; set; }
     /// <summary>Disque de sauvegarde (par ex. « E:\\ ») : sauvegarde quotidienne dès qu'il est branché.</summary>
     public string? Backup { get; set; }
+    /// <summary>Réglages du parc signés par les installateurs, s'ils ne sont pas à côté des dossiers.</summary>
+    public string? Fleet { get; set; }
     /// <summary>Clé publique de publication (base64), si elle n'est pas intégrée à l'agent.</summary>
     public string? PublisherKey { get; set; }
 

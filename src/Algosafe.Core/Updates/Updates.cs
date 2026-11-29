@@ -106,7 +106,7 @@ public static class Publisher
         return manifest;
     }
 
-    private static UpdateManifest? TryReadLatest(string dir)
+    internal static UpdateManifest? TryReadLatest(string dir)
     {
         var p = Path.Combine(dir, LatestFile);
         return File.Exists(p) ? UpdateManifest.FromJson(File.ReadAllBytes(p)) : null;
@@ -140,12 +140,19 @@ public static class Publisher
 public static class Updater
 {
     /// <summary>Dernière version publiée, si elle est valide et plus récente que <paramref name="installed"/> ; null sinon.</summary>
-    public static UpdateManifest? Check(string updatesDir, byte[] pinnedPublisherKey, Version installed, Action<string>? log = null)
+    public static UpdateManifest? Check(string updatesDir, byte[] pinnedPublisherKey, Version installed, Action<string>? log = null) =>
+        Check(updatesDir, k => k.AsSpan().SequenceEqual(pinnedPublisherKey), installed, log);
+
+    /// <summary>
+    /// Idem, avec plusieurs signataires admis : la clé de publication épinglée, ou la clé d'un responsable de la liste des
+    /// services épinglée (version publiée sur GitHub puis validée par ce responsable).
+    /// </summary>
+    public static UpdateManifest? Check(string updatesDir, Func<byte[], bool> trusted, Version installed, Action<string>? log = null)
     {
         var latest = Path.Combine(updatesDir, Publisher.LatestFile);
         if (!File.Exists(latest)) return null;
         var manifest = UpdateManifest.FromJson(File.ReadAllBytes(latest));
-        var problem = Problem(manifest, pinnedPublisherKey);
+        var problem = Problem(manifest, trusted);
         if (problem is not null) { log?.Invoke("Mise à jour refusée : " + problem); return null; }
         if (manifest.ParsedVersion <= installed) return null; // jamais de retour en arrière
         // Le manifeste du dossier de la version doit être identique à derniere.json.
@@ -155,11 +162,20 @@ public static class Updater
         return manifest;
     }
 
-    public static string? Problem(UpdateManifest m, byte[] pinnedPublisherKey)
+    public static string? Problem(UpdateManifest m, byte[] pinnedPublisherKey) => Problem(m, k => k.AsSpan().SequenceEqual(pinnedPublisherKey));
+
+    public static string? Problem(UpdateManifest m, Func<byte[], bool> trusted)
+    {
+        if (ContentProblem(m) is { } p) return p;
+        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return "signataire inconnu (ni l'éditeur, ni un responsable de la liste des services)";
+        if (m.Signature is null || !SigningPublicKey.Verify(m.PublisherKey, m.SignedBytes(), m.Signature)) return "signature invalide";
+        return null;
+    }
+
+    /// <summary>Contenu d'un manifeste (sans la signature) : produit, format, numéro et noms de fichiers.</summary>
+    public static string? ContentProblem(UpdateManifest m)
     {
         if (m.Format != Publisher.CurrentFormat || m.Product != Publisher.Product) return "format ou produit inconnu";
-        if (!m.PublisherKey.AsSpan().SequenceEqual(pinnedPublisherKey)) return "clé de publication inconnue";
-        if (m.Signature is null || !SigningPublicKey.Verify(pinnedPublisherKey, m.SignedBytes(), m.Signature)) return "signature invalide";
         if (!System.Version.TryParse(m.Version, out _)) return "numéro de version invalide";
         try { foreach (var f in m.Files) CheckName(f.Name); } catch (InvalidDataException ex) { return ex.Message; }
         if (m.Files.Count == 0 || m.Files.Select(f => f.Name.ToUpperInvariant()).Distinct().Count() != m.Files.Count) return "liste de fichiers invalide";

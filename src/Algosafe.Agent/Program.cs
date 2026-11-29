@@ -12,7 +12,8 @@ namespace Algosafe.Agent;
 ///
 ///   algosafe-agent                                  copie téléchargée : assistant d'installation ; copie installée : démarre l'agent
 ///   algosafe-agent demarrer                         démarre l'agent sans l'installer (essais)
-///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine oui|non] [--forcer]
+///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--parc "\\serveur\partage\.algosafe-parc" --parc-empreinte <hex>]
+///                            [--dossier-local <chemin>] [--sans-domaine oui|non] [--forcer]
 ///                                                   installe dans %LOCALAPPDATA%\Algosafe\programme et lance à l'ouverture de session
 ///   algosafe-agent desinstaller                     retire le programme et le lancement automatique (garde identité, clés et partage)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
@@ -246,15 +247,18 @@ internal static class Program
                         config.LocalRoot = SetupDialog.CheckRoot(root);
                         config.Save();
                     }
+                    if (OptionValue(args, "--parc-empreinte") is { } fleetFingerprint)
+                        FleetService.Pin(config, OptionValue(args, "--parc"), fleetFingerprint, Console.WriteLine);
+                    else if (OptionValue(args, "--parc") is not null) throw new ArgumentException("--parc demande aussi --parc-empreinte (donnée par l'installateur).");
                     if (OptionValue(args, "--sans-domaine") is { } off)
                     {
-                        if (PcIdentity.OffDomainForbiddenByPolicy) Console.WriteLine("Mode sans domaine désactivé par votre organisation (stratégie) : option ignorée.");
+                        if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine($"Mode sans domaine réglé par {by} : option ignorée.");
                         else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
                     }
                     return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
                 }
                 case "desinstaller":
-                    return Installer.Uninstall(config, Console.WriteLine);
+                    return args.Contains("--fenetre") ? Installer.UninstallWithWindow(config) : Installer.Uninstall(config, Console.WriteLine);
                 case "sauvegarde" when args.Length >= 2:
                 {
                     config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
@@ -268,7 +272,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -316,7 +320,12 @@ internal sealed class TrayApp : IDisposable
     private readonly SynchronizationContext _ui;
     private readonly AgentConfig _config;
     private readonly UpdateService _updates;
+    private readonly ReleaseWatcher _releases;
     private readonly BackupService _backup;
+    private readonly System.Threading.Timer _fleetTimer;
+    private Algosafe.Core.Fleet.FleetSettings _fleet = Algosafe.Core.Fleet.FleetSettings.None;
+    private enum FleetRole { None, Installer, CanCreate }
+    private FleetRole _fleetRole;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -337,8 +346,11 @@ internal sealed class TrayApp : IDisposable
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
+        _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
+        ApplyFleet(refreshMenu: false);
+        _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
@@ -419,7 +431,8 @@ internal sealed class TrayApp : IDisposable
         {
             var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
             folder.DropDownItems.Add("Ouvrir dans l'Explorateur", null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
-            var offline = new ToolStripMenuItem($"Disponible hors ligne ({a.Link.OfflineLabel})") { Checked = a.KeepOffline, CheckOnClick = true };
+            var offline = new ToolStripMenuItem($"Disponible hors ligne ({a.Link.OfflineLabel})" + (_fleet.OfflineAllowed == false ? Imposed : ""))
+                { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
             offline.Click += (_, _) =>
             {
                 a.KeepOffline = offline.Checked;
@@ -431,12 +444,14 @@ internal sealed class TrayApp : IDisposable
             foreach (var (label, days) in new (string, int?)[] { ("7 jours (par défaut)", null), ("14 jours", 14), ("30 jours", 30), ("Sans limite…", 0) })
             {
                 var item = new ToolStripMenuItem(label) { Checked = a.Link.OfflineDays == days || (days is null && a.Link.OfflineDays == 7) };
+                if (_fleet.MaxOfflineDays is { } max && (days == 0 || (days ?? 7) > max)) { item.Enabled = false; item.Text += Imposed; }
                 item.Click += (_, _) => SetOfflineDays(a, days);
                 duration.DropDownItems.Add(item);
             }
             folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
-            var paranoid = new ToolStripMenuItem("Mode parano (aucune copie en clair sur ce poste)") { Checked = a.Paranoid, CheckOnClick = true };
+            var paranoid = new ToolStripMenuItem("Mode parano (aucune copie en clair sur ce poste)" + (_fleet.Paranoid is null ? "" : Imposed))
+                { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null };
             paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
             folder.DropDownItems.Add(paranoid);
             folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
@@ -475,12 +490,16 @@ internal sealed class TrayApp : IDisposable
                 if (dlg.ShowDialog() == DialogResult.OK && dlg.Applied is not null)
                     MessageBox.Show("Protection changée. Elle servira au prochain démarrage de l'agent.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+        if (_fleetRole == FleetRole.Installer) menu.Items.Add("Gérer le parc…", null, (_, _) => ManageFleet());
+        else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add("Devenir installateur du parc…", null, (_, _) => CreateFleet());
         menu.Items.Add("Réglages…", null, (_, _) =>
         {
             bool before = PcIdentity.OffDomainAllowed;
             var root = _config.Root;
             using var dlg = new SetupDialog(_config, install: false);
-            if (dlg.ShowDialog() == DialogResult.OK && (before != PcIdentity.OffDomainAllowed || root != _config.Root))
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            Task.Run(() => ApplyFleet()); // empreinte du parc saisie
+            if (before != PcIdentity.OffDomainAllowed || root != _config.Root)
                 MessageBox.Show("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).",
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
         });
@@ -496,9 +515,11 @@ internal sealed class TrayApp : IDisposable
                         "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     Task.Run(() => _backup.RunNow(force: true));
             });
-        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
+        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(async () => { _updates.CheckNow(); await _releases.CheckAsync(manual: true); }));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Créer un rapport de diagnostic", null, (_, _) => CreateReport());
+        menu.Items.Add("Désinstaller Algosafe…", null, (_, _) =>
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "desinstaller --fenetre") { UseShellExecute = false }));
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
         var old = _icon.ContextMenuStrip;
         _icon.ContextMenuStrip = menu;
@@ -510,6 +531,45 @@ internal sealed class TrayApp : IDisposable
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
+    /// <summary>
+    /// Nouvelle version sur la page GitHub : l'installateur la valide (déployée à tous les agents du partage, signée de sa
+    /// clé), la remet à plus tard ou l'ignore. Sans réglages du parc, la validation installe sur ce poste seulement.
+    /// </summary>
+    private void AnnounceRelease(Algosafe.Core.Updates.PublishedRelease release, Algosafe.Core.Updates.UpdateManifest manifest, ReleaseWatcher.Role role)
+    {
+        var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
+        var target = role == ReleaseWatcher.Role.Installer
+            ? "Oui : la valider et la déployer à tous les agents du parc (signée de votre clé d'installateur)."
+            : "Oui : l'installer sur ce PC.";
+        var answer = MessageBox.Show(
+            $"Algosafe {manifest.Version} est disponible (vous avez {UpdateService.Installed}).\n\n{notes}\n\n{target}\nNon : plus tard.\nAnnuler : ignorer cette version.",
+            "Algosafe — nouvelle version", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.Cancel) { ReleaseWatcher.Ignore(manifest.Version); return; }
+        if (answer != DialogResult.Yes) return;
+        Task.Run(async () =>
+        {
+            try
+            {
+                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"), _releases.Download);
+                if (role == ReleaseWatcher.Role.Self) { _updates.InstallStaged(staged, manifest); return; }
+                var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException("Aucun dossier ouvert : impossible de signer la validation.");
+                var protector = PcIdentity.For(a.Identities);
+                using var key = a.Identities.OpenOwn(protector);
+                var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
+                var trusted = _updates.Trusted();
+                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir);
+                _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
+                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", $"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", ToolTipIcon.Info), null);
+                _updates.CheckNow(); // ce poste aussi
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException or TaskCanceledException)
+            {
+                _log("[Versions GitHub] Déploiement impossible : " + ex);
+                _ui.Post(_ => MessageBox.Show("La version n'a pas pu être installée : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+            }
+        });
+    }
+
     private void Updated(Algosafe.Core.Updates.UpdateManifest m)
     {
         _icon.ShowBalloonTip(10000, "Algosafe mis à jour", $"Version {m.Version} installée. {m.Notes}".Trim(), ToolTipIcon.Info);
@@ -587,6 +647,109 @@ internal sealed class TrayApp : IDisposable
                 _log($"[{a.Name}] Confirmation des suppressions : {ex}");
             }
         });
+    }
+
+    private const string Imposed = " — réglé par l'installateur";
+
+    /// <summary>
+    /// Relit les réglages du parc (au démarrage, puis toutes les heures) et les applique aux dossiers ouverts :
+    /// hors ligne interdit, mode parano imposé ou interdit, durée hors ligne maximale.
+    /// </summary>
+    private void ApplyFleet(bool refreshMenu = true)
+    {
+        try
+        {
+            bool offDomainBefore = PcIdentity.OffDomainAllowed;
+            var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
+            _fleet = s;
+            _fleetRole = ComputeFleetRole();
+            List<FolderAgent> agents;
+            lock (_agents) agents = _agents.ToList();
+            bool changed = false;
+            foreach (var a in agents)
+            {
+                if (s.OfflineAllowed == false && a.KeepOffline) { a.KeepOffline = false; changed = true; }
+                if (s.Paranoid is { } p && a.Paranoid != p)
+                {
+                    a.Paranoid = p;
+                    changed = true;
+                    if (p) Task.Run(() => a.PurgePlainCopiesNow("réglages du parc"));
+                }
+            }
+            if (Algosafe.Agent.FleetService.Apply(_config, s)) changed = true;
+            if (changed)
+            {
+                SaveConfig();
+                _log("[Parc] Réglages appliqués aux dossiers : " + s.Describe());
+                foreach (var a in agents) Task.Run(a.SyncNow);
+            }
+            if (offDomainBefore != PcIdentity.OffDomainAllowed)
+                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", "L'installateur a changé le mode sans domaine : il s'appliquera au prochain démarrage de l'agent.", ToolTipIcon.Info), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            _log("[Parc] " + ex.Message);
+        }
+        if (refreshMenu) _ui.Post(_ => Refresh(), null);
+    }
+
+    private FleetRole ComputeFleetRole()
+    {
+        if (_config.Folders.Count == 0) return FleetRole.None;
+        var path = Algosafe.Agent.FleetService.PathFor(_config);
+        var fleet = Algosafe.Agent.FleetService.Load(_config);
+        if (fleet is not null) return fleet.Current.Installer(Algosafe.Agent.FleetService.CurrentSid(_config)) is not null ? FleetRole.Installer : FleetRole.None;
+        return path is not null && !Algosafe.Core.Fleet.FleetDirectory.Exists(path) ? FleetRole.CanCreate : FleetRole.None;
+    }
+
+    /// <summary>Crée les réglages du parc : cette personne en devient le premier installateur.</summary>
+    private void CreateFleet()
+    {
+        var a = _agents.FirstOrDefault();
+        var path = Algosafe.Agent.FleetService.PathFor(_config);
+        if (a is null || path is null) return;
+        if (MessageBox.Show(
+                "Devenir installateur du parc ?\n\n" +
+                "• Vous pourrez imposer des réglages à tous les agents (mode sans domaine, hors ligne, mode parano, mises à jour), avec des exceptions par personne ;\n" +
+                "• les nouvelles versions publiées sur GitHub vous seront annoncées, et celles que vous validez seront installées par tous les agents ;\n" +
+                "• vous n'aurez accès à aucun dossier pour autant.\n\n" +
+                "Chaque poste ne suit les réglages du parc qu'une fois leur empreinte saisie (assistant d'installation, « Réglages… » ou --parc-empreinte).\n\n" +
+                $"Emplacement : {path}", "Algosafe — installateur", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            var protector = PcIdentity.For(a.Identities);
+            using var key = a.Identities.OpenOwn(protector);
+            var sid = protector.CurrentUserSid;
+            var genesis = Algosafe.Core.Fleet.FleetRules.Create(key, sid, People.Name(sid));
+            var fleet = Algosafe.Core.Fleet.FleetDirectory.Create(path, genesis, PinStore.Default());
+            _log($"[Parc] Réglages du parc créés dans {path} ; installateur : {People.Name(sid)}.");
+            using (var f = new FleetFingerprintDialog(fleet)) f.ShowDialog();
+            ApplyFleet();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                       or System.Security.Cryptography.CryptographicException)
+        {
+            _log("[Parc] Création impossible : " + ex);
+            MessageBox.Show("Les réglages du parc n'ont pas pu être créés : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ManageFleet()
+    {
+        var a = _agents.FirstOrDefault();
+        if (a is null) return;
+        try
+        {
+            var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException("Réglages du parc introuvables.");
+            using var form = new FleetForm(fleet, a.Identities);
+            form.ShowDialog();
+            ApplyFleet();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            _log("[Parc] " + ex);
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void SetParanoid(FolderAgent a, bool on)
@@ -749,6 +912,8 @@ internal sealed class TrayApp : IDisposable
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _updates.Dispose();
+        _releases.Dispose();
+        _fleetTimer.Dispose();
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
