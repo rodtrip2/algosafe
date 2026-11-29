@@ -37,7 +37,8 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? SharedAccount { get; init; }
 
-    /// <summary>Un dossier personnel peut-il être créé avec ces réglages ?</summary>
+    /// <summary>Un dossier personnel peut-il être créé avec ces réglages ? (calculé : jamais écrit dans le JSON signé)</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool PersonalFolderAllowed => SharedAccount != true && PersonalFolders != false;
 
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>

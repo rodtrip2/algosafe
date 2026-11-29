@@ -120,6 +120,23 @@ internal static class Installer
     }
 
     /// <summary>Entrée dans Paramètres, Applications installées : « Désinstaller » lance la désinstallation avec fenêtre.</summary>
+    /// <summary>
+    /// Au démarrage de la copie installée : « Applications installées » affiche la version qui tourne (une mise à jour
+    /// automatique remplace le programme sans repasser par Install).
+    /// </summary>
+    public static void RefreshUninstallEntry(Action<string> log)
+    {
+        if (!IsInstalledCopy) return;
+        try
+        {
+            using (var existing = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                if (existing is null || existing.GetValue("DisplayVersion") as string == Program.Version) return; // désinstallé à la main, ou déjà à jour
+            RegisterUninstall(new Version(Program.Version));
+            log($"« Applications installées » : version {Program.Version}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log("Entrée « Applications installées » non mise à jour : " + ex.Message); }
+    }
+
     private static void RegisterUninstall(Version version)
     {
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);

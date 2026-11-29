@@ -168,7 +168,7 @@ public static class Updater
     public static string? Problem(UpdateManifest m, Func<byte[], bool> trusted)
     {
         if (ContentProblem(m) is { } p) return p;
-        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return T("signataire inconnu (ni l'éditeur, ni un responsable de la liste des services)", "unknown signer (neither the publisher nor a manager in the department list)");
+        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return T("signataire inconnu (ni l'éditeur, ni un installateur des réglages du parc épinglés)", "unknown signer (neither the publisher nor an installer of the pinned fleet settings)");
         if (m.Signature is null || !SigningPublicKey.Verify(m.PublisherKey, m.SignedBytes(), m.Signature)) return T("signature invalide", "invalid signature");
         return null;
     }

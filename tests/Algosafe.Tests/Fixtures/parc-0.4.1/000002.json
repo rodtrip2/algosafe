@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "sequence": 2,
+  "installers": [
+    {
+      "sid": "S-1-5-21-7-7-7-700",
+      "name": "Installateur",
+      "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEy9MvDpbMBftxJg1Gs1z0FuQow4JC9e0FazX1MBdEo/gc2AP8QXVk4I7N5f29osL8PYBjZrRUpbEkfv8YStBfRA=="
+    }
+  ],
+  "settings": {
+    "offDomain": null,
+    "offlineAllowed": null,
+    "maxOfflineDays": null,
+    "paranoid": null,
+    "autoUpdate": true,
+    "autoStart": false,
+    "isEmpty": false
+  },
+  "exceptions": [],
+  "change": "R\u00E9glages du parc : mises \u00E0 jour automatiques oui, d\u00E9marrage automatique non",
+  "previousHash": "nYC9g837hSR/WwhglfS2kMjBZGxjog0VRD2RzYdQfWQ=",
+  "timestamp": "2026-11-29T19:56:11.858542+00:00",
+  "signerSid": "S-1-5-21-7-7-7-700",
+  "signature": "0JX9hDlPUIO6kd7LPooNfM7nFPLEKN1o7g5i+ztKn0eJZmZz0bR8IMmTNdaV5emsmVc/u9eZEUAyo7l+QZq8jA=="
+}

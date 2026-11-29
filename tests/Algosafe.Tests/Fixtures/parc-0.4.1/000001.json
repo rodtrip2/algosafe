@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "sequence": 1,
+  "installers": [
+    {
+      "sid": "S-1-5-21-7-7-7-700",
+      "name": "Installateur",
+      "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEy9MvDpbMBftxJg1Gs1z0FuQow4JC9e0FazX1MBdEo/gc2AP8QXVk4I7N5f29osL8PYBjZrRUpbEkfv8YStBfRA=="
+    }
+  ],
+  "settings": {
+    "offDomain": null,
+    "offlineAllowed": null,
+    "maxOfflineDays": null,
+    "paranoid": null,
+    "autoUpdate": null,
+    "isEmpty": true
+  },
+  "exceptions": [],
+  "change": "Cr\u00E9ation des r\u00E9glages du parc",
+  "previousHash": null,
+  "timestamp": "2026-11-29T19:56:11.791301+00:00",
+  "signerSid": "S-1-5-21-7-7-7-700",
+  "signature": "7sgjnXU+XxxVkfGWkj/jJTU8JM8qVtW6p79FunQEZ/PGvZf0gInZ/HpqtUtX5Ir5UQ9JGeDhiAhUxKgJI7gWuw=="
+}
