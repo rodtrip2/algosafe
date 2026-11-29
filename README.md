@@ -189,7 +189,10 @@ administrateur retire la personne le lendemain (puis rechiffre les fichiers), et
 « Mon empreinte… » affiche
 l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
 
-`algosafe-agent installer [--services <liste> --empreinte <hex>]` copie l'agent dans
+Double-cliquer sur `algosafe-agent.exe` téléchargé ouvre l'assistant d'installation (dossier local au choix, mode sans
+domaine autorisé ou non, liste des services facultative) ; « Réglages… » dans le menu de l'icône les modifie ensuite.
+`algosafe-agent installer [--services <liste> --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine non]`, pour un
+déploiement par script, copie l'agent dans
 `%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
 ouverture de session et peut épingler la liste des services ; `desinstaller` l'enlève sans toucher à
 l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits

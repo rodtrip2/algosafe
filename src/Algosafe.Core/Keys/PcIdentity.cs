@@ -52,7 +52,42 @@ public static class PcIdentity
     private static OpenedIdentity? _own;
     private static PcIdentityFile? _file;
 
-    public static bool HasOffDomainIdentity => File.Exists(DefaultFile);
+    /// <summary>Identité sans domaine présente et mode sans domaine autorisé.</summary>
+    public static bool HasOffDomainIdentity => OffDomainAllowed && File.Exists(DefaultFile);
+
+    private const string PolicyKey = @"SOFTWARE\Policies\Algosafe", UserKey = @"Software\Algosafe", SettingValue = "SansDomaine";
+
+    /// <summary>
+    /// Mode sans domaine désactivé par une stratégie de l'organisation (HKLM\SOFTWARE\Policies\Algosafe, SansDomaine = 0) :
+    /// l'utilisateur ne peut pas le réactiver.
+    /// </summary>
+    public static bool OffDomainForbiddenByPolicy => ReadSetting(Microsoft.Win32.Registry.LocalMachine, PolicyKey) == 0;
+
+    /// <summary>
+    /// Le mode sans domaine est-il autorisé ? Non si la stratégie l'interdit, ou si l'utilisateur l'a désactivé
+    /// (HKCU\Software\Algosafe, SansDomaine = 0, réglé à l'installation ou par le menu de l'agent). Autorisé par défaut.
+    /// Désactivé : pas de création d'identité sans domaine, pas d'ajout de personne sans domaine, et une identité déjà
+    /// créée n'est plus utilisée (le fichier est gardé ; réactiver le mode la retrouve).
+    /// </summary>
+    public static bool OffDomainAllowed => !OffDomainForbiddenByPolicy && ReadSetting(Microsoft.Win32.Registry.CurrentUser, UserKey) != 0;
+
+    /// <summary>Active ou désactive le mode sans domaine pour ce compte (sans effet si la stratégie l'interdit).</summary>
+    public static void SetOffDomainAllowed(bool allowed)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UserKey);
+        key.SetValue(SettingValue, allowed ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+        lock (Gate) { _own = null; _file = null; }
+    }
+
+    private static int? ReadSetting(Microsoft.Win32.RegistryKey root, string path)
+    {
+        try
+        {
+            using var key = root.OpenSubKey(path);
+            return key?.GetValue(SettingValue) is int v ? v : null;
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return null; }
+    }
 
     /// <summary>Protection locale d'après son nom noté dans le fichier.</summary>
     public static ILocalKeyProtection Protection(string kind) => kind switch
@@ -68,6 +103,7 @@ public static class PcIdentity
     {
         lock (Gate)
         {
+            if (!OffDomainAllowed) return null;
             if (_own is not null) return _own;
             var file = PcIdentityFile.Load(DefaultFile);
             if (file is null) return null;
@@ -91,6 +127,7 @@ public static class PcIdentity
     /// <summary>Enregistre une identité créée ou retrouvée sur ce poste.</summary>
     public static void Save(PcIdentityFile file)
     {
+        if (!OffDomainAllowed) throw new InvalidOperationException("Le mode sans domaine est désactivé sur ce poste.");
         lock (Gate)
         {
             file.Save(DefaultFile);

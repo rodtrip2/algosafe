@@ -205,7 +205,9 @@ internal sealed class AddMemberDialog : Form
         bool domain = !PcIdentity.HasOffDomainIdentity;
         _domainKind.Enabled = _account.Enabled = domain;
         _offDomainKind.Checked = !domain;
-        _offDomainKind.Enabled = _people.Count > 0;
+        bool offDomainAllowed = PcIdentity.OffDomainAllowed;
+        _offDomainKind.Enabled = offDomainAllowed && _people.Count > 0;
+        _offDomainKind.Visible = _person.Visible = offDomainAllowed;
         _person.Enabled = !domain && _people.Count > 0;
         _domainKind.CheckedChanged += (_, _) => { _account.Enabled = _domainKind.Checked; _person.Enabled = !_domainKind.Checked; };
         var top = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };

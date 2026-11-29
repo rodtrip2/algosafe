@@ -10,8 +10,9 @@ namespace Algosafe.Agent;
 /// <summary>
 /// Agent Algosafe : icône dans la zone de notification, un dossier local par dossier chiffré du partage.
 ///
-///   algosafe-agent                                  démarre l'agent (icône près de l'horloge)
-///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--forcer]
+///   algosafe-agent                                  copie téléchargée : assistant d'installation ; copie installée : démarre l'agent
+///   algosafe-agent demarrer                         démarre l'agent sans l'installer (essais)
+///   algosafe-agent installer [--services "\\serveur\partage\.algosafe-services" --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine oui|non] [--forcer]
 ///                                                   installe dans %LOCALAPPDATA%\Algosafe\programme et lance à l'ouverture de session
 ///   algosafe-agent desinstaller                     retire le programme et le lancement automatique (garde identité, clés et partage)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
@@ -38,7 +39,10 @@ internal static class Program
             try { using var old = Process.GetProcessById(pid); old.WaitForExit(30_000); } catch (ArgumentException) { }
             args = [];
         }
+        bool setup = args.Length == 0 && !Installer.IsInstalledCopy;
+        if (args is ["demarrer"]) args = [];
         if (args.Length > 0) return RunCommand(args);
+        if (setup) return RunSetup();
 
         // Toute erreur au démarrage doit laisser une trace. Main ne touche pas à Windows Forms : si son
         // chargement échoue, l'erreur survient dans RunTray, après l'écriture du journal.
@@ -83,7 +87,39 @@ internal static class Program
     /// <summary>
     /// Poste hors domaine sans identité sans domaine : il faut la créer ou la retrouver avant d'ouvrir des dossiers.
     /// </summary>
-    internal static bool NeedsOffDomainIdentity() => !PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined();
+    internal static bool NeedsOffDomainIdentity() =>
+        PcIdentity.OffDomainAllowed && !PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined();
+
+    /// <summary>
+    /// Double-clic sur le programme téléchargé : installe (dossier local au choix), ou démarre la copie déjà installée
+    /// si elle est aussi récente. Aucune commande à taper.
+    /// </summary>
+    private static int RunSetup()
+    {
+        var installed = Installer.InstalledVersion();
+        if (installed is not null && installed >= new Version(Version))
+        {
+            Process.Start(new ProcessStartInfo(Installer.InstalledAgent) { UseShellExecute = true });
+            return 0;
+        }
+        try
+        {
+            Log($"Assistant d'installation de l'agent {Version} (installée : {installed?.ToString() ?? "aucune"}).");
+            ApplicationConfiguration.Initialize();
+            var config = AgentConfig.Load();
+            using var dlg = new SetupDialog(config, install: true, installed);
+            if (dlg.ShowDialog() != DialogResult.OK) return 1;
+            MessageBox.Show("Algosafe est installé et démarré : son icône est près de l'horloge (cliquez sur ^ si elle est masquée).\n\n" +
+                            "Ajoutez ou créez vos dossiers par le menu de cette icône. Vous pouvez supprimer le fichier téléchargé.",
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Fatal(ex);
+            return 1;
+        }
+    }
 
     internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
 
@@ -203,7 +239,20 @@ internal static class Program
                     return 0;
                 }
                 case "installer":
+                {
+                    if (OptionValue(args, "--dossier-local") is { } root)
+                    {
+                        if (config.Folders.Count > 0) throw new InvalidOperationException("Des dossiers sont déjà reliés : le dossier local ne peut pas changer.");
+                        config.LocalRoot = SetupDialog.CheckRoot(root);
+                        config.Save();
+                    }
+                    if (OptionValue(args, "--sans-domaine") is { } off)
+                    {
+                        if (PcIdentity.OffDomainForbiddenByPolicy) Console.WriteLine("Mode sans domaine désactivé par votre organisation (stratégie) : option ignorée.");
+                        else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
+                    }
                     return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
+                }
                 case "desinstaller":
                     return Installer.Uninstall(config, Console.WriteLine);
                 case "sauvegarde" when args.Length >= 2:
@@ -426,6 +475,15 @@ internal sealed class TrayApp : IDisposable
                 if (dlg.ShowDialog() == DialogResult.OK && dlg.Applied is not null)
                     MessageBox.Show("Protection changée. Elle servira au prochain démarrage de l'agent.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+        menu.Items.Add("Réglages…", null, (_, _) =>
+        {
+            bool before = PcIdentity.OffDomainAllowed;
+            var root = _config.Root;
+            using var dlg = new SetupDialog(_config, install: false);
+            if (dlg.ShowDialog() == DialogResult.OK && (before != PcIdentity.OffDomainAllowed || root != _config.Root))
+                MessageBox.Show("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).",
+                    "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        });
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         var last = BackupService.LastSuccess;
         menu.Items.Add(_config.Backup is null ? "Sauvegarder maintenant (aucun disque réglé)"
