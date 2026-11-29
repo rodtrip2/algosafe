@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downloads — Algosafe</title>
+<meta name="description" content="Download the Algosafe agent for Windows and the command-line tool.">
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="fr" href="../telechargements.html">
+<link rel="alternate" hreflang="en" href="downloads.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
+    <nav class="tabs" aria-label="Main navigation"><a href="index.html">Home</a><a href="security.html">Security</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="downloads.html" class="cta" aria-current="page">Downloads</a><a href="../telechargements.html" class="lang" hreflang="fr" lang="fr" data-lang="fr">Français</a></nav>
+  </div>
+</header>
+<main>
+
+  <div class="hero">
+    <h1>Downloads</h1>
+    <p class="lead">Latest version: <strong data-version>the most recent</strong> <span class="muted" data-date></span>.
+      Windows 10 (version 1709 or later) or Windows 11, 64-bit.</p>
+  </div>
+
+  <section style="margin-top:24px">
+    <div class="grid">
+      <div class="card download main">
+        <h2 style="margin:0">Algosafe agent</h2>
+        <p>The program to install on each PC: the icon next to the clock and your encrypted folders in File Explorer.
+          It is the only file you need to use Algosafe.</p>
+        <div class="buttons"><a class="btn primary big" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe-agent.exe">Download algosafe-agent.exe</a></div>
+        <span class="meta"><span data-size="algosafe-agent.exe">about 110 MB</span> · installs in your profile, no administrator rights needed</span>
+      </div>
+      <div class="card download">
+        <h2 style="margin:0">Command-line tool</h2>
+        <p>Optional, for the people who deploy Algosafe: list of departments, recovery keys, fleet settings,
+          scripts. Placed next to the agent, it is installed with it.</p>
+        <div class="buttons"><a class="btn big" href="https://github.com/rodtrip2/algosafe/releases/latest/download/algosafe.exe">Download algosafe.exe</a></div>
+        <span class="meta"><span data-size="algosafe.exe">about 70 MB</span></span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Install</h2>
+    <ol class="steps">
+      <li><h3>Double-click</h3><p>the downloaded <code>algosafe-agent.exe</code>. The "Install Algosafe" wizard opens.</p></li>
+      <li><h3>Choose the local folder</h3><p>where your encrypted folders will appear (by default <code>Algosafe</code> in your
+        user folder). Your organization can also give you a list of departments and fleet settings.</p></li>
+      <li><h3>You're done</h3><p>The Algosafe icon appears next to the clock. Create or add your folders from its menu.
+        Updates will then install themselves.</p></li>
+    </ol>
+    <div class="note" style="margin-top:16px">
+      <p><strong>Windows protected your PC?</strong> Until the executables are signed, SmartScreen may show this
+        warning: click "More info", then "Run anyway".
+        Signing is being set up (<a href="security.html#signature">code signing policy</a>).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Verify and deploy</h2>
+    <ul class="clean">
+      <li>SHA-256 fingerprints of each version: <a href="https://github.com/rodtrip2/algosafe/releases/latest/download/manifeste.json">manifeste.json</a>, attached by the CI that builds the
+        executables from the published code.</li>
+      <li>Scripted deployment, for a whole fleet:
+        <code>algosafe-agent installer --parc \\server\share\.algosafe-parc --parc-empreinte &lt;fingerprint&gt;</code>
+        (see the <a href="https://github.com/rodtrip2/algosafe/blob/main/docs/INSTALLATION.md">installation guide</a>).</li>
+      <li>Previous versions and release notes: <a href="https://github.com/rodtrip2/algosafe/releases">releases page</a>.</li>
+      <li>Uninstall: Windows Settings, Installed apps, Algosafe.</li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · free software, <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a> licence</span>
+    <a href="https://github.com/rodtrip2/algosafe">Source code</a>
+    <a href="security.html#signature">Code signing policy</a>
+    <a href="security.html#privacy">Privacy</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Report a vulnerability</a>
+  </div>
+</footer>
+<script src="../site.js"></script>
+</body>
+</html>

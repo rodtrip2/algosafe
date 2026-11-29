@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Algosafe</title>
+<meta name="description" content="Algosafe encrypts your shared folders on Windows, file by file, before they reach the server. Free software (EUPL 1.2).">
+<link rel="stylesheet" href="../style.css">
+<link rel="alternate" hreflang="fr" href="../index.html">
+<link rel="alternate" hreflang="en" href="index.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
+    <nav class="tabs" aria-label="Main navigation"><a href="index.html" aria-current="page">Home</a><a href="security.html">Security</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="downloads.html" class="cta">Downloads</a><a href="../index.html" class="lang" hreflang="fr" lang="fr" data-lang="fr">Français</a></nav>
+  </div>
+</header>
+<main>
+
+  <div class="hero">
+    <a class="badge" href="downloads.html">Version <span data-version>latest</span> available</a>
+    <h1>Your shared folders, encrypted before they reach the server.</h1>
+    <p class="lead">Algosafe encrypts every file on your PC. A permissions mistake on the share now exposes only unreadable
+      files with hidden names. You keep working in File Explorer, as usual.</p>
+    <div class="buttons">
+      <a class="btn primary big" href="downloads.html">Download for Windows</a>
+      <a class="btn big" href="#how">How it works</a>
+    </div>
+    <p class="muted small">Free and open source (EUPL 1.2). No server and no administrator rights needed. Still being
+      validated: try it with dummy files first.</p>
+  </div>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><h3>Install the agent</h3><p>Download <code>algosafe-agent.exe</code> and double-click it: a wizard installs it in
+        your profile and lets you choose the local folder.</p></li>
+      <li><h3>Create or add a folder</h3><p>From the icon next to the clock: a secure folder on the shared drive
+        appears in File Explorer, just like OneDrive.</p></li>
+      <li><h3>Share with your colleagues</h3><p>Add a person and check their fingerprint out loud. Only they and you
+        will be able to read the files.</p></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What Algosafe does</h2>
+    <div class="grid">
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h3>Transparent</h3><p>Open, save, rename: nothing changes. Files open on demand
+        and do not stay unencrypted on the PC.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h3>Encrypted on the PC</h3><p>Each file is encrypted (AES-256-GCM) and signed before it
+        is sent. The server only sees unreadable names.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M16 4a3 3 0 0 1 0 6M21 20c0-2-1.5-3.6-3.5-4.4"/></svg></div><h3>Signed access list</h3><p>The owner decides who can read or edit. Removing
+        someone re-encrypts the files: an old copy is no use to them.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="3.5"/><path d="m10 13 9-9M16 7l2 2M14 9l2 2"/></svg></div><h3>Recovery built in</h3><p>Recovery keys reopen a folder if its owner
+        leaves. Every use is reported to the administrators.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><h3>Versions and recycle bin</h3><p>Ten versions per file, a 90-day recycle bin, conflicts
+        kept side by side, encrypted backup to a USB drive.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><h3>No server</h3><p>Nothing to install on a server: an existing network share
+        is enough. An installer can configure every PC and approve updates.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Who it is for</h2>
+    <p>For any organization that keeps sensitive documents on a Windows share and wants them to stay protected, even
+      when the server's permissions are set wrong:</p>
+    <ul class="clean">
+      <li>companies and firms (legal, accounting, human resources);</li>
+      <li>non-profits and NGOs that protect data about the people they support;</li>
+      <li>public administrations, local authorities, healthcare and social care facilities;</li>
+      <li>individuals and freelancers, with or without a company domain.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Frequently asked questions</h2>
+    <details><summary>Do I need a server or an Active Directory domain?</summary>
+      <p>No. A shared folder is enough (network share, NAS, a PC sharing a folder). With a domain, accounts are
+        recognized directly; without one, each person creates their Algosafe identity on first launch and keeps a paper
+        code to recover it on another PC.</p></details>
+    <details><summary>What happens if I lose my PC?</summary>
+      <p>On a new PC, your domain account (or your paper code, without a domain) gives you access again. The folders stay
+        on the share; recovery keys can also reopen them.</p></details>
+    <details><summary>And without a network?</summary>
+      <p>A folder can be kept "available offline" on the PC, for 7 days by default. Changes are sent when the
+        network comes back.</p></details>
+    <details><summary>How do I uninstall it?</summary>
+      <p>Windows Settings, Installed apps, Algosafe, Uninstall. Your folders stay on the share and your
+        identity is kept.</p></details>
+  </section>
+</main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · free software, <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a> licence</span>
+    <a href="https://github.com/rodtrip2/algosafe">Source code</a>
+    <a href="security.html#signature">Code signing policy</a>
+    <a href="security.html#privacy">Privacy</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Report a vulnerability</a>
+  </div>
+</footer>
+<script src="../site.js"></script>
+<script>
+  // Old link to the signing policy (index.html#signature): it is now on the Security page.
+  if (location.hash === "#signature" || location.hash === "#telechargement") location.replace(location.hash === "#signature" ? "security.html#signature" : "downloads.html");
+</script>
+</body>
+</html>
