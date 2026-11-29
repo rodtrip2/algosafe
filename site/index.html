@@ -6,13 +6,24 @@
 <title>Algosafe</title>
 <meta name="description" content="Algosafe chiffre vos dossiers partagés sous Windows, fichier par fichier, avant qu'ils n'arrivent sur le serveur. Logiciel libre (EUPL 1.2).">
 <link rel="stylesheet" href="style.css">
+<link rel="alternate" hreflang="fr" href="index.html">
+<link rel="alternate" hreflang="en" href="en/index.html">
+<script>
+  // Navigateur dans une autre langue que le français (et aucun choix enregistré) : version anglaise.
+  (function () {
+    var choice = null;
+    try { choice = localStorage.getItem("algosafe-lang"); } catch (e) {}
+    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || "fr";
+    if (choice === "en" || (!choice && !/^fr\b/i.test(nav))) location.replace("en/index.html" + location.hash);
+  })();
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
-    <nav class="tabs" aria-label="Navigation principale"><a href="index.html" aria-current="page">Accueil</a><a href="securite.html">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="telechargements.html" class="cta">Téléchargements</a></nav>
+    <nav class="tabs" aria-label="Navigation principale"><a href="index.html" aria-current="page">Accueil</a><a href="securite.html">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="telechargements.html" class="cta">Téléchargements</a><a href="en/index.html" class="lang" hreflang="en" lang="en" data-lang="en">English</a></nav>
   </div>
 </header>
 <main>
@@ -98,24 +109,7 @@
     <a href="https://github.com/rodtrip2/algosafe/security/policy">Signaler une faille</a>
   </div>
 </footer>
-<script>
-  // Numéro, date et tailles de la dernière version, lus sur la page publique des versions de GitHub.
-  // Sans réponse, les liens de téléchargement marchent quand même.
-  fetch("https://api.github.com/repos/rodtrip2/algosafe/releases/latest")
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (rel) {
-      if (!rel) return;
-      document.querySelectorAll("[data-version]").forEach(function (el) { el.textContent = rel.tag_name; });
-      if (rel.published_at) document.querySelectorAll("[data-date]").forEach(function (el) {
-        el.textContent = "publiée le " + new Date(rel.published_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-      });
-      (rel.assets || []).forEach(function (a) {
-        var el = document.querySelector('[data-size="' + a.name + '"]');
-        if (el) el.textContent = Math.round(a.size / 1048576) + " Mo";
-      });
-    })
-    .catch(function () {});
-</script>
+<script src="site.js"></script>
 <script>
   // Ancien lien vers la politique de signature (index.html#signature) : elle est maintenant sur la page Sécurité.
   if (location.hash === "#signature" || location.hash === "#telechargement") location.replace(location.hash === "#signature" ? "securite.html#signature" : "telechargements.html");
