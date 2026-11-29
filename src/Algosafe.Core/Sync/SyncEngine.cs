@@ -177,14 +177,16 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// N'attend jamais la fin d'un passage de synchronisation : un passage peut lui-même lire un fichier local, ce qui
     /// déclenche ce rappel ; l'attendre bloquerait les deux jusqu'à l'abandon de la lecture par Windows (60 s).
     /// </remarks>
-    public RemoteEntry Hydrate(Guid fileId, Stream output)
+    /// <param name="logOpened">Faux quand l'agent lit lui-même le fichier (remise hors ligne) : pas une ouverture à noter.</param>
+    public RemoteEntry Hydrate(Guid fileId, Stream output, bool logOpened = true)
     {
         using var hashing = new HashingStream(output);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
         // Journal d'activité : qui a ouvert quoi (sans effet si le partage refuse l'écriture, par exemple à un lecteur).
-        try { folder.LogActivity(ActivityKind.Opened, fileId, entry.Name, at: _clock.GetUtcNow()); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (logOpened)
+            try { folder.LogActivity(ActivityKind.Opened, fileId, entry.Name, at: _clock.GetUtcNow()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (Monitor.TryEnter(_gate))
         {
             try { ApplyHydrated(); } finally { Monitor.Exit(_gate); }
@@ -735,7 +737,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     }
 
     /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
-    public const string RejectedText = "version refusée (signature d'une personne sans droit d'écriture, ou fichier altéré) : la version précédente est conservée sur ce poste";
+    public const string RejectedText = "refusé sur le partage (fichier altéré, déplacé hors d'Algosafe, ou signé par une personne sans droit d'écriture) : la version précédente est conservée sur ce poste";
 
     private void HoldSuspiciousDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
     {

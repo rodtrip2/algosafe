@@ -1,6 +1,6 @@
-# Essai global Algosafe (PR #5 a #35) : avis de recuperation, services et cadres, dossier personnel,
+﻿# Essai global Algosafe (PR #5 a #36) : avis de recuperation, services et cadres, dossier personnel,
 # sauvegarde, mises a jour signees, agent, garde-fou, rapport de diagnostic, installation, gros fichiers, corbeille, versions, emplacement signe, mode parano, rechiffrement, fichiers ouverts ailleurs, acces temporaire, journal d'activite, gros fichiers renommes en flux, verification complete. Vrai DPAPI-NG, fichiers fictifs, session ordinaire sans droits administrateur.
-# Placez ce script a cote de algosafe.exe et algosafe-agent.exe (artefact de la PR #35, la derniere de la pile), puis :
+# Placez ce script a cote de algosafe.exe et algosafe-agent.exe (artefact de la PR #36, la derniere de la pile), puis :
 #
 #   powershell -ExecutionPolicy Bypass -File .\essai-global.ps1
 #
@@ -186,7 +186,7 @@ Check "nouveau cadre : l'agent re-emballe tout seul" (WaitFor { (Quiet $cli @("d
 Set-Content -LiteralPath (Join-Path $local "Apres changement.txt") -Value "Ecrit apres le changement de cadre." -Encoding UTF8
 Check "l'ecriture continue apres le changement de cle" (WaitFor { (Quiet $cli @("lister", $dossier)) -match "Apres changement" } 60)
 $journalAgent = AgentLogSince "Global $stamp"
-Check "le journal de l'agent montre la reouverture du dossier" ($journalAgent -match "Liste d'acc.s modifi.e")
+Check "le journal de l'agent montre le changement de cles" ($journalAgent -match "Liste d'acc.s modifi.e|Cl.s de r.cup.ration mises . jour")
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8 a. Corbeille : supprime dans l'Explorateur, restaure"

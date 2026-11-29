@@ -425,7 +425,7 @@ internal sealed class FolderAgent : IDisposable
         lock (_syncLock)
         {
             var actions = SyncEngine.PurgeOfflineCopies(_view, _state, TimeSpan.Zero, DateTimeOffset.UtcNow, "mode parano : " + why);
-            foreach (var a in actions) _log($"{a.Kind} : {a.Name} — {a.Detail}");
+            foreach (var a in actions) _log(Line(a));
             if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
         }
     }
@@ -572,16 +572,20 @@ internal sealed class FolderAgent : IDisposable
     private bool IsMeta(string path) =>
         path.Contains(Path.DirectorySeparatorChar + Algosafe.Core.Keys.FolderJournal.MetaDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private long Hydrate(Guid fileId, Stream output)
+    /// <summary>Ligne de journal d'une action (sans tiret ni nom vides).</summary>
+    private static string Line(SyncAction a) =>
+        $"{a.Kind} : " + string.Join(" — ", new[] { a.Name, a.Detail }.Where(x => !string.IsNullOrEmpty(x)));
+
+    private long Hydrate(Guid fileId, Stream output, bool byAgent)
     {
         if (_engine is { } engine)
         {
             var counted = new CountingStream(output);
             try
             {
-                var length = engine.Hydrate(fileId, counted).Length;
+                var length = engine.Hydrate(fileId, counted, logOpened: !byAgent).Length;
                 // Hors du rappel de Windows : retrouver le nom du compte peut interroger l'annuaire.
-                if (engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
+                if (!byAgent && engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
                     Task.Run(() => Notify?.Invoke("Fichier déjà ouvert ailleurs",
                         $"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m.Sid)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
                         + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier."));
@@ -594,7 +598,7 @@ internal sealed class FolderAgent : IDisposable
                 _log("Partage injoignable à l'ouverture, lecture depuis la copie chiffrée : " + ex.Message);
             }
         }
-        return (MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output).Length;
+        return (MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output, logOpened: !byAgent).Length;
     }
 
     private sealed class CountingStream(Stream inner) : Stream
@@ -656,7 +660,7 @@ internal sealed class FolderAgent : IDisposable
             CheckBackupAge();
             PurgeTrash();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
-                _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
+                _log(Line(a));
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
                 Notify?.Invoke("Conflit de modification", $"{c.Name} : {c.Detail}");
             // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
@@ -829,7 +833,7 @@ internal sealed class FolderAgent : IDisposable
     {
         if (!Paranoid) return;
         var actions = SyncEngine.PurgeOfflineCopies(_view, _state, SyncEngine.ParanoidPurgeDelay, DateTimeOffset.UtcNow, "mode parano");
-        foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
+        foreach (var a in actions) _log(Line(a));
         if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
     }
 
@@ -842,7 +846,7 @@ internal sealed class FolderAgent : IDisposable
         try { if (EncryptedMirror.Delete(MirrorPath)) _log("Copie chiffrée hors ligne effacée (trop longtemps sans partage)."); }
         catch (IOException ex) { _log("Copie chiffrée non effacée : " + ex.Message); }
         var actions = SyncEngine.PurgeOfflineCopies(_view, _state);
-        foreach (var a in actions) _log($"{a.Kind} : {a.Name}{(a.Detail is null ? "" : " — " + a.Detail)}");
+        foreach (var a in actions) _log(Line(a));
         if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
         LastStatus = $"hors ligne depuis le {last.ToLocalTime():dd/MM}";
     }

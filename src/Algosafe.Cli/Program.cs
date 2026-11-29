@@ -850,7 +850,7 @@ public static class Program
         if (!OperatingSystem.IsWindows())
             throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Hors domaine, utilisez --simulation <SID> pour tester.");
         var p = DpapiNgProtector.Create();
-        if (p.LocalUserOnly)
+        if (p.LocalUserOnly && !Console.IsErrorRedirected) // un script qui redirige la sortie d'erreur le sait déjà
             Console.Error.WriteLine($"ATTENTION : mode d'essai hors domaine ({DpapiNgProtector.OffDomainVariable}=1) : clés protégées pour ce seul compte. Essais uniquement.");
         return p;
     }
