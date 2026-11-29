@@ -194,7 +194,7 @@ domaine autorisé ou non, liste des services facultative) ; « Réglages… » d
 `algosafe-agent installer [--services <liste> --empreinte <hex>] [--dossier-local <chemin>] [--sans-domaine non]`, pour un
 déploiement par script, copie l'agent dans
 `%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
-ouverture de session et peut épingler la liste des services ; `desinstaller` l'enlève sans toucher à
+ouverture de session et peut épingler la liste des services ; `desinstaller` (ou « Applications installées » de Windows) l'enlève sans toucher à
 l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
 d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`. Menu « Créer un rapport de diagnostic »
 (ou `algosafe-agent rapport`) : un zip sur le Bureau avec la version, l'état des dossiers et la fin du
@@ -269,23 +269,33 @@ sans sauvegarde.
 
 ## Mises à jour signées
 
-Seul l'éditeur signe les versions, avec une clé de publication créée **sur son poste** (jamais dans la CI) :
+Deux sources, toutes deux signées avant d'arriver aux agents :
+
+- **Versions GitHub validées par un responsable.** La CI joint `manifeste.json` (taille et SHA-256 des exécutables) à
+  chaque version publiée. L'agent d'un responsable (responsable des services ou responsable d'un service de la liste
+  des services) consulte une fois par jour `api.github.com/repos/rodtrip2/algosafe/releases/latest`, annonce la
+  nouvelle version, et, si le responsable la valide, la télécharge, vérifie les empreintes, signe le manifeste avec sa
+  propre clé de signature et le dépose dans `algosafe\mises-a-jour`. Sans liste des services, chacun valide pour son
+  poste seulement.
+- **Versions signées par l'éditeur**, avec une clé de publication créée sur son poste (jamais dans la CI) :
 
 ```
 algosafe publication cle --nom "Éditeur" --sortie D:\cle-publication     phrase secrète demandée (12 caractères au moins)
 algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle D:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
 ```
 
-La clé publique (`publication.pub.json`) est ajoutée au dépôt dans `src/Algosafe.Agent/` : elle est alors
-intégrée à l'agent à la compilation (ou, à défaut, `PublisherKey` en base64 dans `agent.json`). Sans clé
-épinglée, l'agent n'installe rien.
+La clé publique (`publication.pub.json`) peut être ajoutée au dépôt dans `src/Algosafe.Agent/` : elle est alors
+intégrée à l'agent à la compilation (ou `PublisherKey` en base64 dans `agent.json`).
 
 Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
-`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie la signature, refuse toute
-version inférieure ou égale à la version installée, copie les fichiers sur le poste en vérifiant leurs
-empreintes, les installe à côté de lui (l'ancien exécutable devient `.ancien`) et redémarre. L'agent
-installé hors du profil utilisateur n'est pas mis à jour automatiquement. Le numéro de version est dans
-`Directory.Build.props`, à augmenter avant chaque publication.
+`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient de la clé de l'éditeur
+ou d'un responsable de la liste des services épinglée, refuse toute version inférieure ou égale à la version
+installée, copie les fichiers sur le poste en vérifiant leurs empreintes, les installe à côté de lui (l'ancien
+exécutable devient `.ancien`) et redémarre. L'agent installé hors du profil utilisateur n'est pas mis à jour
+automatiquement. Le numéro de version est dans `Directory.Build.props`, à augmenter avant chaque publication.
+
+**Désinstallation** : « Applications installées » de Windows (entrée Algosafe), menu « Désinstaller Algosafe… » ou
+`algosafe-agent desinstaller`. Identité, clés et partage sont conservés.
 
 ## Limites connues du prototype
 

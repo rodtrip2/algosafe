@@ -100,6 +100,20 @@ dossiers. Sans lui, il faudrait demander aux administrateurs de chaque dossier d
 Le menu « Protection de mon identité… » permet de protéger vos clés par la puce TPM du poste ou par une clé de
 sécurité (YubiKey) au lieu de votre compte Windows.
 
+### Mises à jour et désinstallation
+
+Les mises à jour s'installent seules : l'agent redémarre sur la nouvelle version, sans rien vous demander. Elles
+ont été validées avant par un responsable de votre structure.
+
+**Si vous êtes responsable** (de service ou des services), l'agent vous annonce chaque nouvelle version publiée,
+avec ses notes. « Oui » la valide : elle est vérifiée, signée avec votre clé et proposée à tous les postes.
+« Non » la repropose plus tard, « Annuler » ignore cette version. Sans liste des services (usage personnel), chacun
+reçoit l'annonce et valide pour son propre poste.
+
+Pour retirer Algosafe : Paramètres Windows, Applications installées, **Algosafe**, Désinstaller (ou menu de l'icône,
+« Désinstaller Algosafe… »). Vos dossiers restent sur le partage, et votre identité est gardée : une réinstallation
+retrouve tout.
+
 ## 2. Administrer un dossier
 
 La personne qui crée un dossier en est la propriétaire. Elle peut désigner des co-administrateurs.

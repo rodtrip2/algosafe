@@ -254,7 +254,7 @@ internal static class Program
                     return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
                 }
                 case "desinstaller":
-                    return Installer.Uninstall(config, Console.WriteLine);
+                    return args.Contains("--fenetre") ? Installer.UninstallWithWindow(config) : Installer.Uninstall(config, Console.WriteLine);
                 case "sauvegarde" when args.Length >= 2:
                 {
                     config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
@@ -316,6 +316,7 @@ internal sealed class TrayApp : IDisposable
     private readonly SynchronizationContext _ui;
     private readonly AgentConfig _config;
     private readonly UpdateService _updates;
+    private readonly ReleaseWatcher _releases;
     private readonly BackupService _backup;
 
     public TrayApp(AgentConfig config, Action<string> log)
@@ -337,6 +338,7 @@ internal sealed class TrayApp : IDisposable
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
+        _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -496,9 +498,11 @@ internal sealed class TrayApp : IDisposable
                         "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     Task.Run(() => _backup.RunNow(force: true));
             });
-        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(_updates.CheckNow));
+        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(async () => { _updates.CheckNow(); await _releases.CheckAsync(manual: true); }));
         menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
         menu.Items.Add("Créer un rapport de diagnostic", null, (_, _) => CreateReport());
+        menu.Items.Add("Désinstaller Algosafe…", null, (_, _) =>
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "desinstaller --fenetre") { UseShellExecute = false }));
         menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
         var old = _icon.ContextMenuStrip;
         _icon.ContextMenuStrip = menu;
@@ -510,6 +514,45 @@ internal sealed class TrayApp : IDisposable
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
+    /// <summary>
+    /// Nouvelle version sur la page GitHub : le responsable la valide (déployée à tous les agents du partage, signée de sa
+    /// clé), la remet à plus tard ou l'ignore. Sans liste des services, la validation installe sur ce poste seulement.
+    /// </summary>
+    private void AnnounceRelease(Algosafe.Core.Updates.PublishedRelease release, Algosafe.Core.Updates.UpdateManifest manifest, ReleaseWatcher.Role role)
+    {
+        var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
+        var target = role == ReleaseWatcher.Role.Responsible
+            ? "Oui : la valider et la déployer à tous les agents du partage (signée de votre clé de responsable)."
+            : "Oui : l'installer sur ce PC.";
+        var answer = MessageBox.Show(
+            $"Algosafe {manifest.Version} est disponible (vous avez {UpdateService.Installed}).\n\n{notes}\n\n{target}\nNon : plus tard.\nAnnuler : ignorer cette version.",
+            "Algosafe — nouvelle version", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.Cancel) { ReleaseWatcher.Ignore(manifest.Version); return; }
+        if (answer != DialogResult.Yes) return;
+        Task.Run(async () =>
+        {
+            try
+            {
+                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"), _releases.Download);
+                if (role == ReleaseWatcher.Role.Self) { _updates.InstallStaged(staged, manifest); return; }
+                var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException("Aucun dossier ouvert : impossible de signer la validation.");
+                var protector = PcIdentity.For(a.Identities);
+                using var key = a.Identities.OpenOwn(protector);
+                var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
+                var trusted = _updates.Trusted();
+                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir);
+                _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
+                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", $"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", ToolTipIcon.Info), null);
+                _updates.CheckNow(); // ce poste aussi
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException or TaskCanceledException)
+            {
+                _log("[Versions GitHub] Déploiement impossible : " + ex);
+                _ui.Post(_ => MessageBox.Show("La version n'a pas pu être installée : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+            }
+        });
+    }
+
     private void Updated(Algosafe.Core.Updates.UpdateManifest m)
     {
         _icon.ShowBalloonTip(10000, "Algosafe mis à jour", $"Version {m.Version} installée. {m.Notes}".Trim(), ToolTipIcon.Info);
@@ -749,6 +792,7 @@ internal sealed class TrayApp : IDisposable
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _updates.Dispose();
+        _releases.Dispose();
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();

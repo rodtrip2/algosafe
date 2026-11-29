@@ -64,9 +64,19 @@ jobs:
           if [ "v$version" != "$TAG" ]; then
             echo "Le tag $TAG ne correspond pas à la version $version de Directory.Build.props." >&2; exit 1
           fi
-          # La version a pu être créée depuis la page Releases de GitHub : on y ajoute alors les exécutables.
+          # Manifeste (non signé) : tailles et empreintes SHA-256 des exécutables. L'agent d'un responsable le lit,
+          # vérifie chaque fichier téléchargé, puis le signe de sa clé s'il valide la version (voir ReleaseRelay).
+          files=$(for f in algosafe.exe algosafe-agent.exe; do
+            jq -n --arg name "$f" --argjson size "$(stat -c %s "publish/$f")" \
+                  --arg sha "$(openssl dgst -sha256 -binary "publish/$f" | base64 -w0)" \
+                  '{name: $name, size: $size, sha256: $sha}'
+          done | jq -s .)
+          jq -n --arg v "$version" --argjson files "$files" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{format: 1, product: "algosafe", version: $v, files: $files, notes: ("Algosafe " + $v), timestamp: $ts, publisherKey: "", signature: null}' \
+            > publish/manifeste.json
+          # La version a pu être créée depuis la page Releases de GitHub : on y ajoute alors les fichiers.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe --clobber
+            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json --clobber
           else
-            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe --title "Algosafe $version" --generate-notes
+            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json --title "Algosafe $version" --generate-notes
           fi

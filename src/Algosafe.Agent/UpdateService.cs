@@ -6,14 +6,15 @@ namespace Algosafe.Agent;
 
 /// <summary>
 /// Mises à jour automatiques : toutes les heures, l'agent lit le dossier des mises à jour sur le partage
-/// (par défaut « algosafe\mises-a-jour » à côté des dossiers), vérifie la signature avec la clé de publication
-/// épinglée, refuse tout retour en arrière, copie et vérifie les fichiers, les installe à côté de lui et redémarre.
-/// Sans clé épinglée, rien n'est installé.
+/// (par défaut « algosafe\mises-a-jour » à côté des dossiers), vérifie la signature (clé de publication épinglée, ou
+/// clé d'un responsable de la liste des services épinglée, qui a validé une version publiée sur GitHub), refuse tout
+/// retour en arrière, copie et vérifie les fichiers, les installe à côté de lui et redémarre.
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
     private readonly string _updatesDir;
     private readonly byte[]? _publisherKey;
+    private readonly AgentConfig _config;
     private readonly Action<string> _log;
     private readonly Action<UpdateManifest> _installed;
     private readonly System.Threading.Timer _timer;
@@ -26,12 +27,35 @@ internal sealed class UpdateService : IDisposable
     {
         _log = msg => log("[Mises à jour] " + msg);
         _installed = installed;
+        _config = config;
         _publisherKey = PinnedKey(config);
         var firstShare = config.Folders.FirstOrDefault()?.SharePath;
         _updatesDir = config.Updates
             ?? (firstShare is null ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(firstShare))!, "algosafe", "mises-a-jour"));
         _timer = new System.Threading.Timer(_ => CheckNow(), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(1));
-        if (_publisherKey is null) _log("Aucune clé de publication épinglée : mises à jour automatiques désactivées.");
+    }
+
+    public string UpdatesDir => _updatesDir;
+
+    /// <summary>Clés admises pour signer une version : l'éditeur (si épinglé) et les responsables de la liste des services.</summary>
+    public Func<byte[], bool> Trusted()
+    {
+        var keys = new List<byte[]>();
+        if (_publisherKey is not null) keys.Add(_publisherKey);
+        var share = _config.Folders.FirstOrDefault()?.SharePath;
+        if (share is not null)
+        {
+            try
+            {
+                if (ShareLayout.Services(_config, share)?.Current is { } list)
+                {
+                    keys.Add(list.PoleSigningKey);
+                    keys.AddRange(list.Services.Select(x => x.CadreSigningKey));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        }
+        return k => keys.Any(t => t.AsSpan().SequenceEqual(k));
     }
 
     /// <summary>Version installée : la plus grande entre celle de l'exécutable et la dernière mise à jour appliquée (anti-retour arrière).</summary>
@@ -64,11 +88,11 @@ internal sealed class UpdateService : IDisposable
 
     public void CheckNow()
     {
-        if (_publisherKey is null || _updatesDir == "" || Interlocked.Exchange(ref _running, 1) == 1) return;
+        if (_updatesDir == "" || Interlocked.Exchange(ref _running, 1) == 1) return;
         try
         {
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
-            var manifest = Updater.Check(_updatesDir, _publisherKey, Installed, _log);
+            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, _log);
             if (manifest is null) return;
             if (!IsUserWritable(installDir))
             {
@@ -77,17 +101,25 @@ internal sealed class UpdateService : IDisposable
             }
             _log($"Version {manifest.Version} disponible : vérification des fichiers.");
             var staged = Updater.Stage(_updatesDir, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"));
-            Updater.Install(staged, manifest, installDir);
-            Directory.CreateDirectory(AgentConfig.AppData);
-            File.WriteAllText(StatePath, JsonSerializer.Serialize(new UpdateState(manifest.Version)));
-            _log($"Version {manifest.Version} installée dans {installDir}.");
-            _installed(manifest);
+            InstallStaged(staged, manifest);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or FormatException)
         {
             _log("Vérification impossible : " + ex.Message);
         }
         finally { Interlocked.Exchange(ref _running, 0); }
+    }
+
+    /// <summary>Installe des fichiers vérifiés à côté de l'agent, note la version (anti-retour arrière) et redémarre.</summary>
+    public void InstallStaged(string staged, UpdateManifest manifest)
+    {
+        var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
+        if (!IsUserWritable(installDir)) throw new InvalidOperationException($"L'agent est installé hors du profil ({installDir}) : mise à jour manuelle.");
+        Updater.Install(staged, manifest, installDir);
+        Directory.CreateDirectory(AgentConfig.AppData);
+        File.WriteAllText(StatePath, JsonSerializer.Serialize(new UpdateState(manifest.Version)));
+        _log($"Version {manifest.Version} installée dans {installDir}.");
+        _installed(manifest);
     }
 
     /// <summary>Lance le nouvel agent, qui attendra la fin de celui-ci avant de démarrer.</summary>

@@ -113,7 +113,28 @@ papier rend l'identité.
 Pour retirer l'agent : `algosafe-agent desinstaller`. L'identité, les clés, la liste des dossiers et le
 partage sont conservés ; réinstaller retrouve tout.
 
-## 6. Mises à jour signées (facultatif)
+## 6. Mises à jour
+
+### Versions publiées sur GitHub, validées par les responsables
+
+À chaque version publiée sur la [page des versions](https://github.com/rodtrip2/algosafe/releases), la CI joint
+`algosafe.exe`, `algosafe-agent.exe` et `manifeste.json` (version, taille et empreinte SHA-256 de chaque fichier).
+Une fois par jour (et par le menu « Rechercher une mise à jour »), l'agent consulte cette page :
+
+- **Chez un responsable** (responsable des services ou responsable d'un service de la liste des services), une
+  fenêtre annonce la nouvelle version et ses notes : « Oui » la valide, « Non » la repropose plus tard, « Annuler »
+  ignore cette version. Validée, elle est téléchargée, vérifiée (taille et empreinte du manifeste), **signée avec la
+  clé du responsable**, puis déposée dans `algosafe\mises-a-jour` sur le partage.
+- **Chez les autres personnes**, rien n'est annoncé : leur agent installe ce qui est déposé sur le partage, seulement
+  si la signature est celle d'un responsable de la liste des services épinglée (ou de la clé de l'éditeur, si elle est
+  intégrée à l'agent).
+- **Sans liste des services** (particulier, petite structure), chacun valide pour son propre poste : la version
+  annoncée est vérifiée puis installée sur ce poste uniquement.
+
+Une version inférieure ou égale à celle installée est toujours refusée. Aucune donnée n'est envoyée à GitHub : l'agent
+lit seulement la page publique des versions.
+
+### Versions signées par l'éditeur (facultatif)
 
 Sur le poste de l'éditeur uniquement (jamais dans la CI) :
 
@@ -121,15 +142,22 @@ Sur le poste de l'éditeur uniquement (jamais dans la CI) :
 algosafe publication cle --nom "Éditeur" --sortie E:\cle-publication
 ```
 
-`publication.pub.json` est ajouté au dépôt dans `src/Algosafe.Agent/` avant la compilation ; les agents
-compilés ensuite n'acceptent que les versions signées par cette clé :
+`publication.pub.json` est ajouté au dépôt dans `src/Algosafe.Agent/` avant la compilation ; les agents compilés
+ensuite acceptent aussi les versions signées par cette clé :
 
 ```
 algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle E:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
 ```
 
-Chaque agent vérifie toutes les heures, installe la nouvelle version dans `%LOCALAPPDATA%\Algosafe\programme`
-et redémarre. Une version plus ancienne que celle installée est toujours refusée.
+Chaque agent vérifie toutes les heures le dossier `algosafe\mises-a-jour`, installe la nouvelle version dans
+`%LOCALAPPDATA%\Algosafe\programme` et redémarre.
+
+### Désinstaller
+
+Paramètres Windows › Applications › Applications installées › **Algosafe** › Désinstaller, ou menu de l'icône
+« Désinstaller Algosafe… ». Par script : `algosafe-agent desinstaller`. L'agent et son lancement à l'ouverture de
+session sont retirés ; l'identité, les clés, le dossier local et le partage ne sont pas touchés (une réinstallation
+retrouve tout).
 
 ## 7. Vérifications après déploiement
 
