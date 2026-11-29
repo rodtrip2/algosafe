@@ -153,12 +153,8 @@ internal sealed class ShareForm : Form
 
     private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
 
-    /// <summary>Nom du compte (DOMAINE\nom) pour un SID ; le SID lui-même si le contrôleur de domaine ne répond pas.</summary>
-    internal static string NameOf(string sid)
-    {
-        try { return new SecurityIdentifier(sid).Translate(typeof(NTAccount)).Value; }
-        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException) { return sid; }
-    }
+    /// <summary>Nom affiché d'un membre (compte du domaine ou personne sans domaine).</summary>
+    internal static string NameOf(string sid) => People.Name(sid);
 
     /// <summary>SID d'un compte saisi (« nom » ou « DOMAINE\nom ») ; null s'il est inconnu.</summary>
     internal static string? SidOf(string account)
@@ -178,7 +174,11 @@ internal sealed class ShareForm : Form
 internal sealed class AddMemberDialog : Form
 {
     private readonly FolderAccess _access;
+    private readonly RadioButton _domainKind = new() { Text = "Compte du domaine (nom ou DOMAINE\\nom) :", AutoSize = true, Anchor = AnchorStyles.Left, Checked = true };
     private readonly TextBox _account = new() { Width = 300 };
+    private readonly RadioButton _offDomainKind = new() { Text = "Personne sans domaine (annuaire) :", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly ComboBox _person = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    private readonly List<IdentityRecord> _people;
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
     private readonly ComboBox _role = RoleDialog.RoleBox(Role.Reader);
     private readonly CheckBox _temporary = new() { Text = "Accès temporaire, jusqu'au :", AutoSize = true, Anchor = AnchorStyles.Left };
@@ -197,8 +197,24 @@ internal sealed class AddMemberDialog : Form
         var ok = new Button { Text = "Ajouter", AutoSize = true };
         var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
         var layout = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
-        layout.Controls.Add(new Label { Text = "Compte (nom ou DOMAINE\\nom) :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
-        layout.Controls.Add(_account, 1, 0);
+        _people = access.OffDomainCandidates().ToList();
+        People.Learn(_people);
+        foreach (var p in _people) _person.Items.Add($"{p.Name} ({p.Sid[..10]}…)");
+        if (_people.Count > 0) _person.SelectedIndex = 0;
+        // Sur un poste hors domaine, seules les personnes sans domaine peuvent être ajoutées.
+        bool domain = !PcIdentity.HasOffDomainIdentity;
+        _domainKind.Enabled = _account.Enabled = domain;
+        _offDomainKind.Checked = !domain;
+        _offDomainKind.Enabled = _people.Count > 0;
+        _person.Enabled = !domain && _people.Count > 0;
+        _domainKind.CheckedChanged += (_, _) => { _account.Enabled = _domainKind.Checked; _person.Enabled = !_domainKind.Checked; };
+        var top = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
+        top.Controls.Add(_domainKind, 0, 0);
+        top.Controls.Add(_account, 1, 0);
+        top.Controls.Add(_offDomainKind, 0, 1);
+        top.Controls.Add(_person, 1, 1);
+        layout.Controls.Add(top, 0, 0);
+        layout.SetColumnSpan(top, 2);
         layout.Controls.Add(new Label { Text = "Empreinte lue par la personne :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         layout.Controls.Add(_fingerprint, 1, 1);
         layout.Controls.Add(new Label { Text = "Rôle :", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
@@ -210,7 +226,8 @@ internal sealed class AddMemberDialog : Form
         {
             AutoSize = true, MaximumSize = new Size(460, 0),
             Text = "Demandez à la personne d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
-                   "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel.",
+                   "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel." +
+                   (_people.Count == 0 ? "" : "\nUne personne sans domaine apparaît ici dès qu'elle a ouvert un dossier de ce partage, ou qu'elle a publié sa fiche dans l'annuaire."),
         }, 0, 4);
         layout.SetColumnSpan(layout.GetControlFromPosition(0, 4)!, 2);
         layout.Controls.Add(_status, 0, 5);
@@ -232,8 +249,16 @@ internal sealed class AddMemberDialog : Form
 
     private new void Validate()
     {
-        Sid = ShareForm.SidOf(_account.Text);
-        if (Sid is null) { _status.Text = "Compte introuvable dans le domaine."; return; }
+        if (_offDomainKind.Checked)
+        {
+            if (_person.SelectedIndex < 0) { _status.Text = "Choisissez une personne de l'annuaire."; return; }
+            Sid = _people[_person.SelectedIndex].Sid;
+        }
+        else
+        {
+            Sid = ShareForm.SidOf(_account.Text);
+            if (Sid is null) { _status.Text = "Compte introuvable dans le domaine."; return; }
+        }
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = "Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent."; return; }
         if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < 8) { _status.Text = "Saisissez au moins 8 caractères de l'empreinte."; return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = "Un co-administrateur ne peut pas avoir d'accès temporaire."; return; }

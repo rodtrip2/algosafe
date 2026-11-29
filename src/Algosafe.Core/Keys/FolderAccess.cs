@@ -27,8 +27,23 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         return given.Length >= 8 && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
     }
 
-    /// <summary>Clé publique de signature d'un compte, lue dans l'annuaire (null s'il n'a pas encore d'identité Algosafe).</summary>
-    public byte[]? PublicKeyOf(string sid) => identities.Find(sid)?.PublicKey;
+    /// <summary>
+    /// Clé publique de signature d'un compte, lue dans l'annuaire (null s'il n'a pas encore d'identité Algosafe).
+    /// La fiche d'une personne sans domaine est vérifiée (identifiant lié à la clé, clé d'échange signée).
+    /// </summary>
+    public byte[]? PublicKeyOf(string sid)
+    {
+        var record = identities.Find(sid);
+        if (record is not null && OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
+        return record?.PublicKey;
+    }
+
+    /// <summary>Personnes sans domaine de l'annuaire qui ne sont pas encore membres du dossier.</summary>
+    public IReadOnlyList<IdentityRecord> OffDomainCandidates()
+    {
+        var current = Current;
+        return identities.ListOffDomain().Where(r => current.Member(r.Sid) is null).ToList();
+    }
 
     public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint, DateTimeOffset? expires = null)
     {
