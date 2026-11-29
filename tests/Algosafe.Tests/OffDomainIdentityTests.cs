@@ -244,4 +244,48 @@ public class OffDomainIdentityTests
         Assert.Throws<InvalidOperationException>(() => p.Protect(aliceRec.Sid, new byte[32]));
         Assert.NotNull(p.TryUnprotect(p.Protect(_claire.Sid, new byte[32])));
     }
+
+    [Fact]
+    public void ShareWindowFlowAddsOffDomainPersonWithSpokenFingerprint()
+    {
+        var store = new IdentityStore(TestData.TempDir());
+        store.Create(_claire.Protector);
+        var (aliceRec, aliceLocal, _) = NewIdentity("Alice", _pc1);
+        var (bobRec, _, _) = NewIdentity("Bob", _pc1);
+        store.PublishOffDomain(aliceRec);
+        store.PublishOffDomain(bobRec);
+        var claire = new IdentityProtector(_claire.Protector, store, null);
+        using (var key = store.OpenOwn(claire))
+        {
+            var (genesis, ring) = FolderKeys.Create(claire, key, [TestData.Recovery.Public], "Essai");
+            ring.Dispose();
+            FolderJournal.Create(Path.Combine(store.Directory, "..", "dossier"), genesis);
+        }
+        var folder = Path.Combine(store.Directory, "..", "dossier");
+        var access = new FolderAccess(() => FolderJournal.Load(folder), claire, store);
+
+        Assert.Equal(["Alice", "Bob"], access.OffDomainCandidates().Select(r => r.Name));
+        var spoken = FolderAccess.Fingerprint(aliceRec.PublicKey);
+        Assert.Throws<UnauthorizedAccessException>(() => access.Add(aliceRec.Sid, Role.Reader, FolderAccess.Fingerprint(bobRec.PublicKey)[..9]));
+        access.Add(aliceRec.Sid, Role.Reader, spoken[..9]);
+        Assert.Equal(["Bob"], access.OffDomainCandidates().Select(r => r.Name));
+
+        using var alice = OffDomainIdentity.Open(aliceLocal, _pc1);
+        using var ring2 = FolderKeys.Unlock(access.Current, new IdentityProtector(null, store, alice));
+        Assert.Equal(FolderKeys.KeyIdFormat, access.Current.Format);
+    }
+
+    [Fact]
+    public void TamperedDirectoryRecordIsRefusedWhenAdding()
+    {
+        var store = new IdentityStore(TestData.TempDir());
+        var (aliceRec, _, _) = NewIdentity("Alice", _pc1);
+        store.PublishOffDomain(aliceRec);
+        // Quelqu'un qui écrit dans l'annuaire remplace le nom de la fiche : la signature ne correspond plus.
+        var path = Path.Combine(store.Directory, aliceRec.Sid + ".json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"Alice\"", "\"Alice (direction)\""));
+        var access = new FolderAccess(() => throw new InvalidOperationException(), _claire.Protector, store);
+        Assert.Throws<InvalidDataException>(() => access.PublicKeyOf(aliceRec.Sid));
+        Assert.Empty(store.ListOffDomain());
+    }
 }

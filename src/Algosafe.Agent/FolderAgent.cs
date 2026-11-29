@@ -318,6 +318,7 @@ internal sealed class FolderAgent : IDisposable
         _identities = new IdentityStore(config.Directory
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
         _protector = protector ?? PcIdentity.For(_identities);
+        _ = Task.Run(() => People.Learn(_identities));
         _servicesPath = config.Services
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
         _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);
@@ -770,12 +771,7 @@ internal sealed class FolderAgent : IDisposable
     private HashSet<string> _togetherSeen = [];
 
     /// <summary>Compte Windows (DOMAINE\nom) d'un SID, ou le SID s'il ne se résout pas (hors réseau).</summary>
-    internal static string Who(string sid) => Accounts.GetOrAdd(sid, static s =>
-    {
-        try { return new System.Security.Principal.SecurityIdentifier(s).Translate(typeof(System.Security.Principal.NTAccount)).Value; }
-        catch (Exception ex) when (ex is System.Security.Principal.IdentityNotMappedException or SystemException) { return s; }
-    });
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Accounts = new();
+    internal static string Who(string sid) => People.Name(sid);
 
     /// <summary>Fichiers ouverts sur d'autres postes : nom local, compte, depuis quand.</summary>
     public List<(string Name, string Who, DateTimeOffset Since)> OpenElsewhere()
