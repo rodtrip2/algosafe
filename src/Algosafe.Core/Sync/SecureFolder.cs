@@ -67,10 +67,25 @@ public static class FolderPaths
         dir.Length == 0 || Same(path, dir) || path.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase);
     public static int Depth(string path) => path.Length == 0 ? 0 : path.Count(c => c == '/') + 1;
 
+    /// <summary>
+    /// Refuse un nom que Windows ne permet pas de créer. Le nom vient de l'en-tête d'un fichier du partage, que tout membre
+    /// peut fabriquer : « C:x » ferait sortir le chemin du dossier local, « a:b » viserait un flux NTFS caché, « NUL » ou
+    /// « nom. » donneraient un fichier inaccessible.
+    /// </summary>
     public static void CheckLeaf(string leaf)
     {
-        if (leaf.Length == 0 || leaf.IndexOfAny(['/', '\\']) >= 0 || leaf is "." or "..")
+        if (leaf.Length == 0 || leaf.Length > 255 || leaf is "." or ".." || leaf.IndexOfAny(Forbidden) >= 0 || leaf.Any(char.IsControl)
+            || leaf.EndsWith('.') || leaf.EndsWith(' ') || IsDeviceName(leaf))
             throw new ArgumentException($"Nom invalide : « {leaf} ».");
+    }
+
+    private static readonly char[] Forbidden = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+
+    private static bool IsDeviceName(string leaf)
+    {
+        var stem = leaf.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] is >= '0' and <= '9' or '¹' or '²' or '³');
     }
 }
 
@@ -1093,9 +1108,10 @@ public sealed class SecureFolder : IDisposable
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
         {
-            FileMetadata meta;
+            FileInfoSec head0;
             using (var head = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read))
-                meta = EncryptedFile.ReadInfo(head, _ring.ForVersion).Metadata;
+                head0 = EncryptedFile.ReadInfo(head, _ring.ForVersion);
+            var meta = head0.Metadata;
             var pipe = new System.IO.Pipelines.Pipe();
             var producer = Task.Run(() =>
             {
@@ -1104,7 +1120,11 @@ public sealed class SecureFolder : IDisposable
                 {
                     using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
                     var keyVersion = KeyVersionOf(input);
-                    EncryptedFile.Decrypt(input, writer, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    var verified = EncryptedFile.Decrypt(input, writer, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    // Les métadonnées reprises ont été lues avant la vérification : elles doivent être celles que l'auteur a signées
+                    // (fichier remplacé entre les deux lectures sinon).
+                    if (verified.FileId != head0.FileId || verified.Metadata != meta)
+                        throw new InvalidDataException("Fichier remplacé pendant sa lecture.");
                     pipe.Writer.Complete();
                 }
                 catch (Exception ex) { pipe.Writer.Complete(ex); throw; }

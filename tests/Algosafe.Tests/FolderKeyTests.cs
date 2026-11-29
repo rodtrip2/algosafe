@@ -132,6 +132,22 @@ public class FolderKeyTests
     }
 
     [Fact]
+    public void ACoAdminCannotSwapTheOwnersSigningKey()
+    {
+        var (journal, ring) = NewFolder();
+        journal.Append(FolderKeys.AddMember(journal.Current, ring, _marc.Sid, Role.CoAdmin, _marc.Key.PublicKey, _claire.Protector, _claire.Key));
+        // Marc, co-administrateur, met sa propre clé à la place de celle de Claire pour signer ensuite en son nom.
+        var swap = journal.Current with
+        {
+            Sequence = 3, PreviousHash = journal.Current.Hash(), AuthorSid = _marc.Sid, Signature = null,
+            Members = journal.Current.Members.Select(m => m.Sid == _claire.Sid ? m with { SigningPublicKey = _marc.Key.PublicKey } : m).ToList(),
+        };
+        swap = swap with { Signature = _marc.Key.Sign(swap.SignedBytes()) };
+        var ex = Assert.Throws<InvalidDataException>(() => journal.Append(swap));
+        Assert.Contains("Clé de signature d'un membre remplacée", ex.Message);
+    }
+
+    [Fact]
     public void RemovalWithoutKeyRotationIsRefused()
     {
         var (journal, ring) = NewFolder();

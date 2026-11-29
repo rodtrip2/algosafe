@@ -206,9 +206,13 @@ public static class BackupStore
         {
             foreach (var e in snapshot.Entries)
             {
-                if (e.Path.Split('/').Any(p => p is "" or "." or ".." || p.Contains(':')))
+                // L'instantané vient d'un disque USB : un chemin avec « \ » passerait sous Windows pour un séparateur
+                // (« a\..\..\x ») et sortirait du dossier de destination.
+                if (e.Path.Split('/').Any(p => p is "" or "." or ".." || p.IndexOfAny([':', '\\']) >= 0))
                     throw new InvalidDataException("Chemin interdit dans l'instantané : " + e.Path);
-                var dest = Path.Combine(destination, e.Path.Replace('/', Path.DirectorySeparatorChar));
+                var dest = Path.GetFullPath(Path.Combine(destination, e.Path.Replace('/', Path.DirectorySeparatorChar)));
+                if (!dest.StartsWith(Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Chemin interdit dans l'instantané : " + e.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 var partial = dest + ".partiel";
                 try

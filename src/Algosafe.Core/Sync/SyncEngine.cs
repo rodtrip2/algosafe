@@ -1,3 +1,4 @@
+using Algosafe.Core.Keys;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -535,8 +536,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         // Rechiffré par un administrateur (nouvelle clé après un retrait), même contenu : la nouvelle version est adoptée
         // sans rien télécharger ni comparer.
+        // Seul un administrateur rechiffre : la mention d'un rédacteur ne suffit pas (il pourrait cacher une modification
+        // aux postes qui ont gardé le fichier, et une modification locale l'écraserait ensuite sans conflit).
         if (r is not null && r.VersionTag != item.BaseTag && r.ReencryptedFrom is { } from
-            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal))
+            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal)
+            && r.AuthorSid is { } by && folder.Journal.Current.Member(by)?.Role.IsAdmin() == true)
         {
             item.ContentTag = from;
             item.BaseTag = r.VersionTag;

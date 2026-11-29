@@ -47,6 +47,26 @@ public class BackupTests
         folder.Dispose();
     }
 
+    [Theory]
+    [InlineData("..\\..\\hors.txt")]
+    [InlineData("a\\..\\..\\hors.txt")]
+    [InlineData("../hors.txt")]
+    [InlineData("C:/hors.txt")]
+    public void ASnapshotCannotWriteOutsideTheRestoreFolder(string path)
+    {
+        var disk = TestData.TempDir();
+        var id = Guid.NewGuid();
+        var root = BackupStore.FolderRoot(disk, id);
+        var hash = new string('a', 64);
+        Directory.CreateDirectory(Path.Combine(root, "objets", "aa"));
+        File.WriteAllText(Path.Combine(root, "objets", "aa", hash), "x");
+        var snap = new Snapshot(1, id, DateTimeOffset.UtcNow, "poste", "compte", false, [new SnapshotEntry(path, hash, 1)]);
+        var parent = TestData.TempDir();
+        var dest = Path.Combine(parent, "restaure");
+        Assert.Throws<InvalidDataException>(() => BackupStore.Restore(disk, snap, dest));
+        Assert.Empty(Directory.GetFiles(parent, "*", SearchOption.AllDirectories));
+    }
+
     [Fact]
     public void RestoreCombinesDisksOfSeveralPeopleAndTakesTheNewest()
     {

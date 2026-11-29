@@ -302,6 +302,10 @@ public static class FolderKeys
         Require(next.Members.Count(m => m.Role == Role.Owner) == 1, "Le dossier doit avoir exactement un propriétaire.");
         Require(next.Members.Select(m => m.Sid).Distinct().Count() == next.Members.Count, "Membre en double.");
         Require(next.Members.All(m => m.Expires is null || !m.Role.IsAdmin()), "Un administrateur ne peut pas avoir d'accès temporaire.");
+        // La clé de signature d'un membre ne change jamais tant qu'il reste membre : sinon un co-administrateur pourrait
+        // remplacer celle du propriétaire par la sienne, puis signer en son nom (transmission de propriété, etc.).
+        Require(next.Members.All(m => previous.Member(m.Sid) is not { } before || before.SigningPublicKey.AsSpan().SequenceEqual(m.SigningPublicKey)),
+            "Clé de signature d'un membre remplacée.");
         if (next.Owner.Sid != previous.Owner.Sid)
             Require(author.Role == Role.Owner && previous.Member(next.Owner.Sid) is not null,
                 "Seul le propriétaire peut transmettre la propriété.");
