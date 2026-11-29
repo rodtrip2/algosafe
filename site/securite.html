@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sécurité — Algosafe</title>
+<meta name="description" content="Principes de sécurité, politique de signature du code et confidentialité d'Algosafe.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z' fill='%231f6f5c'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="var(--accent)"/><path d="M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11" stroke="var(--accent-text)" stroke-width="1.6" fill="none"/><rect x="8.5" y="11" width="7" height="5.5" rx="1" fill="var(--accent-text)"/></svg>Algosafe</a>
+    <nav class="tabs" aria-label="Navigation principale"><a href="index.html">Accueil</a><a href="securite.html" aria-current="page">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="telechargements.html" class="cta">Téléchargements</a></nav>
+  </div>
+</header>
+<main>
+
+  <div class="hero">
+    <h1>Sécurité</h1>
+    <p class="lead">Comment Algosafe protège vos fichiers, comment ses exécutables sont construits, et ce qu'il fait (ou non)
+      de vos données.</p>
+  </div>
+
+  <section style="margin-top:24px">
+    <h2>Principes</h2>
+    <div class="table-wrap"><table>
+      <tr><th>Fichiers</th><td>AES-256-GCM, une clé par fichier, chaque version signée par son auteur ; noms et dossiers chiffrés.</td></tr>
+      <tr><th>Accès</th><td>Liste d'accès signée par le propriétaire du dossier ; clés protégées par DPAPI-NG (domaine) ou par une
+        identité Algosafe (sans domaine), avec TPM ou clé de sécurité en option.</td></tr>
+      <tr><th>Retrait</th><td>Nouvelle clé de dossier et rechiffrement des anciens fichiers.</td></tr>
+      <tr><th>Récupération</th><td>Clés de récupération hors ligne (code papier ou YubiKey) ; chaque usage est signalé.</td></tr>
+      <tr><th>Mises à jour</th><td>Installées seulement si elles sont signées par l'installateur de votre structure, après
+        vérification des empreintes publiées.</td></tr>
+    </table></div>
+    <p class="small muted" style="margin-top:12px">Détails du format dans le <a href="https://github.com/rodtrip2/algosafe#principes">README</a>.
+      Une faille se signale en privé : <a href="https://github.com/rodtrip2/algosafe/security/policy">politique de sécurité</a>.</p>
+  </section>
+
+  <section id="signature">
+    <h2>Politique de signature du code</h2>
+    <p>Free code signing provided by <a href="https://about.signpath.io/">SignPath.io</a>, certificate by
+      <a href="https://signpath.org/">SignPath Foundation</a>.</p>
+    <ul class="clean">
+      <li>Les exécutables sont construits uniquement par la CI GitHub du dépôt, à partir du code publié.</li>
+      <li>Auteurs et relecteurs : <a href="https://github.com/rodtrip2/algosafe/graphs/contributors">contributeurs du dépôt</a>.
+        Toute modification passe par une pull request relue et fusionnée par le propriétaire.</li>
+      <li>Approbation des signatures : le propriétaire du dépôt, <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
+    </ul>
+  </section>
+
+  <section id="confidentialite">
+    <h2>Confidentialité</h2>
+    <p>Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé choisi, sur le
+      poste et sur le disque de sauvegarde de l'utilisateur. Seule exception, en lecture : une fois par jour, l'agent d'un
+      installateur (ou de chaque personne, sans installateur) consulte la page publique des versions sur GitHub pour annoncer
+      les nouvelles versions, sans rien y envoyer sur le poste ni sur la personne.</p>
+    <p class="small muted">This program will not transfer any information to other networked systems unless specifically
+      requested by the user or the person installing or operating it.</p>
+  </section>
+</main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · logiciel libre, licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a></span>
+    <a href="https://github.com/rodtrip2/algosafe">Code source</a>
+    <a href="securite.html#signature">Politique de signature</a>
+    <a href="securite.html#confidentialite">Confidentialité</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Signaler une faille</a>
+  </div>
+</footer>
+
+</body>
+</html>
