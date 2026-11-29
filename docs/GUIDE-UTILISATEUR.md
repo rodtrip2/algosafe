@@ -1,5 +1,7 @@
 # Algosafe : guide de l'utilisateur
 
+*[English version](USER-GUIDE.md)*
+
 Ce guide s'adresse aux personnes qui utilisent les dossiers sécurisés au quotidien. La partie 2 concerne
 les administrateurs d'un dossier, la partie 3 les cadres qui détiennent une clé de récupération. Le
 déploiement est décrit dans [INSTALLATION.md](INSTALLATION.md).

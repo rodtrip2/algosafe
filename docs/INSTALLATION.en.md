@@ -1,0 +1,234 @@
+# Deploying Algosafe
+
+*[Version française](INSTALLATION.md)*
+
+Guide for a first rollout in a department. Nothing is installed on the server and no administrator
+rights are needed on the PCs: everything happens in each user's session.
+
+Command and option names are in French (for example `creer` = create, `ajouter` = add, `--annuaire` =
+directory, `--empreinte` = fingerprint, `--sortie` = output); the tool's messages follow the Windows language.
+
+## 1. Requirements
+
+- Windows 10 (1709 or later) or Windows 11 PCs.
+- **With** an Active Directory **domain**: KDS root key (used by DPAPI-NG); Windows Server 2012 or later
+  domain controllers. Domain accounts are recognized directly.
+- **Without a domain**: nothing to prepare; each person creates their Algosafe identity the first time the agent starts
+  (section 5a). Domain and no-domain people can be mixed in the same folder.
+- A network share where users can read and write. NTFS permissions remain useful, but a
+  permissions mistake now only exposes encrypted files with hidden names.
+- `algosafe.exe` and `algosafe-agent.exe`: the CI's `algosafe-win-x64` artifact, or a published and signed version
+  (section 6).
+
+## 2. Layout of the share
+
+```
+\\server\share\
+  .algosafe-annuaire\        users' signing keys (created by "identite creer")
+  .algosafe-services\        department list, signed by the departments manager
+  .algosafe-parc\            fleet settings, signed by an installer (optional, section 6)
+  .algosafe-postes\          agents' presence records (approximate, nameless; section 6)
+  algosafe\mises-a-jour\     signed versions of the agent (optional, section 6)
+  Accounting\                one encrypted folder per department or team
+  Personal - Smith\          personal folders
+```
+
+## 3. Recovery keys (once, offline)
+
+Each department manager, the departments manager and management (last-resort key) create their key
+on their own PC:
+
+```
+algosafe recuperation creer --nom "Departments manager" --sortie E:\keys
+```
+
+The 48-digit paper code is shown **only once**: it is printed or copied by hand, then locked away.
+Only the `.pub.json` file is passed around; the `.prive.json` file stays on the holder's USB key.
+
+## 4. Department list (departments manager designated by the person deploying)
+
+In the departments manager's session:
+
+```
+algosafe identite creer --annuaire \\server\share\.algosafe-annuaire
+algosafe services creer --annuaire \\server\share\.algosafe-annuaire --pole-recuperation "E:\keys\Departments manager.pub.json" --dernier-recours "E:\keys\Last resort.pub.json"
+```
+
+Write down the **fingerprint to pin** that is shown: it is used to install each PC (section 5). Then, for
+each department, once the department manager has created their identity and read their fingerprint out loud
+(`algosafe identite afficher`):
+
+```
+algosafe services ajouter --services \\server\share\.algosafe-services --nom Accounting --cadre S-1-5-21-… --empreinte <fingerprint read> --recuperation "E:\keys\Accounting manager.pub.json"
+```
+
+## 5. Installing each PC
+
+In the user's session, **double-click `algosafe-agent.exe`** (downloaded or copied from the share).
+The "Install Algosafe" wizard asks for:
+
+- the **local folder** where the encrypted folders will appear (by default `%USERPROFILE%\Algosafe`, on an internal
+  drive of the PC);
+- whether **people without a domain** are allowed (box ticked by default; see 5a);
+- optionally, the **department list** and its fingerprint (section 4);
+- optionally, the **fleet settings** and their fingerprint, given by the installer (section 6).
+
+The agent is copied to `%LOCALAPPDATA%\Algosafe\programme`, started, then run at each sign-in; the
+department list is pinned: a PC will then refuse another list placed at the same location. Without a list, it
+is pinned the first time it is opened (less safe). Double-clicking a newer version updates the agent;
+on the same version, it simply opens the installed agent. The settings can then be found in the icon
+menu, "Settings…".
+
+Scripted deployment (no window):
+
+```
+algosafe-agent installer --services \\server\share\.algosafe-services --empreinte <fingerprint from section 4> ^
+                         [--parc \\server\share\.algosafe-parc --parc-empreinte <fingerprint from section 6>] ^
+                         [--dossier-local D:\Algosafe] [--sans-domaine non]
+```
+
+**Turning off no-domain mode**: untick the box at installation or in "Settings…" (per user), or,
+for a whole fleet and without the user being able to turn it back on, set the DWORD value `SansDomaine = 0` in
+`HKLM\SOFTWARE\Policies\Algosafe` (group policy or administration script). When it is off, the agent no longer offers
+to create a no-domain identity or to add a person without a domain; members already present stay
+visible and manageable (removal, role).
+
+**Language**: the agent follows the Windows display language (French or English). A user can choose another
+one in "Settings…" (value `Langue` = `fr` or `en` in `HKCU\Software\Algosafe`); the environment variable
+`ALGOSAFE_LANGUE` takes precedence, for example in test scripts.
+
+Then, from the icon menu next to the clock:
+
+1. "My fingerprint…" creates the user's signing key and shows it.
+2. A folder administrator adds the user with "Share…" (domain account + fingerprint read out loud).
+3. The user links the folder with "Add an existing folder…", or creates their own with "Create a secure folder…".
+
+Daily backup to the personal USB drive: `algosafe-agent sauvegarde E:\`.
+
+### 5a. PCs outside a domain
+
+On first launch, the agent opens "Algosafe — your identity":
+
+- **Create my identity**: the person types their name; a 48-digit paper code is shown only once. It lets them
+  recover the identity on another PC or after reinstalling Windows: to be copied down and locked away.
+- **Recover my identity**: choose the share's folder (to find the directory), their name, then type the paper code.
+
+The identity is published in `.algosafe-annuaire` when the first folder is opened. To add the person to a folder, an
+administrator chooses "Person without a domain (directory)" in "Share…", "Add…", and checks the fingerprint
+read out loud. NTFS denies for readers do not apply to these people (no Windows account on the
+server): only signatures then protect against writing.
+
+By default, the keys are protected by the Windows account. The "Protect my identity…" menu switches to the
+PC's TPM chip or to a security key (YubiKey in PIV mode, prepared with YubiKey Manager: slot 9d, RSA
+2048 key, self-signed certificate). The fingerprint and the paper code do not change; if the security key is lost, the paper
+code gives the identity back.
+
+To remove the agent: `algosafe-agent desinstaller`. The identity, the keys, the list of folders and the
+share are kept; reinstalling finds everything again.
+
+## 6. Installer and updates
+
+### The installer role
+
+The installer sets how the agents of the whole fleet behave and approves updates. They have access to no
+folder. There can be several.
+
+1. On the first installer's PC (agent installed, one folder linked): icon menu, **"Become the fleet
+   installer…"** (or `algosafe parc creer --annuaire \\server\share\.algosafe-annuaire`). The settings are created
+   in `.algosafe-parc` on the share, and a **fingerprint** is shown.
+2. Each PC must pin this fingerprint to follow the fleet settings: "Fleet settings" field of
+   the installation wizard, `algosafe-agent installer --parc \\server\share\.algosafe-parc --parc-empreinte <hex>`,
+   or "Settings…" on a PC already installed. Without a pin, the fleet settings are ignored: an installer can
+   have a program installed on the PCs, so they are never adopted on first opening.
+3. **"Manage the fleet…"** (installers only):
+   - settings for the whole fleet, each one left free or imposed: people without a domain (allowed or forbidden),
+     available offline (allowed or forbidden), maximum offline duration (7, 14 or 30 days), paranoid mode (imposed
+     or forbidden), automatic updates (yes or no);
+   - **exceptions** for some people (domain accounts or no-domain identities), which replace these settings;
+   - adding and removing installers (fingerprint read out loud, as for a folder member).
+
+Each change is a new version signed by an installer; the agents apply it within the hour and
+keep it without the share. An imposed setting greys out the corresponding box for the user. The Windows policy
+(`HKLM\SOFTWARE\Policies\Algosafe`, section 5) still takes precedence for no-domain mode.
+
+From the command line: `algosafe parc afficher | regler | exception | installateur ajouter|retirer` (see the README).
+
+### Fleets installed in parallel: finding and merging them
+
+Once a day, each agent leaves a presence record in `.algosafe-postes` on each share where it has
+folders: agent version, fleet followed (or none) and fleets seen on these shares. It contains neither a person's name
+nor a PC name (masked identifier). Algosafe only sees the shares in use: without a server, it does not scan the whole
+domain.
+
+- An installer is told (notification) when their agent finds another fleet. "Manage the fleet…" shows how many PCs
+  follow their fleet (and with which version), how many follow none, and the other fleets found (location,
+  fingerprint, installers, number of PCs). `algosafe parc postes` gives the same.
+- **Merging fleet B into fleet A**:
+  1. an installer of A gives A's fingerprint ("Manage the fleet…") to an installer of B;
+  2. the installer of B chooses "Merge this fleet into another…" and types this fingerprint (or
+     `algosafe parc rattacher --vers <.algosafe-parc folder of A> --empreinte <hex>`). This is B's last version;
+  3. within the hour, the PCs that followed B follow A, without typing anything: the attachment is signed by an installer
+     they already followed, and A's full fingerprint is recorded in it. If A is unreachable, they keep B's settings;
+  4. an installer of A takes over B's installers and exceptions ("Take over its installers and exceptions…"
+     or `algosafe parc reprendre --depuis <folder of B>`).
+
+### Versions published on GitHub, approved by the installer
+
+For each version published on the [releases page](https://github.com/rodtrip2/algosafe/releases), the CI attaches
+`algosafe.exe`, `algosafe-agent.exe` and `manifeste.json` (version, size and SHA-256 hash of each file).
+Once a day (and from the menu "Check for updates"), the agent checks this page:
+
+- **For an installer**, a window announces the new version and its notes: "Yes" approves it, "No" offers it
+  again later, "Cancel" ignores this version. Once approved, it is downloaded, checked (size and hash from
+  the manifest), **signed with the installer's key**, then put in `algosafe\mises-a-jour` on the share.
+- **For other people**, nothing is announced: their agent installs what is put on the share, only
+  if the signature is that of an installer of the pinned fleet settings (or of the publisher's key, if it is
+  built into the agent). The installer can turn off automatic updates for some people (exception).
+- **Without fleet settings** (individual, small organization), each person approves for their own PC: the announced
+  version is checked then installed on this PC only.
+
+A version lower than or equal to the installed one is always refused. No data is sent to GitHub: the agent
+only reads the public releases page.
+
+### Versions signed by the publisher (optional)
+
+On the publisher's PC only (never in the CI):
+
+```
+algosafe publication cle --nom "Publisher" --sortie E:\publishing-key
+```
+
+`publication.pub.json` is added to the repository in `src/Algosafe.Agent/` before compiling; agents compiled
+afterwards also accept versions signed with this key:
+
+```
+algosafe publier \\server\share\algosafe\mises-a-jour --version 0.3.0 --cle E:\publishing-key\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
+```
+
+Every hour, each agent checks the `algosafe\mises-a-jour` folder, installs the new version in
+`%LOCALAPPDATA%\Algosafe\programme` and restarts.
+
+### Uninstalling
+
+Windows Settings › Apps › Installed apps › **Algosafe** › Uninstall, or icon menu
+"Uninstall Algosafe…". By script: `algosafe-agent desinstaller`. The agent and its start at sign-in
+are removed; the identity, the keys, the local folder and the share are not touched (reinstalling
+finds everything again).
+
+## 7. Checks after deployment
+
+- `algosafe-agent diagnostic` (agent stopped) opens each folder, syncs once and shows the details.
+- `algosafe lister \\server\share\Accounting` shows the real names; in the server's File Explorer,
+  only `<UUID>.sec` files are visible.
+- `algosafe dossier en-clair \\server\share\Accounting` lists the files dropped unencrypted by mistake.
+- The agent's log is in `%LOCALAPPDATA%\Algosafe\agent.log` (in French).
+
+## What to do if…
+
+| Situation | Answer |
+| --- | --- |
+| A user lost access (account recreated, different SID) | a folder administrator removes them, then adds them with their new account |
+| Files to recover without the user | `algosafe dechiffrer … --recuperation <key>.prive.json --motif "…"`: a notice is left for the administrators |
+| Folder emptied or damaged on the server | the agent keeps the PC's copies ("Suspicious deletions"); restore with `algosafe sauvegarde restaurer` from the USB drives |
+| Department manager replaced | the departments manager runs `algosafe services cadre …`; the administrators' agents re-wrap the department's folders |
+| Departments manager's key lost | two department managers sign `algosafe services pole …` together |

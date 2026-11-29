@@ -1,0 +1,400 @@
+# Algosafe
+
+*[Version française](README.md)*
+
+Transparent encryption of shared folders on Windows, with no server and no administrator rights.
+Each file is encrypted on the PC before it reaches the network share: a permissions mistake on the
+share only exposes unreadable files with hidden names.
+
+This repository contains:
+
+- the **core**: file format, access list, recovery keys;
+- the `algosafe` command-line tool (creating folders, managing members, tests);
+- the **agent** `algosafe-agent`: each encrypted folder on the share appears in
+  `%USERPROFILE%\Algosafe\<name>`, as with OneDrive. Files there are placeholders
+  (name, size, date); their content is decrypted only when opened, then erased from the disk one hour
+  after last use. Changes go back to the share encrypted.
+
+The agent and the tool follow the Windows display language (French or English). To force one, set
+`ALGOSAFE_LANGUE=fr` or `en`, or choose it in the agent's "Settings…". Command and option names stay in
+French in both languages.
+
+Overview and download: [rodtrip2.github.io/algosafe](https://rodtrip2.github.io/algosafe/en/).
+
+Step-by-step deployment (recovery keys, department list, installing the PCs):
+[docs/INSTALLATION.en.md](docs/INSTALLATION.en.md).
+
+Guide for users, folder administrators and managers (including the recovery procedure):
+[docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+
+## Principles
+
+| Item | Choice |
+| --- | --- |
+| Content | AES-256-GCM in 64 KB blocks, one key (FEK) per file, every block authenticated (no modification, no truncation) |
+| Name on the share | `<UUID>.sec`; the real name, size and date are encrypted in the header (name padded to 256 bytes) |
+| Folder key | one envelope per member: DPAPI-NG (`SID=…`, the domain's KDS root key) for a domain account — an OR descriptor is limited to 8 SIDs, hence this choice — or ephemeral ECDH P-256 + HKDF-SHA256 + AES-256-GCM for a person without a domain |
+| No-domain identity | ECDSA P-256 signing key + signed ECDH P-256 exchange key; identifier `K-` + fingerprint of the signing key; private keys on the PC (Windows account, TPM chip or security key); backup copy in the directory, encrypted with a 48-digit paper code (Argon2id) |
+| Key versions | removing a member creates a new version; each version encrypts the previous one (chain), only the latest carries the envelopes |
+| Roles | owner, co-administrator, editor, reader. A co-administrator cannot remove the owner; the owner can transfer ownership |
+| Integrity | every file version is signed by its author (ECDSA P-256); every change to the access list is signed by an administrator and chained to the previous one |
+| Signing key | on the share, protected by DPAPI-NG for the user's account only (follows the user from one PC to another) |
+| Recovery | RSA-OAEP 3072 envelopes; private key encrypted with a 48-digit paper code (Argon2id) |
+
+## Layout of a folder on the share
+
+```
+Accounting\
+  .algosafe\journal\000001.json     access list, version 1 (signed by the owner)
+  .algosafe\journal\000002.json     each change adds a signed entry
+  0b6f…e1.sec                        encrypted files
+  5c21…9a\                           subfolder (same access list)
+    .algosafe-dossier                its real name, encrypted and signed
+    77d0…4f.sec
+.algosafe-annuaire\S-1-5-21-….json  users' signing keys
+```
+
+## Projects
+
+- `src/Algosafe.Core`: library (`.sec` format, key journal, DPAPI-NG, recovery).
+- `src/Algosafe.Cli`: the `algosafe` tool, to try everything on a real share.
+- `src/Algosafe.Agent`: the agent (Cloud Files API, tray icon, windows).
+- `tests/Algosafe.Tests`: automated tests (DPAPI-NG is simulated there).
+
+## Build and test
+
+You need the .NET 10 SDK.
+
+```
+dotnet test
+dotnet run --project src/Algosafe.Cli
+```
+
+The GitHub CI also produces a self-contained `algosafe.exe` (Actions tab, `algosafe-win-x64` artifact),
+usable on a PC without installing anything.
+
+## Trying it on a domain
+
+On a domain PC, with an ordinary session, with `D:\test` standing in for the share:
+
+```
+algosafe recuperation creer --nom "Department manager" --sortie D:\keys
+algosafe identite creer --annuaire D:\test\.algosafe-annuaire
+algosafe dossier creer D:\test\Accounts --recuperation "D:\keys\Department manager.pub.json" --service Accounting
+algosafe chiffrer D:\test\Accounts C:\Users\me\Documents\test.txt
+algosafe lister D:\test\Accounts
+algosafe dechiffrer D:\test\Accounts test.txt --sortie D:\out
+```
+
+A second account creates its identity, then the owner adds it with
+`algosafe dossier ajouter D:\test\Accounts --sid S-1-5-21-… --role lecteur` (`lecteur` = reader,
+`redacteur` = editor, `coadmin` = co-administrator).
+
+Outside Windows, the `--simulation <SID>` option replaces DPAPI-NG with an **insecure simulation**
+(keys stored unencrypted), for tests only.
+
+## Without an Active Directory domain
+
+On a PC outside a domain (individual, non-profit, small organization), each person has an **Algosafe identity**:
+on first launch, the agent creates it (name, then a paper code shown only once) or recovers it on a new PC
+with that code. The identity is published in the share's directory; a folder administrator adds the person with
+"Share…", checking their fingerprint out loud, as for a domain account. The same folder can mix
+domain accounts and people without a domain.
+
+```
+algosafe identite sans-domaine creer --nom "Alice Martin" --annuaire D:\test\.algosafe-annuaire
+algosafe identite sans-domaine restaurer --annuaire D:\test\.algosafe-annuaire --id K-…   (asks for the paper code)
+algosafe identite sans-domaine protection tpm | cle-de-securite | compte-windows
+algosafe dossier ajouter D:\test\Accounts --sid K-… --role lecteur --empreinte <read by the person>
+```
+
+The private keys stay on the PC (`%LOCALAPPDATA%\Algosafe\identite-sans-domaine.json`), protected by the Windows
+account by default, or by the TPM chip, or by a security key (YubiKey in PIV mode: RSA 2048 key and certificate in
+slot 9d, PIN requested by Windows). The "share" can be a network folder (NAS, a PC sharing a
+folder) or any folder common to the people involved.
+
+Test with two local Windows accounts: `essais/essai-sans-domaine.ps1` (steps 1 to 6, one account at a time).
+`essai-global.ps1 -HorsDomaine` runs the full test with the current account's no-domain identity.
+
+## Departments and managers
+
+The department list is in `.algosafe-services` next to the folders (one version per file, chained
+and signed). The first departments manager, designated by the person deploying, creates it in their session
+(`algosafe services creer`). Then:
+
+| Who | Can |
+| --- | --- |
+| Departments manager | add a department, change a department manager, manage members, change the last-resort key, hand over their role |
+| Department manager | add or remove members of their department |
+| Two department managers together | replace a departments manager who lost their key (and nothing else) |
+
+Designating a manager requires the fingerprint of their signing key (`--empreinte`, checked out loud):
+a key substituted in the directory is refused. Being a member of a department gives no access: it only
+chooses the default department of a new folder.
+
+`algosafe dossier creer <folder> [--service X]` takes the recovery keys from the list: the department's
+manager, the departments manager and the last-resort key. When the list changes, the agent of a
+folder administrator re-wraps automatically (new key version, so that the old recovery key does not open
+files written afterwards); `algosafe dossier service <folder>` does the same by hand, and `--service Y`
+moves the folder to another department (owner only). The folder's journal refuses recovery keys that do not
+match the list.
+
+The agent also reopens a folder whose access list was changed by another PC, without restarting.
+
+## Personal folder
+
+`algosafe dossier creer <folder> --personnel` creates a folder that belongs to no department, recoverable with
+a **personal paper code** shown only once (its private key, useless without the code, is stored
+in the folder's `.algosafe`), and with the department list's last-resort key if there is one.
+Recovery: `algosafe dechiffrer <folder> <file> --recuperation personnelle --sortie …` (a notice
+is left, as for any recovery key). `algosafe dossier code-personnel <folder>` replaces the
+code (owner only; the old one does not open files written afterwards). The owner's agent
+adds or replaces the last-resort key when the department list changes. A personal folder cannot
+be attached to a department.
+
+## Files dropped unencrypted on the share
+
+A file dropped directly on the share (without going through Algosafe) can be read by anyone with
+rights on the server. The agent detects it (every 10 minutes) and warns the members; an editor
+encrypts it in place and removes the unencrypted copy from the folder menu, "Unencrypted files on the
+share". From the command line: `algosafe dossier en-clair <folder> [--chiffrer oui]`.
+
+## Notice of recovery key use
+
+`algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` leaves, **before** decrypting,
+a notice in the folder's `.algosafe\avis`: key used, date, PC, account, file, reason. The notice is
+signed by the recovery key itself (RSA-PSS): nobody can forge one in the name of a key
+without its code. If the folder is unreachable, the notice waits in `%LOCALAPPDATA%\Algosafe\avis-en-attente`
+and is sent the next time the tool or the agent is used.
+
+A folder administrator's agent shows a window for each new notice (and an alert if a
+notice is forged or unreadable); the list stays in the folder menu, "Recovery notices".
+From the command line: `algosafe dossier avis <folder>`.
+
+## Agent in File Explorer
+
+```
+algosafe-agent ajouter "\\server\share\Accounts"      links an Algosafe folder (once)
+algosafe-agent                                         starts the agent (icon next to the clock)
+algosafe-agent liste | retirer <name>
+algosafe-agent hors-ligne <name> oui|non [--jours 7|14|30|illimite]
+                                                       folder available offline (also in the icon menu)
+algosafe-agent diagnostic                              agent stopped: opens each folder, syncs once, shows the details
+```
+
+Icon menu: "Add an existing folder…" (a folder you are a member of) and "Create a secure
+folder…" (location on the share, name, department folder with the department chosen from the list,
+or personal folder whose paper code is shown only once). The folder is linked at once, without
+restarting the agent; "Remove from this computer…" detaches it (the files on the share are not touched).
+
+For each folder: "Share…" (administrators; "Folder members…" for
+others) shows the members, their roles and their key fingerprints, and lets you add a
+person (domain account + the fingerprint they read out loud), change a role, remove
+someone (new key version) and transfer ownership. A reader or an editor can have
+**temporary access** ("Temporary access" when adding, or "End date…"; from the command line
+`--jusqu-au YYYY-MM-DD` and `algosafe dossier fin-acces`): the date is signed in the access list, an
+administrator's agent removes the person the next day (then re-encrypts the files), and the person is warned 3 days before.
+"My fingerprint…" shows
+the fingerprint of your signing key, and creates it if you do not have one yet.
+
+Double-clicking the downloaded `algosafe-agent.exe` opens the installation wizard (local folder of your choice,
+no-domain mode allowed or not, optional department list); "Settings…" in the icon menu changes them later.
+`algosafe-agent installer [--services <list> --empreinte <hex>] [--dossier-local <path>] [--sans-domaine non]`, for
+scripted deployment, copies the agent to
+`%LOCALAPPDATA%\Algosafe\programme` (where signed updates are applied), starts it at each
+sign-in and can pin the department list; `desinstaller` (or Windows "Installed apps") removes it without touching
+the identity, the keys or the share. `ajouter` also registers the agent at session start (`HKCU\...\Run` key, no
+administrator rights). The log is in `%LOCALAPPDATA%\Algosafe\agent.log`. Menu "Create a diagnostic report"
+(or `algosafe-agent rapport`): a zip on the Desktop with the version, the state of the folders and the end of the
+log, in which file and folder names, paths, server, PC, user, SIDs and codes are
+masked; no content and no key.
+
+Sync rules (`src/Algosafe.Core/Sync/SyncEngine.cs`):
+
+| Situation | Result |
+| --- | --- |
+| File modified on the PC | sent back encrypted, same identifier; the old version goes to `.algosafe\versions` (10 kept). Folder menu "Previous versions of a file…" (or `algosafe versions lister/restaurer`): an editor restores a version, the one it replaces stays in the history |
+| Modified on the PC **and** elsewhere | the share's version keeps the name; yours is saved as "name (conflit User date).ext". Folder menu "Conflicts to resolve": keep both, keep yours (it replaces the file, same identifier) or keep the share's (the copy goes to the recycle bin) |
+| Deleted on the PC | moved to the share's `.algosafe\corbeille`, with its original location and who deleted it. Folder menu "Folder recycle bin…" (or `algosafe corbeille lister/restaurer`): an editor puts it back ("name (restored)" if the name is taken). An administrator's agent empties the recycle bin after 90 days |
+| File open | neither sent nor replaced while it is open |
+| File open on another PC | that PC's agent leaves a signed marker (file identifier and SID, never the name) in `.algosafe\ouverts`, renewed while it stays open (valid 10 min); the other PCs warn when opening ("already open by DOMAIN\name since 9:12") and if both opened it at the same time. Folder menu "Open on other PCs" |
+| Activity log | every creation, modification, opening, move, deletion and restore is recorded in `.algosafe\activite` (one small file per event, encrypted with the folder key and signed by its author; kept 13 months, re-encrypted after a removal). Folder menu "Folder activity…" (administrators) or `algosafe dossier activite <folder> [--jours 30]`. A reader without NTFS write rights on the share does not leave their openings there |
+| Interrupted operation | a PC turned off or crashed in the middle of an upload leaves an encrypted temporary file in `.algosafe\tmp` (or a stale "open" marker). An administrator's agent deletes, once a day, those that have not changed for 24 h |
+| Doubt about the share's integrity (permissions changed, server restore, ransomware) | Folder menu "Check folder integrity" or `algosafe dossier verifier <folder>`: rereads the whole folder without changing anything and checks every signature down to the last byte: key journal, files and subfolders (location included), versions, recycle bin, activity log. Exit code 1 if there is a problem |
+| Temporary files (`~$…`, `.tmp`) | ignored |
+| Reader only | read-only files, no change sent; on the share, an administrator's agent also sets an NTFS deny on write and delete for each reader (if it is allowed to change the folder's permissions), removed when the reader becomes an editor |
+| Version refused on the share (signed by a reader, file or subfolder altered) | not taken as a deletion: the previous version stays on the PC, the user is warned |
+| Many items gone from the share without going through Algosafe's recycle bin (at least 3, and at least 10 or 20% of the folder) | safeguard: nothing is erased from the PC; menu "Suspicious deletions (N)" to confirm or keep |
+| Subfolder created, renamed, moved | applied on the share; only its name and signed location are rewritten, no file re-encrypted |
+| File or subfolder moved by hand on the share (outside Algosafe) | refused: its location is not the one signed by its author; the PC's copy is kept |
+| Subfolder deleted | moved with its content to `.algosafe\corbeille`; deleted elsewhere while you had modified it, it is recreated with your changes |
+| Same subfolder renamed on both sides | the share's name wins |
+| Folder "available offline", file "Always keep on this device" | kept decrypted on the PC; without the share for 7 days (14, 30 or no limit, chosen in the folder menu), unmodified copies are erased |
+
+## Paranoid mode (optional, per folder)
+
+Folder menu "Paranoid mode (no plaintext copy on this PC)", or `algosafe-agent parano <local name> oui|non`.
+
+- A file is decrypted only when opened and erased from the PC 2 minutes after it is closed (instead of one hour).
+  "Always keep on this device" no longer has any effect.
+- "Available offline" no longer keeps files unencrypted: the agent keeps an **encrypted copy** of the folder up to date
+  (the `.sec` files as they are, the key journal and the subfolder headers, neither recycle bin nor versions) in
+  `%LOCALAPPDATA%\Algosafe\copie-chiffree\<identifier>`. Without a network, a file opens from this copy, with the
+  same checks (pinned journal, signatures, signed locations), then it is erased once closed.
+- When the session is locked, when the PC goes to sleep and when the agent stops, closed plaintext copies are
+  erased at once.
+- Limits: an open file is unencrypted on the disk while it is in use (BitLocker is still recommended), and a
+  modified file stays there until it is sent. The encrypted copy takes the size of the folder; it is erased when the
+  mode or offline availability is turned off, when the folder is removed from the PC, and after the maximum duration
+  without the share (7 days by default).
+
+## Backup to a USB drive
+
+```
+algosafe-agent sauvegarde E:\                              daily backup as soon as the drive is plugged in
+algosafe sauvegarde faire E:\ \\server\share\Accounts      snapshot by hand
+algosafe sauvegarde lister E:\ F:\
+algosafe sauvegarde restaurer E:\ F:\ --vers D:\restore [--dossier <UUID>] [--date 2026-11-20] [--code personnel]
+```
+
+The drive receives `Algosafe-sauvegardes\<folder>\objets` (deduplicated content: only what changed is
+copied) and `instantanes\<date>.json` (the last of each of the last 14 days, then of each of the 8
+previous weeks). **Ransomware safeguard**: if more than 20% of the files changed since
+the previous snapshot, the backup stops and the agent warns; "Back up anyway" (or
+`--forcer oui`) starts it again once the files are checked. Each backup leaves a trace in
+the share's `.algosafe\sauvegardes`: an administrator's agent warns if nobody has backed up the
+folder for 7 days. The files are already encrypted and copied with the
+journal: the drive reveals neither names nor contents, and each person only backs up the folders they are a
+member of. The restore combines the drives of several people, made on different dates: for
+each folder, the most recent snapshot (or the most recent before `--date`); each file is
+checked by its hash, then the restored folder's journal. The restored folder is encrypted: just
+put it back on the share.
+
+Personal folder: each object is also encrypted with a backup key wrapped for the personal code
+and the user's account, **not** for the last-resort key (by design):
+only the user or their code can reopen the copy. The agent reminds the user to plug in the drive after 3 days
+without a backup.
+
+## Signed updates
+
+Two sources, both signed before they reach the agents:
+
+- **GitHub versions approved by an installer.** The CI attaches `manifeste.json` (size and SHA-256 of the executables) to
+  each published version. An installer's agent (see below) checks
+  `api.github.com/repos/rodtrip2/algosafe/releases/latest` once a day, announces the new version, and, if the installer
+  approves it, downloads it, checks the hashes, signs the manifest with their own signing key and puts it in
+  `algosafe\mises-a-jour`. Without fleet settings, each person approves for their own PC only.
+- **Versions signed by the publisher**, with a publishing key created on their PC (never in the CI):
+
+```
+algosafe publication cle --nom "Publisher" --sortie D:\publishing-key     passphrase requested (at least 12 characters)
+algosafe publier \\server\share\algosafe\mises-a-jour --version 0.3.0 --cle D:\publishing-key\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
+```
+
+The public key (`publication.pub.json`) can be added to the repository in `src/Algosafe.Agent/`: it is then
+built into the agent at compile time (or `PublisherKey` in base64 in `agent.json`).
+
+Every hour (and from the menu "Check for updates"), the agent reads `derniere.json` in
+`algosafe\mises-a-jour` next to the folders (`Updates` setting), checks that the signature comes from the publisher's key
+or from an installer of the pinned fleet settings, refuses any version lower than or equal to the installed
+version, copies the files to the PC while checking their hashes, installs them next to itself (the old
+executable becomes `.ancien`) and restarts. An agent installed outside the user profile is not updated
+automatically. The version number is in `Directory.Build.props`, to be increased before each release.
+
+## Installer and fleet settings
+
+`.algosafe-parc/NNNNNN.json`, next to the folders: chained versions (hash of the previous one), each signed by
+an installer of the previous version (the first by the first installer). Content: installers (SID or
+K- identity, signing key), settings imposed on the whole fleet (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
+`paranoid`, `autoUpdate`; absent = left free) and per-person exceptions. A PC follows them only if they were pinned
+explicitly (fingerprint of the first version, given by the installer): never on first opening, since
+their installers can have a program installed. The agent applies the person's settings (exceptions
+included) every hour and keeps them in `%LOCALAPPDATA%\Algosafe\parc.json` (also respected by `algosafe`).
+The installer has no folder key.
+
+```
+algosafe parc creer --annuaire \\server\share\.algosafe-annuaire           fingerprint shown
+algosafe parc epingler --empreinte <hex> --annuaire …                      on a PC (or installer --parc-empreinte)
+algosafe parc regler --sans-domaine non --hors-ligne-max 14 --annuaire …   libre = stop imposing
+algosafe parc exception "Night shift" --personnes S-1-5-…,K-… --hors-ligne-max 30 --annuaire …
+algosafe parc installateur ajouter --sid <SID or K-…> --empreinte <hex read by the person> --annuaire …
+algosafe parc afficher --annuaire …
+algosafe parc postes --annuaire …                                          PCs and other fleets found
+algosafe parc rattacher --vers <other .algosafe-parc> --empreinte <hex> --annuaire …   merge: this fleet joins the other
+algosafe parc reprendre --depuis <attached fleet> --annuaire …             takes over its installers and exceptions
+```
+
+**Discovery and merging.** Each agent leaves an unsigned, nameless presence record in
+`.algosafe-postes/<id>.json` on the shares it uses (version, fingerprint of the fleet followed, fleets seen; identifier =
+truncated SHA-256 of the person and the PC), at most once every 20 hours; records older than 90 days are
+ignored. A fleet can be attached to another one by a last signed version (`mergedInto`: location + full
+fingerprint): the PCs that followed it then pin the other fleet after checking its fingerprint, and the attached
+fleet no longer accepts versions.
+
+**Uninstalling**: Windows "Installed apps" (Algosafe entry), menu "Uninstall Algosafe…" or
+`algosafe-agent desinstaller`. Identity, keys and share are kept.
+
+## Known limits of the prototype
+
+- A removed member (or a manager whose recovery key is replaced) keeps the key of the old versions.
+  An administrator's agent therefore re-encrypts afterwards, little by little (256 MB per pass), everything encrypted with
+  these old keys: files, subfolder names, previous versions and recycle bin (or
+  `algosafe dossier rechiffrer <folder>`). The content does not change: the other PCs recognize a re-encrypted
+  file and have nothing to download. What they had copied or kept offline before their removal stays readable for
+  them, and between the removal and the end of re-encryption the old files stay readable. If they drop a file encrypted with an old key
+  version, the agents refuse it (new content written with an outdated key by someone who is no longer
+  allowed to write) and report it in the log.
+- The department list is pinned on first opening on each PC (fingerprint shown by
+  `services creer`, to be checked at deployment). Without a department list next to the folders, a change
+  of recovery keys is accepted if it is signed by an administrator and cites a version of the list;
+  it is checked as soon as the list is available.
+- A member's public key is read from the share's directory when they are added: the
+  "Share" window requires the fingerprint read by the person (at least 8 characters); from the command line,
+  `--empreinte` is recommended.
+- The recovery notice is a transparency measure: the official tool never decrypts without
+  having left it (or queued it on the PC), but a modified tool could skip it, and an account
+  allowed to write on the share could delete a notice before an administrator's agent
+  has seen it. For a backup copy (USB drive), the notice is left in the copy itself.
+- Signed location: each file and each subfolder carries, encrypted and signed with its name, the identifier of the
+  subfolder that contains it. An item moved by hand on the share (outside Algosafe) is refused: it does not appear
+  elsewhere and is not taken as a deletion (the PC's copy is kept). A move made by Algosafe
+  re-encrypts and re-signs the file as a stream, without creating a previous version. Files written before this protection
+  have no location and stay accepted everywhere until their next modification.
+- Network share: a file header is reread only if the file's size or dates changed, or if it was written less than 2 s ago (cache per
+  open folder, cleared at each access list change); a pass without structure changes reads the
+  share only once.
+- Large files: upload, opening and backup are streamed (blocks of 64 KiB to 1 MiB). Renaming
+  (the name is encrypted in the header), the choice after a conflict, restoring a version or an item from the
+  recycle bin also re-encrypt as a stream (`SecureFolder.WriteFrom`): nothing is loaded into memory or written unencrypted, and
+  the source's signature is checked before the result replaces anything.
+
+## Licence
+
+Algosafe is distributed under the [European Union Public Licence (EUPL) 1.2](LICENSE), whose text is equally
+authentic in all the languages of the Union ([English version](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32017D0863)).
+A modified and redistributed version, including as an online service, must stay under the EUPL or a
+compatible licence. Security vulnerabilities are reported privately:
+see [SECURITY.md](SECURITY.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+- The executables `algosafe.exe` and `algosafe-agent.exe` are built only by this repository's GitHub CI,
+  from the code published here. No binary built by hand is signed.
+- Committers and reviewers: [rodtrip2](https://github.com/rodtrip2). Every change
+  goes through a pull request reviewed and merged by the owner.
+- Approvers: each signing request is approved by hand by [rodtrip2](https://github.com/rodtrip2).
+
+## Privacy
+
+Algosafe sends no data to any outside service. It reads and writes only in the shared folder
+chosen by the organization, on the user's PC and on their backup drive. The one exception, read-only:
+once a day, the agent of an installer (or of each person, when there is no installer) checks GitHub's public
+releases page to announce new versions, without sending anything. Diagnostic reports
+are created on the Desktop, without file names or contents, and are not sent to anyone
+automatically.
+
+This program will not transfer any information to other networked systems unless specifically requested by
+the user or the person installing or operating it.
