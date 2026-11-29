@@ -5,8 +5,8 @@ namespace Algosafe.Core.Recovery;
 
 /// <summary>
 /// Dossier personnel : rattaché à aucun service, récupérable par son propriétaire seul grâce à un code papier
-/// personnel (décision du 25/11), et par la clé de dernier recours du directeur des soins si elle existe
-/// (son usage est signalé à l'utilisateur ; la DSI doit en plus ouvrir l'accès au dossier sur le partage).
+/// personnel (décision du 25/11), et par la clé de dernier recours de la direction si elle existe
+/// (son usage est signalé à l'utilisateur ; le service informatique doit en plus ouvrir l'accès au dossier sur le partage).
 /// La clé privée personnelle, chiffrée par le code, est rangée dans le dossier lui-même.
 /// </summary>
 public static class PersonalFolder

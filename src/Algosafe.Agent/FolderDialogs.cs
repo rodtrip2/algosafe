@@ -162,7 +162,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = "Vous serez propriétaire du dossier. Un dossier de service est récupérable par son cadre de santé et le cadre de pôle ; " +
+            Text = "Vous serez propriétaire du dossier. Un dossier de service est récupérable par son responsable de service et le responsable des services ; " +
                    "un dossier personnel, par vous seul grâce à un code papier (et par la clé de dernier recours, sur procédure écrite).",
         });
         _parent.Leave += (_, _) => LoadServices();

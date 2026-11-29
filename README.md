@@ -37,7 +37,7 @@ Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont 
 ## Structure d'un dossier sur le partage
 
 ```
-Cardiologie\
+Comptabilite\
   .algosafe\journal\000001.json     liste d'accès, version 1 (signée par le propriétaire)
   .algosafe\journal\000002.json     chaque modification ajoute une entrée signée
   0b6f…e1.sec                        fichiers chiffrés
@@ -70,16 +70,16 @@ utilisable sur un poste sans rien installer.
 Sur un poste du domaine, avec une session ordinaire, `D:\essai` jouant le rôle du partage :
 
 ```
-algosafe recuperation creer --nom "Cadre de sante" --sortie D:\cles
+algosafe recuperation creer --nom "Responsable de service" --sortie D:\cles
 algosafe identite creer --annuaire D:\essai\.algosafe-annuaire
-algosafe dossier creer D:\essai\Cardio --recuperation "D:\cles\Cadre de sante.pub.json" --service Cardiologie
-algosafe chiffrer D:\essai\Cardio C:\Users\moi\Documents\test.txt
-algosafe lister D:\essai\Cardio
-algosafe dechiffrer D:\essai\Cardio test.txt --sortie D:\sortie
+algosafe dossier creer D:\essai\Compta --recuperation "D:\cles\Responsable de service.pub.json" --service Comptabilite
+algosafe chiffrer D:\essai\Compta C:\Users\moi\Documents\test.txt
+algosafe lister D:\essai\Compta
+algosafe dechiffrer D:\essai\Compta test.txt --sortie D:\sortie
 ```
 
 Un second compte crée son identité, puis le propriétaire l'ajoute avec
-`algosafe dossier ajouter D:\essai\Cardio --sid S-1-5-21-… --role lecteur`.
+`algosafe dossier ajouter D:\essai\Compta --sid S-1-5-21-… --role lecteur`.
 
 Hors Windows, l'option `--simulation <SID>` remplace DPAPI-NG par une **simulation non sécurisée**
 (clés en clair), uniquement pour les tests.
@@ -94,21 +94,21 @@ script `essai-global.ps1 -HorsDomaine` l'active.
 ## Services et cadres
 
 La liste des services est dans `.algosafe-services` à côté des dossiers (une version par fichier, chaînée
-et signée). Le premier cadre de pôle la crée dans sa session (`algosafe services creer`), désigné par le
+et signée). Le premier responsable des services la crée dans sa session (`algosafe services creer`), désigné par le
 déployeur. Ensuite :
 
 | Qui | Peut |
 | --- | --- |
-| Cadre de pôle | ajouter un service, changer un cadre de santé, gérer les membres, changer la clé de dernier recours, transmettre son rôle |
-| Cadre de santé | ajouter ou retirer les membres de son service |
-| Deux cadres de santé ensemble | remplacer un cadre de pôle qui a perdu sa clé (et rien d'autre) |
+| Responsable des services | ajouter un service, changer un responsable de service, gérer les membres, changer la clé de dernier recours, transmettre son rôle |
+| Responsable de service | ajouter ou retirer les membres de son service |
+| Deux responsables de service ensemble | remplacer un responsable des services qui a perdu sa clé (et rien d'autre) |
 
 Désigner un cadre demande l'empreinte de sa clé de signature (`--empreinte`, vérifiée de vive voix) :
 une clé substituée dans l'annuaire est refusée. Être membre d'un service ne donne aucun accès : cela
 choisit seulement le service par défaut d'un nouveau dossier.
 
-`algosafe dossier creer <dossier> [--service X]` prend les clés de récupération dans la liste : cadre de
-santé du service, cadre de pôle et clé de dernier recours. Quand la liste change, l'agent d'un
+`algosafe dossier creer <dossier> [--service X]` prend les clés de récupération dans la liste : responsable
+du service, responsable des services et clé de dernier recours. Quand la liste change, l'agent d'un
 administrateur du dossier ré-emballe automatiquement (nouvelle version de clé, pour que l'ancienne clé de
 récupération n'ouvre pas les fichiers écrits ensuite) ; `algosafe dossier service <dossier>` fait de même
 à la main, et `--service Y` rattache le dossier à un autre service (propriétaire seulement). Le journal du
@@ -149,7 +149,7 @@ En ligne de commande : `algosafe dossier avis <dossier>`.
 ## Agent dans l'Explorateur
 
 ```
-algosafe-agent ajouter "\\serveur\partage\Cardio"     relie un dossier Algosafe (une fois)
+algosafe-agent ajouter "\\serveur\partage\Compta"     relie un dossier Algosafe (une fois)
 algosafe-agent                                         démarre l'agent (icône près de l'horloge)
 algosafe-agent liste | retirer <nom>
 algosafe-agent hors-ligne <nom> oui|non [--jours 7|14|30|illimite]
@@ -224,7 +224,7 @@ Menu du dossier « Mode parano (aucune copie en clair sur ce poste) », ou `algo
 
 ```
 algosafe-agent sauvegarde E:\                          sauvegarde quotidienne dès que le disque est branché
-algosafe sauvegarde faire E:\ \\serveur\partage\Cardio     instantané à la main
+algosafe sauvegarde faire E:\ \\serveur\partage\Compta     instantané à la main
 algosafe sauvegarde lister E:\ F:\
 algosafe sauvegarde restaurer E:\ F:\ --vers D:\restauration [--dossier <UUID>] [--date 2026-11-20] [--code personnel]
 ```
@@ -324,7 +324,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 ## Confidentialité
 
 Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé
-choisi par l'établissement, sur le poste de l'utilisateur et sur son disque de sauvegarde. Les rapports de
+choisi par l'organisation, sur le poste de l'utilisateur et sur son disque de sauvegarde. Les rapports de
 diagnostic sont créés sur le Bureau, sans noms de fichiers ni contenus, et ne sont envoyés à personne
 automatiquement.
 

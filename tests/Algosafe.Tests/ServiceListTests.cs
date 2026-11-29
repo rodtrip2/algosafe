@@ -8,7 +8,7 @@ public class ServiceListTests
 {
     private static readonly RecoveryPublicKey CadreA = Fake("Cadre A");
     private static readonly RecoveryPublicKey CadreB = Fake("Cadre B");
-    private static readonly RecoveryPublicKey Pole = Fake("Cadre de pôle");
+    private static readonly RecoveryPublicKey Pole = Fake("Responsable des services");
 
     /// <summary>Clé publique RSA réelle (les enveloppes de récupération en ont besoin), sans code papier.</summary>
     private static RecoveryPublicKey Fake(string label)
@@ -42,7 +42,7 @@ public class ServiceListTests
         using var w = new World();
         var loaded = ServiceDirectory.Load(w.Dir.Path, w.Dir.Versions[0].Hash());
         Assert.Equal(3, loaded.Versions.Count);
-        Assert.Equal(["Cadre A", "Cadre de pôle", "Cadre de santé"], loaded.Current.RecoveryFor("cardiologie")!.Select(r => r.Label).ToArray());
+        Assert.Equal(["Cadre A", "Responsable des services", "Responsable de service"], loaded.Current.RecoveryFor("cardiologie")!.Select(r => r.Label).ToArray());
         Assert.Throws<InvalidDataException>(() => ServiceDirectory.Load(w.Dir.Path, new byte[32]));
     }
 
@@ -82,7 +82,7 @@ public class ServiceListTests
         var (genesis, ring) = FolderKeys.Create(owner.Protector, owner.Key, list.RecoveryFor("Cardiologie")!, "Cardiologie");
         var journal = FolderJournal.Create(dir, FolderKeys.WithServiceList(genesis, list.Sequence, owner.Key));
 
-        // Changement de cadre de santé, puis ré-emballage par le propriétaire.
+        // Changement de responsable de service, puis ré-emballage par le propriétaire.
         using var newCadre = new User("S-1-5-21-9-9-9-504");
         w.Sign(w.PoleUser, ServiceRules.ChangeCadre(w.Dir.Current, "Cardiologie", newCadre.Sid, newCadre.Key.PublicKey, Fake("Cadre A2")));
         var expected = w.Dir.Current.RecoveryFor("Cardiologie")!;

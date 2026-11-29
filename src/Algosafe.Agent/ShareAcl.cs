@@ -7,7 +7,7 @@ namespace Algosafe.Agent;
 /// <summary>
 /// Droits NTFS en complément des signatures (décision du 25/11) : sur le dossier du partage, chaque lecteur reçoit un refus
 /// explicite d'écrire et de supprimer. Un lecteur ne peut alors ni remplacer ni effacer un fichier chiffré, même si les droits
-/// du serveur le lui permettent par un groupe. Seuls ces refus sont gérés : les autres droits (ceux de la DSI) ne sont pas touchés.
+/// du serveur le lui permettent par un groupe. Seuls ces refus sont gérés : les autres droits (ceux du service informatique) ne sont pas touchés.
 /// Il faut le droit de modifier les autorisations du dossier (le créateur l'a d'ordinaire) ; sinon, rien n'est fait.
 /// </summary>
 internal static class ShareAcl

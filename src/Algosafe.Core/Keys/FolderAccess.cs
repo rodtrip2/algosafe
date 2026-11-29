@@ -34,7 +34,7 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     {
         var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.");
         if (!FingerprintMatches(publicKey, spokenFingerprint))
-            throw new UnauthorizedAccessException("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le cadre de santé.");
+            throw new UnauthorizedAccessException("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.");
         return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key, expires));
     }
 

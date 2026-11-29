@@ -44,7 +44,7 @@ public sealed class AgentConfig
     public string? LocalRoot { get; set; }
     /// <summary>Annuaire des clés de signature, s'il n'est pas à côté des dossiers.</summary>
     public string? Directory { get; set; }
-    /// <summary>Liste des services signée par le cadre de pôle, si elle n'est pas à côté des dossiers.</summary>
+    /// <summary>Liste des services signée par le responsable des services, si elle n'est pas à côté des dossiers.</summary>
     public string? Services { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
@@ -468,7 +468,7 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>
-    /// Agent d'un administrateur : si la liste des services a changé (nouveau cadre de santé ou de pôle, clé de dernier
+    /// Agent d'un administrateur : si la liste des services a changé (nouveau responsable de service ou des services, clé de dernier
     /// recours), les clés de récupération du dossier sont ré-emballées (nouvelle version de clé).
     /// </summary>
     private void ApplyServiceList()
