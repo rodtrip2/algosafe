@@ -102,6 +102,11 @@ identity** (your name), then shows a paper code **only once**. Write it down and
 PC, or after reinstalling Windows, "Recover my identity" and this code give you back access to all your
 folders. Without it, you would have to ask the administrators of each folder to add you again.
 
+Instead of copying a paper code (or as well), the **"Save to a USB drive…"** button writes it to a text file on a
+plugged-in USB drive (never on a disk of the PC or on the network). Then lock that USB drive away, far from the PC,
+like the paper: anyone who has the code can use it in your place. A USB drive can fail or get lost: paper remains the
+safest copy.
+
 The "Protect my identity…" menu lets you protect your keys with the PC's TPM chip or with a security
 key (YubiKey) instead of your Windows account.
 

@@ -786,7 +786,7 @@ internal sealed class TrayApp : IDisposable
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException(T("Réglages du parc introuvables.", "Fleet settings not found."));
-            using var form = new FleetForm(fleet, a.Identities, Algosafe.Agent.FleetService.Survey(_config, fleet));
+            using var form = new FleetForm(fleet, a.Identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config);
             form.ShowDialog();
             ApplyFleet();
         }

@@ -23,9 +23,11 @@ internal sealed class FleetForm : Form
     private readonly ListBox _others = new() { Width = 520, Height = 80 };
     private readonly List<(SeenFleet Fleet, FleetDirectory? Loaded)> _otherFleets = [];
     private readonly FleetSurvey _survey;
+    private readonly AgentConfig _config;
 
-    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey)
+    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config)
     {
+        _config = config;
         _fleet = fleet;
         _store = store;
         _survey = survey;
@@ -43,6 +45,7 @@ internal sealed class FleetForm : Form
         var fp = new TextBox { ReadOnly = true, Width = 520, Text = FleetFingerprintDialog.Format(fleet.Fingerprint) };
         layout.Controls.Add(new Label { AutoSize = true, Text = T("Empreinte à saisir sur chaque poste (installation, « Réglages… » ou --parc-empreinte) :", "Fingerprint to enter on each PC (setup, \"Settings…\" or --parc-empreinte):") });
         layout.Controls.Add(fp);
+        layout.Controls.Add(Buttons((T("Créer le programme d'installation des postes…", "Create the installation program for the PCs…"), CreateInstallKit)));
 
         layout.Controls.Add(Title(T("Réglages pour tout le parc (« Libre » : chaque personne choisit)", "Settings for the whole fleet (\"Free\": each person chooses)")));
         layout.Controls.Add(_settings);
@@ -73,6 +76,13 @@ internal sealed class FleetForm : Form
         CancelButton = close;
         Controls.Add(layout);
         Show(fleet.Current);
+    }
+
+    /// <summary>Dossier prêt à l'emploi : l'agent de cette version et un script qui l'installe relié à ce parc.</summary>
+    private void CreateInstallKit()
+    {
+        using var dlg = new InstallKitDialog(_config, _fleet);
+        if (dlg.ShowDialog(this) == DialogResult.OK) _status.Text = dlg.Done ?? "";
     }
 
     private static Label Title(string text) => new() { AutoSize = true, Text = text, Font = new Font(SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) };
@@ -449,4 +459,139 @@ internal sealed class FleetFingerprintDialog : Form
         AcceptButton = ok;
         Controls.Add(layout);
     }
+}
+
+/// <summary>
+/// Programme d'installation des postes : copie l'agent en cours (et algosafe.exe de même version) dans un dossier, avec
+/// installer-algosafe.cmd qui l'installe sur le poste et épingle les réglages du parc (et la liste des services si ce poste
+/// en suit une). Aucune clé ni aucun secret dans le dossier : seulement des emplacements et des empreintes publiques.
+/// </summary>
+internal sealed class InstallKitDialog : SimpleDialog
+{
+    public const string ScriptName = "installer-algosafe.cmd";
+    private readonly FleetDirectory _fleet;
+    private readonly Core.Services.ServiceDirectory? _services;
+    private readonly TextBox _target = new() { Width = 420 };
+    private readonly CheckBox _desktop = new() { AutoSize = true, Text = T("Icône Algosafe sur le Bureau des postes", "Algosafe icon on the PCs' Desktop") };
+
+    public InstallKitDialog(AgentConfig config, FleetDirectory fleet)
+        : base(T("Programme d'installation des postes", "Installation program for the PCs"), T("Créer", "Create"))
+    {
+        _fleet = fleet;
+        if (config.Folders.FirstOrDefault()?.SharePath is { } share)
+            try { _services = ShareLayout.Services(config, share); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(560, 0),
+            Text = T($"Un dossier est créé avec l'agent {Program.Version} et « {ScriptName} ». Sur chaque poste, un double-clic sur ce script installe Algosafe " +
+                     "(sans droit administrateur) et le relie à ce parc : il suivra vos réglages et les versions que vous validez. " +
+                     "Choisissez un dossier que les postes peuvent lire, par exemple sur le partage.\n\n" +
+                     "Ce dossier ne doit être modifiable que par les installateurs : quiconque peut y écrire pourrait remplacer le programme installé sur les postes.",
+                     $"A folder is created with agent {Program.Version} and \"{ScriptName}\". On each PC, double-clicking this script installs Algosafe " +
+                     "(no administrator rights) and links it to this fleet: it will follow your settings and the versions you approve. " +
+                     "Choose a folder the PCs can read, for example on the share.\n\n" +
+                     "Only installers must be able to modify this folder: anyone who can write there could replace the program installed on the PCs."),
+        });
+        _target.Text = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(fleet.Path).TrimEnd('\\'))!, "algosafe-installation");
+        var browse = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
+        browse.Click += (_, _) =>
+        {
+            using var f = new FolderBrowserDialog { Description = T("Dossier du programme d'installation", "Installation program folder"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            if (Directory.Exists(_target.Text)) f.InitialDirectory = _target.Text;
+            if (f.ShowDialog() == DialogResult.OK) _target.Text = f.SelectedPath;
+        };
+        AddRow(T("Dossier :", "Folder:"), _target, browse);
+        AddFull(_desktop);
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(560, 0),
+            Text = (T("Réglages du parc : ", "Fleet settings: ") + UncPath(fleet.Path)) + "\n" +
+                   (_services is null ? T("Liste des services : aucune (non incluse).", "Department list: none (not included).")
+                                      : T("Liste des services : ", "Department list: ") + UncPath(_services.Path)),
+        });
+    }
+
+    /// <summary>Résumé à afficher dans la fenêtre du parc.</summary>
+    public string? Done { get; private set; }
+
+    protected override bool Accept()
+    {
+        var target = _target.Text.Trim();
+        if (target.Length == 0 || !Path.IsPathFullyQualified(target)) throw new ArgumentException(T("Choisissez un dossier.", "Choose a folder."));
+        if (File.Exists(Path.Combine(target, ScriptName))
+            && MessageBox.Show(this, T("Ce dossier contient déjà un programme d'installation. Le remplacer ?", "This folder already contains an installation program. Replace it?"),
+                               "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+        Directory.CreateDirectory(target);
+        File.Copy(Environment.ProcessPath!, Path.Combine(target, Installer.AgentExe), overwrite: true);
+        var cli = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, Installer.CliExe);
+        var withCli = File.Exists(cli) && Installer.FileVersion(cli) == new Version(Program.Version);
+        if (withCli) File.Copy(cli, Path.Combine(target, Installer.CliExe), overwrite: true);
+        else File.Delete(Path.Combine(target, Installer.CliExe)); // une ancienne version ne doit pas rester à côté
+        File.WriteAllText(Path.Combine(target, ScriptName), Script(), new System.Text.UTF8Encoding(false));
+        Program.Log($"Programme d'installation des postes créé : {target} (agent {Program.Version}, parc {_fleet.Fingerprint[..16]}…).");
+        Done = T($"Programme d'installation créé : {Path.Combine(target, ScriptName)}", $"Installation program created: {Path.Combine(target, ScriptName)}");
+        MessageBox.Show(this, T($"Programme d'installation créé dans {target}.\n\nSur chaque poste, double-cliquez sur « {ScriptName} » (une seule fois par personne). " +
+                                "Pour une nouvelle version, inutile de le refaire : les postes suivent les versions que vous validez.",
+                                $"Installation program created in {target}.\n\nOn each PC, double-click \"{ScriptName}\" (once per person). " +
+                                "For a new version there is no need to do it again: the PCs follow the versions you approve."),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return true;
+    }
+
+    internal string Script() => BuildScript(UncPath(_fleet.Path), _fleet.Fingerprint,
+        _services is null ? null : UncPath(_services.Path), _services is null ? null : Convert.ToHexString(_services.Versions[0].Hash()),
+        _desktop.Checked, Program.Version, DateTime.Now, Environment.UserName);
+
+    /// <summary>Script cmd (ASCII hors emplacements, lu en UTF-8) : installe, puis affiche le détail seulement en cas d'échec.</summary>
+    internal static string BuildScript(string fleetPath, string fleetFingerprint, string? servicesPath, string? servicesFingerprint,
+                                       bool desktop, string version, DateTime when, string author)
+    {
+        string Q(string path) => "\"" + path.Replace("\"", "") + "\"";
+        var args = $"installer --parc {Q(fleetPath)} --parc-empreinte {fleetFingerprint}";
+        if (servicesPath is not null && servicesFingerprint is not null) args += $" --services {Q(servicesPath)} --empreinte {servicesFingerprint}";
+        if (desktop) args += " --bureau oui";
+        var lines = new List<string>
+        {
+            "@echo off",
+            "chcp 65001 >nul",
+            T("rem Algosafe : installe l'agent sur ce poste, relie aux reglages du parc.", "rem Algosafe: installs the agent on this PC, linked to the fleet settings."),
+            T($"rem Genere le {when:dd/MM/yyyy HH:mm} par {author}, agent {version}. Aucun secret dans ce dossier.", $"rem Generated on {when:yyyy-MM-dd HH:mm} by {author}, agent {version}. No secret in this folder."),
+            "setlocal",
+            "set \"LOG=%TEMP%\\algosafe-installation.txt\"",
+            $"\"%~dp0{Installer.AgentExe}\" {args} > \"%LOG%\" 2>&1",
+            "if errorlevel 1 goto echec",
+            T("echo Algosafe est installe : son icone est pres de l'horloge.", "echo Algosafe is installed: its icon is next to the clock."),
+            "timeout /t 5 >nul",
+            "exit /b 0",
+            ":echec",
+            "type \"%LOG%\"",
+            "echo.",
+            T("echo Installation d'Algosafe impossible : detail ci-dessus, aussi dans %LOG%", "echo Algosafe could not be installed: details above, also in %LOG%"),
+            "pause",
+            "exit /b 1",
+            "",
+        };
+        return string.Join("\r\n", lines);
+    }
+
+    /// <summary>Lecteur réseau (P:\…) remplacé par son chemin \\serveur\partage : les autres postes n'ont pas forcément la même lettre.</summary>
+    internal static string UncPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full);
+        if (root is not { Length: >= 2 } || root[1] != ':') return full;
+        try
+        {
+            if (new DriveInfo(root).DriveType != DriveType.Network) return full;
+            var sb = new System.Text.StringBuilder(1024);
+            int len = sb.Capacity;
+            if (WNetGetConnection(root[..2], sb, ref len) != 0) return full;
+            return Path.Combine(sb.ToString(), full[root.Length..]);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { return full; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("mpr.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int WNetGetConnection(string localName, System.Text.StringBuilder remoteName, ref int length);
 }
