@@ -164,4 +164,21 @@ public class FleetTests
         FleetCache.Write(shared, path);
         Assert.Equal(shared, FleetCache.Read(path));
     }
+
+    /// <summary>
+    /// Réglages du parc écrits par un agent 0.4.1 (fichiers figés) : une version plus récente doit les relire avec la même
+    /// signature et la même empreinte. Toute propriété publique ajoutée à FleetSettings ou FleetRecord change le JSON
+    /// resérialisé, donc les octets signés : elle doit être ignorée quand elle est nulle, ou [JsonIgnore] si elle est calculée.
+    /// </summary>
+    [Fact]
+    public void FleetSettingsWrittenByOlderAgentsStillVerify()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Fixtures", "parc-0.4.1");
+        var fleet = FleetDirectory.Load(dir);
+        Assert.Equal("C750FA9AE48946DD2EBC4E7760CCDC4435170B6337B42BE1986FC6DBEF773BAC", fleet.Fingerprint);
+        Assert.Equal(2, fleet.Current.Sequence);
+        Assert.False(fleet.Current.Settings.AutoStart);
+        Assert.True(fleet.Current.Settings.AutoUpdate);
+        Assert.True(fleet.Current.Settings.PersonalFolderAllowed);
+    }
 }

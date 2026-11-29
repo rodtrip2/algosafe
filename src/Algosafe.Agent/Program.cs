@@ -375,6 +375,7 @@ internal sealed class TrayApp : IDisposable
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Startup.EnsureStartMenuShortcut(_log);
+        Installer.RefreshUninstallEntry(_log);
         ApplyFleet(refreshMenu: false);
         _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
