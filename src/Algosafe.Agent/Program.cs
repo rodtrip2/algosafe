@@ -142,6 +142,9 @@ internal static class Program
 
     internal static string Version => typeof(Program).Assembly.GetName().Version?.ToString() ?? "?";
 
+    /// <summary>Version affichée (0.5.1 plutôt que 0.5.1.0).</summary>
+    internal static string ShortVersion => typeof(Program).Assembly.GetName().Version is { } v ? v.ToString(3) : "?";
+
     private static void Fatal(Exception? ex)
     {
         try { Log("ERREUR FATALE : " + ex); } catch { }
@@ -357,7 +360,7 @@ internal sealed class TrayApp : IDisposable
         _log = log;
         _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "Algosafe", Visible = true };
+        _icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
@@ -456,6 +459,8 @@ internal sealed class TrayApp : IDisposable
     private void Refresh()
     {
         var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem($"Algosafe {Program.ShortVersion}") { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
         {
             var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
@@ -556,7 +561,8 @@ internal sealed class TrayApp : IDisposable
         // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
         _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
         var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
-        _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
+        var tip = $"Algosafe {Program.ShortVersion} — {status}";
+        _icon.Text = tip[..Math.Min(127, tip.Length)];
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>

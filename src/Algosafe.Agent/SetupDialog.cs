@@ -23,7 +23,7 @@ internal sealed class SetupDialog : SimpleDialog
     private bool _askFleet;
 
     public SetupDialog(AgentConfig config, bool install, Version? installed = null)
-        : base(install ? (installed is null ? T("Installer Algosafe", "Install Algosafe") : T($"Mettre à jour Algosafe ({installed} → {Program.Version})", $"Update Algosafe ({installed} → {Program.Version})")) : T("Algosafe — réglages", "Algosafe — settings"),
+        : base(install ? (installed is null ? T("Installer Algosafe", "Install Algosafe") : T($"Mettre à jour Algosafe ({installed} → {Program.Version})", $"Update Algosafe ({installed} → {Program.Version})")) : T($"Algosafe {Program.ShortVersion} — réglages", $"Algosafe {Program.ShortVersion} — settings"),
                install ? (installed is null ? T("Installer", "Install") : T("Mettre à jour", "Update")) : T("Enregistrer", "Save"))
     {
         _config = config;

@@ -18,7 +18,8 @@ someone with rights on the server.
 
 The Algosafe icon next to the clock gives access to all the menus. If it does not appear, the agent is
 not running: open "Algosafe" from the Start menu (or the Desktop), or tell the person who installed Algosafe.
-Starting at sign-in is set in "Settings…".
+Starting at sign-in is set in "Settings…". The agent's version is shown at the top of the icon menu (and when
+hovering over the icon).
 
 The agent's windows and messages follow the Windows display language (French or English). You can
 choose another one in "Settings…"; it applies the next time the agent starts.

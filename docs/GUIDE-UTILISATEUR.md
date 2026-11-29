@@ -18,7 +18,8 @@ partie de la liste d'accès du dossier, même pour quelqu'un qui a les droits du
 
 L'icône Algosafe près de l'horloge donne accès à tous les menus. Si elle n'apparaît pas, l'agent n'est
 pas lancé : ouvrez « Algosafe » dans le menu Démarrer (ou sur le Bureau), ou prévenez la personne qui a installé Algosafe.
-Le démarrage à l'ouverture de session se règle dans « Réglages… ».
+Le démarrage à l'ouverture de session se règle dans « Réglages… ». La version de l'agent est affichée en tête du
+menu de l'icône (et quand on survole l'icône).
 
 ### Les icônes des fichiers
 
