@@ -71,8 +71,26 @@ function Fin() {
     Read-Host "Entree pour fermer" | Out-Null
 }
 
+# Chaque etape doit etre lancee dans le bon compte (piege frequent : la fenetre ouverte par runas).
+function BonCompte() {
+    $f1 = Join-Path $commun "id-compte1.txt"; $f2 = Join-Path $commun "id-compte2.txt"
+    $moi = MonId
+    if ($Etape -in 3, 5 -and (Test-Path $f1) -and $moi -ne (Get-Content -LiteralPath $f1 -Raw).Trim()) { return "compte 1" }
+    if ($Etape -in 4, 6 -and (Test-Path $f2) -and $moi -ne (Get-Content -LiteralPath $f2 -Raw).Trim()) { return "compte 2" }
+    if ($Etape -eq 2 -and (Test-Path $f1) -and $moi -ne "" -and $moi -eq (Get-Content -LiteralPath $f1 -Raw).Trim()) { return "compte 2" }
+    return ""
+}
+
 Unblock-File -LiteralPath $cli -ErrorAction SilentlyContinue
 if (-not (Test-Path $cli)) { Write-Host "Introuvable : $cli"; Read-Host "Entree pour fermer"; exit }
+$attendu = BonCompte
+if ($attendu) {
+    Write-Host ""
+    Write-Host "  Cette etape se lance avec le $attendu, pas avec $env:USERNAME (verifiez avec whoami). Rien n'a ete fait." -ForegroundColor Red
+    Read-Host "Entree pour fermer" | Out-Null
+    exit 1
+}
+
 Out-Line ""
 Out-Line ("===== Essai sans domaine, etape $Etape | " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " | compte " + $(if ($Etape % 2 -eq 1) { "1" } else { "2" }))
 
@@ -83,6 +101,7 @@ switch ($Etape) {
         icacls $commun /grant "*S-1-5-32-545:(OI)(CI)M" /T /Q | Out-Null
         icacls $PSScriptRoot /grant "*S-1-5-32-545:M" /Q | Out-Null   # fichier de resultats commun
         Identite
+        Set-Content -LiteralPath (Join-Path $commun "id-compte1.txt") -Value (MonId) -Encoding ASCII
         $null = Run @("recuperation", "creer", "--nom", "Recuperation-fictive", "--sortie", (Join-Path $travail "cles"))
         $null = Run @("dossier", "creer", $dossier, "--recuperation", (Join-Path $travail "cles\Recuperation-fictive.pub.json"))
         Check "dossier cree par une identite sans domaine" ($script:rc -eq 0)
@@ -145,8 +164,8 @@ switch ($Etape) {
         $id2 = (Get-Content -LiteralPath (Join-Path $commun "id-compte2.txt") -Raw).Trim()
         $null = Run @("dossier", "retirer", $dossier, "--sid", $id2)
         Check "compte 2 retire (nouvelle cle)" ($script:rc -eq 0)
-        $null = Run @("dossier", "rechiffrer", $dossier)
-        Check "anciens fichiers rechiffres" ($script:rc -eq 0)
+        $r = Run @("dossier", "rechiffrer", $dossier)
+        Check "anciens fichiers rechiffres" ($script:rc -eq 0 -and $r -match "rechiffr\S* avec la cl")
         Out-Line "  Passez au compte 2 (etape 6)."
     }
     6 {
