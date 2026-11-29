@@ -30,7 +30,7 @@ public class TemporaryAccessTests
         ring2.Dispose();
         Assert.Null(journal.Current.Member(_marc.Sid));
         Assert.NotNull(journal.Current.Member(_lea.Sid));
-        Assert.Throws<UnauthorizedAccessException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
+        Assert.Throws<NotAMemberException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
         Assert.Equal(2u, journal.RevokedBelow()); // ses anciens fichiers seront rechiffrés
         Assert.Equal(4, FolderJournal.Load(journal.Folder, journal.Entries[0].Hash()).Entries.Count);
     }

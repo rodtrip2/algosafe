@@ -1,7 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Algosafe.Core.Keys;
 using Microsoft.Win32;
+using static Algosafe.Core.Text.Lang;
 
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("windows10.0.16299")]
 
@@ -110,8 +111,10 @@ internal static class Program
             var config = AgentConfig.Load();
             using var dlg = new SetupDialog(config, install: true, installed);
             if (dlg.ShowDialog() != DialogResult.OK) return 1;
-            MessageBox.Show("Algosafe est installé et démarré : son icône est près de l'horloge (cliquez sur ^ si elle est masquée).\n\n" +
+            MessageBox.Show(T("Algosafe est installé et démarré : son icône est près de l'horloge (cliquez sur ^ si elle est masquée).\n\n" +
                             "Ajoutez ou créez vos dossiers par le menu de cette icône. Vous pouvez supprimer le fichier téléchargé.",
+                            "Algosafe is installed and running: its icon is next to the clock (click ^ if it is hidden).\n\n" +
+                            "Add or create your folders from this icon's menu. You can delete the downloaded file."),
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
@@ -132,7 +135,7 @@ internal static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static void ShowError(Exception? ex)
-        => MessageBox.Show($"L'agent Algosafe s'est arrêté sur une erreur :\n\n{ex?.Message}\n\nDétail dans {LogPath}",
+        => MessageBox.Show(T($"L'agent Algosafe s'est arrêté sur une erreur :\n\n{ex?.Message}\n\nDétail dans {LogPath}", $"The Algosafe agent stopped on an error:\n\n{ex?.Message}\n\nDetails in {LogPath}"),
             "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
     /// <summary>
@@ -141,8 +144,8 @@ internal static class Program
     /// </summary>
     private static int Diagnose(AgentConfig config)
     {
-        Console.WriteLine($"Agent {Version}, Windows {Environment.OSVersion.Version}, dossier local racine : {config.Root}");
-        if (config.Folders.Count == 0) { Console.WriteLine("Aucun dossier relié."); return 1; }
+        Console.WriteLine(T($"Agent {Version}, Windows {Environment.OSVersion.Version}, dossier local racine : {config.Root}", $"Agent {Version}, Windows {Environment.OSVersion.Version}, local root folder: {config.Root}"));
+        if (config.Folders.Count == 0) { Console.WriteLine(T("Aucun dossier relié.", "No linked folder.")); return 1; }
         int failures = 0;
         foreach (var link in config.Folders)
         {
@@ -150,17 +153,17 @@ internal static class Program
             try
             {
                 using var agent = new FolderAgent(link, config, null, m => { Console.WriteLine("  " + m); Log(m); });
-                Console.WriteLine("  Racine Cloud Files enregistrée et connectée : " + agent.LocalPath);
+                Console.WriteLine(T("  Racine Cloud Files enregistrée et connectée : ", "  Cloud Files root registered and connected: ") + agent.LocalPath);
                 agent.SyncNow();
-                Console.WriteLine("  Statut : " + agent.LastStatus);
+                Console.WriteLine(T("  Statut : ", "  Status: ") + agent.LastStatus);
                 foreach (var f in new DirectoryInfo(agent.LocalPath).EnumerateFileSystemInfos())
                     Console.WriteLine($"  local : {f.Name}  [{f.Attributes}]");
-                if (agent.LastStatus != "à jour") failures++;
+                if (agent.LastStatus != FolderAgent.UpToDate) failures++;
             }
             catch (Exception ex)
             {
                 failures++;
-                Console.WriteLine("  ÉCHEC : " + ex);
+                Console.WriteLine(T("  ÉCHEC : ", "  FAILED: ") + ex);
                 Log($"[{link.LocalName}] Diagnostic : {ex}");
             }
         }
@@ -179,29 +182,29 @@ internal static class Program
                 case "ajouter" when args.Length >= 2:
                 {
                     var share = Path.GetFullPath(args[1]);
-                    if (!FolderJournal.Exists(share)) throw new InvalidOperationException("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.");
+                    if (!FolderJournal.Exists(share)) throw new InvalidOperationException(T("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.", "This is not an Algosafe folder: create it first with algosafe dossier creer."));
                     var name = args.Length >= 3 && !args[2].StartsWith("--") ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
                     if (config.Folders.Any(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidOperationException($"Un dossier local « {name} » existe déjà.");
+                        throw new InvalidOperationException(T($"Un dossier local « {name} » existe déjà.", $"A local folder \"{name}\" already exists."));
                     // Vérifie tout de suite que le compte peut ouvrir le dossier.
                     Guid folderId;
                     var shareIdentities = new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire"));
                     using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, PcIdentity.For(shareIdentities), shareIdentities, PinStore.Default()))
                     {
-                        Console.WriteLine($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).");
+                        Console.WriteLine(T($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).", $"Access checked ({(test.CanWrite ? "read and write" : "read only")})."));
                         folderId = test.Journal.Current.FolderId;
                     }
                     config.Folders.Add(new FolderLink(share, name) { FolderId = folderId, Offline = args.Contains("--hors-ligne") });
                     config.Save();
                     EnableAutostart();
-                    Console.WriteLine($"Dossier ajouté : {Path.Combine(config.Root, name)}");
-                    Console.WriteLine("Relancez l'agent (icône près de l'horloge, Quitter, puis algosafe-agent) pour l'activer.");
+                    Console.WriteLine(T($"Dossier ajouté : {Path.Combine(config.Root, name)}", $"Folder added: {Path.Combine(config.Root, name)}"));
+                    Console.WriteLine(T("Relancez l'agent (icône près de l'horloge, Quitter, puis algosafe-agent) pour l'activer.", "Restart the agent (icon next to the clock, Quit, then algosafe-agent) to activate it."));
                     return 0;
                 }
                 case "retirer" when args.Length >= 2:
                 {
                     var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
                     config.Folders.Remove(link);
                     config.Save();
                     try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
@@ -212,23 +215,23 @@ internal static class Program
                 case "hors-ligne" when args.Length >= 3:
                 {
                     var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
                     link.Offline = args[2] is "oui" or "on" or "1";
                     var j = Array.IndexOf(args, "--jours");
                     if (j > 0 && j + 1 < args.Length)
                         link.OfflineDays = args[j + 1] switch { "7" => null, "14" => 14, "30" => 30, "illimite" or "sans-limite" => 0,
-                            _ => throw new ArgumentException("Durée : 7, 14, 30 ou illimite.") };
+                            _ => throw new ArgumentException(T("Durée : 7, 14, 30 ou illimite.", "Duration: 7, 14, 30 or illimite.")) };
                     config.Save();
-                    Console.WriteLine($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
+                    Console.WriteLine(T($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": available offline {(link.Offline ? "yes" : "no")}, duration {link.OfflineLabel}. Restart the agent to apply it (or use the icon menu)."));
                     return 0;
                 }
                 case "parano" when args.Length >= 3:
                 {
                     var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException($"Aucun dossier local « {args[1]} ».");
+                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
                     link.Paranoid = args[2] is "oui" or "on" or "1";
                     config.Save();
-                    Console.WriteLine($"« {link.LocalName} » : mode parano {(link.Paranoid ? "oui (aucune copie en clair gardée sur ce poste ; hors ligne = copie chiffrée)" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).");
+                    Console.WriteLine(T($"« {link.LocalName} » : mode parano {(link.Paranoid ? "oui (aucune copie en clair gardée sur ce poste ; hors ligne = copie chiffrée)" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": paranoid mode {(link.Paranoid ? "on (no plaintext copy kept on this PC; offline = encrypted copy)" : "off")}. Restart the agent to apply it (or use the icon menu)."));
                     return 0;
                 }
                 case "diagnostic":
@@ -236,23 +239,23 @@ internal static class Program
                 case "rapport":
                 {
                     var zip = DiagnosticReport.Create(config, LogPath, args.Length >= 2 ? args[1] : null);
-                    Console.WriteLine($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}");
+                    Console.WriteLine(T($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}", $"Report created (names, paths, SIDs and codes masked): {zip}"));
                     return 0;
                 }
                 case "installer":
                 {
                     if (OptionValue(args, "--dossier-local") is { } root)
                     {
-                        if (config.Folders.Count > 0) throw new InvalidOperationException("Des dossiers sont déjà reliés : le dossier local ne peut pas changer.");
+                        if (config.Folders.Count > 0) throw new InvalidOperationException(T("Des dossiers sont déjà reliés : le dossier local ne peut pas changer.", "Folders are already linked: the local folder cannot change."));
                         config.LocalRoot = SetupDialog.CheckRoot(root);
                         config.Save();
                     }
                     if (OptionValue(args, "--parc-empreinte") is { } fleetFingerprint)
                         FleetService.Pin(config, OptionValue(args, "--parc"), fleetFingerprint, Console.WriteLine);
-                    else if (OptionValue(args, "--parc") is not null) throw new ArgumentException("--parc demande aussi --parc-empreinte (donnée par l'installateur).");
+                    else if (OptionValue(args, "--parc") is not null) throw new ArgumentException(T("--parc demande aussi --parc-empreinte (donnée par l'installateur).", "--parc also requires --parc-empreinte (given by the installer)."));
                     if (OptionValue(args, "--sans-domaine") is { } off)
                     {
-                        if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine($"Mode sans domaine réglé par {by} : option ignorée.");
+                        if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine(T($"Mode sans domaine réglé par {by} : option ignorée.", $"No-domain mode set by {by}: option ignored."));
                         else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
                     }
                     return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"));
@@ -263,13 +266,14 @@ internal static class Program
                 {
                     config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
                     config.Save();
-                    Console.WriteLine(config.Backup is null ? "Sauvegarde automatique désactivée."
-                        : $"Sauvegarde quotidienne sur {config.Backup} dès que le disque est branché. Relancez l'agent pour l'appliquer.");
+                    Console.WriteLine(config.Backup is null ? T("Sauvegarde automatique désactivée.", "Automatic backup disabled.")
+                        : T($"Sauvegarde quotidienne sur {config.Backup} dès que le disque est branché. Relancez l'agent pour l'appliquer.",
+                            $"Daily backup to {config.Backup} whenever the disk is plugged in. Restart the agent to apply it."));
                     return 0;
                 }
                 case "liste":
-                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? "  (hors ligne)" : "")}{(f.Paranoid ? "  (parano)" : "")}");
-                    if (config.Folders.Count == 0) Console.WriteLine("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>");
+                    foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? T("  (hors ligne)", "  (offline)") : "")}{(f.Paranoid ? "  (parano)" : "")}");
+                    if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
                     Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
@@ -278,7 +282,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("Erreur : " + ex.Message);
+            Console.Error.WriteLine(T("Erreur : ", "Error: ") + ex.Message);
             Log($"Commande {args[0]} : {ex}");
             return 1;
         }
@@ -356,7 +360,7 @@ internal sealed class TrayApp : IDisposable
         Refresh();
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
-            MessageBox.Show("Ces dossiers n'ont pas pu être ouverts :\n\n" + string.Join("\n", failed) + "\n\nDétail dans le journal (menu de l'icône).",
+            MessageBox.Show(T("Ces dossiers n'ont pas pu être ouverts :\n\n", "These folders could not be opened:\n\n") + string.Join("\n", failed) + T("\n\nDétail dans le journal (menu de l'icône).", "\n\nDetails in the log (icon menu)."),
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -386,7 +390,7 @@ internal sealed class TrayApp : IDisposable
         catch (Exception ex)
         {
             _log($"[{link.LocalName}] Ouverture impossible : {ex}");
-            MessageBox.Show($"Le dossier a été ajouté mais ne s'ouvre pas :\n\n{ex.Message}", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T($"Le dossier a été ajouté mais ne s'ouvre pas :\n\n{ex.Message}", $"The folder was added but does not open:\n\n{ex.Message}"), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -407,8 +411,10 @@ internal sealed class TrayApp : IDisposable
     /// <summary>Retire le dossier de ce poste (les fichiers chiffrés du partage ne sont pas touchés).</summary>
     private void RemoveLink(FolderAgent a)
     {
-        if (MessageBox.Show($"Retirer « {a.Name} » de cet ordinateur ?\n\nLes fichiers chiffrés du partage ne sont pas touchés ; le dossier local {a.LocalPath} " +
-                            "ne sera plus synchronisé (vous pourrez le supprimer).", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (MessageBox.Show(T($"Retirer « {a.Name} » de cet ordinateur ?\n\nLes fichiers chiffrés du partage ne sont pas touchés ; le dossier local {a.LocalPath} " +
+                            "ne sera plus synchronisé (vous pourrez le supprimer).",
+                            $"Remove \"{a.Name}\" from this computer?\n\nThe encrypted files on the share are not touched; the local folder {a.LocalPath} " +
+                            "will no longer be synchronised (you can delete it)."), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         lock (_agents) _agents.Remove(a);
         try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
@@ -430,8 +436,8 @@ internal sealed class TrayApp : IDisposable
         foreach (var a in _agents)
         {
             var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
-            folder.DropDownItems.Add("Ouvrir dans l'Explorateur", null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
-            var offline = new ToolStripMenuItem($"Disponible hors ligne ({a.Link.OfflineLabel})" + (_fleet.OfflineAllowed == false ? Imposed : ""))
+            folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
+            var offline = new ToolStripMenuItem(T($"Disponible hors ligne ({a.Link.OfflineLabel})", $"Available offline ({a.Link.OfflineLabel})") + (_fleet.OfflineAllowed == false ? Imposed : ""))
                 { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
             offline.Click += (_, _) =>
             {
@@ -440,8 +446,8 @@ internal sealed class TrayApp : IDisposable
                 _log($"[{a.Name}] Disponible hors ligne : {(offline.Checked ? "oui" : "non")}");
                 Task.Run(a.SyncNow);
             };
-            var duration = new ToolStripMenuItem("Durée sans contact avec le partage");
-            foreach (var (label, days) in new (string, int?)[] { ("7 jours (par défaut)", null), ("14 jours", 14), ("30 jours", 30), ("Sans limite…", 0) })
+            var duration = new ToolStripMenuItem(T("Durée sans contact avec le partage", "Time without contact with the share"));
+            foreach (var (label, days) in new (string, int?)[] { (T("7 jours (par défaut)", "7 days (default)"), null), (T("14 jours", "14 days"), 14), (T("30 jours", "30 days"), 30), (T("Sans limite…", "No limit…"), 0) })
             {
                 var item = new ToolStripMenuItem(label) { Checked = a.Link.OfflineDays == days || (days is null && a.Link.OfflineDays == 7) };
                 if (_fleet.MaxOfflineDays is { } max && (days == 0 || (days ?? 7) > max)) { item.Enabled = false; item.Text += Imposed; }
@@ -450,83 +456,83 @@ internal sealed class TrayApp : IDisposable
             }
             folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
-            var paranoid = new ToolStripMenuItem("Mode parano (aucune copie en clair sur ce poste)" + (_fleet.Paranoid is null ? "" : Imposed))
+            var paranoid = new ToolStripMenuItem(T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + (_fleet.Paranoid is null ? "" : Imposed))
                 { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null };
             paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
             folder.DropDownItems.Add(paranoid);
-            folder.DropDownItems.Add(a.IsAdmin ? "Partager…" : "Membres du dossier…", null, (_, _) => ShowShare(a));
+            folder.DropDownItems.Add(a.IsAdmin ? T("Partager…", "Share…") : T("Membres du dossier…", "Folder members…"), null, (_, _) => ShowShare(a));
             if (a.Conflicts.Count > 0)
-                folder.DropDownItems.Add($"Conflits à résoudre ({a.Conflicts.Count})…", null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
+                folder.DropDownItems.Add(T($"Conflits à résoudre ({a.Conflicts.Count})…", $"Conflicts to resolve ({a.Conflicts.Count})…"), null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
             var elsewhere = a.OpenElsewhere();
             if (elsewhere.Count > 0)
-                folder.DropDownItems.Add($"Ouverts sur d'autres postes ({elsewhere.Count})…", null, (_, _) => MessageBox.Show(
-                    string.Join("\n", elsewhere.Select(x => $"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}")),
+                folder.DropDownItems.Add(T($"Ouverts sur d'autres postes ({elsewhere.Count})…", $"Open on other PCs ({elsewhere.Count})…"), null, (_, _) => MessageBox.Show(
+                    string.Join("\n", elsewhere.Select(x => T($"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}", $"{x.Name}: {x.Who}, since {x.Since.ToLocalTime():HH:mm}"))),
                     $"Algosafe — {a.Name}", MessageBoxButtons.OK, MessageBoxIcon.Information));
-            folder.DropDownItems.Add("Corbeille du dossier…", null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
-            folder.DropDownItems.Add("Versions précédentes d'un fichier…", null, (_, _) => ShowVersions(a));
+            folder.DropDownItems.Add(T("Corbeille du dossier…", "Folder recycle bin…"), null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
+            folder.DropDownItems.Add(T("Versions précédentes d'un fichier…", "Previous versions of a file…"), null, (_, _) => ShowVersions(a));
             if (a.HeldDeletions > 0)
-                folder.DropDownItems.Add($"Suppressions suspectes ({a.HeldDeletions})…", null, (_, _) => ConfirmHeld(a));
+                folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
             if (a.PlainFiles.Count > 0)
-                folder.DropDownItems.Add($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", null, (_, _) => ShowPlainFiles(a));
-            folder.DropDownItems.Add("Retirer de cet ordinateur…", null, (_, _) => RemoveLink(a));
+                folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
+            folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
             if (a.IsAdmin)
-                folder.DropDownItems.Add($"Avis de récupération ({a.Notices.Count})…", null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
+                folder.DropDownItems.Add(T($"Avis de récupération ({a.Notices.Count})…", $"Recovery notices ({a.Notices.Count})…"), null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             if (a.IsAdmin)
-                folder.DropDownItems.Add("Activité du dossier…", null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
-            folder.DropDownItems.Add("Vérifier l'intégrité du dossier", null, (_, _) => VerifyFolder(a));
+                folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
+            folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
             folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
-        if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem("Aucun dossier") { Enabled = false });
+        if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem(T("Aucun dossier", "No folder")) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Ajouter un dossier existant…", null, (_, _) => AddExisting());
-        menu.Items.Add("Créer un dossier sécurisé…", null, (_, _) => CreateNew());
+        menu.Items.Add(T("Ajouter un dossier existant…", "Add an existing folder…"), null, (_, _) => AddExisting());
+        menu.Items.Add(T("Créer un dossier sécurisé…", "Create a secure folder…"), null, (_, _) => CreateNew());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
+        menu.Items.Add(T("Mon empreinte…", "My fingerprint…"), null, (_, _) => ShowMyFingerprint());
         if (PcIdentity.HasOffDomainIdentity)
-            menu.Items.Add("Protection de mon identité…", null, (_, _) =>
+            menu.Items.Add(T("Protection de mon identité…", "Protect my identity…"), null, (_, _) =>
             {
                 using var dlg = new ProtectionDialog();
                 if (dlg.ShowDialog() == DialogResult.OK && dlg.Applied is not null)
-                    MessageBox.Show("Protection changée. Elle servira au prochain démarrage de l'agent.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(T("Protection changée. Elle servira au prochain démarrage de l'agent.", "Protection changed. It will be used the next time the agent starts."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
-        if (_fleetRole == FleetRole.Installer) menu.Items.Add("Gérer le parc…", null, (_, _) => ManageFleet());
-        else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add("Devenir installateur du parc…", null, (_, _) => CreateFleet());
-        menu.Items.Add("Réglages…", null, (_, _) =>
+        if (_fleetRole == FleetRole.Installer) menu.Items.Add(T("Gérer le parc…", "Manage the fleet…"), null, (_, _) => ManageFleet());
+        else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add(T("Devenir installateur du parc…", "Become the fleet installer…"), null, (_, _) => CreateFleet());
+        menu.Items.Add(T("Réglages…", "Settings…"), null, (_, _) =>
         {
             bool before = PcIdentity.OffDomainAllowed;
             var root = _config.Root;
             using var dlg = new SetupDialog(_config, install: false);
             if (dlg.ShowDialog() != DialogResult.OK) return;
             Task.Run(() => ApplyFleet()); // empreinte du parc saisie
-            if (before != PcIdentity.OffDomainAllowed || root != _config.Root)
-                MessageBox.Show("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).",
+            if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
+                MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
         });
-        menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
+        menu.Items.Add(T("Synchroniser maintenant", "Sync now"), null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         var last = BackupService.LastSuccess;
-        menu.Items.Add(_config.Backup is null ? "Sauvegarder maintenant (aucun disque réglé)"
-            : $"Sauvegarder maintenant sur {_config.Backup}" + (last is null ? "" : $" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})"),
+        menu.Items.Add(_config.Backup is null ? T("Sauvegarder maintenant (aucun disque réglé)", "Back up now (no disk set)")
+            : T($"Sauvegarder maintenant sur {_config.Backup}", $"Back up now to {_config.Backup}") + (last is null ? "" : T($" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})", $" (last: {last.Value.ToLocalTime():dd/MM HH:mm})")),
             null, (_, _) => Task.Run(() => _backup.RunNow()));
         if (_backup.Blocked)
-            menu.Items.Add("Sauvegarder quand même (garde-fou rançongiciel)", null, (_, _) =>
+            menu.Items.Add(T("Sauvegarder quand même (garde-fou rançongiciel)", "Back up anyway (ransomware safeguard)"), null, (_, _) =>
             {
-                if (MessageBox.Show("Plus de 20 % des fichiers ont changé depuis la dernière sauvegarde. Si les fichiers s'ouvrent normalement, continuer ?",
+                if (MessageBox.Show(T("Plus de 20 % des fichiers ont changé depuis la dernière sauvegarde. Si les fichiers s'ouvrent normalement, continuer ?", "More than 20% of the files changed since the last backup. If the files open normally, continue?"),
                         "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     Task.Run(() => _backup.RunNow(force: true));
             });
-        menu.Items.Add("Rechercher une mise à jour", null, (_, _) => Task.Run(async () => { _updates.CheckNow(); await _releases.CheckAsync(manual: true); }));
-        menu.Items.Add("Ouvrir le journal", null, (_, _) => Program.OpenLog());
-        menu.Items.Add("Créer un rapport de diagnostic", null, (_, _) => CreateReport());
-        menu.Items.Add("Désinstaller Algosafe…", null, (_, _) =>
+        menu.Items.Add(T("Rechercher une mise à jour", "Check for updates"), null, (_, _) => Task.Run(async () => { _updates.CheckNow(); await _releases.CheckAsync(manual: true); }));
+        menu.Items.Add(T("Ouvrir le journal", "Open the log"), null, (_, _) => Program.OpenLog());
+        menu.Items.Add(T("Créer un rapport de diagnostic", "Create a diagnostic report"), null, (_, _) => CreateReport());
+        menu.Items.Add(T("Désinstaller Algosafe…", "Uninstall Algosafe…"), null, (_, _) =>
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "desinstaller --fenetre") { UseShellExecute = false }));
-        menu.Items.Add("Quitter", null, (_, _) => { Dispose(); Application.Exit(); });
+        menu.Items.Add(T("Quitter", "Quit"), null, (_, _) => { Dispose(); Application.Exit(); });
         var old = _icon.ContextMenuStrip;
         _icon.ContextMenuStrip = menu;
         old?.Dispose();
         // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
         _icon.Icon = _agents.Any(a => a.HasProblem) ? SystemIcons.Warning : SystemIcons.Shield;
-        var status = _agents.Count == 0 ? "aucun dossier" : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
+        var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         _icon.Text = ("Algosafe — " + status)[..Math.Min(127, ("Algosafe — " + status).Length)];
     }
 
@@ -539,11 +545,11 @@ internal sealed class TrayApp : IDisposable
     {
         var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
         var target = role == ReleaseWatcher.Role.Installer
-            ? "Oui : la valider et la déployer à tous les agents du parc (signée de votre clé d'installateur)."
-            : "Oui : l'installer sur ce PC.";
+            ? T("Oui : la valider et la déployer à tous les agents du parc (signée de votre clé d'installateur).", "Yes: approve it and deploy it to every agent in the fleet (signed with your installer key).")
+            : T("Oui : l'installer sur ce PC.", "Yes: install it on this PC.");
         var answer = MessageBox.Show(
-            $"Algosafe {manifest.Version} est disponible (vous avez {UpdateService.Installed}).\n\n{notes}\n\n{target}\nNon : plus tard.\nAnnuler : ignorer cette version.",
-            "Algosafe — nouvelle version", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+            T($"Algosafe {manifest.Version} est disponible (vous avez {UpdateService.Installed}).\n\n{notes}\n\n{target}\nNon : plus tard.\nAnnuler : ignorer cette version.", $"Algosafe {manifest.Version} is available (you have {UpdateService.Installed}).\n\n{notes}\n\n{target}\nNo: later.\nCancel: skip this version."),
+            T("Algosafe — nouvelle version", "Algosafe — new version"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
         if (answer == DialogResult.Cancel) { ReleaseWatcher.Ignore(manifest.Version); return; }
         if (answer != DialogResult.Yes) return;
         Task.Run(async () =>
@@ -552,27 +558,27 @@ internal sealed class TrayApp : IDisposable
             {
                 var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"), _releases.Download);
                 if (role == ReleaseWatcher.Role.Self) { _updates.InstallStaged(staged, manifest); return; }
-                var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException("Aucun dossier ouvert : impossible de signer la validation.");
+                var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException(T("Aucun dossier ouvert : impossible de signer la validation.", "No folder open: cannot sign the approval."));
                 var protector = PcIdentity.For(a.Identities);
                 using var key = a.Identities.OpenOwn(protector);
                 var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
                 var trusted = _updates.Trusted();
                 Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir);
                 _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
-                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", $"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", ToolTipIcon.Info), null);
+                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", T($"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", $"Version {manifest.Version} deployed: the agents on the share will install it within the hour."), ToolTipIcon.Info), null);
                 _updates.CheckNow(); // ce poste aussi
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException or TaskCanceledException)
             {
                 _log("[Versions GitHub] Déploiement impossible : " + ex);
-                _ui.Post(_ => MessageBox.Show("La version n'a pas pu être installée : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+                _ui.Post(_ => MessageBox.Show(T("La version n'a pas pu être installée : ", "The version could not be installed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
         });
     }
 
     private void Updated(Algosafe.Core.Updates.UpdateManifest m)
     {
-        _icon.ShowBalloonTip(10000, "Algosafe mis à jour", $"Version {m.Version} installée. {m.Notes}".Trim(), ToolTipIcon.Info);
+        _icon.ShowBalloonTip(10000, T("Algosafe mis à jour", "Algosafe updated"), T($"Version {m.Version} installée. {m.Notes}", $"Version {m.Version} installed. {m.Notes}").Trim(), ToolTipIcon.Info);
         _log($"Redémarrage sur la version {m.Version}.");
         UpdateService.Restart();
         Dispose();
@@ -582,17 +588,17 @@ internal sealed class TrayApp : IDisposable
     /// <summary>Fichiers déposés en clair sur le partage : liste, et chiffrement immédiat pour les rédacteurs.</summary>
     private void ShowPlainFiles(FolderAgent a)
     {
-        var list = string.Join("\n", a.PlainFiles.Take(15).Select(p => $"• {p.LogicalPath} ({p.Length:N0} o)")) + (a.PlainFiles.Count > 15 ? $"\n… et {a.PlainFiles.Count - 15} autre(s)" : "");
-        var text = $"Ces fichiers ont été déposés directement sur le partage de « {a.Name} », sans chiffrement : quiconque a les droits du serveur peut les lire.\n\n{list}";
-        if (!a.CanWrite) { MessageBox.Show(text + "\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        if (MessageBox.Show(text + "\n\nLes chiffrer maintenant et retirer les copies en clair du partage ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        var list = string.Join("\n", a.PlainFiles.Take(15).Select(p => $"• {p.LogicalPath} ({p.Length:N0} o)")) + (a.PlainFiles.Count > 15 ? T($"\n… et {a.PlainFiles.Count - 15} autre(s)", $"\n… and {a.PlainFiles.Count - 15} more") : "");
+        var text = T($"Ces fichiers ont été déposés directement sur le partage de « {a.Name} », sans chiffrement : quiconque a les droits du serveur peut les lire.\n\n{list}", $"These files were put directly on the share of \"{a.Name}\", unencrypted: anyone with rights on the server can read them.\n\n{list}");
+        if (!a.CanWrite) { MessageBox.Show(text + T("\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "\n\nYou are a reader: tell an editor or an administrator of the folder."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (MessageBox.Show(text + T("\n\nLes chiffrer maintenant et retirer les copies en clair du partage ?", "\n\nEncrypt them now and remove the plaintext copies from the share?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         Task.Run(() =>
         {
-            try { var n = a.EncryptPlainFiles(); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", $"{n} fichier(s) chiffré(s) et retiré(s) du partage.", ToolTipIcon.Info), null); }
+            try { var n = a.EncryptPlainFiles(); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{n} fichier(s) chiffré(s) et retiré(s) du partage.", $"{n} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 _log($"[{a.Name}] Chiffrement des fichiers en clair : {ex}");
-                _ui.Post(_ => MessageBox.Show("Chiffrement impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+                _ui.Post(_ => MessageBox.Show(T("Chiffrement impossible : ", "Encryption failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
         });
     }
@@ -603,11 +609,11 @@ internal sealed class TrayApp : IDisposable
         {
             var zip = DiagnosticReport.Create(_config, Program.LogFile);
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
-            _icon.ShowBalloonTip(8000, "Algosafe", "Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", ToolTipIcon.Info);
+            _icon.ShowBalloonTip(8000, "Algosafe", T("Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", "Report created on the Desktop. File names, paths and accounts are masked: you can send it."), ToolTipIcon.Info);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show("Rapport impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T("Rapport impossible : ", "Report failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -616,14 +622,14 @@ internal sealed class TrayApp : IDisposable
     {
         using var pick = new OpenFileDialog
         {
-            Title = $"Fichier de « {a.Name} » dont voir les versions",
+            Title = T($"Fichier de « {a.Name} » dont voir les versions", $"File of \"{a.Name}\" whose versions to show"),
             InitialDirectory = a.LocalPath, RestoreDirectory = true, CheckFileExists = true, DereferenceLinks = false,
         };
         if (pick.ShowDialog() != DialogResult.OK) return;
         var id = a.FileIdOf(pick.FileName);
         if (id is null)
         {
-            MessageBox.Show($"Ce fichier n'appartient pas à « {a.Name} », ou n'est pas encore envoyé sur le partage.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(T($"Ce fichier n'appartient pas à « {a.Name} », ou n'est pas encore envoyé sur le partage.", $"This file does not belong to \"{a.Name}\", or has not been sent to the share yet."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         using var f = new VersionsForm(a, id.Value, Path.GetFileName(pick.FileName));
@@ -633,11 +639,16 @@ internal sealed class TrayApp : IDisposable
     /// <summary>Garde-fou : des éléments ont disparu du partage sans passer par la corbeille d'Algosafe.</summary>
     private void ConfirmHeld(FolderAgent a)
     {
-        var text = $"{a.HeldDeletions} élément(s) de « {a.Name} » ont disparu du partage sans passer par la corbeille d'Algosafe.\n\n"
+        var text = T($"{a.HeldDeletions} élément(s) de « {a.Name} » ont disparu du partage sans passer par la corbeille d'Algosafe.\n\n"
             + "Causes possibles : suppression directe sur le serveur, droits NTFS modifiés par erreur, restauration incomplète, ou rançongiciel.\n"
             + "Tant que vous ne confirmez pas, ils restent sur ce poste (les fichiers jamais ouverts restent des espaces réservés : "
             + "leur contenu est à récupérer dans une sauvegarde).\n\n"
-            + "Ces suppressions étaient-elles voulues ?\n\nOui : les supprimer aussi de ce poste.\nNon : les garder et prévenir un administrateur du dossier.";
+            + "Ces suppressions étaient-elles voulues ?\n\nOui : les supprimer aussi de ce poste.\nNon : les garder et prévenir un administrateur du dossier.",
+            $"{a.HeldDeletions} item(s) of \"{a.Name}\" disappeared from the share without going through the Algosafe recycle bin.\n\n"
+            + "Possible causes: direct deletion on the server, NTFS rights changed by mistake, incomplete restore, or ransomware.\n"
+            + "Until you confirm, they stay on this PC (files never opened remain placeholders: "
+            + "their content must be recovered from a backup).\n\n"
+            + "Were these deletions intended?\n\nYes: delete them from this PC too.\nNo: keep them and tell an administrator of the folder.");
         if (MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         Task.Run(() =>
         {
@@ -649,7 +660,7 @@ internal sealed class TrayApp : IDisposable
         });
     }
 
-    private const string Imposed = " — réglé par l'installateur";
+    private static string Imposed => T(" — réglé par l'installateur", " — set by the installer");
 
     /// <summary>
     /// Relit les réglages du parc (au démarrage, puis toutes les heures) et les applique aux dossiers ouverts :
@@ -666,8 +677,8 @@ internal sealed class TrayApp : IDisposable
             _fleetRole = ComputeFleetRole();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
             if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
-                _ui.Post(_ => _icon.ShowBalloonTip(15000, "Algosafe — autre parc repéré",
-                    $"Un autre parc Algosafe a été repéré ({fresh[0].Path}). Voir « Gérer le parc… » pour le rattacher au vôtre.", ToolTipIcon.Info), null);
+                _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),
+                    T($"Un autre parc Algosafe a été repéré ({fresh[0].Path}). Voir « Gérer le parc… » pour le rattacher au vôtre.", $"Another Algosafe fleet was found ({fresh[0].Path}). See \"Manage the fleet…\" to merge it into yours."), ToolTipIcon.Info), null);
             List<FolderAgent> agents;
             lock (_agents) agents = _agents.ToList();
             bool changed = false;
@@ -689,7 +700,7 @@ internal sealed class TrayApp : IDisposable
                 foreach (var a in agents) Task.Run(a.SyncNow);
             }
             if (offDomainBefore != PcIdentity.OffDomainAllowed)
-                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", "L'installateur a changé le mode sans domaine : il s'appliquera au prochain démarrage de l'agent.", ToolTipIcon.Info), null);
+                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", T("L'installateur a changé le mode sans domaine : il s'appliquera au prochain démarrage de l'agent.", "The installer changed the no-domain mode: it will apply the next time the agent starts."), ToolTipIcon.Info), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
@@ -714,12 +725,18 @@ internal sealed class TrayApp : IDisposable
         var path = Algosafe.Agent.FleetService.PathFor(_config);
         if (a is null || path is null) return;
         if (MessageBox.Show(
-                "Devenir installateur du parc ?\n\n" +
+                T("Devenir installateur du parc ?\n\n" +
                 "• Vous pourrez imposer des réglages à tous les agents (mode sans domaine, hors ligne, mode parano, mises à jour), avec des exceptions par personne ;\n" +
                 "• les nouvelles versions publiées sur GitHub vous seront annoncées, et celles que vous validez seront installées par tous les agents ;\n" +
                 "• vous n'aurez accès à aucun dossier pour autant.\n\n" +
                 "Chaque poste ne suit les réglages du parc qu'une fois leur empreinte saisie (assistant d'installation, « Réglages… » ou --parc-empreinte).\n\n" +
-                $"Emplacement : {path}", "Algosafe — installateur", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                $"Emplacement : {path}",
+                "Become the fleet installer?\n\n" +
+                "• You will be able to enforce settings on every agent (no-domain mode, offline, paranoid mode, updates), with exceptions per person;\n" +
+                "• new versions published on GitHub will be announced to you, and those you approve will be installed by every agent;\n" +
+                "• you will not get access to any folder.\n\n" +
+                "Each PC follows the fleet settings only once their fingerprint is entered (setup wizard, \"Settings…\" or --parc-empreinte).\n\n" +
+                $"Location: {path}"), T("Algosafe — installateur", "Algosafe — installer"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
             var protector = PcIdentity.For(a.Identities);
@@ -735,7 +752,7 @@ internal sealed class TrayApp : IDisposable
                                        or System.Security.Cryptography.CryptographicException)
         {
             _log("[Parc] Création impossible : " + ex);
-            MessageBox.Show("Les réglages du parc n'ont pas pu être créés : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T("Les réglages du parc n'ont pas pu être créés : ", "The fleet settings could not be created: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -745,7 +762,7 @@ internal sealed class TrayApp : IDisposable
         if (a is null) return;
         try
         {
-            var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException("Réglages du parc introuvables.");
+            var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException(T("Réglages du parc introuvables.", "Fleet settings not found."));
             using var form = new FleetForm(fleet, a.Identities, Algosafe.Agent.FleetService.Survey(_config, fleet));
             form.ShowDialog();
             ApplyFleet();
@@ -760,13 +777,20 @@ internal sealed class TrayApp : IDisposable
     private void SetParanoid(FolderAgent a, bool on)
     {
         if (on && MessageBox.Show(
-                "Mode parano pour « " + a.Name + " » :\n\n" +
+                T("Mode parano pour « " + a.Name + " » :\n\n" +
                 "• un fichier n'est déchiffré qu'à l'ouverture, et effacé de ce poste 2 minutes après sa fermeture (au lieu d'une heure) ;\n" +
                 "• « Toujours conserver sur cet appareil » n'a plus d'effet ;\n" +
                 "• « Disponible hors ligne » garde une copie chiffrée du dossier sur ce poste au lieu des fichiers en clair : sans réseau, " +
                 "les fichiers s'ouvrent depuis cette copie (un peu plus lentement) ;\n" +
                 "• au verrouillage de la session et à l'arrêt de l'agent, les copies en clair fermées sont effacées.\n\n" +
                 "Un fichier modifié reste sur le poste jusqu'à son envoi. Activer ?",
+                "Paranoid mode for \"" + a.Name + "\":\n\n" +
+                "• a file is decrypted only when opened, and erased from this PC 2 minutes after it is closed (instead of one hour);\n" +
+                "• \"Always keep on this device\" no longer has any effect;\n" +
+                "• \"Available offline\" keeps an encrypted copy of the folder on this PC instead of plaintext files: without network, " +
+                "files open from this copy (a little more slowly);\n" +
+                "• when the session is locked and when the agent stops, closed plaintext copies are erased.\n\n" +
+                "A modified file stays on the PC until it is sent. Turn on?"),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) { Refresh(); return; }
         a.Paranoid = on;
         SaveConfig();
@@ -779,8 +803,10 @@ internal sealed class TrayApp : IDisposable
     private void SetOfflineDays(FolderAgent a, int? days)
     {
         if (days == 0 && MessageBox.Show(
-                "À savoir avant de supprimer la limite :\n\nSi quelqu'un vous retire l'accès, ce poste ne le saura qu'à votre prochaine connexion au partage. " +
+                T("À savoir avant de supprimer la limite :\n\nSi quelqu'un vous retire l'accès, ce poste ne le saura qu'à votre prochaine connexion au partage. " +
                 "En cas de vol du poste, les fichiers gardés ici ne sont protégés que par votre session Windows et BitLocker.\n\nSupprimer la limite pour « " + a.Name + " » ?",
+                "Before removing the limit:\n\nIf someone removes your access, this PC will only know at your next connection to the share. " +
+                "If the PC is stolen, the files kept here are only protected by your Windows session and BitLocker.\n\nRemove the limit for \"" + a.Name + "\"?"),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         a.Link.OfflineDays = days;
         SaveConfig();
@@ -797,7 +823,7 @@ internal sealed class TrayApp : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            MessageBox.Show("Liste d'accès indisponible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T("Liste d'accès indisponible : ", "Access list unavailable: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -808,7 +834,7 @@ internal sealed class TrayApp : IDisposable
     /// <summary>Vérification complète en arrière-plan ; le résultat s'affiche à la fin (problèmes détaillés dans le journal).</summary>
     private void VerifyFolder(FolderAgent a)
     {
-        _icon.ShowBalloonTip(5000, "Algosafe", $"{a.Name} : vérification de toutes les signatures en cours…", ToolTipIcon.Info);
+        _icon.ShowBalloonTip(5000, "Algosafe", T($"{a.Name} : vérification de toutes les signatures en cours…", $"{a.Name}: checking all signatures…"), ToolTipIcon.Info);
         Task.Run(() =>
         {
             string text;
@@ -816,22 +842,24 @@ internal sealed class TrayApp : IDisposable
             try
             {
                 var r = a.Verify();
-                if (r is null) { text = "Partage injoignable : vérification impossible."; icon = MessageBoxIcon.Warning; }
+                if (r is null) { text = T("Partage injoignable : vérification impossible.", "Share unreachable: cannot check."); icon = MessageBoxIcon.Warning; }
                 else
                 {
-                    text = $"{r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille et " +
-                           $"{r.ActivityEntries} événement(s) d'activité vérifiés.\n\n";
-                    if (r.Ok) text += "Aucun problème : toutes les signatures sont valides.";
+                    text = T($"{r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille et " +
+                           $"{r.ActivityEntries} événement(s) d'activité vérifiés.\n\n",
+                           $"{r.Files} file(s), {r.Versions} previous version(s), {r.TrashFiles} file(s) in the recycle bin and " +
+                           $"{r.ActivityEntries} activity event(s) checked.\n\n");
+                    if (r.Ok) text += T("Aucun problème : toutes les signatures sont valides.", "No problem: all signatures are valid.");
                     else
                     {
                         icon = MessageBoxIcon.Warning;
-                        text += $"{r.Problems.Count} problème(s) :\n" + string.Join("\n", r.Problems.Take(15).Select(p => "• " + p)) +
-                                (r.Problems.Count > 15 ? $"\n… et {r.Problems.Count - 15} autre(s), voir le journal de l'agent." : "") +
-                                "\n\nPrévenez un administrateur du dossier.";
+                        text += T($"{r.Problems.Count} problème(s) :\n", $"{r.Problems.Count} problem(s):\n") + string.Join("\n", r.Problems.Take(15).Select(p => "• " + p)) +
+                                (r.Problems.Count > 15 ? T($"\n… et {r.Problems.Count - 15} autre(s), voir le journal de l'agent.", $"\n… and {r.Problems.Count - 15} more, see the agent log.") : "") +
+                                T("\n\nPrévenez un administrateur du dossier.", "\n\nTell an administrator of the folder.");
                     }
                 }
             }
-            catch (Exception ex) { text = "Vérification interrompue : " + ex.Message; icon = MessageBoxIcon.Warning; }
+            catch (Exception ex) { text = T("Vérification interrompue : ", "Check interrupted: ") + ex.Message; icon = MessageBoxIcon.Warning; }
             _ui.Post(_ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon), null);
         });
     }
@@ -842,7 +870,7 @@ internal sealed class TrayApp : IDisposable
             ?? (_config.Directory is { } d ? new IdentityStore(d) : null);
         if (store is null)
         {
-            MessageBox.Show("Aucun dossier relié : votre clé sera créée lors de l'ajout de votre premier dossier, ou avec « algosafe identite creer --annuaire <annuaire du partage> ».",
+            MessageBox.Show(T("Aucun dossier relié : votre clé sera créée lors de l'ajout de votre premier dossier, ou avec « algosafe identite creer --annuaire <annuaire du partage> ».", "No linked folder: your key will be created when you add your first folder, or with \"algosafe identite creer --annuaire <share directory>\"."),
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -851,21 +879,23 @@ internal sealed class TrayApp : IDisposable
             var protector = PcIdentity.For(store);
             var record = store.Find(protector.CurrentUserSid);
             if (record is null && PcIdentity.HasOffDomainIdentity)
-                throw new IOException("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).");
+                throw new IOException(T("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).", "Your record could not be published in the share directory (write rights?)."));
             if (record is null)
             {
-                if (MessageBox.Show("Vous n'avez pas encore de clé de signature Algosafe. La créer maintenant ?", "Algosafe",
+                if (MessageBox.Show(T("Vous n'avez pas encore de clé de signature Algosafe. La créer maintenant ?", "You do not have an Algosafe signing key yet. Create it now?"), "Algosafe",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 record = store.Create(protector);
                 _log("Clé de signature créée dans " + store.Directory);
             }
             var who = record.Name is { } n ? $"{n} ({record.Sid})\n\n" : "";
-            MessageBox.Show($"{who}Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
-                            "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.", "Algosafe — mon empreinte", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(T($"{who}Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
+                            "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.",
+                            $"{who}Your fingerprint:\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nRead it aloud (or face to face) to the administrator " +
+                            "of the folder who adds you. Do not send it by email."), T("Algosafe — mon empreinte", "Algosafe — my fingerprint"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            MessageBox.Show("Clé de signature indisponible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T("Clé de signature indisponible : ", "Signing key unavailable: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -874,15 +904,15 @@ internal sealed class TrayApp : IDisposable
     /// </summary>
     private void ShowNotices(FolderAgent a, IReadOnlyList<Algosafe.Core.Recovery.NoticeReport> notices, bool isNew)
     {
-        if (notices.Count == 0) { MessageBox.Show($"Aucune clé de récupération n'a été utilisée sur « {a.Name} ».", "Algosafe"); return; }
+        if (notices.Count == 0) { MessageBox.Show(T($"Aucune clé de récupération n'a été utilisée sur « {a.Name} ».", $"No recovery key has been used on \"{a.Name}\"."), "Algosafe"); return; }
         var lines = notices.TakeLast(15).Select(r => "• " + r.Describe());
         var header = isNew
-            ? $"Une clé de récupération a été utilisée sur le dossier « {a.Name} », dont vous êtes administrateur :"
-            : $"Utilisations des clés de récupération sur « {a.Name} » :";
+            ? T($"Une clé de récupération a été utilisée sur le dossier « {a.Name} », dont vous êtes administrateur :", $"A recovery key was used on the folder \"{a.Name}\", which you administer:")
+            : T($"Utilisations des clés de récupération sur « {a.Name} » :", $"Recovery key uses on \"{a.Name}\":");
         var footer = notices.Any(r => !r.Valid)
-            ? "\n\nUn avis non vérifiable peut signaler une tentative de falsification : prévenez le responsable de service."
-            : "\n\nSi cette utilisation n'était pas prévue, contactez le détenteur de la clé.";
-        MessageBox.Show(header + "\n\n" + string.Join("\n", lines) + footer, "Algosafe — clé de récupération",
+            ? T("\n\nUn avis non vérifiable peut signaler une tentative de falsification : prévenez le responsable de service.", "\n\nA notice that cannot be verified may indicate a forgery attempt: tell the service manager.")
+            : T("\n\nSi cette utilisation n'était pas prévue, contactez le détenteur de la clé.", "\n\nIf this use was not planned, contact the key holder.");
+        MessageBox.Show(header + "\n\n" + string.Join("\n", lines) + footer, T("Algosafe — clé de récupération", "Algosafe — recovery key"),
             MessageBoxButtons.OK, isNew ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         Refresh();
     }

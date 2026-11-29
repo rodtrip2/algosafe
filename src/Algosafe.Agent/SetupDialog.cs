@@ -1,4 +1,5 @@
-using Algosafe.Core.Keys;
+﻿using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -11,16 +12,17 @@ internal sealed class SetupDialog : SimpleDialog
     private readonly AgentConfig _config;
     private readonly bool _install;
     private readonly TextBox _root = new() { Width = 360 };
-    private readonly CheckBox _offDomain = new() { AutoSize = true, Text = "Autoriser les personnes sans domaine (identité Algosafe créée sur ce PC, code papier)" };
+    private readonly CheckBox _offDomain = new() { AutoSize = true, Text = T("Autoriser les personnes sans domaine (identité Algosafe créée sur ce PC, code papier)", "Allow people without a domain (Algosafe identity created on this PC, paper code)") };
     private readonly TextBox _services = new() { Width = 360 };
     private readonly TextBox _fingerprint = new() { Width = 360 };
     private readonly TextBox _fleet = new() { Width = 360 };
     private readonly TextBox _fleetFingerprint = new() { Width = 360 };
+    private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
     private bool _askFleet;
 
     public SetupDialog(AgentConfig config, bool install, Version? installed = null)
-        : base(install ? (installed is null ? "Installer Algosafe" : $"Mettre à jour Algosafe ({installed} → {Program.Version})") : "Algosafe — réglages",
-               install ? (installed is null ? "Installer" : "Mettre à jour") : "Enregistrer")
+        : base(install ? (installed is null ? T("Installer Algosafe", "Install Algosafe") : T($"Mettre à jour Algosafe ({installed} → {Program.Version})", $"Update Algosafe ({installed} → {Program.Version})")) : T("Algosafe — réglages", "Algosafe — settings"),
+               install ? (installed is null ? T("Installer", "Install") : T("Mettre à jour", "Update")) : T("Enregistrer", "Save"))
     {
         _config = config;
         _install = install;
@@ -28,31 +30,36 @@ internal sealed class SetupDialog : SimpleDialog
             AddFull(new Label
             {
                 AutoSize = true, MaximumSize = new Size(600, 0),
-                Text = "Algosafe s'installe dans votre profil (sans droit administrateur) et démarre à chaque ouverture de session. " +
+                Text = T("Algosafe s'installe dans votre profil (sans droit administrateur) et démarre à chaque ouverture de session. " +
                        "Vos dossiers chiffrés apparaîtront dans le dossier local choisi ci-dessous, comme avec OneDrive.",
+                       "Algosafe installs in your profile (no administrator rights) and starts every time you sign in. " +
+                       "Your encrypted folders will appear in the local folder chosen below, as with OneDrive."),
             });
         _root.Text = config.Root;
-        AddRow("Dossier local :", _root, BrowseNew(_root));
+        AddRow(T("Dossier local :", "Local folder:"), _root, BrowseNew(_root));
         if (config.Folders.Count > 0)
         {
             _root.Enabled = false;
-            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = "Le dossier local ne peut pas changer tant que des dossiers y sont reliés (retirez-les d'abord)." });
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Le dossier local ne peut pas changer tant que des dossiers y sont reliés (retirez-les d'abord).", "The local folder cannot change while folders are linked to it (remove them first).") });
         }
+        _language.Items.AddRange([T("Langue de Windows", "Windows language"), "Français", "English"]);
+        _language.SelectedIndex = Choice switch { "fr" => 1, "en" => 2, _ => 0 };
+        AddRow(T("Langue :", "Language:"), _language);
         AddFull(_offDomain);
         _offDomain.Checked = PcIdentity.OffDomainAllowed;
         if (PcIdentity.OffDomainImposedBy is { } by)
         {
             _offDomain.Enabled = false;
-            _offDomain.Text += " — réglé par " + by;
+            _offDomain.Text += T(" — réglé par ", " — set by ") + by;
         }
         if (install)
         {
-            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = "Organisation (facultatif) : liste des services et son empreinte, donnée par le responsable des services." });
-            AddRow("Liste des services :", _services, Browse(_services, "Dossier .algosafe-services du partage"));
-            AddRow("Empreinte :", _fingerprint);
-            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = "Réglages du parc (facultatif) : dossier .algosafe-parc et son empreinte, donnés par l'installateur. Il réglera ce poste et validera ses mises à jour." });
-            AddRow("Réglages du parc :", _fleet, Browse(_fleet, "Dossier .algosafe-parc du partage"));
-            AddRow("Empreinte :", _fleetFingerprint);
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Organisation (facultatif) : liste des services et son empreinte, donnée par le responsable des services.", "Organisation (optional): service list and its fingerprint, given by the services manager.") });
+            AddRow(T("Liste des services :", "Service list:"), _services, Browse(_services, T("Dossier .algosafe-services du partage", "The share's .algosafe-services folder")));
+            AddRow(T("Empreinte :", "Fingerprint:"), _fingerprint);
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Réglages du parc (facultatif) : dossier .algosafe-parc et son empreinte, donnés par l'installateur. Il réglera ce poste et validera ses mises à jour.", "Fleet settings (optional): .algosafe-parc folder and its fingerprint, given by the installer. They will configure this PC and approve its updates.") });
+            AddRow(T("Réglages du parc :", "Fleet settings:"), _fleet, Browse(_fleet, T("Dossier .algosafe-parc du partage", "The share's .algosafe-parc folder")));
+            AddRow(T("Empreinte :", "Fingerprint:"), _fleetFingerprint);
             _askFleet = true;
         }
         else FleetStatus(config);
@@ -68,19 +75,19 @@ internal sealed class SetupDialog : SimpleDialog
             if (FleetService.Load(config) is { } fleet)
             {
                 AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0),
-                    Text = $"Réglages du parc épinglés (version {fleet.Current.Sequence}) : {fleet.Current.For(FleetService.CurrentSid(config)).Describe()}." });
+                    Text = T($"Réglages du parc épinglés (version {fleet.Current.Sequence}) : {fleet.Current.For(FleetService.CurrentSid(config)).Describe()}.", $"Fleet settings pinned (version {fleet.Current.Sequence}): {fleet.Current.For(FleetService.CurrentSid(config)).Describe()}.") });
                 return;
             }
             if (!Core.Fleet.FleetDirectory.Exists(path)) return;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Color.DarkRed, Text = "Réglages du parc : " + ex.Message });
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Color.DarkRed, Text = T("Réglages du parc : ", "Fleet settings: ") + ex.Message });
             return;
         }
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0),
-            Text = "Des réglages du parc existent sur le partage. Pour que ce poste les suive (et installe les versions validées par l'installateur), saisissez l'empreinte donnée par l'installateur." });
-        AddRow("Empreinte du parc :", _fleetFingerprint);
+            Text = T("Des réglages du parc existent sur le partage. Pour que ce poste les suive (et installe les versions validées par l'installateur), saisissez l'empreinte donnée par l'installateur.", "Fleet settings exist on the share. For this PC to follow them (and install the versions approved by the installer), enter the fingerprint given by the installer.") });
+        AddRow(T("Empreinte du parc :", "Fleet fingerprint:"), _fleetFingerprint);
         _askFleet = true;
     }
 
@@ -89,10 +96,10 @@ internal sealed class SetupDialog : SimpleDialog
 
     private static Button BrowseNew(TextBox target)
     {
-        var b = new Button { Text = "Parcourir…", AutoSize = true };
+        var b = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
         b.Click += (_, _) =>
         {
-            using var dlg = new FolderBrowserDialog { Description = "Dossier local d'Algosafe", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            using var dlg = new FolderBrowserDialog { Description = T("Dossier local d'Algosafe", "Algosafe local folder"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
             var parent = Path.GetDirectoryName(target.Text);
             if (Directory.Exists(target.Text)) dlg.InitialDirectory = target.Text;
             else if (parent is not null && Directory.Exists(parent)) dlg.InitialDirectory = parent;
@@ -106,17 +113,20 @@ internal sealed class SetupDialog : SimpleDialog
     {
         path = path.Trim();
         if (path.Length == 0 || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
-            throw new ArgumentException("Choisissez un dossier sur un disque de ce PC (par exemple C:\\Users\\vous\\Algosafe).");
+            throw new ArgumentException(T("Choisissez un dossier sur un disque de ce PC (par exemple C:\\Users\\vous\\Algosafe).", "Choose a folder on a disk of this PC (for example C:\\Users\\you\\Algosafe)."));
         path = Path.GetFullPath(path).TrimEnd('\\');
         var drive = new DriveInfo(Path.GetPathRoot(path)!);
-        if (drive.DriveType != DriveType.Fixed) throw new ArgumentException("Le dossier local doit être sur un disque interne de ce PC, pas sur un lecteur réseau ou amovible.");
-        if (string.Equals(path, Path.GetPathRoot(path)?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Choisissez un dossier, pas la racine du disque.");
+        if (drive.DriveType != DriveType.Fixed) throw new ArgumentException(T("Le dossier local doit être sur un disque interne de ce PC, pas sur un lecteur réseau ou amovible.", "The local folder must be on an internal disk of this PC, not on a network or removable drive."));
+        if (string.Equals(path, Path.GetPathRoot(path)?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) throw new ArgumentException(T("Choisissez un dossier, pas la racine du disque.", "Choose a folder, not the root of the disk."));
         // Un dossier déjà rempli est refusé (sauf l'emplacement par défaut, qui peut contenir un ancien essai).
         if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()
             && !string.Equals(path, Path.GetFullPath(new AgentConfig().Root).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Ce dossier contient déjà des fichiers : choisissez un dossier vide ou un nouveau dossier.");
+            throw new ArgumentException(T("Ce dossier contient déjà des fichiers : choisissez un dossier vide ou un nouveau dossier.", "This folder already contains files: choose an empty or new folder."));
         return path;
     }
+
+    /// <summary>La langue a changé : elle s'applique au prochain démarrage de l'agent.</summary>
+    public bool LanguageChanged { get; private set; }
 
     protected override bool Accept()
     {
@@ -128,11 +138,13 @@ internal sealed class SetupDialog : SimpleDialog
         }
         if (_askFleet && _fleetFingerprint.Text.Trim() is { Length: > 0 } ff)
             FleetService.Pin(_config, _fleet.Text.Trim() is { Length: > 0 } fp ? fp : null, ff, Report.Add);
-        else if (_fleet.Text.Trim().Length > 0) throw new ArgumentException("Saisissez aussi l'empreinte des réglages du parc.");
+        else if (_fleet.Text.Trim().Length > 0) throw new ArgumentException(T("Saisissez aussi l'empreinte des réglages du parc.", "Also enter the fingerprint of the fleet settings."));
         if (PcIdentity.OffDomainImposedBy is null) PcIdentity.SetOffDomainAllowed(_offDomain.Checked);
         string? services = _services.Text.Trim() is { Length: > 0 } s ? s : null;
         string? fingerprint = _fingerprint.Text.Trim() is { Length: > 0 } f ? f : null;
-        if (services is not null && fingerprint is null) throw new ArgumentException("Saisissez aussi l'empreinte de la liste des services.");
+        if (services is not null && fingerprint is null) throw new ArgumentException(T("Saisissez aussi l'empreinte de la liste des services.", "Also enter the fingerprint of the service list."));
+        var language = _language.SelectedIndex switch { 1 => "fr", 2 => "en", _ => null };
+        if (language != Choice) { Choice = language; LanguageChanged = true; }
         _config.Save();
         Program.Log($"Réglages : dossier local {_config.Root}, sans domaine {(PcIdentity.OffDomainAllowed ? "autorisé" : "désactivé")}.");
         if (_install)

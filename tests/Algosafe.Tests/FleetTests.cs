@@ -111,5 +111,6 @@ public class FleetTests
         Assert.Equal(s, FleetCache.Read(path));
         Assert.Equal("sans domaine interdit, mode parano imposé", s.Describe());
         Assert.Equal("aucun réglage imposé", FleetSettings.None.Describe());
+        Assert.Equal("no-domain forbidden, paranoid mode enforced", s.DescribeIn(english: true));
     }
 }

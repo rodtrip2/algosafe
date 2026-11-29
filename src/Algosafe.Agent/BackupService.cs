@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -48,8 +49,8 @@ internal sealed class BackupService : IDisposable
         else if ((last is null || DateTimeOffset.UtcNow - last > TimeSpan.FromDays(3)) && DateTimeOffset.UtcNow - _lastReminder > TimeSpan.FromDays(1))
         {
             _lastReminder = DateTimeOffset.UtcNow;
-            _notify("Sauvegarde Algosafe", last is null ? "Aucune sauvegarde encore : branchez votre disque de sauvegarde."
-                : $"Dernière sauvegarde le {last.Value.ToLocalTime():dd/MM} : branchez votre disque de sauvegarde.", ToolTipIcon.Warning);
+            _notify(T("Sauvegarde Algosafe", "Algosafe backup"), last is null ? T("Aucune sauvegarde encore : branchez votre disque de sauvegarde.", "No backup yet: plug in your backup disk.")
+                : T($"Dernière sauvegarde le {last.Value.ToLocalTime():dd/MM} : branchez votre disque de sauvegarde.", $"Last backup on {last.Value.ToLocalTime():dd/MM}: plug in your backup disk."), ToolTipIcon.Warning);
         }
     }
 
@@ -61,10 +62,10 @@ internal sealed class BackupService : IDisposable
     {
         if (_config.Backup is not { } disk)
         {
-            if (!silent) _notify("Sauvegarde Algosafe", "Aucun disque de sauvegarde réglé : algosafe-agent sauvegarde <lecteur>, par exemple E:\\", ToolTipIcon.Info);
+            if (!silent) _notify(T("Sauvegarde Algosafe", "Algosafe backup"), T("Aucun disque de sauvegarde réglé : algosafe-agent sauvegarde <lecteur>, par exemple E:\\", "No backup disk set: algosafe-agent sauvegarde <drive>, for example E:\\"), ToolTipIcon.Info);
             return;
         }
-        if (!Directory.Exists(disk)) { if (!silent) _notify("Sauvegarde Algosafe", $"Le disque {disk} n'est pas branché.", ToolTipIcon.Warning); return; }
+        if (!Directory.Exists(disk)) { if (!silent) _notify(T("Sauvegarde Algosafe", "Algosafe backup"), T($"Le disque {disk} n'est pas branché.", $"The disk {disk} is not plugged in."), ToolTipIcon.Warning); return; }
         if (Interlocked.Exchange(ref _running, 1) == 1) return;
         try
         {
@@ -82,7 +83,7 @@ internal sealed class BackupService : IDisposable
                 {
                     Blocked = true;
                     _log($"{a.Name} : {ex.Message}");
-                    _notify("Sauvegarde arrêtée par précaution", $"{a.Name} : {ex.Changed} fichiers sur {ex.Total} ont changé. Vérifiez qu'ils s'ouvrent, puis « Sauvegarder quand même ».", ToolTipIcon.Warning);
+                    _notify(T("Sauvegarde arrêtée par précaution", "Backup stopped as a precaution"), T($"{a.Name} : {ex.Changed} fichiers sur {ex.Total} ont changé. Vérifiez qu'ils s'ouvrent, puis « Sauvegarder quand même ».", $"{a.Name}: {ex.Changed} files out of {ex.Total} changed. Check that they open, then \"Back up anyway\"."), ToolTipIcon.Warning);
                     failed++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
@@ -97,7 +98,7 @@ internal sealed class BackupService : IDisposable
                 File.WriteAllText(StatePath, JsonSerializer.Serialize(new BackupState(DateTimeOffset.UtcNow)));
             }
             if (!silent || failed > 0)
-                _notify("Sauvegarde Algosafe", failed == 0 ? $"{ok} dossier(s) sauvegardé(s) sur {disk}." : $"{failed} dossier(s) non sauvegardé(s) : voir le journal.",
+                _notify(T("Sauvegarde Algosafe", "Algosafe backup"), failed == 0 ? T($"{ok} dossier(s) sauvegardé(s) sur {disk}.", $"{ok} folder(s) backed up to {disk}.") : T($"{failed} dossier(s) non sauvegardé(s) : voir le journal.", $"{failed} folder(s) not backed up: see the log."),
                     failed == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
         finally { Interlocked.Exchange(ref _running, 0); }

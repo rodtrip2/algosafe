@@ -187,7 +187,7 @@ public class OffDomainIdentityTests
 
         var (removed, ring2) = FolderKeys.RemoveMember(journal.Current, ring, bob.Id, aliceP, alice.Signing);
         journal.Append(removed);
-        Assert.Throws<UnauthorizedAccessException>(() => FolderKeys.Unlock(journal.Current, bobP));
+        Assert.Throws<NotAMemberException>(() => FolderKeys.Unlock(journal.Current, bobP));
         using var a = FolderKeys.Unlock(journal.Current, aliceP);
         Assert.Equal(ring2.Current, a.Current);
         Assert.Equal(ring.Current, a.ForVersion(1));

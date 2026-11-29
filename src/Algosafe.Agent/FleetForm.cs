@@ -1,6 +1,7 @@
 using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -29,7 +30,7 @@ internal sealed class FleetForm : Form
         _store = store;
         _survey = survey;
         People.Learn(store);
-        Text = "Algosafe — gérer le parc";
+        Text = T("Algosafe — gérer le parc", "Algosafe — manage the fleet");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -40,30 +41,30 @@ internal sealed class FleetForm : Form
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
         layout.Controls.Add(_version);
         var fp = new TextBox { ReadOnly = true, Width = 520, Text = FleetFingerprintDialog.Format(fleet.Fingerprint) };
-        layout.Controls.Add(new Label { AutoSize = true, Text = "Empreinte à saisir sur chaque poste (installation, « Réglages… » ou --parc-empreinte) :" });
+        layout.Controls.Add(new Label { AutoSize = true, Text = T("Empreinte à saisir sur chaque poste (installation, « Réglages… » ou --parc-empreinte) :", "Fingerprint to enter on each PC (setup, \"Settings…\" or --parc-empreinte):") });
         layout.Controls.Add(fp);
 
-        layout.Controls.Add(Title("Réglages pour tout le parc (« Libre » : chaque personne choisit)"));
+        layout.Controls.Add(Title(T("Réglages pour tout le parc (« Libre » : chaque personne choisit)", "Settings for the whole fleet (\"Free\": each person chooses)")));
         layout.Controls.Add(_settings);
-        var save = new Button { Text = "Enregistrer les réglages du parc", AutoSize = true };
-        save.Click += (_, _) => Sign("Réglages enregistrés.", (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
+        var save = new Button { Text = T("Enregistrer les réglages du parc", "Save the fleet settings"), AutoSize = true };
+        save.Click += (_, _) => Sign(T("Réglages enregistrés.", "Settings saved."), (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
         layout.Controls.Add(save);
 
-        layout.Controls.Add(Title("Exceptions par personne (remplacent les réglages du parc pour ces personnes)"));
+        layout.Controls.Add(Title(T("Exceptions par personne (remplacent les réglages du parc pour ces personnes)", "Exceptions per person (replace the fleet settings for these people)")));
         layout.Controls.Add(_exceptions);
-        layout.Controls.Add(Buttons(("Ajouter…", () => EditException(null)), ("Modifier…", () => EditException(SelectedException)), ("Retirer", RemoveException)));
+        layout.Controls.Add(Buttons((T("Ajouter…", "Add…"), () => EditException(null)), (T("Modifier…", "Edit…"), () => EditException(SelectedException)), (T("Retirer", "Remove"), RemoveException)));
 
-        layout.Controls.Add(Title("Installateurs (règlent le parc et valident les mises à jour ; aucun accès aux dossiers)"));
+        layout.Controls.Add(Title(T("Installateurs (règlent le parc et valident les mises à jour ; aucun accès aux dossiers)", "Installers (configure the fleet and approve updates; no access to folders)")));
         layout.Controls.Add(_installers);
-        layout.Controls.Add(Buttons(("Ajouter…", AddInstaller), ("Retirer", RemoveInstaller)));
+        layout.Controls.Add(Buttons((T("Ajouter…", "Add…"), AddInstaller), (T("Retirer", "Remove"), RemoveInstaller)));
 
-        layout.Controls.Add(Title("Postes et autres parcs (d'après les fiches de présence des partages, indicatif)"));
+        layout.Controls.Add(Title(T("Postes et autres parcs (d'après les fiches de présence des partages, indicatif)", "PCs and other fleets (from the presence records on the shares, indicative)")));
         layout.Controls.Add(_posts);
         layout.Controls.Add(_others);
-        layout.Controls.Add(Buttons(("Reprendre ses installateurs et exceptions…", ImportFrom), ("Rattacher ce parc à un autre…", MergeThis)));
+        layout.Controls.Add(Buttons((T("Reprendre ses installateurs et exceptions…", "Take over its installers and exceptions…"), ImportFrom), (T("Rattacher ce parc à un autre…", "Merge this fleet into another…"), MergeThis)));
 
         layout.Controls.Add(_status);
-        var close = new Button { Text = "Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
         layout.Controls.Add(close);
         CancelButton = close;
         Controls.Add(layout);
@@ -89,17 +90,19 @@ internal sealed class FleetForm : Form
         _version.Text = $"Version {r.Sequence} — {r.Change} ({r.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {People.Name(r.SignerSid)})";
         _settings.Value = r.Settings;
         _exceptions.Items.Clear();
-        foreach (var e in r.Exceptions) _exceptions.Items.Add($"{e.Label} ({e.Sids.Count} pers.) : {e.Settings.Describe()}");
+        foreach (var e in r.Exceptions) _exceptions.Items.Add(T($"{e.Label} ({e.Sids.Count} pers.) : {e.Settings.Describe()}", $"{e.Label} ({e.Sids.Count} people): {e.Settings.Describe()}"));
         ShowSurvey();
         _installers.Items.Clear();
-        foreach (var i in r.Installers) _installers.Items.Add($"{People.Name(i.Sid)} — empreinte {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…");
+        foreach (var i in r.Installers) _installers.Items.Add(T($"{People.Name(i.Sid)} — empreinte {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…", $"{People.Name(i.Sid)} — fingerprint {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…"));
     }
 
     private void ShowSurvey()
     {
         var versions = string.Join(", ", _survey.Versions.OrderBy(v => v.Key).Select(v => $"{v.Key} × {v.Value}"));
-        _posts.Text = $"{_survey.Following} poste(s) suivent ce parc" + (versions.Length > 0 ? $" (versions : {versions})" : "")
-                      + $", {_survey.WithoutFleet} sans parc. Autres parcs repérés : {_survey.Others.Count}.";
+        _posts.Text = T($"{_survey.Following} poste(s) suivent ce parc" + (versions.Length > 0 ? $" (versions : {versions})" : "")
+                      + $", {_survey.WithoutFleet} sans parc. Autres parcs repérés : {_survey.Others.Count}.",
+                      $"{_survey.Following} PC(s) follow this fleet" + (versions.Length > 0 ? $" (versions: {versions})" : "")
+                      + $", {_survey.WithoutFleet} without a fleet. Other fleets found: {_survey.Others.Count}.");
         _others.Items.Clear();
         _otherFleets.Clear();
         foreach (var (f, posts) in _survey.Others)
@@ -107,9 +110,9 @@ internal sealed class FleetForm : Form
             FleetDirectory? loaded = null;
             try { loaded = FleetDirectory.Load(f.Path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
             _otherFleets.Add((f, loaded));
-            var who = loaded is null ? "injoignable" : string.Join(", ", loaded.Current.Installers.Select(i => People.Name(i.Sid)));
-            var merged = f.MergedInto == _fleet.Fingerprint ? " — rattaché à ce parc" : f.MergedInto is not null ? " — rattaché à un autre parc" : "";
-            _others.Items.Add($"{f.Path} — {f.Fingerprint[..8]}… — {posts} poste(s) — installateurs : {who}{merged}");
+            var who = loaded is null ? T("injoignable", "unreachable") : string.Join(", ", loaded.Current.Installers.Select(i => People.Name(i.Sid)));
+            var merged = f.MergedInto == _fleet.Fingerprint ? T(" — rattaché à ce parc", " — merged into this fleet") : f.MergedInto is not null ? T(" — rattaché à un autre parc", " — merged into another fleet") : "";
+            _others.Items.Add(T($"{f.Path} — {f.Fingerprint[..8]}… — {posts} poste(s) — installateurs : {who}{merged}", $"{f.Path} — {f.Fingerprint[..8]}… — {posts} PC(s) — installers: {who}{merged}"));
         }
     }
 
@@ -119,26 +122,31 @@ internal sealed class FleetForm : Form
         var target = _others.SelectedIndex >= 0 ? _otherFleets[_others.SelectedIndex].Fleet.Path : "";
         using var dlg = new FleetMergeDialog(target);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (MessageBox.Show(this, $"Rattacher ce parc à {dlg.TargetPath} ?\n\nTous les postes qui suivent ce parc suivront l'autre parc, ses réglages et ses " +
+        if (MessageBox.Show(this, T($"Rattacher ce parc à {dlg.TargetPath} ?\n\nTous les postes qui suivent ce parc suivront l'autre parc, ses réglages et ses " +
                 "installateurs (qui valideront leurs mises à jour). Ce parc ne pourra plus être modifié. Pensez à demander ensuite aux installateurs de " +
-                "l'autre parc de reprendre vos installateurs et exceptions.", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        Sign("Parc rattaché : ses postes passeront à l'autre parc dans l'heure.", (r, k, sid) => FleetRules.MergeInto(_fleet, dlg.Target!, dlg.Fingerprint, k, sid));
+                "l'autre parc de reprendre vos installateurs et exceptions.",
+                $"Merge this fleet into {dlg.TargetPath}?\n\nEvery PC that follows this fleet will follow the other fleet, its settings and its " +
+                "installers (who will approve their updates). This fleet can no longer be changed. Then ask the installers of " +
+                "the other fleet to take over your installers and exceptions."), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        Sign(T("Parc rattaché : ses postes passeront à l'autre parc dans l'heure.", "Fleet merged: its PCs will move to the other fleet within the hour."), (r, k, sid) => FleetRules.MergeInto(_fleet, dlg.Target!, dlg.Fingerprint, k, sid));
         if (_fleet.Current.MergedInto is not null) { MessageBox.Show(this, _status.Text, "Algosafe"); Close(); }
     }
 
     /// <summary>Reprend les installateurs et exceptions d'un parc rattaché à celui-ci.</summary>
     private void ImportFrom()
     {
-        if (_others.SelectedIndex < 0) { _status.Text = "Choisissez d'abord un parc dans la liste."; return; }
+        if (_others.SelectedIndex < 0) { _status.Text = T("Choisissez d'abord un parc dans la liste.", "First choose a fleet in the list."); return; }
         var (f, loaded) = _otherFleets[_others.SelectedIndex];
         if (loaded is null || loaded.Current.MergedInto?.Fingerprint != _fleet.Fingerprint)
-        { _status.Text = "Seul un parc rattaché à celui-ci (par un de ses installateurs) peut être repris."; return; }
+        { _status.Text = T("Seul un parc rattaché à celui-ci (par un de ses installateurs) peut être repris.", "Only a fleet merged into this one (by one of its installers) can be taken over."); return; }
         var newInstallers = loaded.Current.Installers.Where(i => _fleet.Current.Installer(i.Sid) is null).ToList();
-        if (MessageBox.Show(this, $"Reprendre du parc {f.Path} :\n\n• installateurs : {(newInstallers.Count == 0 ? "aucun nouveau" : string.Join(", ", newInstallers.Select(i => People.Name(i.Sid))))}\n" +
-                $"• exceptions : {loaded.Current.Exceptions.Count}\n\nContinuer ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        foreach (var i in newInstallers) Sign($"{People.Name(i.Sid)} est installateur.", (r, k, sid) => FleetRules.AddInstaller(r, i, k, sid));
+        if (MessageBox.Show(this, T($"Reprendre du parc {f.Path} :\n\n• installateurs : {(newInstallers.Count == 0 ? "aucun nouveau" : string.Join(", ", newInstallers.Select(i => People.Name(i.Sid))))}\n" +
+                $"• exceptions : {loaded.Current.Exceptions.Count}\n\nContinuer ?",
+                $"Take over from the fleet {f.Path}:\n\n• installers: {(newInstallers.Count == 0 ? "no new one" : string.Join(", ", newInstallers.Select(i => People.Name(i.Sid))))}\n" +
+                $"• exceptions: {loaded.Current.Exceptions.Count}\n\nContinue?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        foreach (var i in newInstallers) Sign(T($"{People.Name(i.Sid)} est installateur.", $"{People.Name(i.Sid)} is an installer."), (r, k, sid) => FleetRules.AddInstaller(r, i, k, sid));
         if (loaded.Current.Exceptions.Count > 0)
-            Sign("Exceptions reprises.", (r, k, sid) => FleetRules.ImportExceptions(r, loaded.Current, k, sid));
+            Sign(T("Exceptions reprises.", "Exceptions taken over."), (r, k, sid) => FleetRules.ImportExceptions(r, loaded.Current, k, sid));
     }
 
     private FleetException? SelectedException =>
@@ -156,7 +164,7 @@ internal sealed class FleetForm : Form
             _fleet.Append(next);
             Program.Log($"[Parc] Version {next.Sequence} : {next.Change}");
             Show(next);
-            _status.Text = done + " Les agents l'appliqueront dans l'heure.";
+            _status.Text = done + T(" Les agents l'appliqueront dans l'heure.", " The agents will apply it within the hour.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
                                        or ArgumentException or System.Security.Cryptography.CryptographicException)
@@ -173,30 +181,30 @@ internal sealed class FleetForm : Form
         using var dlg = new FleetExceptionDialog(_store, current);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         if (current is not null && !string.Equals(current.Label, dlg.ExceptionName, StringComparison.OrdinalIgnoreCase))
-            Sign("Exception renommée.", (r, k, sid) => FleetRules.SetException(r, current.Label, [], FleetSettings.None, k, sid));
-        Sign($"Exception « {dlg.ExceptionName} » enregistrée.", (r, k, sid) => FleetRules.SetException(r, dlg.ExceptionName, dlg.Sids, dlg.Settings, k, sid));
+            Sign(T("Exception renommée.", "Exception renamed."), (r, k, sid) => FleetRules.SetException(r, current.Label, [], FleetSettings.None, k, sid));
+        Sign(T($"Exception « {dlg.ExceptionName} » enregistrée.", $"Exception \"{dlg.ExceptionName}\" saved."), (r, k, sid) => FleetRules.SetException(r, dlg.ExceptionName, dlg.Sids, dlg.Settings, k, sid));
     }
 
     private void RemoveException()
     {
         if (SelectedException is not { } e) return;
-        if (MessageBox.Show(this, $"Retirer l'exception « {e.Label} » ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        Sign("Exception retirée.", (r, k, sid) => FleetRules.SetException(r, e.Label, [], FleetSettings.None, k, sid));
+        if (MessageBox.Show(this, T($"Retirer l'exception « {e.Label} » ?", $"Remove the exception \"{e.Label}\"?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Sign(T("Exception retirée.", "Exception removed."), (r, k, sid) => FleetRules.SetException(r, e.Label, [], FleetSettings.None, k, sid));
     }
 
     private void AddInstaller()
     {
         using var dlg = new FleetInstallerDialog(_store);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Sign($"{dlg.Installer!.Name} est installateur.", (r, k, sid) => FleetRules.AddInstaller(r, dlg.Installer!, k, sid));
+        Sign(T($"{dlg.Installer!.Name} est installateur.", $"{dlg.Installer!.Name} is an installer."), (r, k, sid) => FleetRules.AddInstaller(r, dlg.Installer!, k, sid));
     }
 
     private void RemoveInstaller()
     {
         if (_installers.SelectedIndex < 0) return;
         var who = _fleet.Current.Installers[_installers.SelectedIndex];
-        if (MessageBox.Show(this, $"Retirer {People.Name(who.Sid)} des installateurs ?", "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        Sign("Installateur retiré.", (r, k, sid) => FleetRules.RemoveInstaller(r, who.Sid, k, sid));
+        if (MessageBox.Show(this, T($"Retirer {People.Name(who.Sid)} des installateurs ?", $"Remove {People.Name(who.Sid)} from the installers?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Sign(T("Installateur retiré.", "Installer removed."), (r, k, sid) => FleetRules.RemoveInstaller(r, who.Sid, k, sid));
     }
 }
 
@@ -208,17 +216,17 @@ internal sealed class SettingsEditor : TableLayoutPanel
     public SettingsEditor(bool forException)
     {
         ColumnCount = 2; AutoSize = true;
-        var free = forException ? "Comme le parc" : "Libre";
-        _offDomain = Box(free, "Autorisées", "Interdites");
-        _offline = Box(free, "Autorisé", "Interdit");
-        _days = Box(free, "7 jours", "14 jours", "30 jours");
-        _paranoid = Box(free, "Imposé", "Interdit");
-        _update = Box(free, "Oui", "Non");
-        Row("Personnes sans domaine :", _offDomain);
-        Row("Disponible hors ligne :", _offline);
-        Row("Durée hors ligne maximale :", _days);
-        Row("Mode parano :", _paranoid);
-        Row("Mises à jour automatiques :", _update);
+        var free = forException ? T("Comme le parc", "As the fleet") : T("Libre", "Free");
+        _offDomain = Box(free, T("Autorisées", "Allowed"), T("Interdites", "Forbidden"));
+        _offline = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
+        _days = Box(free, T("7 jours", "7 days"), T("14 jours", "14 days"), T("30 jours", "30 days"));
+        _paranoid = Box(free, T("Imposé", "Enforced"), T("Interdit", "Forbidden"));
+        _update = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        Row(T("Personnes sans domaine :", "People without a domain:"), _offDomain);
+        Row(T("Disponible hors ligne :", "Available offline:"), _offline);
+        Row(T("Durée hors ligne maximale :", "Maximum offline duration:"), _days);
+        Row(T("Mode parano :", "Paranoid mode:"), _paranoid);
+        Row(T("Mises à jour automatiques :", "Automatic updates:"), _update);
     }
 
     private static ComboBox Box(string free, params string[] choices)
@@ -264,21 +272,21 @@ internal sealed class FleetExceptionDialog : SimpleDialog
     private readonly List<IdentityRecord> _known;
     private readonly SettingsEditor _settings = new(forException: true);
 
-    public FleetExceptionDialog(IdentityStore store, FleetException? current) : base("Exception aux réglages du parc", "Enregistrer")
+    public FleetExceptionDialog(IdentityStore store, FleetException? current) : base(T("Exception aux réglages du parc", "Exception to the fleet settings"), T("Enregistrer", "Save"))
     {
         _known = SafeList(store);
         foreach (var p in _known) _offDomainPeople.Items.Add($"{p.Name} ({p.Sid[..10]}…)");
-        AddRow("Nom :", _label);
-        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = "Personnes, une par ligne : compte du domaine (DOMAINE\\nom) ou identifiant K-… d'une personne sans domaine." });
-        AddRow("Personnes :", _people);
-        var add = new Button { Text = "Ajouter", AutoSize = true, Enabled = _known.Count > 0 };
+        AddRow(T("Nom :", "Name:"), _label);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = T("Personnes, une par ligne : compte du domaine (DOMAINE\\nom) ou identifiant K-… d'une personne sans domaine.", "People, one per line: domain account (DOMAIN\\name) or K-… identifier of a person without a domain.") });
+        AddRow(T("Personnes :", "People:"), _people);
+        var add = new Button { Text = T("Ajouter", "Add"), AutoSize = true, Enabled = _known.Count > 0 };
         add.Click += (_, _) =>
         {
             if (_offDomainPeople.SelectedIndex < 0) return;
             var p = _known[_offDomainPeople.SelectedIndex];
             _people.AppendText((_people.Text.Length == 0 || _people.Text.EndsWith('\n') ? "" : Environment.NewLine) + $"{p.Sid}  # {p.Name}" + Environment.NewLine);
         };
-        AddRow("Sans domaine :", _offDomainPeople, add);
+        AddRow(T("Sans domaine :", "Without a domain:"), _offDomainPeople, add);
         AddFull(_settings);
         if (current is not null)
         {
@@ -300,17 +308,17 @@ internal sealed class FleetExceptionDialog : SimpleDialog
 
     protected override bool Accept()
     {
-        if (ExceptionName.Length == 0) throw new ArgumentException("Donnez un nom à l'exception (par exemple « Équipe de nuit »).");
+        if (ExceptionName.Length == 0) throw new ArgumentException(T("Donnez un nom à l'exception (par exemple « Équipe de nuit »).", "Give the exception a name (for example \"Night shift\")."));
         Sids.Clear();
         foreach (var raw in _people.Lines)
         {
             var line = raw.Split('#')[0].Trim();
             if (line.Length == 0) continue;
-            var sid = OffDomainIdentity.IsKeyId(line) ? line : ShareForm.SidOf(line) ?? throw new ArgumentException($"Compte introuvable : {line}");
+            var sid = OffDomainIdentity.IsKeyId(line) ? line : ShareForm.SidOf(line) ?? throw new ArgumentException(T($"Compte introuvable : {line}", $"Account not found: {line}"));
             if (!Sids.Contains(sid)) Sids.Add(sid);
         }
-        if (Sids.Count == 0) throw new ArgumentException("Indiquez au moins une personne.");
-        if (Settings.IsEmpty) throw new ArgumentException("Choisissez au moins un réglage qui change pour ces personnes.");
+        if (Sids.Count == 0) throw new ArgumentException(T("Indiquez au moins une personne.", "Enter at least one person."));
+        if (Settings.IsEmpty) throw new ArgumentException(T("Choisissez au moins un réglage qui change pour ces personnes.", "Choose at least one setting that changes for these people."));
         return true;
     }
 }
@@ -322,16 +330,18 @@ internal sealed class FleetInstallerDialog : SimpleDialog
     private readonly TextBox _who = new() { Width = 320 };
     private readonly TextBox _fingerprint = new() { Width = 320, CharacterCasing = CharacterCasing.Upper };
 
-    public FleetInstallerDialog(IdentityStore store) : base("Ajouter un installateur", "Ajouter")
+    public FleetInstallerDialog(IdentityStore store) : base(T("Ajouter un installateur", "Add an installer"), T("Ajouter", "Add"))
     {
         _store = store;
-        AddRow("Compte ou identifiant K- :", _who);
-        AddRow("Empreinte lue :", _fingerprint);
+        AddRow(T("Compte ou identifiant K- :", "Account or K- identifier:"), _who);
+        AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = "Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 8 premiers caractères. " +
+            Text = T("Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 8 premiers caractères. " +
                    "Un installateur peut faire installer un programme sur tous les postes : choisissez quelqu'un de confiance.",
+                   "Ask the person to open \"My fingerprint\" in their agent and to read you, aloud, at least the first 8 characters. " +
+                   "An installer can have a program installed on every PC: choose someone you trust."),
         });
     }
 
@@ -340,7 +350,7 @@ internal sealed class FleetInstallerDialog : SimpleDialog
     protected override bool Accept()
     {
         var who = _who.Text.Trim();
-        var sid = OffDomainIdentity.IsKeyId(who) ? who : ShareForm.SidOf(who) ?? throw new ArgumentException("Compte introuvable dans le domaine.");
+        var sid = OffDomainIdentity.IsKeyId(who) ? who : ShareForm.SidOf(who) ?? throw new ArgumentException(T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         Installer = FleetRules.InstallerFromStore(_store, sid, People.Name(sid), _fingerprint.Text);
         return true;
     }
@@ -352,16 +362,18 @@ internal sealed class FleetMergeDialog : SimpleDialog
     private readonly TextBox _path = new() { Width = 360 };
     private readonly TextBox _fingerprint = new() { Width = 360, CharacterCasing = CharacterCasing.Upper };
 
-    public FleetMergeDialog(string path) : base("Rattacher ce parc à un autre", "Rattacher")
+    public FleetMergeDialog(string path) : base(T("Rattacher ce parc à un autre", "Merge this fleet into another"), T("Rattacher", "Merge"))
     {
         _path.Text = path;
-        AddRow("Parc à rejoindre :", _path, Browse(_path, "Dossier .algosafe-parc de l'autre parc"));
-        AddRow("Son empreinte :", _fingerprint);
+        AddRow(T("Parc à rejoindre :", "Fleet to join:"), _path, Browse(_path, T("Dossier .algosafe-parc de l'autre parc", "The other fleet's .algosafe-parc folder")));
+        AddRow(T("Son empreinte :", "Its fingerprint:"), _fingerprint);
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
-            Text = "Demandez l'empreinte à un installateur de l'autre parc (« Gérer le parc… ») et recopiez-en au moins 16 caractères. " +
+            Text = T("Demandez l'empreinte à un installateur de l'autre parc (« Gérer le parc… ») et recopiez-en au moins 16 caractères. " +
                    "Ne vous fiez pas seulement au parc trouvé sur le partage : quelqu'un aurait pu le déposer.",
+                   "Ask an installer of the other fleet for its fingerprint (\"Manage the fleet…\") and copy at least 16 characters of it. " +
+                   "Do not rely only on the fleet found on the share: someone could have put it there."),
         });
     }
 
@@ -373,8 +385,8 @@ internal sealed class FleetMergeDialog : SimpleDialog
     {
         Target = FleetDirectory.Load(TargetPath);
         var expected = Fingerprint.Replace(" ", "").ToUpperInvariant();
-        if (expected.Length < 16) throw new ArgumentException("Recopiez au moins 16 caractères de l'empreinte.");
-        if (!Target.Fingerprint.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidDataException("Ce parc ne correspond pas à l'empreinte donnée.");
+        if (expected.Length < 16) throw new ArgumentException(T("Recopiez au moins 16 caractères de l'empreinte.", "Copy at least 16 characters of the fingerprint."));
+        if (!Target.Fingerprint.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidDataException(T("Ce parc ne correspond pas à l'empreinte donnée.", "This fleet does not match the given fingerprint."));
         return true;
     }
 }
@@ -386,7 +398,7 @@ internal sealed class FleetFingerprintDialog : Form
 
     public FleetFingerprintDialog(FleetDirectory fleet)
     {
-        Text = "Algosafe — réglages du parc créés";
+        Text = T("Algosafe — réglages du parc créés", "Algosafe — fleet settings created");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -396,9 +408,12 @@ internal sealed class FleetFingerprintDialog : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = $"Vous êtes installateur du parc ({fleet.Path}).\n\nPour qu'un poste suive ces réglages et installe les versions que vous validez, " +
+            Text = T($"Vous êtes installateur du parc ({fleet.Path}).\n\nPour qu'un poste suive ces réglages et installe les versions que vous validez, " +
                    "saisissez cette empreinte à son installation (assistant, ou algosafe-agent installer --parc-empreinte), ou dans « Réglages… » " +
                    "pour un poste déjà installé. Gardez-la : elle est aussi affichée dans « Gérer le parc… ».",
+                   $"You are the installer of the fleet ({fleet.Path}).\n\nFor a PC to follow these settings and install the versions you approve, " +
+                   "enter this fingerprint when installing it (wizard, or algosafe-agent installer --parc-empreinte), or in \"Settings…\" " +
+                   "for a PC already installed. Keep it: it is also shown in \"Manage the fleet…\"."),
         });
         layout.Controls.Add(new TextBox { ReadOnly = true, Width = 520, Text = Format(fleet.Fingerprint) });
         var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
