@@ -311,7 +311,17 @@ algosafe parc regler --sans-domaine non --hors-ligne-max 14 --annuaire …    li
 algosafe parc exception "Équipe de nuit" --personnes S-1-5-…,K-… --hors-ligne-max 30 --annuaire …
 algosafe parc installateur ajouter --sid <SID ou K-…> --empreinte <hex lu par la personne> --annuaire …
 algosafe parc afficher --annuaire …
+algosafe parc postes --annuaire …                                           postes et autres parcs repérés
+algosafe parc rattacher --vers <autre .algosafe-parc> --empreinte <hex> --annuaire …   fusion : ce parc rejoint l'autre
+algosafe parc reprendre --depuis <parc rattaché> --annuaire …               reprend ses installateurs et exceptions
 ```
+
+**Repérage et fusion.** Chaque agent dépose une fiche de présence non signée et sans nom dans
+`.algosafe-postes/<id>.json` sur les partages qu'il utilise (version, empreinte du parc suivi, parcs vus ; identifiant =
+SHA-256 tronqué de la personne et du poste), au plus une fois toutes les 20 heures ; les fiches de plus de 90 jours sont
+ignorées. Un parc peut être rattaché à un autre par une dernière version signée (`mergedInto` : emplacement + empreinte
+complète) : les postes qui le suivaient épinglent alors l'autre parc après avoir vérifié son empreinte, et le parc
+rattaché n'accepte plus de version.
 
 **Désinstallation** : « Applications installées » de Windows (entrée Algosafe), menu « Désinstaller Algosafe… » ou
 `algosafe-agent desinstaller`. Identité, clés et partage sont conservés.
