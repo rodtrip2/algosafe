@@ -16,7 +16,10 @@ public static class Lang
     /// <summary>Vrai si l'interface est en anglais.</summary>
     public static bool English => _english ??= Resolve();
 
-    /// <summary>Texte dans la langue de l'interface.</summary>
+    /// <summary>
+    /// Texte dans la langue de l'interface. Les deux textes sont calculés avant l'appel : n'y mettez jamais
+    /// d'action (restauration, suppression…), sinon elle est faite deux fois. Calculez-la avant, dans une variable.
+    /// </summary>
     public static string T(string fr, string en) => English ? en : fr;
 
     /// <summary>Choix enregistré : « fr », « en », ou null (langue de Windows).</summary>

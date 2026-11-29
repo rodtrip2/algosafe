@@ -765,7 +765,9 @@ public static class Program
         if (verb == "vider")
         {
             var days = int.TryParse(a.Option("jours"), out var d) ? d : (int)SecureFolder.DefaultTrashRetention.TotalDays;
-            Console.WriteLine(T($"{folder.PurgeTrash(TimeSpan.FromDays(days))} élément(s) supprimé(s) depuis plus de {days} jours retiré(s) de la corbeille.", $"{folder.PurgeTrash(TimeSpan.FromDays(days))} item(s) deleted more than {days} days ago removed from the recycle bin."));
+            // T() reçoit ses deux textes déjà calculés : l'action doit être faite une seule fois, avant.
+            var purged = folder.PurgeTrash(TimeSpan.FromDays(days));
+            Console.WriteLine(T($"{purged} élément(s) supprimé(s) depuis plus de {days} jours retiré(s) de la corbeille.", $"{purged} item(s) deleted more than {days} days ago removed from the recycle bin."));
             return 0;
         }
         var items = folder.ListTrash();
@@ -784,7 +786,8 @@ public static class Program
         var item = int.TryParse(which, out var n) && n >= 1 && n <= items.Count ? items[n - 1]
             : items.FirstOrDefault(t => string.Equals(t.Name, which, StringComparison.OrdinalIgnoreCase))
               ?? throw new ArgumentException(T($"« {which} » n'est pas dans la corbeille (voir : algosafe corbeille lister).", $"\"{which}\" is not in the recycle bin (see: algosafe corbeille lister)."));
-        Console.WriteLine(T($"Restauré : {folder.RestoreFromTrash(item)}", $"Restored: {folder.RestoreFromTrash(item)}"));
+        var restored = folder.RestoreFromTrash(item);
+        Console.WriteLine(T($"Restauré : {restored}", $"Restored: {restored}"));
         return 0;
     }
 
