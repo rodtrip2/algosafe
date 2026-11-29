@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Algosafe.Core.Crypto;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Backup;
 
@@ -67,19 +68,19 @@ public static class BackupObject
         var plain = new byte[ChunkSize];
         for (ulong index = 0; ; index++)
         {
-            if (ReadFull(input, head) != head.Length) throw new InvalidDataException("Objet de sauvegarde tronqué.");
+            if (ReadFull(input, head) != head.Length) throw new InvalidDataException(T("Objet de sauvegarde tronqué.", "Truncated backup object."));
             bool final = head[0] == 1;
-            if (head[0] > 1) throw new InvalidDataException("Objet de sauvegarde altéré.");
+            if (head[0] > 1) throw new InvalidDataException(T("Objet de sauvegarde altéré.", "Altered backup object."));
             int len = BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(1));
-            if (len < 0 || len > ChunkSize || (!final && len != ChunkSize)) throw new InvalidDataException("Objet de sauvegarde altéré.");
+            if (len < 0 || len > ChunkSize || (!final && len != ChunkSize)) throw new InvalidDataException(T("Objet de sauvegarde altéré.", "Altered backup object."));
             if (ReadFull(input, nonce) != nonce.Length || ReadFull(input, cipher.AsSpan(0, len)) != len || ReadFull(input, tag) != tag.Length)
-                throw new InvalidDataException("Objet de sauvegarde tronqué.");
+                throw new InvalidDataException(T("Objet de sauvegarde tronqué.", "Truncated backup object."));
             try { aes.Decrypt(nonce, cipher.AsSpan(0, len), tag, plain.AsSpan(0, len), Aad(objectHash, index, final)); }
-            catch (AuthenticationTagMismatchException) { throw new InvalidDataException("Objet de sauvegarde altéré."); }
+            catch (AuthenticationTagMismatchException) { throw new InvalidDataException(T("Objet de sauvegarde altéré.", "Altered backup object.")); }
             output.Write(plain, 0, len);
             if (final)
             {
-                if (input.ReadByte() != -1) throw new InvalidDataException("Objet de sauvegarde altéré (données après la fin).");
+                if (input.ReadByte() != -1) throw new InvalidDataException(T("Objet de sauvegarde altéré (données après la fin).", "Altered backup object (data after the end)."));
                 break;
             }
         }

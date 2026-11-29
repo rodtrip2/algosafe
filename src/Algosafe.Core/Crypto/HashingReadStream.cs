@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Crypto;
 
@@ -15,7 +16,7 @@ public sealed class HashingReadStream(Stream inner, bool leaveOpen = true) : Str
     /// <summary>Empreinte de tout ce qui a été lu (à appeler une fois la lecture terminée).</summary>
     public byte[] Hash()
     {
-        if (_done) throw new InvalidOperationException("Empreinte déjà calculée.");
+        if (_done) throw new InvalidOperationException(T("Empreinte déjà calculée.", "Hash already computed."));
         _done = true;
         return _hash.GetHashAndReset();
     }

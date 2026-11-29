@@ -19,6 +19,8 @@ param([Parameter(Mandatory = $true)][ValidateRange(1, 6)][int]$Etape, [string]$N
       [ValidateSet("", "tpm", "cle-de-securite")][string]$Protection = "")
 
 $ErrorActionPreference = "Continue"
+# Les vérifications lisent les messages en français : on les force, quelle que soit la langue de Windows.
+$env:ALGOSAFE_LANGUE = "fr"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $cli = Join-Path $PSScriptRoot "algosafe.exe"
 $commun = Join-Path $PSScriptRoot "essai-sans-domaine"      # « partage » commun aux deux comptes

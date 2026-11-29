@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Updates;
 
@@ -40,15 +41,15 @@ public static class ReleaseRelay
     {
         if (!release.Tag.StartsWith('v') || !release.Assets.TryGetValue(Publisher.ManifestFile, out var url)) return null;
         var manifest = UpdateManifest.FromJson(await download(url));
-        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException($"Version {release.Tag} refusée : {problem}.");
-        if (manifest.ParsedVersion != Version.Parse(release.Tag[1..])) throw new InvalidDataException($"Version {release.Tag} refusée : le manifeste annonce {manifest.Version}.");
+        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException(T($"Version {release.Tag} refusée : {problem}.", $"Version {release.Tag} refused: {problem}."));
+        if (manifest.ParsedVersion != Version.Parse(release.Tag[1..])) throw new InvalidDataException(T($"Version {release.Tag} refusée : le manifeste annonce {manifest.Version}.", $"Version {release.Tag} refused: the manifest announces {manifest.Version}."));
         return manifest.ParsedVersion > installed ? manifest : null;
     }
 
     /// <summary>Validation par un responsable : le manifeste vérifié est signé de sa clé (celle de la liste des services).</summary>
     public static UpdateManifest Endorse(UpdateManifest manifest, SigningKey responsible, string validatedBy)
     {
-        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException("Version refusée : " + problem);
+        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + problem);
         var endorsed = manifest with
         {
             PublisherKey = responsible.PublicKey,
@@ -68,13 +69,13 @@ public static class ReleaseRelay
         Directory.CreateDirectory(staging);
         foreach (var f in manifest.Files)
         {
-            if (!release.Assets.TryGetValue(f.Name, out var url)) throw new InvalidDataException($"{f.Name} n'est pas joint à la version {release.Tag}.");
+            if (!release.Assets.TryGetValue(f.Name, out var url)) throw new InvalidDataException(T($"{f.Name} n'est pas joint à la version {release.Tag}.", $"{f.Name} is not attached to version {release.Tag}."));
             var dest = Path.Combine(staging, f.Name);
             await File.WriteAllBytesAsync(dest, await download(url));
             if (new FileInfo(dest).Length != f.Size || !Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256))
             {
                 Directory.Delete(staging, recursive: true);
-                throw new InvalidDataException($"{f.Name} téléchargé ne correspond pas au manifeste signé : version refusée.");
+                throw new InvalidDataException(T($"{f.Name} téléchargé ne correspond pas au manifeste signé : version refusée.", $"Downloaded {f.Name} does not match the signed manifest: version refused."));
             }
         }
         return staging;
@@ -86,9 +87,9 @@ public static class ReleaseRelay
     /// </summary>
     public static void Deploy(string stagedDir, UpdateManifest manifest, Func<byte[], bool> trusted, string updatesDir)
     {
-        if (Updater.Problem(manifest, trusted) is { } problem) throw new InvalidDataException("Version refusée : " + problem);
+        if (Updater.Problem(manifest, trusted) is { } problem) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + problem);
         if (Publisher.TryReadLatest(updatesDir) is { } latest && latest.ParsedVersion >= manifest.ParsedVersion)
-            throw new InvalidOperationException($"La version {latest.Version} est déjà déployée sur ce partage.");
+            throw new InvalidOperationException(T($"La version {latest.Version} est déjà déployée sur ce partage.", $"Version {latest.Version} is already deployed on this share."));
         var target = Path.Combine(updatesDir, manifest.Version);
         var staging = target + ".envoi";
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
@@ -97,7 +98,7 @@ public static class ReleaseRelay
         {
             var dest = Path.Combine(staging, f.Name);
             File.Copy(Path.Combine(stagedDir, f.Name), dest);
-            if (!Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256)) throw new InvalidDataException($"{f.Name} altéré pendant la copie.");
+            if (!Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256)) throw new InvalidDataException(T($"{f.Name} altéré pendant la copie.", $"{f.Name} altered during the copy."));
         }
         File.WriteAllBytes(Path.Combine(staging, Publisher.ManifestFile), manifest.ToJson());
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);

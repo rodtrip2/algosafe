@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Recovery;
 
@@ -25,7 +26,7 @@ public sealed record RecoveryNotice(
 {
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static RecoveryNotice FromJson(byte[] json) =>
-        JsonSerializer.Deserialize<RecoveryNotice>(json, Json.Options) ?? throw new InvalidDataException("Avis vide.");
+        JsonSerializer.Deserialize<RecoveryNotice>(json, Json.Options) ?? throw new InvalidDataException(T("Avis vide.", "Empty notice."));
     public byte[] SignedBytes() => Primitives.Concat("ALGS-avis-recuperation-v1"u8.ToArray(), (this with { Signature = null }).ToJson());
 }
 
@@ -33,9 +34,9 @@ public sealed record RecoveryNotice(
 public sealed record NoticeReport(string File, RecoveryNotice? Notice, bool Valid, string? Problem)
 {
     public string Describe() => Notice is null || !Valid
-        ? $"Avis non vérifiable ({System.IO.Path.GetFileName(File)}) : {Problem}"
-        : $"{Notice.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — clé « {Notice.Label} » utilisée par {Notice.Account} sur {Notice.Machine} : {Notice.Target}"
-          + (string.IsNullOrWhiteSpace(Notice.Reason) ? "" : $" (motif : {Notice.Reason})");
+        ? T($"Avis non vérifiable ({System.IO.Path.GetFileName(File)}) : {Problem}", $"Unverifiable notice ({System.IO.Path.GetFileName(File)}): {Problem}")
+        : T($"{Notice.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — clé « {Notice.Label} » utilisée par {Notice.Account} sur {Notice.Machine} : {Notice.Target}", $"{Notice.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — key \"{Notice.Label}\" used by {Notice.Account} on {Notice.Machine}: {Notice.Target}")
+          + (string.IsNullOrWhiteSpace(Notice.Reason) ? "" : T($" (motif : {Notice.Reason})", $" (reason: {Notice.Reason})"));
 }
 
 /// <summary>
@@ -77,18 +78,18 @@ public static class RecoveryNotices
     /// </summary>
     public static string? Problem(RecoveryNotice n, FolderJournal journal)
     {
-        if (n.Format != CurrentFormat) return "format inconnu";
-        if (n.FolderId != journal.Current.FolderId) return "avis d'un autre dossier";
+        if (n.Format != CurrentFormat) return T("format inconnu", "unknown format");
+        if (n.FolderId != journal.Current.FolderId) return T("avis d'un autre dossier", "notice from another folder");
         if (!journal.Entries.SelectMany(e => e.Recovery).Any(r => r.PublicKey.AsSpan().SequenceEqual(n.RecoveryPublicKey)))
-            return "clé de récupération inconnue de ce dossier";
-        if (n.Signature is null) return "avis non signé";
+            return T("clé de récupération inconnue de ce dossier", "recovery key unknown to this folder");
+        if (n.Signature is null) return T("avis non signé", "unsigned notice");
         try
         {
             using var rsa = RSA.Create();
             rsa.ImportSubjectPublicKeyInfo(n.RecoveryPublicKey, out _);
-            return rsa.VerifyData(n.SignedBytes(), n.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss) ? null : "signature invalide";
+            return rsa.VerifyData(n.SignedBytes(), n.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss) ? null : T("signature invalide", "invalid signature");
         }
-        catch (CryptographicException) { return "signature invalide"; }
+        catch (CryptographicException) { return T("signature invalide", "invalid signature"); }
     }
 
     /// <summary>Tous les avis du dossier, du plus ancien au plus récent.</summary>

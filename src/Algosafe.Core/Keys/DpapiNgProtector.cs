@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -19,7 +20,7 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
     public static DpapiNgProtector Create() => new();
 
     public string CurrentUserSid { get; } = WindowsIdentity.GetCurrent().User?.Value
-        ?? throw new InvalidOperationException("SID du compte courant introuvable.");
+        ?? throw new InvalidOperationException(T("SID du compte courant introuvable.", "Current account SID not found."));
 
     /// <summary>Dernier code d'erreur Windows (0x8009002C = enveloppe destinée à un autre compte).</summary>
     public int LastStatus { get; private set; }
@@ -27,7 +28,7 @@ public sealed class DpapiNgProtector : IMemberKeyProtector
     public byte[] Protect(string sid, ReadOnlySpan<byte> secret)
     {
         if (!sid.StartsWith("S-1-", StringComparison.Ordinal) || sid.Any(char.IsWhiteSpace))
-            throw new ArgumentException("SID invalide.", nameof(sid));
+            throw new ArgumentException(T("SID invalide.", "Invalid SID."), nameof(sid));
         return ProtectWith("SID=" + sid, secret);
     }
 

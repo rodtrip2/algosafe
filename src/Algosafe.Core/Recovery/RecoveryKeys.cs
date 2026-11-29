@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Algosafe.Core.Crypto;
 using Konscious.Security.Cryptography;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Recovery;
 
@@ -65,7 +66,7 @@ public static class RecoveryKeys
         var kek = DeriveKey(digits, file.Salt, file.Argon2);
         byte[] pkcs8;
         try { pkcs8 = Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Label, file.PublicKey)); }
-        catch (CryptographicException) { throw new UnauthorizedAccessException("Code de récupération incorrect."); }
+        catch (CryptographicException) { throw new UnauthorizedAccessException(T("Code de récupération incorrect.", "Incorrect recovery code.")); }
         finally { CryptographicOperations.ZeroMemory(kek); }
         try
         {
@@ -101,7 +102,7 @@ public static class RecoveryKeys
     {
         var digits = new string(code.Where(c => c != ' ' && c != '-').ToArray());
         if (digits.Length != CodeDigits || !digits.All(char.IsAsciiDigit))
-            throw new UnauthorizedAccessException($"Le code doit comporter {CodeDigits} chiffres.");
+            throw new UnauthorizedAccessException(T($"Le code doit comporter {CodeDigits} chiffres.", $"The code must have {CodeDigits} digits."));
         return digits;
     }
 

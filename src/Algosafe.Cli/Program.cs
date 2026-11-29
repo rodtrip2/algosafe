@@ -8,6 +8,7 @@ using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
 using Algosafe.Core.Updates;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Cli;
 
@@ -112,13 +113,111 @@ public static class Program
           --simulation <SID>     Hors Windows : DPAPI-NG SIMULÉ, NON SÉCURISÉ (tests uniquement)
         """;
 
+    private const string UsageEnglish = """
+        Algosafe, command-line prototype (command and option names are in French)
+
+          algosafe identite creer                        Creates your signing key in the directory
+          algosafe identite afficher                     Shows your SID and your key's fingerprint
+          algosafe identite sans-domaine creer --nom <name> [--annuaire <folder>]
+                                                         PC outside a domain: creates your identity and shows its paper code
+          algosafe identite sans-domaine restaurer --annuaire <folder> --id <K-...>
+                                                         Recovers your identity on a new PC (asks for the paper code)
+          algosafe identite sans-domaine publier --annuaire <folder>
+                                                         Publishes your record in a share's directory (also done when a folder is opened)
+          algosafe identite sans-domaine protection compte-windows|tpm|cle-de-securite [--certificat <thumbprint>]
+                                                         Changes what protects your keys on this PC
+          algosafe recuperation creer --nom <name> --sortie <folder>
+                                                         Creates a recovery key and shows its paper code
+          algosafe dossier creer <folder> [--service <name>]  Recovery keys taken from the department list
+          algosafe dossier creer <folder> --recuperation <x.pub.json> [...] [--service <name>]   (without a department list)
+          algosafe dossier creer <folder> --personnel    Personal folder: no department, personal paper code
+          algosafe dossier code-personnel <folder>       New personal code (the old one will no longer work)
+          algosafe dossier service <folder> [--service <name>]
+                                                         Applies the department list (new manager, other department)
+          algosafe dossier afficher <folder>
+          algosafe dossier ajouter <folder> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex read by the person>] [--jusqu-au YYYY-MM-DD]
+                                                         (lecteur = reader, redacteur = editor, coadmin = co-administrator)
+          algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
+          algosafe dossier retirer <folder> --sid <SID>
+          algosafe dossier transmettre <folder> --sid <SID>
+          algosafe chiffrer <folder> <file> [...] [--dans <subfolder>]
+                                                         Drops encrypted files (<UUID>.sec)
+          algosafe lister <folder>                       Shows the real names, subfolders included
+          algosafe dechiffrer <folder> <path or UUID> --sortie <folder>
+                      [--recuperation <x.prive.json>|personnelle [--motif <text>]]
+                                                         With a recovery key (code requested):
+                                                         a signed notice is left for the administrators
+          algosafe dossier avis <folder>                 Notices of recovery key use
+          algosafe versions lister <folder> <file>
+          algosafe versions restaurer <folder> <file> <number>
+                                                         Previous versions (10 kept); the replaced version stays in the history
+          algosafe corbeille lister|vider <folder> [--jours 90]
+          algosafe corbeille restaurer <folder> <number or name>
+                                                         Folder recycle bin: view, restore, empty (90 days by default)
+          algosafe dossier en-clair <folder> [--chiffrer oui]
+                                                         Files left unencrypted on the share (and encrypt them)
+          algosafe dossier rechiffrer <folder>           Re-encrypts with the current key after a removal
+          algosafe dossier activite <folder> [--jours 30]
+                                                         Signed activity log (who did what)
+          algosafe dossier verifier <folder>             Checks every signature (files, versions, recycle bin,
+                                                         activity log) without changing anything
+
+        Department list (signed by the departments manager):
+          algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
+          algosafe services afficher
+          algosafe services ajouter --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services cadre --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services membre --nom <department> --sid <SID> [--retirer oui]
+          algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
+                     (outgoing departments manager, or two department managers if their key is lost)
+          algosafe services dernier-recours --recuperation <x.pub.json>
+          algosafe services epingler --empreinte <hex>   At deployment: pins the list on this PC (fingerprint from "services creer")
+          --services <folder>    Location of the list (default: .algosafe-services next to the directory)
+
+        Fleet settings (signed by an installer; no access to folders):
+          algosafe parc creer                            Creates the settings; you are the first installer (fingerprint shown)
+          algosafe parc afficher
+          algosafe parc epingler --empreinte <hex>       This PC follows the settings (and the versions approved by the installer)
+          algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre]
+                                                         (oui = yes, non = no, libre = left to each person)
+          algosafe parc exception <name> --personnes <SID or K-...>[,...] [same options] | parc exception <name> --retirer oui
+          algosafe parc installateur ajouter --sid <SID or K-...> --empreinte <hex read by the person>
+          algosafe parc installateur retirer --sid <SID or K-...>
+          algosafe parc postes                           PCs that follow this fleet and other fleets found (presence records)
+          algosafe parc rattacher --vers <.algosafe-parc folder> --empreinte <hex given by its installer>
+                                                         The PCs of this fleet move to the other fleet (no more changes afterwards)
+          algosafe parc reprendre --depuis <.algosafe-parc folder>
+                                                         Takes over installers and exceptions from a fleet attached to this one
+          --parc <folder>        Location of the settings (default: .algosafe-parc next to the directory)
+
+        Encrypted, versioned backup (USB drive):
+          algosafe sauvegarde faire <drive> <folder> [...] [--forcer oui]
+                                                         Snapshot of the folders (already encrypted); stops if more
+                                                         than 20% of the files changed, unless --forcer oui
+          algosafe sauvegarde lister <drive> [...]
+          algosafe sauvegarde restaurer <drive> [...] --vers <folder> [--dossier <UUID>] [--date <yyyy-mm-dd>]
+                      [--code personnel]                 Combines several drives; takes the most recent snapshot
+
+        Updates (on the publisher's PC only, never in the CI):
+          algosafe publication cle --nom <name> --sortie <folder>
+                                                         Creates the publishing key (passphrase requested)
+          algosafe publier <updates folder> --version <x.y.z> --cle <publication.prive.json>
+                      [--notes <text>] <files...>        Publishes a signed version for the agents
+
+        Common options:
+          --annuaire <folder>    Directory of signing keys (default: <parent folder>\.algosafe-annuaire)
+          --simulation <SID>     Outside Windows: SIMULATED DPAPI-NG, NOT SECURE (tests only)
+        Language: set ALGOSAFE_LANGUE=fr or en to override the Windows language.
+        """;
+
     public static int Main(string[] args)
     {
         try
         {
             var a = new Args(args);
             var sent = RecoveryNotices.FlushQueue();
-            if (sent > 0) Console.WriteLine($"{sent} avis de récupération en attente envoyé(s) aux administrateurs.");
+            if (sent > 0) Console.WriteLine(T($"{sent} avis de récupération en attente envoyé(s) aux administrateurs.", $"{sent} pending recovery notice(s) sent to the administrators."));
             switch (a.Positional(0), a.Positional(1))
             {
                 case ("identite", "creer"): return CreateIdentity(a);
@@ -158,18 +257,18 @@ public static class Program
                 case ("parc", "epingler"):
                 {
                     var d = FleetDirectory.PinExplicit(FleetPath(a), PinStore.Default(), a.Require("empreinte"));
-                    Console.WriteLine($"Réglages du parc épinglés sur ce poste ({d.Path}, version {d.Current.Sequence}). L'agent les applique dans l'heure.");
+                    Console.WriteLine(T($"Réglages du parc épinglés sur ce poste ({d.Path}, version {d.Current.Sequence}). L'agent les applique dans l'heure.", $"Fleet settings pinned on this PC ({d.Path}, version {d.Current.Sequence}). The agent applies them within the hour."));
                     return 0;
                 }
                 case ("parc", "regler"): return EditFleet(a, (r, k, me) => FleetRules.SetSettings(r, FleetOptions(a, r.Settings), k, me));
                 case ("parc", "exception"):
                 {
-                    var name = a.RequirePositional(2, "nom de l'exception");
+                    var name = a.RequirePositional(2, T("nom de l'exception", "exception name"));
                     var existing = LoadFleet(a).Current.Exceptions.FirstOrDefault(e => string.Equals(e.Label, name, StringComparison.OrdinalIgnoreCase));
                     if (a.Option("retirer") is "oui" or "1")
                         return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, [], FleetSettings.None, k, me));
                     var sids = a.Option("personnes") is { } list ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-                        : existing?.Sids.ToList() ?? throw new ArgumentException("Option manquante : --personnes.");
+                        : existing?.Sids.ToList() ?? throw new ArgumentException(T("Option manquante : --personnes.", "Missing option: --personnes."));
                     return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, sids, FleetOptions(a, existing?.Settings ?? FleetSettings.None), k, me));
                 }
                 case ("parc", "installateur") when a.Positional(2) == "ajouter":
@@ -187,7 +286,7 @@ public static class Program
                     var merged = FleetDirectory.Load(a.Require("depuis"));
                     var mine = LoadFleet(a);
                     if (merged.Current.MergedInto?.Fingerprint != mine.Fingerprint)
-                        throw new InvalidOperationException("Ce parc n'est pas rattaché au vôtre : seul un parc rattaché par un de ses installateurs peut être repris.");
+                        throw new InvalidOperationException(T("Ce parc n'est pas rattaché au vôtre : seul un parc rattaché par un de ses installateurs peut être repris.", "This fleet is not attached to yours: only a fleet attached by one of its installers can be taken over."));
                     foreach (var i in merged.Current.Installers.Where(i => mine.Current.Installer(i.Sid) is null))
                         EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r, i, k, me));
                     return merged.Current.Exceptions.Count == 0 ? 0 : EditFleet(a, (r, k, me) => FleetRules.ImportExceptions(r, merged.Current, k, me));
@@ -198,7 +297,7 @@ public static class Program
                 {
                     var path = ServicesPath(a);
                     var d = ServiceDirectory.PinExplicit(path, PinStore.Default(), a.Require("empreinte"));
-                    Console.WriteLine($"Liste des services épinglée sur ce poste ({path}, version {d.Current.Sequence}).");
+                    Console.WriteLine(T($"Liste des services épinglée sur ce poste ({path}, version {d.Current.Sequence}).", $"Department list pinned on this PC ({path}, version {d.Current.Sequence})."));
                     return 0;
                 }
                 case ("sauvegarde", "faire"): return BackupFolders(a);
@@ -209,13 +308,13 @@ public static class Program
                 case ("chiffrer", _): return EncryptFiles(a);
                 case ("lister", _): return ListFiles(a);
                 case ("dechiffrer", _): return DecryptFile(a);
-                default: Console.WriteLine(Usage); return a.Positional(0) is null ? 0 : 2;
+                default: Console.WriteLine(English ? UsageEnglish : Usage); return a.Positional(0) is null ? 0 : 2;
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                                        or ArgumentException or IOException or System.Security.Cryptography.CryptographicException)
         {
-            Console.Error.WriteLine("Erreur : " + ex.Message);
+            Console.Error.WriteLine(T("Erreur : ", "Error: ") + ex.Message);
             return 1;
         }
     }
@@ -225,11 +324,11 @@ public static class Program
     private static int CreateIdentity(Args a)
     {
         var protector = Protector(a);
-        var store = Identities(a, a.Option("annuaire") ?? throw new ArgumentException("Précisez --annuaire."));
+        var store = Identities(a, a.Option("annuaire") ?? throw new ArgumentException(T("Précisez --annuaire.", "Specify --annuaire.")));
         var record = store.Create(protector);
-        Console.WriteLine($"Clé de signature créée pour {record.Sid}.");
-        Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
-        Console.WriteLine("Faites vérifier cette empreinte de vive voix par les administrateurs qui vous ajoutent.");
+        Console.WriteLine(T($"Clé de signature créée pour {record.Sid}.", $"Signing key created for {record.Sid}."));
+        Console.WriteLine(T($"Empreinte : {Fingerprint(record.PublicKey)}", $"Fingerprint: {Fingerprint(record.PublicKey)}"));
+        Console.WriteLine(T("Faites vérifier cette empreinte de vive voix par les administrateurs qui vous ajoutent.", "Have the administrators who add you check this fingerprint out loud."));
         return 0;
     }
 
@@ -237,72 +336,72 @@ public static class Program
     {
         var protector = Protector(a);
         var record = new IdentityStore(a.Require("annuaire")).Find(protector.CurrentUserSid)
-            ?? throw new InvalidOperationException("Aucune clé de signature pour ce compte dans cet annuaire.");
-        if (record.Name is not null) Console.WriteLine($"Nom : {record.Name}");
-        Console.WriteLine($"Compte : {record.Sid}");
-        Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
+            ?? throw new InvalidOperationException(T("Aucune clé de signature pour ce compte dans cet annuaire.", "No signing key for this account in this directory."));
+        if (record.Name is not null) Console.WriteLine(T($"Nom : {record.Name}", $"Name: {record.Name}"));
+        Console.WriteLine(T($"Compte : {record.Sid}", $"Account: {record.Sid}"));
+        Console.WriteLine(T($"Empreinte : {Fingerprint(record.PublicKey)}", $"Fingerprint: {Fingerprint(record.PublicKey)}"));
         return 0;
     }
 
     private static int CreateOffDomainIdentity(Args a)
     {
-        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.");
-        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException("Ce compte a déjà une identité sans domaine sur ce poste : " + PcIdentity.DefaultFile);
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.", "The no-domain identity is protected by the Windows account: Windows-only command."));
+        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException(T("Ce compte a déjà une identité sans domaine sur ce poste : ", "This account already has a no-domain identity on this PC: ") + PcIdentity.DefaultFile);
         var (record, local, code) = OffDomainIdentity.Create(a.Require("nom"), new WindowsAccountKeyProtection());
-        Console.WriteLine($"Identité créée : {record.Name} ({record.Sid})");
-        Console.WriteLine($"Empreinte : {Fingerprint(record.PublicKey)}");
+        Console.WriteLine(T($"Identité créée : {record.Name} ({record.Sid})", $"Identity created: {record.Name} ({record.Sid})"));
+        Console.WriteLine(T($"Empreinte : {Fingerprint(record.PublicKey)}", $"Fingerprint: {Fingerprint(record.PublicKey)}"));
         Console.WriteLine();
-        Console.WriteLine("  CODE PAPIER : " + code);
+        Console.WriteLine(T("  CODE PAPIER : ", "  PAPER CODE: ") + code);
         Console.WriteLine();
-        Console.WriteLine("Recopiez ce code sur papier et gardez-le en lieu sûr : il permet de retrouver votre identité sur un autre poste.");
-        Console.WriteLine("Il ne sera plus jamais affiché.");
+        Console.WriteLine(T("Recopiez ce code sur papier et gardez-le en lieu sûr : il permet de retrouver votre identité sur un autre poste.", "Write this code down on paper and keep it somewhere safe: it lets you recover your identity on another PC."));
+        Console.WriteLine(T("Il ne sera plus jamais affiché.", "It will never be shown again."));
         var file = new PcIdentityFile(local, record);
         PcIdentity.Save(file);
-        if (a.Option("annuaire") is { } dir) { new IdentityStore(dir).PublishOffDomain(record); Console.WriteLine("Fiche publiée dans " + dir); }
-        else Console.WriteLine("La fiche sera publiée dans l'annuaire du partage à l'ouverture de votre premier dossier.");
+        if (a.Option("annuaire") is { } dir) { new IdentityStore(dir).PublishOffDomain(record); Console.WriteLine(T("Fiche publiée dans ", "Record published in ") + dir); }
+        else Console.WriteLine(T("La fiche sera publiée dans l'annuaire du partage à l'ouverture de votre premier dossier.", "The record will be published in the share's directory when you open your first folder."));
         return 0;
     }
 
     private static int RestoreOffDomainIdentity(Args a)
     {
-        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.");
-        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException("Ce compte a déjà une identité sans domaine sur ce poste : " + PcIdentity.DefaultFile);
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.", "The no-domain identity is protected by the Windows account: Windows-only command."));
+        if (PcIdentity.HasOffDomainIdentity) throw new InvalidOperationException(T("Ce compte a déjà une identité sans domaine sur ce poste : ", "This account already has a no-domain identity on this PC: ") + PcIdentity.DefaultFile);
         var id = a.Require("id");
-        var record = new IdentityStore(a.Require("annuaire")).Find(id) ?? throw new InvalidOperationException($"Aucune fiche {id} dans cet annuaire.");
+        var record = new IdentityStore(a.Require("annuaire")).Find(id) ?? throw new InvalidOperationException(T($"Aucune fiche {id} dans cet annuaire.", $"No record {id} in this directory."));
         // Le code est lu au clavier, jamais en argument (il resterait dans l'historique).
-        var local = OffDomainIdentity.Restore(record, Passphrase($"Code papier de {record.Name} : "), new WindowsAccountKeyProtection());
+        var local = OffDomainIdentity.Restore(record, Passphrase(T($"Code papier de {record.Name} : ", $"Paper code for {record.Name}: ")), new WindowsAccountKeyProtection());
         PcIdentity.Save(new PcIdentityFile(local, record));
-        Console.WriteLine($"Identité retrouvée sur ce poste : {record.Name} ({record.Sid}).");
+        Console.WriteLine(T($"Identité retrouvée sur ce poste : {record.Name} ({record.Sid}).", $"Identity recovered on this PC: {record.Name} ({record.Sid})."));
         return 0;
     }
 
     private static int PublishOffDomainIdentity(Args a)
     {
-        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Commande réservée à Windows.");
-        var file = PcIdentityFile.Load(PcIdentity.DefaultFile) ?? throw new InvalidOperationException("Pas d'identité sans domaine sur ce poste.");
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("Commande réservée à Windows.", "Windows-only command."));
+        var file = PcIdentityFile.Load(PcIdentity.DefaultFile) ?? throw new InvalidOperationException(T("Pas d'identité sans domaine sur ce poste.", "No no-domain identity on this PC."));
         new IdentityStore(a.Require("annuaire")).PublishOffDomain(file.Public);
-        Console.WriteLine($"Fiche de {file.Public.Name} ({file.Public.Sid}) publiée.");
+        Console.WriteLine(T($"Fiche de {file.Public.Name} ({file.Public.Sid}) publiée.", $"Record of {file.Public.Name} ({file.Public.Sid}) published."));
         return 0;
     }
 
     private static int ChangeOffDomainProtection(Args a)
     {
-        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Commande réservée à Windows.");
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("Commande réservée à Windows.", "Windows-only command."));
         ILocalKeyProtection to = a.RequirePositional(3, "protection") switch
         {
             "compte-windows" => new WindowsAccountKeyProtection(),
-            "tpm" => TpmKeyProtection.IsAvailable() ? new TpmKeyProtection() : throw new InvalidOperationException("Aucune puce TPM utilisable sur ce poste."),
+            "tpm" => TpmKeyProtection.IsAvailable() ? new TpmKeyProtection() : throw new InvalidOperationException(T("Aucune puce TPM utilisable sur ce poste.", "No usable TPM chip on this PC.")),
             "cle-de-securite" => new SmartCardKeyProtection(a.Option("certificat")
                 ?? SmartCardKeyProtection.Candidates() switch
                 {
                     [var only] => only.Thumbprint,
-                    [] => throw new InvalidOperationException("Aucune clé de sécurité trouvée (certificat RSA sur carte à puce, ex. YubiKey PIV 9d)."),
-                    var many => throw new ArgumentException("Plusieurs certificats : précisez --certificat parmi " + string.Join(", ", many.Select(c => $"{c.Thumbprint} ({c.Subject})"))),
+                    [] => throw new InvalidOperationException(T("Aucune clé de sécurité trouvée (certificat RSA sur carte à puce, ex. YubiKey PIV 9d).", "No security key found (RSA certificate on a smart card, e.g. YubiKey PIV 9d).")),
+                    var many => throw new ArgumentException(T("Plusieurs certificats : précisez --certificat parmi ", "Several certificates: specify --certificat among ") + string.Join(", ", many.Select(c => $"{c.Thumbprint} ({c.Subject})"))),
                 }),
-            var other => throw new ArgumentException($"Protection inconnue : {other}."),
+            var other => throw new ArgumentException(T($"Protection inconnue : {other}.", $"Unknown protection: {other}.")),
         };
         PcIdentity.ChangeProtection(to);
-        Console.WriteLine($"Clés de votre identité désormais protégées par : {to.Kind}.");
+        Console.WriteLine(T($"Clés de votre identité désormais protégées par : {to.Kind}.", $"Your identity keys are now protected by: {to.Kind}."));
         return 0;
     }
 
@@ -315,13 +414,13 @@ public static class Program
         var baseName = Path.Combine(dir, SafeFileName(name));
         File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, JsonOptions));
         File.WriteAllText(baseName + ".prive.json", JsonSerializer.Serialize(priv, JsonOptions));
-        Console.WriteLine($"Clé de récupération « {name} » créée :");
-        Console.WriteLine($"  publique : {baseName}.pub.json   (à donner aux créateurs de dossiers)");
-        Console.WriteLine($"  privée   : {baseName}.prive.json (inutilisable sans le code)");
+        Console.WriteLine(T($"Clé de récupération « {name} » créée :", $"Recovery key \"{name}\" created:"));
+        Console.WriteLine(T($"  publique : {baseName}.pub.json   (à donner aux créateurs de dossiers)", $"  public:  {baseName}.pub.json   (give it to folder creators)"));
+        Console.WriteLine(T($"  privée   : {baseName}.prive.json (inutilisable sans le code)", $"  private: {baseName}.prive.json (useless without the code)"));
         Console.WriteLine();
-        Console.WriteLine("  CODE PAPIER : " + code);
+        Console.WriteLine(T("  CODE PAPIER : ", "  PAPER CODE: ") + code);
         Console.WriteLine();
-        Console.WriteLine("Recopiez ce code sur papier et remettez-le au détenteur. Il ne sera plus jamais affiché.");
+        Console.WriteLine(T("Recopiez ce code sur papier et remettez-le au détenteur. Il ne sera plus jamais affiché.", "Write this code down on paper and hand it to the holder. It will never be shown again."));
         return 0;
     }
 
@@ -329,17 +428,17 @@ public static class Program
 
     private static int CreateFolder(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, folder);
         var explicitRecovery = a.Options("recuperation").Select(ReadPublic).ToList();
         var services = explicitRecovery.Count == 0 || a.Flag("personnel") ? LoadServices(a, folder) : null;
         if (!a.Flag("personnel") && explicitRecovery.Count == 0 && services is null)
-            throw new ArgumentException("Aucune liste des services trouvée : précisez --services, ou donnez les clés de récupération avec --recuperation.");
+            throw new ArgumentException(T("Aucune liste des services trouvée : précisez --services, ou donnez les clés de récupération avec --recuperation.", "No department list found: specify --services, or give the recovery keys with --recuperation."));
         var created = FolderCreation.Create(folder, protector, Identities(a, folder), PinStore.Default(), services,
             a.Option("service"), a.Flag("personnel"), explicitRecovery);
         if (created.Service is not null && explicitRecovery.Count == 0)
-            Console.WriteLine($"Service {created.Service} : récupération par {string.Join(", ", created.Recovery.Select(r => r.Label))}.");
-        Console.WriteLine($"Dossier Algosafe créé ({created.FolderId}). Vous en êtes le propriétaire.");
+            Console.WriteLine(T($"Service {created.Service} : récupération par {string.Join(", ", created.Recovery.Select(r => r.Label))}.", $"Department {created.Service}: recovery by {string.Join(", ", created.Recovery.Select(r => r.Label))}."));
+        Console.WriteLine(T($"Dossier Algosafe créé ({created.FolderId}). Vous en êtes le propriétaire.", $"Algosafe folder created ({created.FolderId}). You are its owner."));
         if (created.PersonalCode is not null) PrintPersonalCode(created.PersonalCode, created.Recovery.Count > 1);
         return 0;
     }
@@ -347,22 +446,22 @@ public static class Program
     private static void PrintPersonalCode(string code, bool lastResort)
     {
         Console.WriteLine();
-        Console.WriteLine("  CODE PERSONNEL : " + code);
+        Console.WriteLine(T("  CODE PERSONNEL : ", "  PERSONAL CODE: ") + code);
         Console.WriteLine();
-        Console.WriteLine("Recopiez ce code sur papier et gardez-le chez vous : lui seul vous rendra vos fichiers si votre compte");
-        Console.WriteLine("est perdu. Il ne sera plus jamais affiché." + (lastResort
-            ? " La clé de dernier recours de la direction peut aussi l'ouvrir, sur une procédure écrite (vous en seriez averti)."
+        Console.WriteLine(T("Recopiez ce code sur papier et gardez-le chez vous : lui seul vous rendra vos fichiers si votre compte", "Write this code down on paper and keep it at home: only it will give you back your files if your account"));
+        Console.WriteLine(T("est perdu. Il ne sera plus jamais affiché.", "is lost. It will never be shown again.") + (lastResort
+            ? T(" La clé de dernier recours de la direction peut aussi l'ouvrir, sur une procédure écrite (vous en seriez averti).", " Management's last-resort key can also open it, under a written procedure (you would be told).")
             : ""));
     }
 
     /// <summary>Nouveau code personnel : nouvelle version de clé, l'ancien code n'ouvre plus les fichiers écrits ensuite.</summary>
     private static int NewPersonalCode(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
-        if (journal.Current.Service is not null) throw new InvalidOperationException("Ce dossier est rattaché à un service : ses clés de récupération viennent de la liste des services.");
-        if (journal.Current.Member(protector.CurrentUserSid)?.Role != Role.Owner) throw new UnauthorizedAccessException("Seul le propriétaire change le code personnel.");
+        if (journal.Current.Service is not null) throw new InvalidOperationException(T("Ce dossier est rattaché à un service : ses clés de récupération viennent de la liste des services.", "This folder belongs to a department: its recovery keys come from the department list."));
+        if (journal.Current.Member(protector.CurrentUserSid)?.Role != Role.Owner) throw new UnauthorizedAccessException(T("Seul le propriétaire change le code personnel.", "Only the owner can change the personal code."));
         var lastResort = LoadServices(a, folder)?.Current.LastResort;
         var (pub, priv, code) = PersonalFolder.NewKey(Environment.UserName);
         using var key = Identities(a, folder).OpenOwn(protector);
@@ -378,34 +477,35 @@ public static class Program
 
     private static int ShowFolder(Args a)
     {
-        var journal = LoadJournal(a.RequirePositional(2, "dossier"));
+        var journal = LoadJournal(a.RequirePositional(2, T("dossier", "folder")));
         var c = journal.Current;
-        Console.WriteLine($"Dossier {c.FolderId}" + (c.Service is null ? " (personnel)" : $" — service {c.Service}"));
-        Console.WriteLine($"Version de clé {c.KeyVersion}, {journal.Entries.Count} entrée(s) de journal vérifiée(s).");
-        Console.WriteLine("Membres :");
+        Console.WriteLine(T($"Dossier {c.FolderId}", $"Folder {c.FolderId}") + (c.Service is null ? T(" (personnel)", " (personal)") : T($" — service {c.Service}", $" — department {c.Service}")));
+        Console.WriteLine(T($"Version de clé {c.KeyVersion}, {journal.Entries.Count} entrée(s) de journal vérifiée(s).", $"Key version {c.KeyVersion}, {journal.Entries.Count} journal entries verified."));
+        Console.WriteLine(T("Membres :", "Members:"));
         foreach (var m in c.Members.OrderBy(m => m.Role))
-            Console.WriteLine($"  {m.Role.ToFrench(),-18} {m.Sid}  empreinte {Fingerprint(m.SigningPublicKey)[..19]}…{(m.Expires is { } end ? $"  jusqu'au {end.LocalDateTime:dd/MM/yyyy HH:mm}" : "")}");
-        Console.WriteLine("Clés de récupération :");
+            Console.WriteLine($"  {m.Role.ToDisplay(),-18} {m.Sid}  {T("empreinte", "fingerprint")} {Fingerprint(m.SigningPublicKey)[..19]}…{(m.Expires is { } end ? T($"  jusqu'au {end.LocalDateTime:dd/MM/yyyy HH:mm}", $"  until {end.LocalDateTime:yyyy-MM-dd HH:mm}") : "")}");
+        Console.WriteLine(T("Clés de récupération :", "Recovery keys:"));
         foreach (var r in c.Recovery) Console.WriteLine($"  {r.Label}");
         return 0;
     }
 
     private static int AddMember(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var sid = a.Require("sid");
         var role = ParseRole(a.Require("role"));
         var protector = Protector(a, folder);
         var identities = Identities(a, folder);
-        var member = identities.Find(sid) ?? throw new InvalidOperationException($"{sid} n'a pas encore de clé de signature dans l'annuaire.");
+        var member = identities.Find(sid) ?? throw new InvalidOperationException(T($"{sid} n'a pas encore de clé de signature dans l'annuaire.", $"{sid} has no signing key in the directory yet."));
         if (a.Option("empreinte") is { } spoken && !FolderAccess.FingerprintMatches(member.PublicKey, spoken))
-            throw new UnauthorizedAccessException($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(member.PublicKey)} : elle ne correspond pas. Ne l'ajoutez pas.");
+            throw new UnauthorizedAccessException(T($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(member.PublicKey)} : elle ne correspond pas. Ne l'ajoutez pas.", $"The fingerprint of {sid} in the directory is {Fingerprint(member.PublicKey)}: it does not match. Do not add this person."));
         var journal = LoadJournal(folder);
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
         var until = a.Option("jusqu-au") is { } d ? EndOfDay(d) : (DateTimeOffset?)null;
         journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key, until));
-        Console.WriteLine($"{sid} : {role.ToFrench()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}");
+        Console.WriteLine(T($"{sid} : {role.ToDisplay()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}",
+            $"{sid}: {role.ToDisplay()}{(until is { } u2 ? $" until {u2.LocalDateTime:yyyy-MM-dd}" : "")}. Fingerprint of their key: {Fingerprint(member.PublicKey)}"));
         return 0;
     }
 
@@ -413,14 +513,14 @@ public static class Program
     private static DateTimeOffset EndOfDay(string date)
     {
         if (!DateTime.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day))
-            throw new ArgumentException("Date attendue au format AAAA-MM-JJ.");
+            throw new ArgumentException(T("Date attendue au format AAAA-MM-JJ.", "Date expected in YYYY-MM-DD format."));
         var end = DateTime.SpecifyKind(day.Date.AddDays(1).AddMinutes(-1), DateTimeKind.Local);
         return new DateTimeOffset(end);
     }
 
     private static int SetExpiry(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var sid = a.Require("sid");
         var date = a.Require("date");
         var protector = Protector(a, folder);
@@ -428,13 +528,13 @@ public static class Program
         using var key = Identities(a, folder).OpenOwn(protector);
         DateTimeOffset? until = date is "aucune" or "non" ? null : EndOfDay(date);
         journal.Append(FolderKeys.SetExpiry(journal.Current, sid, until, protector, key));
-        Console.WriteLine(until is { } u ? $"{sid} : accès jusqu'au {u.LocalDateTime:dd/MM/yyyy} (retiré ensuite par l'agent d'un administrateur)." : $"{sid} : accès sans date de fin.");
+        Console.WriteLine(until is { } u ? T($"{sid} : accès jusqu'au {u.LocalDateTime:dd/MM/yyyy} (retiré ensuite par l'agent d'un administrateur).", $"{sid}: access until {u.LocalDateTime:yyyy-MM-dd} (then removed by an administrator's agent).") : T($"{sid} : accès sans date de fin.", $"{sid}: access with no end date."));
         return 0;
     }
 
     private static int RemoveMember(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var sid = a.Require("sid");
         var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
@@ -443,18 +543,18 @@ public static class Program
         var (record, newRing) = FolderKeys.RemoveMember(journal.Current, ring, sid, protector, key);
         newRing.Dispose();
         journal.Append(record);
-        Console.WriteLine($"{sid} retiré. Nouvelle version de clé : {record.KeyVersion}. L'agent d'un administrateur rechiffre ensuite les fichiers existants (ou : algosafe dossier rechiffrer).");
+        Console.WriteLine(T($"{sid} retiré. Nouvelle version de clé : {record.KeyVersion}. L'agent d'un administrateur rechiffre ensuite les fichiers existants (ou : algosafe dossier rechiffrer).", $"{sid} removed. New key version: {record.KeyVersion}. An administrator's agent then re-encrypts the existing files (or: algosafe dossier rechiffrer)."));
         return 0;
     }
 
     private static int Transfer(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, folder);
         var journal = LoadJournal(folder);
         using var key = Identities(a, folder).OpenOwn(protector);
         journal.Append(FolderKeys.TransferOwnership(journal.Current, a.Require("sid"), protector, key));
-        Console.WriteLine("Propriété transmise. Vous êtes maintenant co-administrateur.");
+        Console.WriteLine(T("Propriété transmise. Vous êtes maintenant co-administrateur.", "Ownership transferred. You are now a co-administrator."));
         return 0;
     }
 
@@ -462,13 +562,13 @@ public static class Program
 
     private static int EncryptFiles(Args a)
     {
-        var path = a.RequirePositional(1, "dossier");
+        var path = a.RequirePositional(1, T("dossier", "folder"));
         var files = a.PositionalFrom(2);
-        if (files.Count == 0) throw new ArgumentException("Aucun fichier à chiffrer.");
+        if (files.Count == 0) throw new ArgumentException(T("Aucun fichier à chiffrer.", "No file to encrypt."));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         var me = journal.Current.Member(protector.CurrentUserSid);
-        if (me is null || !me.Role.CanWrite()) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
+        if (me is null || !me.Role.CanWrite()) throw new UnauthorizedAccessException(T("Vous n'avez pas le droit d'écrire dans ce dossier.", "You are not allowed to write in this folder."));
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
             Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
         var (_, existing) = folder.Scan();
@@ -478,7 +578,7 @@ public static class Program
         foreach (var part in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             parent = FolderPaths.Combine(parent, part);
-            if (folder.FindDirectory(parent) is null) { folder.CreateDirectory(parent); Console.WriteLine($"[dossier] {parent}"); }
+            if (folder.FindDirectory(parent) is null) { folder.CreateDirectory(parent); Console.WriteLine(T($"[dossier] {parent}", $"[folder] {parent}")); }
         }
         foreach (var file in files)
         {
@@ -493,24 +593,24 @@ public static class Program
 
     private static int ListFiles(Args a)
     {
-        var path = a.RequirePositional(1, "dossier");
+        var path = a.RequirePositional(1, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
         var errors = new List<string>();
         var (dirs, files) = folder.Scan(errors);
         foreach (var d in dirs.OrderBy(d => d.Path, StringComparer.OrdinalIgnoreCase))
-            Console.WriteLine($"[dossier] {d.Path}  ({Path.GetRelativePath(path, d.PhysicalPath)})");
+            Console.WriteLine(T($"[dossier] {d.Path}  ({Path.GetRelativePath(path, d.PhysicalPath)})", $"[folder] {d.Path}  ({Path.GetRelativePath(path, d.PhysicalPath)})"));
         foreach (var e in files.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
-            Console.WriteLine($"{e.Name,-40} {e.Length,12:N0} o  v{e.KeyVersion}  {e.AuthorSid ?? "auteur inconnu"}  ({Path.GetRelativePath(path, e.SecPath)})");
-        foreach (var err in errors) Console.WriteLine($"illisible : {err}");
+            Console.WriteLine($"{e.Name,-40} {e.Length,12:N0} {T("o", "B")}  v{e.KeyVersion}  {e.AuthorSid ?? T("auteur inconnu", "unknown author")}  ({Path.GetRelativePath(path, e.SecPath)})");
+        foreach (var err in errors) Console.WriteLine(T($"illisible : {err}", $"unreadable: {err}"));
         return 0;
     }
 
     private static int DecryptFile(Args a)
     {
-        var path = a.RequirePositional(1, "dossier");
-        var target = a.RequirePositional(2, "nom ou UUID").Replace('\\', '/');
+        var path = a.RequirePositional(1, T("dossier", "folder"));
+        var target = a.RequirePositional(2, T("nom ou UUID", "name or UUID")).Replace('\\', '/');
         var outDir = a.Require("sortie");
         var journal = LoadJournal(path);
 
@@ -522,7 +622,7 @@ public static class Program
         {
             var priv = recoveryPath == "personnelle" ? PersonalFolder.LoadPrivate(path)
                 : JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(recoveryPath), JsonOptions)!;
-            Console.Write($"Code de récupération « {priv.Label} » : ");
+            Console.Write(T($"Code de récupération « {priv.Label} » : ", $"Recovery code \"{priv.Label}\": "));
             var code = a.Option("code") ?? Console.ReadLine() ?? "";
             Console.WriteLine();
             recoveryKey = RecoveryKeys.Open(priv, code);
@@ -538,14 +638,14 @@ public static class Program
             ? files.FirstOrDefault(e => e.FileId == g)
             : files.FirstOrDefault(e => FolderPaths.Same(e.Name, target))
               ?? files.SingleOrDefault(e => FolderPaths.Same(e.Leaf, target)); // nom seul, s'il est unique
-        if (entry is null) throw new FileNotFoundException("Fichier introuvable : " + target);
+        if (entry is null) throw new FileNotFoundException(T("Fichier introuvable : ", "File not found: ") + target);
         if (recoveryKey is not null)
         {
             // L'avis part (ou attend sur le poste) AVANT tout déchiffrement de contenu.
             var notice = RecoveryNotices.Create(journal.Current.FolderId, recoveryKey, recoveryLabel!, entry.Name, a.Option("motif"));
             Console.WriteLine(RecoveryNotices.Deliver(path, notice)
-                ? "Clé de récupération utilisée : un avis signé a été déposé pour les administrateurs du dossier."
-                : "Clé de récupération utilisée : dossier injoignable, l'avis partira à la prochaine utilisation de l'outil.");
+                ? T("Clé de récupération utilisée : un avis signé a été déposé pour les administrateurs du dossier.", "Recovery key used: a signed notice was left for the folder's administrators.")
+                : T("Clé de récupération utilisée : dossier injoignable, l'avis partira à la prochaine utilisation de l'outil.", "Recovery key used: folder unreachable, the notice will be sent the next time the tool is used."));
         }
         Directory.CreateDirectory(outDir);
         var tmp = Path.Combine(outDir, $".{Guid.NewGuid():N}.tmp");
@@ -559,31 +659,31 @@ public static class Program
         var dest = Path.Combine(outDir, SafeFileName(info.Leaf));
         File.Move(tmp, dest, overwrite: true);
         File.SetLastWriteTimeUtc(dest, info.Modified.UtcDateTime);
-        Console.WriteLine($"Déchiffré : {dest} (auteur {info.AuthorSid}, signature vérifiée)");
+        Console.WriteLine(T($"Déchiffré : {dest} (auteur {info.AuthorSid}, signature vérifiée)", $"Decrypted: {dest} (author {info.AuthorSid}, signature verified)"));
         return 0;
     }
 
     private static int PlainFiles(Args a)
     {
-        var path = a.RequirePositional(2, "dossier");
+        var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         bool encrypt = a.Option("chiffrer") is "oui";
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
             encrypt ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
         var plain = folder.FindPlainFiles();
-        if (plain.Count == 0) { Console.WriteLine("Aucun fichier en clair sur le partage."); return 0; }
+        if (plain.Count == 0) { Console.WriteLine(T("Aucun fichier en clair sur le partage.", "No unencrypted file on the share.")); return 0; }
         foreach (var p in plain)
         {
-            if (encrypt) { folder.EncryptPlainFile(p); Console.WriteLine($"chiffré et retiré : {p.LogicalPath}"); }
-            else Console.WriteLine($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})");
+            if (encrypt) { folder.EncryptPlainFile(p); Console.WriteLine(T($"chiffré et retiré : {p.LogicalPath}", $"encrypted and removed: {p.LogicalPath}")); }
+            else Console.WriteLine(T($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})", $"UNENCRYPTED: {p.LogicalPath}  ({p.Length:N0} B, {p.PhysicalPath})"));
         }
         return encrypt ? 0 : 1;
     }
 
     private static int ShowActivity(Args a)
     {
-        var path = a.RequirePositional(2, "dossier");
+        var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
@@ -591,71 +691,71 @@ public static class Program
         var rejected = new List<string>();
         foreach (var e in folder.ReadActivity(DateTimeOffset.UtcNow.AddDays(-days), rejected).AsEnumerable().Reverse())
             Console.WriteLine($"{e.At.LocalDateTime:dd/MM/yyyy HH:mm}  {e.Sid}  {e.Describe()}");
-        foreach (var r in rejected) Console.WriteLine($"ignoré : {r}");
+        foreach (var r in rejected) Console.WriteLine(T($"ignoré : {r}", $"ignored: {r}"));
         return 0;
     }
 
     private static int VerifyFolder(Args a)
     {
-        var path = a.RequirePositional(2, "dossier");
+        var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path); // le journal de clés est vérifié (chaîne et signatures) au chargement
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), null, protector.CurrentUserSid);
         var r = folder.Verify();
-        foreach (var p in r.Problems) Console.WriteLine($"PROBLÈME : {p}");
-        Console.WriteLine($"Journal de clés : {journal.Entries.Count} entrée(s), chaîne et signatures valides.");
-        Console.WriteLine($"Vérifiés : {r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille, {r.ActivityEntries} événement(s) d'activité.");
-        Console.WriteLine(r.Ok ? "Aucun problème." : $"{r.Problems.Count} problème(s).");
+        foreach (var p in r.Problems) Console.WriteLine(T($"PROBLÈME : {p}", $"PROBLEM: {p}"));
+        Console.WriteLine(T($"Journal de clés : {journal.Entries.Count} entrée(s), chaîne et signatures valides.", $"Key journal: {journal.Entries.Count} entries, chain and signatures valid."));
+        Console.WriteLine(T($"Vérifiés : {r.Files} fichier(s), {r.Versions} version(s) précédente(s), {r.TrashFiles} fichier(s) en corbeille, {r.ActivityEntries} événement(s) d'activité.", $"Verified: {r.Files} file(s), {r.Versions} previous version(s), {r.TrashFiles} file(s) in the recycle bin, {r.ActivityEntries} activity event(s)."));
+        Console.WriteLine(r.Ok ? T("Aucun problème.", "No problem.") : T($"{r.Problems.Count} problème(s).", $"{r.Problems.Count} problem(s)."));
         return r.Ok ? 0 : 1;
     }
 
     private static int Reencrypt(Args a)
     {
-        var path = a.RequirePositional(2, "dossier");
+        var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
         var below = journal.RevokedBelow();
-        if (below == 0) { Console.WriteLine("Aucun accès retiré : rien à rechiffrer."); return 0; }
+        if (below == 0) { Console.WriteLine(T("Aucun accès retiré : rien à rechiffrer.", "No access removed: nothing to re-encrypt.")); return 0; }
         var r = folder.ReencryptOldFiles(below);
-        foreach (var e in r.Errors) Console.WriteLine($"non rechiffré : {e}");
-        Console.WriteLine($"{r.Done} élément(s) rechiffré(s) avec la clé v{journal.Current.KeyVersion} ; {r.Remaining} restant(s).");
+        foreach (var e in r.Errors) Console.WriteLine(T($"non rechiffré : {e}", $"not re-encrypted: {e}"));
+        Console.WriteLine(T($"{r.Done} élément(s) rechiffré(s) avec la clé v{journal.Current.KeyVersion} ; {r.Remaining} restant(s).", $"{r.Done} item(s) re-encrypted with key v{journal.Current.KeyVersion}; {r.Remaining} remaining."));
         return r.Remaining == 0 ? 0 : 1;
     }
 
     private static int Versions(Args a)
     {
         var restore = a.Positional(1) == "restaurer";
-        var path = a.RequirePositional(2, "dossier");
-        var name = a.RequirePositional(3, "fichier").Replace('\\', '/');
+        var path = a.RequirePositional(2, T("dossier", "folder"));
+        var name = a.RequirePositional(3, T("fichier", "file")).Replace('\\', '/');
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
             restore ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
         var file = folder.List().FirstOrDefault(e => FolderPaths.Same(e.Name, name))
-            ?? throw new ArgumentException($"« {name} » n'est pas dans ce dossier (voir : algosafe lister).");
+            ?? throw new ArgumentException(T($"« {name} » n'est pas dans ce dossier (voir : algosafe lister).", $"\"{name}\" is not in this folder (see: algosafe lister)."));
         var versions = folder.ListVersions(file.FileId);
         if (!restore)
         {
-            if (versions.Count == 0) { Console.WriteLine("Aucune version précédente."); return 0; }
+            if (versions.Count == 0) { Console.WriteLine(T("Aucune version précédente.", "No previous version.")); return 0; }
             for (int i = 0; i < versions.Count; i++)
             {
                 var v = versions[i];
-                Console.WriteLine($"{i + 1,3}. remplacée le {v.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm}  {v.Length:N0} o  {v.AuthorSid}");
+                Console.WriteLine(T($"{i + 1,3}. remplacée le {v.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm}  {v.Length:N0} o  {v.AuthorSid}", $"{i + 1,3}. replaced on {v.ReplacedAt.ToLocalTime():yyyy-MM-dd HH:mm}  {v.Length:N0} B  {v.AuthorSid}"));
             }
             return 0;
         }
-        var n = int.TryParse(a.RequirePositional(4, "numéro"), out var k) && k >= 1 && k <= versions.Count ? k
-            : throw new ArgumentException("Numéro de version inconnu (voir : algosafe versions lister).");
+        var n = int.TryParse(a.RequirePositional(4, T("numéro", "number")), out var k) && k >= 1 && k <= versions.Count ? k
+            : throw new ArgumentException(T("Numéro de version inconnu (voir : algosafe versions lister).", "Unknown version number (see: algosafe versions lister)."));
         folder.RestoreVersion(file.FileId, versions[n - 1]);
-        Console.WriteLine($"Version {n} remise pour {file.Name} ; la version remplacée est gardée dans l'historique.");
+        Console.WriteLine(T($"Version {n} remise pour {file.Name} ; la version remplacée est gardée dans l'historique.", $"Version {n} restored for {file.Name}; the replaced version is kept in the history."));
         return 0;
     }
 
     private static int Trash(Args a)
     {
         var verb = a.Positional(1)!;
-        var path = a.RequirePositional(2, "dossier");
+        var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
         using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
@@ -663,35 +763,35 @@ public static class Program
         if (verb == "vider")
         {
             var days = int.TryParse(a.Option("jours"), out var d) ? d : (int)SecureFolder.DefaultTrashRetention.TotalDays;
-            Console.WriteLine($"{folder.PurgeTrash(TimeSpan.FromDays(days))} élément(s) supprimé(s) depuis plus de {days} jours retiré(s) de la corbeille.");
+            Console.WriteLine(T($"{folder.PurgeTrash(TimeSpan.FromDays(days))} élément(s) supprimé(s) depuis plus de {days} jours retiré(s) de la corbeille.", $"{folder.PurgeTrash(TimeSpan.FromDays(days))} item(s) deleted more than {days} days ago removed from the recycle bin."));
             return 0;
         }
         var items = folder.ListTrash();
         if (verb == "lister")
         {
-            if (items.Count == 0) { Console.WriteLine("Corbeille vide."); return 0; }
+            if (items.Count == 0) { Console.WriteLine(T("Corbeille vide.", "Recycle bin empty.")); return 0; }
             for (int i = 0; i < items.Count; i++)
             {
                 var t = items[i];
-                var what = t.IsDirectory ? $"[dossier, {t.Files} fichier(s)]" : $"{t.Length:N0} o";
-                Console.WriteLine($"{i + 1,3}. {t.Name}  {what}  supprimé le {t.DeletedAt.ToLocalTime():dd/MM/yyyy HH:mm}{(t.DeletedBy is null ? "" : " par " + t.DeletedBy)}");
+                var what = t.IsDirectory ? T($"[dossier, {t.Files} fichier(s)]", $"[folder, {t.Files} file(s)]") : T($"{t.Length:N0} o", $"{t.Length:N0} B");
+                Console.WriteLine(T($"{i + 1,3}. {t.Name}  {what}  supprimé le {t.DeletedAt.ToLocalTime():dd/MM/yyyy HH:mm}{(t.DeletedBy is null ? "" : " par " + t.DeletedBy)}", $"{i + 1,3}. {t.Name}  {what}  deleted on {t.DeletedAt.ToLocalTime():yyyy-MM-dd HH:mm}{(t.DeletedBy is null ? "" : " by " + t.DeletedBy)}"));
             }
             return 0;
         }
-        var which = a.RequirePositional(3, "numéro ou nom");
+        var which = a.RequirePositional(3, T("numéro ou nom", "number or name"));
         var item = int.TryParse(which, out var n) && n >= 1 && n <= items.Count ? items[n - 1]
             : items.FirstOrDefault(t => string.Equals(t.Name, which, StringComparison.OrdinalIgnoreCase))
-              ?? throw new ArgumentException($"« {which} » n'est pas dans la corbeille (voir : algosafe corbeille lister).");
-        Console.WriteLine($"Restauré : {folder.RestoreFromTrash(item)}");
+              ?? throw new ArgumentException(T($"« {which} » n'est pas dans la corbeille (voir : algosafe corbeille lister).", $"\"{which}\" is not in the recycle bin (see: algosafe corbeille lister)."));
+        Console.WriteLine(T($"Restauré : {folder.RestoreFromTrash(item)}", $"Restored: {folder.RestoreFromTrash(item)}"));
         return 0;
     }
 
     private static int ShowNotices(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
         var journal = LoadJournal(folder);
         var reports = RecoveryNotices.Read(folder, journal);
-        if (reports.Count == 0) { Console.WriteLine("Aucune clé de récupération n'a été utilisée sur ce dossier."); return 0; }
+        if (reports.Count == 0) { Console.WriteLine(T("Aucune clé de récupération n'a été utilisée sur ce dossier.", "No recovery key has been used on this folder.")); return 0; }
         foreach (var r in reports) Console.WriteLine((r.Valid ? "  " : "! ") + r.Describe());
         return reports.All(r => r.Valid) ? 0 : 1;
     }
@@ -702,7 +802,7 @@ public static class Program
     {
         if (a.Option("parc") is { } explicitPath) return explicitPath;
         if (a.Option("annuaire") is { } dir) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, FleetDirectory.DefaultName);
-        throw new ArgumentException("Précisez --parc <dossier des réglages du parc> (ou --annuaire).");
+        throw new ArgumentException(T("Précisez --parc <dossier des réglages du parc> (ou --annuaire).", "Specify --parc <fleet settings folder> (or --annuaire)."));
     }
 
     private static IdentityStore FleetIdentities(Args a) =>
@@ -712,9 +812,9 @@ public static class Program
     private static FleetDirectory LoadFleet(Args a)
     {
         var path = FleetPath(a);
-        if (!FleetDirectory.Exists(path)) throw new DirectoryNotFoundException("Pas de réglages du parc à " + path);
+        if (!FleetDirectory.Exists(path)) throw new DirectoryNotFoundException(T("Pas de réglages du parc à ", "No fleet settings at ") + path);
         return FleetDirectory.LoadPinned(path, PinStore.Default())
-            ?? throw new InvalidOperationException("Ces réglages du parc ne sont pas épinglés sur ce poste : « algosafe parc epingler --empreinte <hex> ».");
+            ?? throw new InvalidOperationException(T("Ces réglages du parc ne sont pas épinglés sur ce poste : « algosafe parc epingler --empreinte <hex> ».", "These fleet settings are not pinned on this PC: \"algosafe parc epingler --empreinte <hex>\"."));
     }
 
     private static int CreateFleet(Args a)
@@ -725,8 +825,8 @@ public static class Program
         using var key = store.OpenOwn(protector);
         var sid = protector.CurrentUserSid;
         var d = FleetDirectory.Create(path, FleetRules.Create(key, sid, a.Option("nom") ?? sid), PinStore.Default());
-        Console.WriteLine($"Réglages du parc créés dans {path}. Vous êtes installateur.");
-        Console.WriteLine($"Empreinte à donner pour chaque installation (--parc-empreinte) : {d.Fingerprint}");
+        Console.WriteLine(T($"Réglages du parc créés dans {path}. Vous êtes installateur.", $"Fleet settings created in {path}. You are an installer."));
+        Console.WriteLine(T($"Empreinte à donner pour chaque installation (--parc-empreinte) : {d.Fingerprint}", $"Fingerprint to give for each installation (--parc-empreinte): {d.Fingerprint}"));
         return 0;
     }
 
@@ -734,11 +834,11 @@ public static class Program
     {
         var d = LoadFleet(a);
         var r = d.Current;
-        Console.WriteLine($"Réglages du parc, version {r.Sequence} ({r.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {r.SignerSid}) : {r.Change}");
-        Console.WriteLine($"Empreinte : {d.Fingerprint}");
-        foreach (var i in r.Installers) Console.WriteLine($"Installateur : {i.Name} ({i.Sid})  empreinte {Fingerprint(i.SigningKey)}");
-        Console.WriteLine($"Tout le parc : {r.Settings.Describe()}");
-        foreach (var e in r.Exceptions) Console.WriteLine($"Exception « {e.Label} » ({string.Join(", ", e.Sids)}) : {e.Settings.Describe()}");
+        Console.WriteLine(T($"Réglages du parc, version {r.Sequence} ({r.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {r.SignerSid}) : {r.Change}", $"Fleet settings, version {r.Sequence} ({r.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}, {r.SignerSid}): {r.Change}"));
+        Console.WriteLine(T($"Empreinte : {d.Fingerprint}", $"Fingerprint: {d.Fingerprint}"));
+        foreach (var i in r.Installers) Console.WriteLine(T($"Installateur : {i.Name} ({i.Sid})  empreinte {Fingerprint(i.SigningKey)}", $"Installer: {i.Name} ({i.Sid})  fingerprint {Fingerprint(i.SigningKey)}"));
+        Console.WriteLine(T($"Tout le parc : {r.Settings.Describe()}", $"Whole fleet: {r.Settings.Describe()}"));
+        foreach (var e in r.Exceptions) Console.WriteLine(T($"Exception « {e.Label} » ({string.Join(", ", e.Sids)}) : {e.Settings.Describe()}", $"Exception \"{e.Label}\" ({string.Join(", ", e.Sids)}): {e.Settings.Describe()}"));
         return 0;
     }
 
@@ -747,11 +847,11 @@ public static class Program
         var d = LoadFleet(a);
         var parent = Path.GetDirectoryName(Path.GetFullPath(d.Path).TrimEnd('\\', '/'))!;
         var survey = FleetSurvey.Of(d.Fingerprint, Presence.List(parent, DateTimeOffset.UtcNow));
-        Console.WriteLine($"{survey.Following} poste(s) suivent ce parc, {survey.WithoutFleet} sans parc (fiches de présence de {parent}, indicatif).");
-        foreach (var v in survey.Versions.OrderBy(v => v.Key)) Console.WriteLine($"  agent {v.Key} : {v.Value} poste(s)");
+        Console.WriteLine(T($"{survey.Following} poste(s) suivent ce parc, {survey.WithoutFleet} sans parc (fiches de présence de {parent}, indicatif).", $"{survey.Following} PC(s) follow this fleet, {survey.WithoutFleet} without a fleet (presence records in {parent}, approximate)."));
+        foreach (var v in survey.Versions.OrderBy(v => v.Key)) Console.WriteLine(T($"  agent {v.Key} : {v.Value} poste(s)", $"  agent {v.Key}: {v.Value} PC(s)"));
         foreach (var (f, posts) in survey.Others)
-            Console.WriteLine($"Autre parc : {f.Path}  empreinte {f.Fingerprint}  {posts} poste(s)" +
-                              (f.MergedInto == d.Fingerprint ? "  (rattaché à ce parc)" : f.MergedInto is not null ? "  (rattaché à un autre parc)" : ""));
+            Console.WriteLine(T($"Autre parc : {f.Path}  empreinte {f.Fingerprint}  {posts} poste(s)", $"Other fleet: {f.Path}  fingerprint {f.Fingerprint}  {posts} PC(s)") +
+                              (f.MergedInto == d.Fingerprint ? T("  (rattaché à ce parc)", "  (attached to this fleet)") : f.MergedInto is not null ? T("  (rattaché à un autre parc)", "  (attached to another fleet)") : ""));
         return 0;
     }
 
@@ -763,7 +863,7 @@ public static class Program
         using var key = store.OpenOwn(protector);
         var next = edit(d.Current, key, protector.CurrentUserSid);
         d.Append(next);
-        Console.WriteLine($"Réglages du parc, version {next.Sequence} : {next.Change}. Les agents les appliquent dans l'heure.");
+        Console.WriteLine(T($"Réglages du parc, version {next.Sequence} : {next.Change}. Les agents les appliquent dans l'heure.", $"Fleet settings, version {next.Sequence}: {next.Change}. The agents apply them within the hour."));
         return 0;
     }
 
@@ -776,14 +876,14 @@ public static class Program
             "libre" => null,
             _ when v == yes || v == "oui" => true,
             _ when v == no || v == "non" => false,
-            _ => throw new ArgumentException($"Valeur inconnue : {v} (attendu {yes}, {no} ou libre)."),
+            _ => throw new ArgumentException(T($"Valeur inconnue : {v} (attendu {yes}, {no} ou libre).", $"Unknown value: {v} (expected {yes}, {no} or libre).")),
         };
         int? days = a.Option("hors-ligne-max") switch
         {
             null => current.MaxOfflineDays,
             "libre" => null,
             "7" => 7, "14" => 14, "30" => 30,
-            var v => throw new ArgumentException($"Durée hors ligne maximale : 7, 14, 30 ou libre (pas {v})."),
+            var v => throw new ArgumentException(T($"Durée hors ligne maximale : 7, 14, 30 ou libre (pas {v}).", $"Maximum offline duration: 7, 14, 30 or libre (not {v}).")),
         };
         return new FleetSettings(
             Choice(a.Option("sans-domaine"), current.OffDomain, "oui", "non"),
@@ -800,7 +900,7 @@ public static class Program
         if (a.Option("services") is { } explicitPath) return explicitPath;
         if (folder is not null) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
         if (a.Option("annuaire") is { } dir) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, ServiceDirectory.DefaultName);
-        throw new ArgumentException("Précisez --services <dossier de la liste des services>.");
+        throw new ArgumentException(T("Précisez --services <dossier de la liste des services>.", "Specify --services <department list folder>."));
     }
 
     /// <summary>Liste des services épinglée, ou null si elle n'existe pas à l'emplacement attendu.</summary>
@@ -814,7 +914,7 @@ public static class Program
         new(a.Option("annuaire") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ServicesPath(a)))!, ".algosafe-annuaire"));
 
     private static RecoveryPublicKey ReadPublic(string path) =>
-        JsonSerializer.Deserialize<RecoveryPublicKey>(File.ReadAllText(path), JsonOptions) ?? throw new InvalidDataException("Clé publique illisible : " + path);
+        JsonSerializer.Deserialize<RecoveryPublicKey>(File.ReadAllText(path), JsonOptions) ?? throw new InvalidDataException(T("Clé publique illisible : ", "Unreadable public key: ") + path);
 
     /// <summary>
     /// Clé de signature d'un cadre, lue dans l'annuaire : l'empreinte vérifiée de vive voix (--empreinte, 8 caractères au moins)
@@ -822,11 +922,11 @@ public static class Program
     /// </summary>
     private static byte[] VerifiedKey(Args a, string sid)
     {
-        var record = ServiceIdentities(a).Find(sid) ?? throw new InvalidOperationException($"{sid} n'a pas encore de clé de signature dans l'annuaire.");
+        var record = ServiceIdentities(a).Find(sid) ?? throw new InvalidOperationException(T($"{sid} n'a pas encore de clé de signature dans l'annuaire.", $"{sid} has no signing key in the directory yet."));
         var given = new string(a.Require("empreinte").Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
         var actual = Convert.ToHexString(Algosafe.Core.Signing.SigningPublicKey.FingerprintOf(record.PublicKey));
         if (given.Length < 8 || !actual.StartsWith(given, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(record.PublicKey)} : elle ne correspond pas à celle donnée.");
+            throw new UnauthorizedAccessException(T($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(record.PublicKey)} : elle ne correspond pas à celle donnée.", $"The fingerprint of {sid} in the directory is {Fingerprint(record.PublicKey)}: it does not match the one given."));
         return record.PublicKey;
     }
 
@@ -838,45 +938,45 @@ public static class Program
         var lastResort = a.Option("dernier-recours") is { } lr ? ReadPublic(lr) : null;
         var directory = ServiceDirectory.Create(path, ServiceRules.Create(key, protector.CurrentUserSid, ReadPublic(a.Require("pole-recuperation")), lastResort));
         PinStore.Default().SetNamed(ServiceDirectory.PinName(path), directory.Versions[0].Hash());
-        Console.WriteLine($"Liste des services créée dans {path}. Vous êtes responsable des services.");
-        Console.WriteLine($"Empreinte à épingler sur chaque poste : {Convert.ToHexString(directory.Versions[0].Hash())}");
+        Console.WriteLine(T($"Liste des services créée dans {path}. Vous êtes responsable des services.", $"Department list created in {path}. You are the departments manager."));
+        Console.WriteLine(T($"Empreinte à épingler sur chaque poste : {Convert.ToHexString(directory.Versions[0].Hash())}", $"Fingerprint to pin on each PC: {Convert.ToHexString(directory.Versions[0].Hash())}"));
         return 0;
     }
 
     private static int ShowServices(Args a)
     {
-        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException(T("Pas de liste des services à ", "No department list at ") + ServicesPath(a));
         var l = services.Current;
-        Console.WriteLine($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}");
-        Console.WriteLine($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »");
-        Console.WriteLine(l.LastResort is null ? "Clé de dernier recours : aucune" : $"Clé de dernier recours : « {l.LastResort.Label} »");
+        Console.WriteLine(T($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}", $"Department list, version {l.Sequence} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}): {l.Change}"));
+        Console.WriteLine(T($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »", $"Departments manager: {l.PoleSid}  fingerprint {Fingerprint(l.PoleSigningKey)}  recovery \"{l.PoleRecovery.Label}\""));
+        Console.WriteLine(l.LastResort is null ? T("Clé de dernier recours : aucune", "Last-resort key: none") : T($"Clé de dernier recours : « {l.LastResort.Label} »", $"Last-resort key: \"{l.LastResort.Label}\""));
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
-            Console.WriteLine($"Service {s.Name}");
-            Console.WriteLine($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »");
-            foreach (var m in s.Members) Console.WriteLine($"  membre : {m}");
+            Console.WriteLine(T($"Service {s.Name}", $"Department {s.Name}"));
+            Console.WriteLine(T($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »", $"  department manager: {s.CadreSid}  fingerprint {Fingerprint(s.CadreSigningKey)}  recovery \"{s.CadreRecovery.Label}\""));
+            foreach (var m in s.Members) Console.WriteLine(T($"  membre : {m}", $"  member: {m}"));
         }
         if (services.Proposal is { } p)
-            Console.WriteLine($"En attente d'une seconde signature : {p.Change} (signée par {string.Join(", ", p.Signatures.Select(x => x.Sid))})");
+            Console.WriteLine(T($"En attente d'une seconde signature : {p.Change} (signée par {string.Join(", ", p.Signatures.Select(x => x.Sid))})", $"Waiting for a second signature: {p.Change} (signed by {string.Join(", ", p.Signatures.Select(x => x.Sid))})"));
         return 0;
     }
 
     private static int EditServices(Args a, Func<ServiceListRecord, string, ServiceListRecord> edit)
     {
-        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException(T("Pas de liste des services à ", "No department list at ") + ServicesPath(a));
         var protector = Protector(a);
         using var key = ServiceIdentities(a).OpenOwn(protector);
         var next = ServiceRules.Sign(edit(services.Current, protector.CurrentUserSid), protector.CurrentUserSid, key);
         services.Append(next);
-        Console.WriteLine($"Liste des services, version {next.Sequence} : {next.Change}.");
-        Console.WriteLine("Les agents des administrateurs de dossiers appliqueront les nouvelles clés de récupération.");
+        Console.WriteLine(T($"Liste des services, version {next.Sequence} : {next.Change}.", $"Department list, version {next.Sequence}: {next.Change}."));
+        Console.WriteLine(T("Les agents des administrateurs de dossiers appliqueront les nouvelles clés de récupération.", "The folder administrators' agents will apply the new recovery keys."));
         return 0;
     }
 
     /// <summary>Passation par le responsable des services, ou remplacement co-signé par deux responsables de service (clé de pôle perdue).</summary>
     private static int ChangePole(Args a)
     {
-        var services = LoadServices(a) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a));
+        var services = LoadServices(a) ?? throw new DirectoryNotFoundException(T("Pas de liste des services à ", "No department list at ") + ServicesPath(a));
         var protector = Protector(a);
         var me = protector.CurrentUserSid;
         using var key = ServiceIdentities(a).OpenOwn(protector);
@@ -885,7 +985,7 @@ public static class Program
         if (me == current.PoleSid)
             return EditServices(a, (l, _) => ServiceRules.ChangePole(l, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation"))));
         if (!current.Services.Any(s => s.CadreSid == me))
-            throw new UnauthorizedAccessException("Seuls le responsable des services ou deux responsables de service peuvent changer le responsable des services.");
+            throw new UnauthorizedAccessException(T("Seuls le responsable des services ou deux responsables de service peuvent changer le responsable des services.", "Only the departments manager or two department managers can change the departments manager."));
         var proposal = services.Proposal;
         var draft = ServiceRules.ChangePole(current, sid, VerifiedKey(a, sid), ReadPublic(a.Require("recuperation")));
         if (proposal is not null && proposal.PoleSid == sid && proposal.PoleSigningKey.AsSpan().SequenceEqual(draft.PoleSigningKey)
@@ -893,29 +993,29 @@ public static class Program
         {
             var signed = ServiceRules.Sign(proposal, me, key);
             services.Append(signed);
-            Console.WriteLine($"Seconde signature apposée : {sid} est le nouveau responsable des services (version {signed.Sequence}).");
+            Console.WriteLine(T($"Seconde signature apposée : {sid} est le nouveau responsable des services (version {signed.Sequence}).", $"Second signature added: {sid} is the new departments manager (version {signed.Sequence})."));
             return 0;
         }
         services.Propose(ServiceRules.Sign(draft, me, key));
-        Console.WriteLine("Proposition signée. Un second responsable de service doit lancer la même commande pour la valider.");
+        Console.WriteLine(T("Proposition signée. Un second responsable de service doit lancer la même commande pour la valider.", "Proposal signed. A second department manager must run the same command to confirm it."));
         return 0;
     }
 
     /// <summary>Applique la liste des services au dossier : nouveau cadre, ou rattachement à un autre service (propriétaire).</summary>
     private static int ApplyServices(Args a)
     {
-        var folder = a.RequirePositional(2, "dossier");
-        var services = LoadServices(a, folder) ?? throw new DirectoryNotFoundException("Pas de liste des services à " + ServicesPath(a, folder));
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
+        var services = LoadServices(a, folder) ?? throw new DirectoryNotFoundException(T("Pas de liste des services à ", "No department list at ") + ServicesPath(a, folder));
         var protector = Protector(a, folder);
         var journal = SecureFolder.LoadJournal(folder, PinStore.Default(), services.At);
-        var service = a.Option("service") ?? journal.Current.Service ?? throw new InvalidOperationException("Dossier personnel : il n'est rattaché à aucun service.");
+        var service = a.Option("service") ?? journal.Current.Service ?? throw new InvalidOperationException(T("Dossier personnel : il n'est rattaché à aucun service.", "Personal folder: it belongs to no department."));
         var list = services.Current;
-        var expected = list.RecoveryFor(service) ?? throw new ArgumentException($"Service inconnu : {service}.");
+        var expected = list.RecoveryFor(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
         service = list.Service(service)!.Name;
         if (service == journal.Current.Service
             && FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), journal.Current.Recovery.Select(r => r.PublicKey)))
         {
-            Console.WriteLine("Le dossier est déjà à jour avec la liste des services.");
+            Console.WriteLine(T("Le dossier est déjà à jour avec la liste des services.", "The folder is already up to date with the department list."));
             return 0;
         }
         using var key = Identities(a, folder).OpenOwn(protector);
@@ -923,7 +1023,7 @@ public static class Program
         var (record, newRing) = FolderKeys.Rewrap(journal.Current, ring, expected, service, list.Sequence, protector, key);
         newRing.Dispose();
         journal.Append(record);
-        Console.WriteLine($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).");
+        Console.WriteLine(T($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).", $"Department {service}, recovery by {string.Join(", ", expected.Select(r => r.Label))} (key version {record.KeyVersion})."));
         return 0;
     }
 
@@ -931,9 +1031,9 @@ public static class Program
 
     private static int BackupFolders(Args a)
     {
-        var disk = a.RequirePositional(2, "disque");
+        var disk = a.RequirePositional(2, T("disque", "drive"));
         var folders = a.PositionalFrom(3);
-        if (folders.Count == 0) throw new ArgumentException("Aucun dossier à sauvegarder.");
+        if (folders.Count == 0) throw new ArgumentException(T("Aucun dossier à sauvegarder.", "No folder to back up."));
         int failures = 0;
         foreach (var folder in folders)
         {
@@ -942,18 +1042,18 @@ public static class Program
                 var protector = Protector(a, folder);
                 var journal = LoadJournal(folder);
                 if (journal.Current.Member(protector.CurrentUserSid) is null)
-                    throw new UnauthorizedAccessException("vous n'êtes pas membre de ce dossier");
+                    throw new UnauthorizedAccessException(T("vous n'êtes pas membre de ce dossier", "you are not a member of this folder"));
                 var lastResorts = LoadServices(a, folder)?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
                 var personal = BackupStore.PersonalKeysOf(journal.Current, lastResorts);
                 var r = BackupStore.Backup(disk, folder, journal, protector, personal, force: a.Option("forcer") is "oui");
                 BackupStore.WriteMarker(folder, protector.CurrentUserSid);
-                Console.WriteLine($"{folder} : {r.Files} fichier(s), {r.NewObjects} nouveau(x) ({r.NewBytes:N0} o){(personal is null ? "" : ", dossier personnel")}.");
+                Console.WriteLine(T($"{folder} : {r.Files} fichier(s), {r.NewObjects} nouveau(x) ({r.NewBytes:N0} o){(personal is null ? "" : ", dossier personnel")}.", $"{folder}: {r.Files} file(s), {r.NewObjects} new ({r.NewBytes:N0} B){(personal is null ? "" : ", personal folder")}."));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
                                            or InvalidOperationException or CryptographicException)
             {
                 failures++;
-                Console.Error.WriteLine($"{folder} : ÉCHEC ({ex.Message})");
+                Console.Error.WriteLine(T($"{folder} : ÉCHEC ({ex.Message})", $"{folder}: FAILED ({ex.Message})"));
             }
         }
         return failures == 0 ? 0 : 1;
@@ -967,8 +1067,10 @@ public static class Program
                 var snaps = BackupStore.Snapshots(disk, id);
                 if (snaps.Count == 0) continue;
                 var last = snaps[^1].Snapshot;
-                Console.WriteLine($"{disk}  dossier {id}{(last.Personal ? " (personnel)" : "")} : {snaps.Count} instantané(s), dernier le "
-                    + $"{last.Taken.ToLocalTime():dd/MM/yyyy HH:mm} par {last.Account} sur {last.Machine}");
+                Console.WriteLine(T($"{disk}  dossier {id}{(last.Personal ? " (personnel)" : "")} : {snaps.Count} instantané(s), dernier le "
+                    + $"{last.Taken.ToLocalTime():dd/MM/yyyy HH:mm} par {last.Account} sur {last.Machine}",
+                    $"{disk}  folder {id}{(last.Personal ? " (personal)" : "")}: {snaps.Count} snapshot(s), latest on "
+                    + $"{last.Taken.ToLocalTime():yyyy-MM-dd HH:mm} by {last.Account} on {last.Machine}"));
             }
         return 0;
     }
@@ -976,7 +1078,7 @@ public static class Program
     private static int RestoreBackups(Args a)
     {
         var disks = a.PositionalFrom(2);
-        if (disks.Count == 0) throw new ArgumentException("Indiquez au moins un disque de sauvegarde.");
+        if (disks.Count == 0) throw new ArgumentException(T("Indiquez au moins un disque de sauvegarde.", "Give at least one backup drive."));
         var dest = a.Require("vers");
         DateTimeOffset? until = a.Option("date") is { } d ? DateTimeOffset.Parse(d).AddDays(1) : null;
         var ids = a.Option("dossier") is { } one ? [Guid.Parse(one)] : disks.SelectMany(BackupStore.Folders).Distinct().ToList();
@@ -984,14 +1086,14 @@ public static class Program
         foreach (var id in ids)
         {
             var latest = BackupStore.Latest(disks, id, until);
-            if (latest is null) { Console.WriteLine($"{id} : aucun instantané."); continue; }
+            if (latest is null) { Console.WriteLine(T($"{id} : aucun instantané.", $"{id}: no snapshot.")); continue; }
             var (disk, snap) = latest.Value;
             var target = Path.Combine(dest, id.ToString());
             RSA? code = null;
             if (snap.Personal && a.Option("code") is "personnel")
             {
                 var priv = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(BackupStore.PersonalPrivateCopy(disk, id)), JsonOptions)!;
-                Console.Write($"Code « {priv.Label} » : ");
+                Console.Write(T($"Code « {priv.Label} » : ", $"Code \"{priv.Label}\": "));
                 code = RecoveryKeys.Open(priv, Console.ReadLine() ?? "");
             }
             using (code)
@@ -999,17 +1101,17 @@ public static class Program
                 try
                 {
                     int n = BackupStore.Restore(disk, snap, target, snap.Personal && code is null ? Protector(a) : null, code);
-                    Console.WriteLine($"{id} : {n} fichier(s) restauré(s) depuis {disk} (instantané du {snap.Taken.ToLocalTime():dd/MM/yyyy HH:mm}) dans {target}");
+                    Console.WriteLine(T($"{id} : {n} fichier(s) restauré(s) depuis {disk} (instantané du {snap.Taken.ToLocalTime():dd/MM/yyyy HH:mm}) dans {target}", $"{id}: {n} file(s) restored from {disk} (snapshot of {snap.Taken.ToLocalTime():yyyy-MM-dd HH:mm}) to {target}"));
                     restored++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                                                or CryptographicException)
                 {
-                    Console.Error.WriteLine($"{id} : ÉCHEC ({ex.Message})");
+                    Console.Error.WriteLine(T($"{id} : ÉCHEC ({ex.Message})", $"{id}: FAILED ({ex.Message})"));
                 }
             }
         }
-        Console.WriteLine("Les dossiers restaurés sont chiffrés : replacez-les sur le partage (ou reliez-les à l'agent) pour les ouvrir.");
+        Console.WriteLine(T("Les dossiers restaurés sont chiffrés : replacez-les sur le partage (ou reliez-les à l'agent) pour les ouvrir.", "The restored folders are encrypted: put them back on the share (or link them to the agent) to open them."));
         return restored > 0 ? 0 : 1;
     }
 
@@ -1019,32 +1121,32 @@ public static class Program
     {
         var name = a.Require("nom");
         var dir = a.Require("sortie");
-        var phrase = Passphrase("Phrase secrète de la clé de publication (12 caractères au moins) : ");
-        if (Environment.GetEnvironmentVariable("ALGOSAFE_PHRASE") is null && Passphrase("Confirmez la phrase secrète : ") != phrase)
-            throw new ArgumentException("Les deux phrases ne sont pas identiques.");
+        var phrase = Passphrase(T("Phrase secrète de la clé de publication (12 caractères au moins) : ", "Passphrase for the publishing key (at least 12 characters): "));
+        if (Environment.GetEnvironmentVariable("ALGOSAFE_PHRASE") is null && Passphrase(T("Confirmez la phrase secrète : ", "Confirm the passphrase: ")) != phrase)
+            throw new ArgumentException(T("Les deux phrases ne sont pas identiques.", "The two passphrases do not match."));
         var (pub, priv) = Publisher.Generate(name, phrase);
         Directory.CreateDirectory(dir);
         var baseName = Path.Combine(dir, "publication");
-        if (File.Exists(baseName + ".prive.json")) throw new InvalidOperationException("Une clé de publication existe déjà dans ce dossier.");
+        if (File.Exists(baseName + ".prive.json")) throw new InvalidOperationException(T("Une clé de publication existe déjà dans ce dossier.", "A publishing key already exists in this folder."));
         File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, JsonOptions));
         File.WriteAllText(baseName + ".prive.json", JsonSerializer.Serialize(priv, JsonOptions));
-        Console.WriteLine($"Clé de publication créée. Empreinte : {Fingerprint(pub.PublicKey)}");
-        Console.WriteLine($"  publique : {baseName}.pub.json -> à copier dans src/Algosafe.Agent/publication.pub.json (épinglée dans l'agent)");
-        Console.WriteLine($"  privée   : {baseName}.prive.json -> à garder sur votre poste ou votre clé USB, jamais sur le partage ni dans le dépôt");
+        Console.WriteLine(T($"Clé de publication créée. Empreinte : {Fingerprint(pub.PublicKey)}", $"Publishing key created. Fingerprint: {Fingerprint(pub.PublicKey)}"));
+        Console.WriteLine(T($"  publique : {baseName}.pub.json -> à copier dans src/Algosafe.Agent/publication.pub.json (épinglée dans l'agent)", $"  public:  {baseName}.pub.json -> copy it to src/Algosafe.Agent/publication.pub.json (pinned in the agent)"));
+        Console.WriteLine(T($"  privée   : {baseName}.prive.json -> à garder sur votre poste ou votre clé USB, jamais sur le partage ni dans le dépôt", $"  private: {baseName}.prive.json -> keep it on your PC or USB key, never on the share or in the repository"));
         return 0;
     }
 
     private static int Publish(Args a)
     {
-        var dir = a.RequirePositional(1, "dossier des mises à jour");
+        var dir = a.RequirePositional(1, T("dossier des mises à jour", "updates folder"));
         var files = a.PositionalFrom(2);
         var priv = JsonSerializer.Deserialize<PublisherPrivateFile>(File.ReadAllText(a.Require("cle")), JsonOptions)
-            ?? throw new InvalidDataException("Clé de publication illisible.");
-        using var key = Publisher.Open(priv, Passphrase($"Phrase secrète de « {priv.Name} » : "));
+            ?? throw new InvalidDataException(T("Clé de publication illisible.", "Unreadable publishing key."));
+        using var key = Publisher.Open(priv, Passphrase(T($"Phrase secrète de « {priv.Name} » : ", $"Passphrase for \"{priv.Name}\": ")));
         Directory.CreateDirectory(dir);
         var m = Publisher.Publish(dir, a.Require("version"), files, a.Option("notes") ?? "", key);
-        Console.WriteLine($"Version {m.Version} publiée dans {Path.Combine(dir, m.Version)} ({m.Files.Count} fichier(s), signée).");
-        Console.WriteLine("Les agents l'installeront à leur prochaine vérification (toutes les heures).");
+        Console.WriteLine(T($"Version {m.Version} publiée dans {Path.Combine(dir, m.Version)} ({m.Files.Count} fichier(s), signée).", $"Version {m.Version} published in {Path.Combine(dir, m.Version)} ({m.Files.Count} file(s), signed)."));
+        Console.WriteLine(T("Les agents l'installeront à leur prochaine vérification (toutes les heures).", "The agents will install it at their next check (every hour)."));
         return 0;
     }
 
@@ -1080,18 +1182,20 @@ public static class Program
         var sim = a.Option("simulation");
         if (sim is not null)
         {
-            Console.Error.WriteLine("ATTENTION : DPAPI-NG simulé, les clés sont stockées en clair. Tests uniquement.");
+            Console.Error.WriteLine(T("ATTENTION : DPAPI-NG simulé, les clés sont stockées en clair. Tests uniquement.", "WARNING: simulated DPAPI-NG, keys are stored unencrypted. Tests only."));
             return new IdentityProtector(new InsecureSimulationProtector(sim), store, null);
         }
         if (!OperatingSystem.IsWindows())
-            throw new InvalidOperationException("DPAPI-NG n'existe que sous Windows. Ailleurs, utilisez --simulation <SID> pour tester.");
+            throw new InvalidOperationException(T("DPAPI-NG n'existe que sous Windows. Ailleurs, utilisez --simulation <SID> pour tester.", "DPAPI-NG only exists on Windows. Elsewhere, use --simulation <SID> to test."));
         if (PcIdentity.Own() is { } own)
             return store is not null ? PcIdentity.For(store) : new IdentityProtector(null, null, own);
         if (!PcIdentity.IsDomainJoined() && !PcIdentity.OffDomainAllowed)
-            throw new InvalidOperationException("Ce poste n'est pas dans un domaine et le mode sans domaine y est désactivé (réglages de l'agent ou stratégie de l'organisation).");
+            throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine et le mode sans domaine y est désactivé (réglages de l'agent ou stratégie de l'organisation).", "This PC is not in a domain and no-domain mode is turned off on it (agent settings or organization policy)."));
         if (!PcIdentity.IsDomainJoined())
-            throw new InvalidOperationException("Ce poste n'est pas dans un domaine : créez d'abord votre identité avec « algosafe identite sans-domaine creer --nom <nom> » " +
-                                                "(ou retrouvez-la avec « identite sans-domaine restaurer »).");
+            throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine : créez d'abord votre identité avec « algosafe identite sans-domaine creer --nom <nom> » " +
+                                                "(ou retrouvez-la avec « identite sans-domaine restaurer »).",
+                                                "This PC is not in a domain: first create your identity with \"algosafe identite sans-domaine creer --nom <name>\" " +
+                                                "(or recover it with \"identite sans-domaine restaurer\")."));
         return new IdentityProtector(DpapiNgProtector.Create(), store, null);
     }
 
@@ -1110,7 +1214,7 @@ public static class Program
     {
         "lecteur" => Role.Reader, "redacteur" or "rédacteur" => Role.Writer,
         "coadmin" or "co-administrateur" => Role.CoAdmin,
-        _ => throw new ArgumentException("Rôle inconnu : lecteur, redacteur ou coadmin."),
+        _ => throw new ArgumentException(T("Rôle inconnu : lecteur, redacteur ou coadmin.", "Unknown role: lecteur, redacteur or coadmin.")),
     };
 
     private static string Fingerprint(byte[] publicKey)
@@ -1142,7 +1246,7 @@ internal sealed class Args
             if (args[i].StartsWith("--", StringComparison.Ordinal) && FlagNames.Contains(args[i][2..])) _flags.Add(args[i][2..]);
             else if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
-                if (i + 1 >= args.Length) throw new ArgumentException($"Valeur manquante pour {args[i]}.");
+                if (i + 1 >= args.Length) throw new ArgumentException(T($"Valeur manquante pour {args[i]}.", $"Missing value for {args[i]}."));
                 _options.Add((args[i][2..], args[++i]));
             }
             else _positional.Add(args[i]);
@@ -1151,9 +1255,9 @@ internal sealed class Args
 
     public string? Positional(int i) => i < _positional.Count ? _positional[i] : null;
     public List<string> PositionalFrom(int i) => _positional.Skip(i).ToList();
-    public string RequirePositional(int i, string what) => Positional(i) ?? throw new ArgumentException($"Argument manquant : {what}.");
+    public string RequirePositional(int i, string what) => Positional(i) ?? throw new ArgumentException(T($"Argument manquant : {what}.", $"Missing argument: {what}."));
     public string? Option(string name) => _options.LastOrDefault(o => o.Name == name).Value;
     public IEnumerable<string> Options(string name) => _options.Where(o => o.Name == name).Select(o => o.Value);
-    public string Require(string name) => Option(name) ?? throw new ArgumentException($"Option manquante : --{name}.");
+    public string Require(string name) => Option(name) ?? throw new ArgumentException(T($"Option manquante : --{name}.", $"Missing option: --{name}."));
     public bool Flag(string name) => _flags.Contains(name);
 }

@@ -1,6 +1,7 @@
 using Algosafe.Core.Keys;
 using System.Security.Cryptography;
 using System.Text.Json;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
 
@@ -526,7 +527,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     private void EnsureLocalParents(string path)
     {
         if (path.Length == 0 || local.EnumerateDirectories().Any(d => FolderPaths.Same(d.Path, path))) return;
-        var rd = folder.FindDirectory(path) ?? throw new DirectoryNotFoundException($"Sous-dossier « {path} » absent du partage.");
+        var rd = folder.FindDirectory(path) ?? throw new DirectoryNotFoundException(T($"Sous-dossier « {path} » absent du partage.", $"Subfolder \"{path}\" missing from the share."));
         EnsureLocalParents(FolderPaths.Parent(path));
         local.CreateDirectory(rd);
         state.Directories[rd.DirId] = new SyncDirectory { DirId = rd.DirId, Path = rd.Path, BaseTag = rd.VersionTag };
@@ -816,13 +817,13 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         if (!folder.CanWrite)
         {
-            actions.Add(new(SyncActionKind.Error, localName, "conflit en lecture seule : copie locale non envoyée"));
+            actions.Add(new(SyncActionKind.Error, localName, T("conflit en lecture seule : copie locale non envoyée", "conflict in read-only mode: local copy not sent")));
             return;
         }
         var conflictName = ConflictName(localName, userLabel, _clock.GetLocalNow());
         using var s = local.OpenRead(localName);
         Upload(conflictName, s, _clock.GetUtcNow(), null, null);
-        actions.Add(new(SyncActionKind.Conflict, localName, $"votre version est enregistrée sous « {FolderPaths.Leaf(conflictName)} »"));
+        actions.Add(new(SyncActionKind.Conflict, localName, T($"votre version est enregistrée sous « {FolderPaths.Leaf(conflictName)} »", $"your version is saved as \"{FolderPaths.Leaf(conflictName)}\"")));
     }
 
     /// <summary>« nom (conflit Utilisateur date).ext », dans le même sous-dossier.</summary>

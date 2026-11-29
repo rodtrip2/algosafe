@@ -5,6 +5,7 @@ using Algosafe.Core.Crypto;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
 using Konscious.Security.Cryptography;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Updates;
 
@@ -32,7 +33,7 @@ public sealed record UpdateManifest(
 {
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static UpdateManifest FromJson(byte[] json) =>
-        JsonSerializer.Deserialize<UpdateManifest>(json, Json.Options) ?? throw new InvalidDataException("Manifeste vide.");
+        JsonSerializer.Deserialize<UpdateManifest>(json, Json.Options) ?? throw new InvalidDataException(T("Manifeste vide.", "Empty manifest."));
     public byte[] SignedBytes() => Primitives.Concat("ALGS-mise-a-jour-v1"u8.ToArray(), (this with { Signature = null }).ToJson());
     public Version ParsedVersion => System.Version.Parse(Version);
 }
@@ -51,7 +52,7 @@ public static class Publisher
 
     public static (PublisherPublicKey Public, PublisherPrivateFile Private) Generate(string name, string passphrase, Argon2Parameters? argon2 = null)
     {
-        if (passphrase.Length < MinPassphrase) throw new ArgumentException($"La phrase secrète doit comporter au moins {MinPassphrase} caractères.");
+        if (passphrase.Length < MinPassphrase) throw new ArgumentException(T($"La phrase secrète doit comporter au moins {MinPassphrase} caractères.", $"The passphrase must have at least {MinPassphrase} characters."));
         argon2 ??= Argon2Parameters.Default;
         using var key = SigningKey.Generate();
         var salt = RandomNumberGenerator.GetBytes(16);
@@ -70,7 +71,7 @@ public static class Publisher
         var kek = Derive(passphrase, file.Salt, file.Argon2);
         byte[] pkcs8;
         try { pkcs8 = Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Name, file.PublicKey)); }
-        catch (CryptographicException) { throw new UnauthorizedAccessException("Phrase secrète incorrecte."); }
+        catch (CryptographicException) { throw new UnauthorizedAccessException(T("Phrase secrète incorrecte.", "Incorrect passphrase.")); }
         finally { CryptographicOperations.ZeroMemory(kek); }
         try { return SigningKey.ImportPrivate(pkcs8); }
         finally { CryptographicOperations.ZeroMemory(pkcs8); }
@@ -80,11 +81,11 @@ public static class Publisher
     public static UpdateManifest Publish(string updatesDir, string version, IReadOnlyList<string> files, string notes, SigningKey key)
     {
         var v = System.Version.Parse(version).ToString();
-        if (files.Count == 0) throw new ArgumentException("Aucun fichier à publier.");
+        if (files.Count == 0) throw new ArgumentException(T("Aucun fichier à publier.", "No file to publish."));
         if (TryReadLatest(updatesDir) is { } latest && System.Version.Parse(latest.Version) >= System.Version.Parse(v))
-            throw new InvalidOperationException($"La version {latest.Version} est déjà publiée : choisissez un numéro plus grand.");
+            throw new InvalidOperationException(T($"La version {latest.Version} est déjà publiée : choisissez un numéro plus grand.", $"Version {latest.Version} is already published: choose a higher number."));
         var target = Path.Combine(updatesDir, v);
-        if (Directory.Exists(target)) throw new InvalidOperationException($"Le dossier {target} existe déjà.");
+        if (Directory.Exists(target)) throw new InvalidOperationException(T($"Le dossier {target} existe déjà.", $"The folder {target} already exists."));
         var staging = target + ".envoi";
         Directory.CreateDirectory(staging);
         var entries = new List<UpdateFile>();
@@ -167,18 +168,18 @@ public static class Updater
     public static string? Problem(UpdateManifest m, Func<byte[], bool> trusted)
     {
         if (ContentProblem(m) is { } p) return p;
-        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return "signataire inconnu (ni l'éditeur, ni un responsable de la liste des services)";
-        if (m.Signature is null || !SigningPublicKey.Verify(m.PublisherKey, m.SignedBytes(), m.Signature)) return "signature invalide";
+        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return T("signataire inconnu (ni l'éditeur, ni un responsable de la liste des services)", "unknown signer (neither the publisher nor a manager in the department list)");
+        if (m.Signature is null || !SigningPublicKey.Verify(m.PublisherKey, m.SignedBytes(), m.Signature)) return T("signature invalide", "invalid signature");
         return null;
     }
 
     /// <summary>Contenu d'un manifeste (sans la signature) : produit, format, numéro et noms de fichiers.</summary>
     public static string? ContentProblem(UpdateManifest m)
     {
-        if (m.Format != Publisher.CurrentFormat || m.Product != Publisher.Product) return "format ou produit inconnu";
-        if (!System.Version.TryParse(m.Version, out _)) return "numéro de version invalide";
+        if (m.Format != Publisher.CurrentFormat || m.Product != Publisher.Product) return T("format ou produit inconnu", "unknown format or product");
+        if (!System.Version.TryParse(m.Version, out _)) return T("numéro de version invalide", "invalid version number");
         try { foreach (var f in m.Files) CheckName(f.Name); } catch (InvalidDataException ex) { return ex.Message; }
-        if (m.Files.Count == 0 || m.Files.Select(f => f.Name.ToUpperInvariant()).Distinct().Count() != m.Files.Count) return "liste de fichiers invalide";
+        if (m.Files.Count == 0 || m.Files.Select(f => f.Name.ToUpperInvariant()).Distinct().Count() != m.Files.Count) return T("liste de fichiers invalide", "invalid file list");
         return null;
     }
 
@@ -195,7 +196,7 @@ public static class Updater
             if (new FileInfo(dest).Length != f.Size || !Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256))
             {
                 Directory.Delete(staging, recursive: true);
-                throw new InvalidDataException($"Mise à jour refusée : {f.Name} ne correspond pas au manifeste signé.");
+                throw new InvalidDataException(T($"Mise à jour refusée : {f.Name} ne correspond pas au manifeste signé.", $"Update refused: {f.Name} does not match the signed manifest."));
             }
         }
         return staging;
@@ -221,6 +222,6 @@ public static class Updater
     {
         if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(['/', '\\', ':']) >= 0 || name is "." or ".."
             || name.Equals(Publisher.ManifestFile, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Nom de fichier interdit dans une mise à jour : {name}");
+            throw new InvalidDataException(T($"Nom de fichier interdit dans une mise à jour : {name}", $"File name not allowed in an update: {name}"));
     }
 }

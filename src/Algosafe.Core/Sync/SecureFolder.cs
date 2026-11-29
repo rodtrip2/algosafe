@@ -1,6 +1,7 @@
 using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
 
@@ -38,17 +39,17 @@ public sealed record ActivityEntry(DateTimeOffset At, string Sid, ActivityKind K
 {
     public string Describe() => Kind switch
     {
-        ActivityKind.Created => $"a créé « {Path} »",
-        ActivityKind.Modified => $"a modifié « {Path} »",
-        ActivityKind.Moved => $"a déplacé « {From} » vers « {Path} »",
-        ActivityKind.Deleted => $"a supprimé « {Path} » (corbeille)",
-        ActivityKind.Restored => $"a restauré « {Path} » depuis la corbeille",
-        ActivityKind.VersionRestored => $"a remis une version précédente de « {Path} »",
-        ActivityKind.FolderCreated => $"a créé le sous-dossier « {Path} »",
-        ActivityKind.FolderMoved => $"a renommé ou déplacé le sous-dossier « {From} » en « {Path} »",
-        ActivityKind.FolderDeleted => $"a supprimé le sous-dossier « {Path} » (corbeille)",
-        ActivityKind.Opened => $"a ouvert « {Path} »",
-        _ => $"{Kind} « {Path} »",
+        ActivityKind.Created => T($"a créé « {Path} »", $"created \"{Path}\""),
+        ActivityKind.Modified => T($"a modifié « {Path} »", $"modified \"{Path}\""),
+        ActivityKind.Moved => T($"a déplacé « {From} » vers « {Path} »", $"moved \"{From}\" to \"{Path}\""),
+        ActivityKind.Deleted => T($"a supprimé « {Path} » (corbeille)", $"deleted \"{Path}\" (recycle bin)"),
+        ActivityKind.Restored => T($"a restauré « {Path} » depuis la corbeille", $"restored \"{Path}\" from the recycle bin"),
+        ActivityKind.VersionRestored => T($"a remis une version précédente de « {Path} »", $"restored a previous version of \"{Path}\""),
+        ActivityKind.FolderCreated => T($"a créé le sous-dossier « {Path} »", $"created the subfolder \"{Path}\""),
+        ActivityKind.FolderMoved => T($"a renommé ou déplacé le sous-dossier « {From} » en « {Path} »", $"renamed or moved the subfolder \"{From}\" to \"{Path}\""),
+        ActivityKind.FolderDeleted => T($"a supprimé le sous-dossier « {Path} » (corbeille)", $"deleted the subfolder \"{Path}\" (recycle bin)"),
+        ActivityKind.Opened => T($"a ouvert « {Path} »", $"opened \"{Path}\""),
+        _ => T($"{Kind} « {Path} »", $"{Kind} \"{Path}\""),
     };
 }
 
@@ -76,7 +77,7 @@ public static class FolderPaths
     {
         if (leaf.Length == 0 || leaf.Length > 255 || leaf is "." or ".." || leaf.IndexOfAny(Forbidden) >= 0 || leaf.Any(char.IsControl)
             || leaf.EndsWith('.') || leaf.EndsWith(' ') || IsDeviceName(leaf))
-            throw new ArgumentException($"Nom invalide : « {leaf} ».");
+            throw new ArgumentException(T($"Nom invalide : « {leaf} ».", $"Invalid name: \"{leaf}\"."));
     }
 
     private static readonly char[] Forbidden = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -249,7 +250,7 @@ public sealed class SecureFolder : IDisposable
                 {
                     var e = Read(fi, rel, parentId);
                     if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
-                    else errors?.Add($"{RelativeShare(sec)} : identifiant en double, ignoré");
+                    else errors?.Add(T($"{RelativeShare(sec)} : identifiant en double, ignoré", $"{RelativeShare(sec)}: duplicate identifier, ignored"));
                 }
                 catch (Exception ex) when (IsReadError(ex))
                 {
@@ -265,7 +266,7 @@ public sealed class SecureFolder : IDisposable
                 try
                 {
                     var d = ReadDirectory(meta, rel, parentId);
-                    if (d.DirId != dirId) throw new InvalidDataException("le nom du répertoire ne correspond pas à son identifiant");
+                    if (d.DirId != dirId) throw new InvalidDataException(T("le nom du répertoire ne correspond pas à son identifiant", "the directory name does not match its identifier"));
                     dirs.Add(d);
                     queue.Enqueue((sub, d.Path, d.DirId));
                 }
@@ -296,7 +297,7 @@ public sealed class SecureFolder : IDisposable
     /// <summary>Vérifie la signature et déchiffre vers <paramref name="output"/>.</summary>
     public RemoteEntry DecryptTo(Guid fileId, Stream output)
     {
-        var sec = Locate(fileId) ?? throw new FileNotFoundException("Fichier absent du partage.");
+        var sec = Locate(fileId) ?? throw new FileNotFoundException(T("Fichier absent du partage.", "File missing from the share."));
         var (rel, parent) = DirectoryOf(sec);
         using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
         var tag = EncryptedFile.VersionTag(input);
@@ -313,7 +314,7 @@ public sealed class SecureFolder : IDisposable
         if (path.Length == 0) return null;
         var d = FindDirectory(path);
         if (d is null || !Directory.Exists(d.PhysicalPath)) { Scan(); d = FindDirectory(path); }
-        return d?.DirId ?? throw new DirectoryNotFoundException($"Sous-dossier « {path} » absent du partage.");
+        return d?.DirId ?? throw new DirectoryNotFoundException(T($"Sous-dossier « {path} » absent du partage.", $"Subfolder \"{path}\" missing from the share."));
     }
 
     // ---------- Écriture des fichiers ----------
@@ -358,7 +359,7 @@ public sealed class SecureFolder : IDisposable
     public RemoteEntry WriteFrom(Guid sourceId, string path, Guid fileId, string? expectedTag = null, DateTimeOffset? modified = null)
     {
         RequireWrite();
-        var source = Locate(sourceId) ?? throw new RemoteChangedException("Le fichier source a été supprimé du partage entre-temps.");
+        var source = Locate(sourceId) ?? throw new RemoteChangedException(T("Le fichier source a été supprimé du partage entre-temps.", "The source file was deleted from the share in the meantime."));
         var from = sourceId == fileId ? Find(fileId)?.Name : null;
         return WriteFromSec(source, path, fileId, expectedTag, modified, from);
     }
@@ -381,11 +382,11 @@ public sealed class SecureFolder : IDisposable
         if (existing is not null)
         {
             if (expectedTag is not null && TagOf(existing) != expectedTag)
-                throw new RemoteChangedException($"« {leaf} » a été modifié sur le partage entre-temps.");
+                throw new RemoteChangedException(T($"« {leaf} » a été modifié sur le partage entre-temps.", $"\"{leaf}\" was modified on the share in the meantime."));
             ArchiveVersion(id, existing);
         }
         else if (expectedTag is not null)
-            throw new RemoteChangedException($"« {leaf} » a été supprimé du partage entre-temps.");
+            throw new RemoteChangedException(T($"« {leaf} » a été supprimé du partage entre-temps.", $"\"{leaf}\" was deleted from the share in the meantime."));
         var sec = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{id}.sec");
         File.Move(tmp, sec, overwrite: true);
         lock (_indexGate) _files[id] = sec;
@@ -402,12 +403,12 @@ public sealed class SecureFolder : IDisposable
     public RemoteEntry Move(Guid fileId, string newPath, string? expectedTag = null)
     {
         RequireWrite();
-        var sec = Locate(fileId) ?? throw new RemoteChangedException("Le fichier a été supprimé du partage entre-temps.");
+        var sec = Locate(fileId) ?? throw new RemoteChangedException(T("Le fichier a été supprimé du partage entre-temps.", "The file was deleted from the share in the meantime."));
         if (expectedTag is not null && TagOf(sec) != expectedTag)
-            throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
+            throw new RemoteChangedException(T("Le fichier a été modifié sur le partage entre-temps.", "The file was modified on the share in the meantime."));
         var (rel, parent) = DirectoryOf(sec);
         if (!string.Equals(Read(sec, rel, parent).Leaf, FolderPaths.Leaf(newPath), StringComparison.Ordinal))
-            throw new InvalidOperationException("Move ne change pas le nom d'un fichier : utilisez Write.");
+            throw new InvalidOperationException(T("Move ne change pas le nom d'un fichier : utilisez Write.", "Move does not change a file's name: use Write."));
         var parentId = ResolveDirectory(FolderPaths.Parent(newPath));
         var dest = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{fileId}.sec");
         if (!string.Equals(dest, sec, StringComparison.OrdinalIgnoreCase))
@@ -449,7 +450,7 @@ public sealed class SecureFolder : IDisposable
         var sec = Locate(fileId);
         if (sec is null) return;
         if (expectedTag is not null && TagOf(sec) != expectedTag)
-            throw new RemoteChangedException("Le fichier a été modifié sur le partage entre-temps.");
+            throw new RemoteChangedException(T("Le fichier a été modifié sur le partage entre-temps.", "The file was modified on the share in the meantime."));
         var (rel, parent) = DirectoryOf(sec);
         string? name = null;
         try { name = Read(sec, rel, parent).Name; } catch (Exception ex) when (IsReadError(ex)) { }
@@ -489,12 +490,12 @@ public sealed class SecureFolder : IDisposable
     public RemoteDirectory MoveDirectory(Guid dirId, string newPath, string? expectedTag = null)
     {
         RequireWrite();
-        var d = DirectoryById(dirId) ?? throw new RemoteChangedException("Le sous-dossier a été supprimé du partage entre-temps.");
+        var d = DirectoryById(dirId) ?? throw new RemoteChangedException(T("Le sous-dossier a été supprimé du partage entre-temps.", "The subfolder was deleted from the share in the meantime."));
         var meta = System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile);
         if (expectedTag is not null && TagOf(meta) != expectedTag)
-            throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été renommé ou déplacé sur le partage entre-temps.");
+            throw new RemoteChangedException(T($"Le sous-dossier « {d.Leaf} » a été renommé ou déplacé sur le partage entre-temps.", $"The subfolder \"{d.Leaf}\" was renamed or moved on the share in the meantime."));
         var newParentPath = FolderPaths.Parent(newPath);
-        if (FolderPaths.IsUnder(newParentPath, d.Path)) throw new ArgumentException("Un dossier ne peut pas être déplacé dans lui-même.");
+        if (FolderPaths.IsUnder(newParentPath, d.Path)) throw new ArgumentException(T("Un dossier ne peut pas être déplacé dans lui-même.", "A folder cannot be moved into itself."));
         var newParentId = ResolveDirectory(newParentPath);
         var phys = d.PhysicalPath;
         if (newParentId != d.ParentId)
@@ -521,7 +522,7 @@ public sealed class SecureFolder : IDisposable
         var d = DirectoryById(dirId);
         if (d is null) return;
         if (expectedTag is not null && TagOf(System.IO.Path.Combine(d.PhysicalPath, DirectoryMetaFile)) != expectedTag)
-            throw new RemoteChangedException($"Le sous-dossier « {d.Leaf} » a été modifié sur le partage entre-temps.");
+            throw new RemoteChangedException(T($"Le sous-dossier « {d.Leaf} » a été modifié sur le partage entre-temps.", $"The subfolder \"{d.Leaf}\" was modified on the share in the meantime."));
         var trashed = System.IO.Path.Combine(MetaDir("corbeille"), $"{dirId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}");
         Directory.Move(d.PhysicalPath, trashed);
         WriteOrigin(trashed, d.ParentId);
@@ -565,9 +566,9 @@ public sealed class SecureFolder : IDisposable
     public RemoteEntry RestoreVersion(Guid fileId, FileVersion version, string? expectedTag = null)
     {
         RequireWrite();
-        var current = Find(fileId) ?? throw new FileNotFoundException("Fichier absent du partage (voir la corbeille).");
+        var current = Find(fileId) ?? throw new FileNotFoundException(T("Fichier absent du partage (voir la corbeille).", "File missing from the share (see the recycle bin)."));
         using (var head = new FileStream(version.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            if (EncryptedFile.ReadInfo(head, _ring.ForVersion).FileId != fileId) throw new InvalidDataException("Cette version appartient à un autre fichier.");
+            if (EncryptedFile.ReadInfo(head, _ring.ForVersion).FileId != fileId) throw new InvalidDataException(T("Cette version appartient à un autre fichier.", "This version belongs to another file."));
         RemoteEntry restored;
         using (Quiet()) restored = WriteFromSec(version.PhysicalPath, current.Name, fileId, expectedTag ?? current.VersionTag, DateTimeOffset.UtcNow);
         Activity(ActivityKind.VersionRestored, fileId, current.Name, detail: version.ReplacedAt.ToString("O"));
@@ -643,15 +644,15 @@ public sealed class SecureFolder : IDisposable
     public string RestoreFromTrash(TrashItem item)
     {
         RequireWrite();
-        if (!Guid.TryParse(item.Key.AsSpan(0, Math.Min(36, item.Key.Length)), out var id)) throw new InvalidDataException("Élément de corbeille inconnu.");
+        if (!Guid.TryParse(item.Key.AsSpan(0, Math.Min(36, item.Key.Length)), out var id)) throw new InvalidDataException(T("Élément de corbeille inconnu.", "Unknown recycle bin item."));
         Guid? parent = item.OriginalParent is { } p && DirectoryById(p) is not null ? p : null;
         var parentPath = parent is { } pp ? DirectoryById(pp)!.Path : "";
         var target = FolderPaths.Combine(parentPath, item.Name);
         if (item.IsDirectory)
         {
-            if (DirectoryById(id) is not null) throw new InvalidOperationException("Ce sous-dossier est déjà sur le partage.");
+            if (DirectoryById(id) is not null) throw new InvalidOperationException(T("Ce sous-dossier est déjà sur le partage.", "This subfolder is already on the share."));
             if (FindDirectory(target) is not null)
-                throw new InvalidOperationException($"Un sous-dossier « {item.Name} » existe déjà à cet endroit : renommez-le, puis recommencez.");
+                throw new InvalidOperationException(T($"Un sous-dossier « {item.Name} » existe déjà à cet endroit : renommez-le, puis recommencez.", $"A subfolder \"{item.Name}\" already exists here: rename it, then try again."));
             var dest = System.IO.Path.Combine(PhysicalDirectory(parent), id.ToString());
             Directory.Move(item.PhysicalPath, dest);
             Guid? signedAt;
@@ -661,7 +662,7 @@ public sealed class SecureFolder : IDisposable
         }
         else
         {
-            if (Locate(id) is not null) throw new InvalidOperationException("Ce fichier est déjà sur le partage.");
+            if (Locate(id) is not null) throw new InvalidOperationException(T("Ce fichier est déjà sur le partage.", "This file is already on the share."));
             Guid? signedAt;
             using (var s0 = new FileStream(item.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 signedAt = EncryptedFile.ReadInfo(s0, _ring.ForVersion).Metadata.Location;
@@ -776,17 +777,17 @@ public sealed class SecureFolder : IDisposable
                 try
                 {
                     var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f))
-                        ?? throw new InvalidDataException("vide");
+                        ?? throw new InvalidDataException(T("vide", "empty"));
                     var signer = file.ResealedBy ?? file.Sid;
                     var keys = Journal.Entries.SelectMany(e => e.Members)
                         .Where(x => x.Sid == signer && (file.ResealedBy is null || x.Role.IsAdmin())).Select(x => x.SigningPublicKey)
                         .GroupBy(Convert.ToBase64String).Select(g => g.First());
                     var signed = Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(file.KeyVersion), file.Sealed);
-                    if (!keys.Any(k => Signing.SigningPublicKey.Verify(k, signed, file.Signature))) throw new InvalidDataException("signature invalide");
-                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    if (!keys.Any(k => Signing.SigningPublicKey.Verify(k, signed, file.Signature))) throw new InvalidDataException(T("signature invalide", "invalid signature"));
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException(T($"clé v{file.KeyVersion} indisponible", $"key v{file.KeyVersion} unavailable"));
                     var entry = System.Text.Json.JsonSerializer.Deserialize<ActivityEntry>(Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion)), Json.Options)
-                        ?? throw new InvalidDataException("vide");
-                    if (entry.Sid != file.Sid) throw new InvalidDataException("auteur incohérent");
+                        ?? throw new InvalidDataException(T("vide", "empty"));
+                    if (entry.Sid != file.Sid) throw new InvalidDataException(T("auteur incohérent", "inconsistent author"));
                     if (entry.At >= since) list.Add(entry);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
@@ -856,7 +857,7 @@ public sealed class SecureFolder : IDisposable
             }
         var rejected = new List<string>();
         var activity = ReadActivity(DateTimeOffset.MinValue, rejected);
-        problems.AddRange(rejected.Select(r => $"journal d'activité : {r}"));
+        problems.AddRange(rejected.Select(r => T($"journal d'activité : {r}", $"activity log: {r}")));
         return new VerifyReport(files.Count, versions, trash, activity.Count, problems);
     }
 
@@ -869,7 +870,7 @@ public sealed class SecureFolder : IDisposable
             var keyVersion = KeyVersionOf(input);
             input.Position = 0;
             var info = EncryptedFile.Decrypt(input, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
-            return expectedId is { } id && info.FileId != id ? "appartient à un autre fichier" : null;
+            return expectedId is { } id && info.FileId != id ? T("appartient à un autre fichier", "belongs to another file") : null;
         }
         catch (Exception ex) when (ex is IOException || IsReadError(ex)) { return ex.Message; }
     }
@@ -1012,7 +1013,7 @@ public sealed class SecureFolder : IDisposable
                 var tmp = Reencrypt(f, id, m => m with { ReencryptedFrom = m.ReencryptedFrom ?? tag });
                 try
                 {
-                    if (TagOf(f) != tag) { errors.Add($"{RelativeShare(f)} : modifié pendant le rechiffrement, repris plus tard"); continue; }
+                    if (TagOf(f) != tag) { errors.Add(T($"{RelativeShare(f)} : modifié pendant le rechiffrement, repris plus tard", $"{RelativeShare(f)}: modified during re-encryption, will be retried later")); continue; }
                     File.Move(tmp, f, overwrite: true);
                 }
                 finally { if (File.Exists(tmp)) File.Delete(tmp); }
@@ -1034,7 +1035,7 @@ public sealed class SecureFolder : IDisposable
                     var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f));
                     if (file is null || file.KeyVersion >= below) continue;
                     if (bytes >= maxBytes) { activityLeft++; continue; }
-                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException($"clé v{file.KeyVersion} indisponible");
+                    var key = _ring.ForVersion(file.KeyVersion) ?? throw new InvalidDataException(T($"clé v{file.KeyVersion} indisponible", $"key v{file.KeyVersion} unavailable"));
                     var plain = Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion));
                     var resealed = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
                     var next = new ActivityFile(_ring.CurrentVersion, resealed, file.Sid,
@@ -1047,7 +1048,7 @@ public sealed class SecureFolder : IDisposable
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
                 {
-                    errors.Add($"journal d'activité {System.IO.Path.GetFileName(f)} : {ex.Message}");
+                    errors.Add(T($"journal d'activité {System.IO.Path.GetFileName(f)} : {ex.Message}", $"activity log {System.IO.Path.GetFileName(f)}: {ex.Message}"));
                 }
             }
         return new(done, filesLeft + activityLeft, errors);
@@ -1086,7 +1087,7 @@ public sealed class SecureFolder : IDisposable
     }
 
     private string PhysicalDirectory(Guid? dirId) =>
-        dirId is null ? Path : (DirectoryById(dirId.Value) ?? throw new DirectoryNotFoundException("Sous-dossier absent du partage.")).PhysicalPath;
+        dirId is null ? Path : (DirectoryById(dirId.Value) ?? throw new DirectoryNotFoundException(T("Sous-dossier absent du partage.", "Subfolder missing from the share."))).PhysicalPath;
 
     /// <summary>Chemin réel et identifiant du sous-dossier qui contient un fichier .sec.</summary>
     private (string Rel, Guid? Id) DirectoryOf(string sec)
@@ -1095,7 +1096,7 @@ public sealed class SecureFolder : IDisposable
         if (string.Equals(System.IO.Path.GetFullPath(dir).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(Path).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             return ("", null);
         if (Guid.TryParse(System.IO.Path.GetFileName(dir), out var id) && DirectoryById(id) is { } d) return (d.Path, d.DirId);
-        throw new InvalidDataException("Fichier hors de l'arborescence du dossier.");
+        throw new InvalidDataException(T("Fichier hors de l'arborescence du dossier.", "File outside the folder tree."));
     }
 
     /// <summary>
@@ -1124,7 +1125,7 @@ public sealed class SecureFolder : IDisposable
                     // Les métadonnées reprises ont été lues avant la vérification : elles doivent être celles que l'auteur a signées
                     // (fichier remplacé entre les deux lectures sinon).
                     if (verified.FileId != head0.FileId || verified.Metadata != meta)
-                        throw new InvalidDataException("Fichier remplacé pendant sa lecture.");
+                        throw new InvalidDataException(T("Fichier remplacé pendant sa lecture.", "File replaced while being read."));
                     pipe.Writer.Complete();
                 }
                 catch (Exception ex) { pipe.Writer.Complete(ex); throw; }
@@ -1236,12 +1237,12 @@ public sealed class SecureFolder : IDisposable
     private static void CheckLocation(FileMetadata m, Guid? parentId)
     {
         if (m.Location is { } signed && signed != (parentId ?? Guid.Empty))
-            throw new InvalidDataException("emplacement non signé : déplacé hors d'Algosafe");
+            throw new InvalidDataException(T("emplacement non signé : déplacé hors d'Algosafe", "unsigned location: moved outside Algosafe"));
     }
 
     private void RequireWrite()
     {
-        if (!CanWrite) throw new UnauthorizedAccessException("Vous n'avez pas le droit d'écrire dans ce dossier.");
+        if (!CanWrite) throw new UnauthorizedAccessException(T("Vous n'avez pas le droit d'écrire dans ce dossier.", "You are not allowed to write in this folder."));
     }
 
     private string RelativeShare(string p) => System.IO.Path.GetRelativePath(Path, p);

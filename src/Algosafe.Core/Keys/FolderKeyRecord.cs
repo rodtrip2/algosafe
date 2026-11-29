@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -79,7 +80,7 @@ public sealed record FolderKeyRecord(
 
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static FolderKeyRecord FromJson(byte[] json) =>
-        JsonSerializer.Deserialize<FolderKeyRecord>(json, Json.Options) ?? throw new InvalidDataException("Fichier de clé vide.");
+        JsonSerializer.Deserialize<FolderKeyRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Fichier de clé vide.", "Empty key file."));
 
     /// <summary>Octets signés : l'entrée sérialisée sans sa signature.</summary>
     public byte[] SignedBytes() => Primitives.Concat("ALGS-cle-dossier-v1"u8.ToArray(), (this with { Signature = null }).ToJson());
@@ -125,7 +126,7 @@ public static class FolderKeys
     public static (FolderKeyRecord Record, FolderKeyRing Ring) Create(IMemberKeyProtector protector, SigningKey ownerKey,
         IReadOnlyList<RecoveryPublicKey> recovery, string? service = null)
     {
-        if (recovery.Count == 0) throw new ArgumentException("Au moins une clé de récupération est obligatoire.");
+        if (recovery.Count == 0) throw new ArgumentException(T("Au moins une clé de récupération est obligatoire.", "At least one recovery key is required."));
         var key = Primitives.RandomKey();
         var sid = protector.CurrentUserSid;
         var owner = new MemberEntry(sid, Role.Owner, ownerKey.PublicKey, protector.Protect(sid, key));
@@ -137,7 +138,7 @@ public static class FolderKeys
     /// <summary>Première entrée créée d'après la liste des services : on retient la version de la liste utilisée.</summary>
     public static FolderKeyRecord WithServiceList(FolderKeyRecord genesis, long serviceListSequence, SigningKey ownerKey)
     {
-        if (genesis.Sequence != 1) throw new InvalidOperationException("Réservé à la première entrée.");
+        if (genesis.Sequence != 1) throw new InvalidOperationException(T("Réservé à la première entrée.", "Reserved for the first entry."));
         return Sign(genesis with { ServiceListSequence = serviceListSequence, Signature = null }, ownerKey);
     }
 
@@ -145,8 +146,8 @@ public static class FolderKeys
     public static FolderKeyRecord AddMember(FolderKeyRecord current, FolderKeyRing ring, string sid, Role role,
         byte[] memberSigningPublicKey, IMemberKeyProtector protector, SigningKey author, DateTimeOffset? expires = null)
     {
-        if (role == Role.Owner) throw new ArgumentException("Utilisez TransferOwnership pour changer de propriétaire.");
-        if (expires is not null && role.IsAdmin()) throw new ArgumentException("Un administrateur ne peut pas avoir d'accès temporaire.");
+        if (role == Role.Owner) throw new ArgumentException(T("Utilisez TransferOwnership pour changer de propriétaire.", "Use TransferOwnership to change the owner."));
+        if (expires is not null && role.IsAdmin()) throw new ArgumentException(T("Un administrateur ne peut pas avoir d'accès temporaire.", "An administrator cannot have temporary access."));
         if (current.Member(sid) is not null) return SetRole(current, sid, role, protector, author);
         var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current)) { Expires = expires };
         return Next(current, author, protector, current.Members.Append(entry).ToList(), current.Recovery, current.History, current.KeyVersion);
@@ -155,10 +156,10 @@ public static class FolderKeys
     /// <summary>Change le rôle d'un membre existant (hors propriétaire).</summary>
     public static FolderKeyRecord SetRole(FolderKeyRecord current, string sid, Role role, IMemberKeyProtector protector, SigningKey author)
     {
-        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
+        var target = current.Member(sid) ?? throw new ArgumentException(T($"{sid} n'est pas membre du dossier.", $"{sid} is not a member of the folder."));
         if (target.Role == Role.Owner || role == Role.Owner)
-            throw new InvalidOperationException("Le rôle de propriétaire se change uniquement par une transmission de propriété.");
-        if (target.Expires is not null && role.IsAdmin()) throw new InvalidOperationException("Retirez d'abord la date de fin d'accès.");
+            throw new InvalidOperationException(T("Le rôle de propriétaire se change uniquement par une transmission de propriété.", "The owner role can only change through an ownership transfer."));
+        if (target.Expires is not null && role.IsAdmin()) throw new InvalidOperationException(T("Retirez d'abord la date de fin d'accès.", "Remove the access end date first."));
         var members = current.Members.Select(m => m.Sid == sid ? m with { Role = role } : m).ToList();
         return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
     }
@@ -166,8 +167,8 @@ public static class FolderKeys
     /// <summary>Fixe, change ou retire (null) la date de fin d'accès d'un membre (hors administrateurs).</summary>
     public static FolderKeyRecord SetExpiry(FolderKeyRecord current, string sid, DateTimeOffset? expires, IMemberKeyProtector protector, SigningKey author)
     {
-        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
-        if (expires is not null && target.Role.IsAdmin()) throw new InvalidOperationException("Un administrateur ne peut pas avoir d'accès temporaire.");
+        var target = current.Member(sid) ?? throw new ArgumentException(T($"{sid} n'est pas membre du dossier.", $"{sid} is not a member of the folder."));
+        if (expires is not null && target.Role.IsAdmin()) throw new InvalidOperationException(T("Un administrateur ne peut pas avoir d'accès temporaire.", "An administrator cannot have temporary access."));
         var members = current.Members.Select(m => m.Sid == sid ? m with { Expires = expires } : m).ToList();
         return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
     }
@@ -188,7 +189,7 @@ public static class FolderKeys
     /// <summary>Le propriétaire transmet la propriété ; il devient co-administrateur.</summary>
     public static FolderKeyRecord TransferOwnership(FolderKeyRecord current, string newOwnerSid, IMemberKeyProtector protector, SigningKey author)
     {
-        if (current.Member(newOwnerSid) is null) throw new ArgumentException("Le nouveau propriétaire doit déjà être membre.");
+        if (current.Member(newOwnerSid) is null) throw new ArgumentException(T("Le nouveau propriétaire doit déjà être membre.", "The new owner must already be a member."));
         var oldOwner = current.Owner.Sid;
         var members = current.Members.Select(m =>
             m.Sid == newOwnerSid ? m with { Role = Role.Owner } :
@@ -204,8 +205,8 @@ public static class FolderKeys
     public static (FolderKeyRecord Record, FolderKeyRing Ring) RemoveMember(FolderKeyRecord current, FolderKeyRing ring,
         string sid, IMemberKeyProtector protector, SigningKey author)
     {
-        var target = current.Member(sid) ?? throw new ArgumentException($"{sid} n'est pas membre du dossier.");
-        if (target.Role == Role.Owner) throw new InvalidOperationException("Le propriétaire ne peut pas être retiré.");
+        var target = current.Member(sid) ?? throw new ArgumentException(T($"{sid} n'est pas membre du dossier.", $"{sid} is not a member of the folder."));
+        if (target.Role == Role.Owner) throw new InvalidOperationException(T("Le propriétaire ne peut pas être retiré.", "The owner cannot be removed."));
         var remaining = current.Members.Where(m => m.Sid != sid).ToList();
         return Rotate(current, ring, remaining, protector, author);
     }
@@ -231,10 +232,10 @@ public static class FolderKeys
     public static (FolderKeyRecord Record, FolderKeyRing Ring) Rewrap(FolderKeyRecord current, FolderKeyRing ring,
         IReadOnlyList<RecoveryPublicKey> recovery, string? service, long? serviceListSequence, IMemberKeyProtector protector, SigningKey author)
     {
-        if (recovery.Count == 0) throw new ArgumentException("Au moins une clé de récupération est obligatoire.");
+        if (recovery.Count == 0) throw new ArgumentException(T("Au moins une clé de récupération est obligatoire.", "At least one recovery key is required."));
         var me = current.Member(protector.CurrentUserSid);
-        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent changer ses clés de récupération.");
-        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException("Clé de signature inattendue pour ce compte.");
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent changer ses clés de récupération.", "Only the folder's administrators can change its recovery keys."));
+        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException(T("Clé de signature inattendue pour ce compte.", "Unexpected signing key for this account."));
         var newVersion = current.KeyVersion + 1;
         var newKey = Primitives.RandomKey();
         var history = current.History.Append(new HistoryEntry(current.KeyVersion,
@@ -261,7 +262,7 @@ public static class FolderKeys
         var me = record.Member(protector.CurrentUserSid)
             ?? throw new NotAMemberException();
         var key = protector.TryUnprotect(me.Envelope)
-            ?? throw new UnauthorizedAccessException("Votre enveloppe n'a pas pu être ouverte (DPAPI-NG).");
+            ?? throw new UnauthorizedAccessException(T("Votre enveloppe n'a pas pu être ouverte (DPAPI-NG).", "Your envelope could not be opened (DPAPI-NG)."));
         return Unlock(record, key);
     }
 
@@ -270,7 +271,7 @@ public static class FolderKeys
     {
         var pub = recoveryPrivateKey.ExportSubjectPublicKeyInfo();
         var entry = record.Recovery.FirstOrDefault(r => r.PublicKey.AsSpan().SequenceEqual(pub))
-            ?? throw new UnauthorizedAccessException("Cette clé de récupération ne concerne pas ce dossier.");
+            ?? throw new UnauthorizedAccessException(T("Cette clé de récupération ne concerne pas ce dossier.", "This recovery key is not for this folder."));
         return Unlock(record, RecoveryKeys.Unwrap(recoveryPrivateKey, entry.Envelope));
     }
 
@@ -289,13 +290,13 @@ public static class FolderKeys
     /// <summary>Vérifie la première entrée : signée par son propriétaire, sans précédent.</summary>
     public static void VerifyGenesis(FolderKeyRecord first)
     {
-        Require(first.Format == FormatFor(first.Members), "Format de fichier de clé non pris en charge.");
+        Require(first.Format == FormatFor(first.Members), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
         RequireKeyIdsBound(first);
         Require(first.Sequence == 1 && first.PreviousHash is null && first.KeyVersion == 1 && first.History.Count == 0,
-            "Première entrée du journal invalide.");
+            T("Première entrée du journal invalide.", "Invalid first journal entry."));
         Require(first.Members.Count(m => m.Role == Role.Owner) == 1 && first.AuthorSid == first.Owner.Sid,
-            "La première entrée doit être signée par le propriétaire.");
-        Require(first.Recovery.Count > 0, "Aucune clé de récupération.");
+            T("La première entrée doit être signée par le propriétaire.", "The first entry must be signed by the owner."));
+        Require(first.Recovery.Count > 0, T("Aucune clé de récupération.", "No recovery key."));
         VerifySignature(first, first.Owner.SigningPublicKey);
     }
 
@@ -308,61 +309,61 @@ public static class FolderKeys
     /// (null : la liste n'est pas disponible, la cohérence sera vérifiée par l'agent d'un administrateur).</param>
     public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next, Func<long, Services.ServiceListRecord?>? services = null)
     {
-        Require(next.Format == FormatFor(next.Members), "Format de fichier de clé non pris en charge.");
+        Require(next.Format == FormatFor(next.Members), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
         RequireKeyIdsBound(next);
-        Require(next.FolderId == previous.FolderId, "L'entrée concerne un autre dossier.");
-        Require(next.Sequence == previous.Sequence + 1, "Numéro d'entrée inattendu.");
+        Require(next.FolderId == previous.FolderId, T("L'entrée concerne un autre dossier.", "The entry belongs to another folder."));
+        Require(next.Sequence == previous.Sequence + 1, T("Numéro d'entrée inattendu.", "Unexpected entry number."));
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
-            "L'entrée ne cite pas la précédente : journal falsifié ou incomplet.");
+            T("L'entrée ne cite pas la précédente : journal falsifié ou incomplet.", "The entry does not cite the previous one: journal forged or incomplete."));
         var author = previous.Member(next.AuthorSid);
-        Require(author is not null && author.Role.IsAdmin(), "L'auteur n'était pas administrateur du dossier.");
+        Require(author is not null && author.Role.IsAdmin(), T("L'auteur n'était pas administrateur du dossier.", "The author was not an administrator of the folder."));
         VerifySignature(next, author!.SigningPublicKey);
 
-        Require(next.Members.Count(m => m.Role == Role.Owner) == 1, "Le dossier doit avoir exactement un propriétaire.");
+        Require(next.Members.Count(m => m.Role == Role.Owner) == 1, T("Le dossier doit avoir exactement un propriétaire.", "The folder must have exactly one owner."));
         Require(next.Members.Select(m => m.Sid).Distinct().Count() == next.Members.Count, "Membre en double.");
-        Require(next.Members.All(m => m.Expires is null || !m.Role.IsAdmin()), "Un administrateur ne peut pas avoir d'accès temporaire.");
+        Require(next.Members.All(m => m.Expires is null || !m.Role.IsAdmin()), T("Un administrateur ne peut pas avoir d'accès temporaire.", "An administrator cannot have temporary access."));
         // La clé de signature d'un membre ne change jamais tant qu'il reste membre : sinon un co-administrateur pourrait
         // remplacer celle du propriétaire par la sienne, puis signer en son nom (transmission de propriété, etc.).
         Require(next.Members.All(m => previous.Member(m.Sid) is not { } before || before.SigningPublicKey.AsSpan().SequenceEqual(m.SigningPublicKey)),
-            "Clé de signature d'un membre remplacée.");
+            T("Clé de signature d'un membre remplacée.", "A member's signing key was replaced."));
         if (next.Owner.Sid != previous.Owner.Sid)
             Require(author.Role == Role.Owner && previous.Member(next.Owner.Sid) is not null,
-                "Seul le propriétaire peut transmettre la propriété.");
-        Require((next.ServiceListSequence ?? 0) >= (previous.ServiceListSequence ?? 0), "Référence à la liste des services en recul.");
+                T("Seul le propriétaire peut transmettre la propriété.", "Only the owner can transfer ownership."));
+        Require((next.ServiceListSequence ?? 0) >= (previous.ServiceListSequence ?? 0), T("Référence à la liste des services en recul.", "Reference to the department list went backwards."));
         bool recoveryChanged = !SameRecovery(next.Recovery.Select(r => r.PublicKey), previous.Recovery.Select(r => r.PublicKey));
         if (recoveryChanged || next.Service != previous.Service)
         {
-            Require(next.KeyVersion == previous.KeyVersion + 1, "Changement de clés de récupération sans nouvelle version de clé.");
+            Require(next.KeyVersion == previous.KeyVersion + 1, T("Changement de clés de récupération sans nouvelle version de clé.", "Recovery keys changed without a new key version."));
             if (previous.Service is null)
                 // Dossier personnel : seul son propriétaire change son code personnel ; il reste personnel.
-                Require(next.Service is null && author.Role == Role.Owner, "Seul le propriétaire d'un dossier personnel change sa clé de récupération.");
+                Require(next.Service is null && author.Role == Role.Owner, T("Seul le propriétaire d'un dossier personnel change sa clé de récupération.", "Only the owner of a personal folder changes its recovery key."));
             else
             {
                 Require(next.Service is not null, "Un dossier de service ne devient pas personnel.");
                 Require(next.ServiceListSequence is { } seq && seq > (previous.ServiceListSequence ?? 0),
-                    "Changement de clés de récupération sans référence à une nouvelle version de la liste des services.");
-                if (next.Service != previous.Service) Require(author.Role == Role.Owner, "Seul le propriétaire change le service du dossier.");
+                    T("Changement de clés de récupération sans référence à une nouvelle version de la liste des services.", "Recovery keys changed without reference to a new version of the department list."));
+                if (next.Service != previous.Service) Require(author.Role == Role.Owner, T("Seul le propriétaire change le service du dossier.", "Only the owner changes the folder's department."));
                 if (services is not null)
                 {
                     var list = services(next.ServiceListSequence!.Value)
-                        ?? throw new InvalidDataException("Version de la liste des services inconnue.");
-                    var expected = list.RecoveryFor(next.Service!) ?? throw new InvalidDataException($"Service « {next.Service} » absent de la liste des services.");
+                        ?? throw new InvalidDataException(T("Version de la liste des services inconnue.", "Unknown department list version."));
+                    var expected = list.RecoveryFor(next.Service!) ?? throw new InvalidDataException(T($"Service « {next.Service} » absent de la liste des services.", $"Department \"{next.Service}\" missing from the department list."));
                     Require(SameRecovery(expected.Select(r => r.PublicKey), next.Recovery.Select(r => r.PublicKey)),
-                        "Les clés de récupération ne correspondent pas à la liste des services.");
+                        T("Les clés de récupération ne correspondent pas à la liste des services.", "The recovery keys do not match the department list."));
                 }
             }
         }
 
         if (next.KeyVersion == previous.KeyVersion)
         {
-            Require(next.History.Count == previous.History.Count, "Historique de clés modifié.");
+            Require(next.History.Count == previous.History.Count, T("Historique de clés modifié.", "Key history modified."));
             // Sans nouvelle version de clé, on ne peut pas retirer quelqu'un (il garderait la clé).
-            Require(previous.Members.All(p => next.Member(p.Sid) is not null), "Retrait d'un membre sans nouvelle version de clé.");
+            Require(previous.Members.All(p => next.Member(p.Sid) is not null), T("Retrait d'un membre sans nouvelle version de clé.", "Member removed without a new key version."));
         }
         else
         {
             Require(next.KeyVersion == previous.KeyVersion + 1 && next.History.Count == previous.History.Count + 1
-                && next.History[^1].Version == previous.KeyVersion, "Changement de version de clé invalide.");
+                && next.History[^1].Version == previous.KeyVersion, T("Changement de version de clé invalide.", "Invalid key version change."));
         }
     }
 
@@ -380,8 +381,8 @@ public static class FolderKeys
         IReadOnlyList<MemberEntry> members, IReadOnlyList<RecoveryEntry> recovery, IReadOnlyList<HistoryEntry> history, uint keyVersion)
     {
         var me = current.Member(protector.CurrentUserSid);
-        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.");
-        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException("Clé de signature inattendue pour ce compte.");
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.", "Only the folder's administrators can change the access list."));
+        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException(T("Clé de signature inattendue pour ce compte.", "Unexpected signing key for this account."));
         var record = current with
         {
             Format = FormatFor(members), Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
@@ -393,14 +394,14 @@ public static class FolderKeys
     /// <summary>Un membre sans domaine est désigné par l'empreinte de sa clé de signature : l'une ne va pas sans l'autre.</summary>
     private static void RequireKeyIdsBound(FolderKeyRecord record) =>
         Require(record.Members.All(m => !OffDomainIdentity.IsKeyId(m.Sid) || m.Sid == OffDomainIdentity.IdFor(m.SigningPublicKey)),
-            "Identifiant de membre sans domaine incohérent avec sa clé de signature.");
+            T("Identifiant de membre sans domaine incohérent avec sa clé de signature.", "No-domain member identifier inconsistent with its signing key."));
 
     private static FolderKeyRecord Sign(FolderKeyRecord record, SigningKey author) =>
         record with { Signature = author.Sign(record.SignedBytes()) };
 
     private static void VerifySignature(FolderKeyRecord record, byte[] publicKey) =>
         Require(record.Signature is not null && SigningPublicKey.Verify(publicKey, record.SignedBytes(), record.Signature),
-            "Signature du fichier de clé invalide.");
+            T("Signature du fichier de clé invalide.", "Invalid key file signature."));
 
     private static List<RecoveryEntry> WrapRecovery(IEnumerable<(string Label, byte[] PublicKey)> recovery, byte[] key) =>
         recovery.Select(r => new RecoveryEntry(r.Label, r.PublicKey, RecoveryKeys.Wrap(r.PublicKey, key))).ToList();

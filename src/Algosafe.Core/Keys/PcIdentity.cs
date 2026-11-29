@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -16,8 +17,8 @@ public sealed record PcIdentityFile(LocalIdentity Local, IdentityRecord Public)
     /// <summary>Écrit le fichier (erreur s'il existe déjà, sauf <paramref name="replace"/> : une identité ne s'écrase pas par mégarde).</summary>
     public void Save(string path, bool replace = false)
     {
-        if (Local.Id != Public.Sid) throw new InvalidDataException("Identité locale et fiche publique différentes.");
-        if (!replace && File.Exists(path)) throw new InvalidOperationException("Une identité existe déjà sur ce poste pour ce compte.");
+        if (Local.Id != Public.Sid) throw new InvalidDataException(T("Identité locale et fiche publique différentes.", "Local identity and public record differ."));
+        if (!replace && File.Exists(path)) throw new InvalidOperationException(T("Une identité existe déjà sur ce poste pour ce compte.", "An identity already exists on this PC for this account."));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json.Options));
@@ -27,7 +28,7 @@ public sealed record PcIdentityFile(LocalIdentity Local, IdentityRecord Public)
     /// <summary>Protecteur pour l'annuaire <paramref name="store"/> ; republie la fiche si l'annuaire ne la connaît pas.</summary>
     public IdentityProtector ProtectorFor(IdentityStore store, OpenedIdentity own)
     {
-        if (own.Id != Public.Sid) throw new InvalidDataException("Identité ouverte et fiche publique différentes.");
+        if (own.Id != Public.Sid) throw new InvalidDataException(T("Identité ouverte et fiche publique différentes.", "Opened identity and public record differ."));
         if (store.Find(Public.Sid) is null)
         {
             try { store.PublishOffDomain(Public); }
@@ -77,8 +78,8 @@ public static class PcIdentity
     /// peut pas le changer. Null si l'utilisateur est libre.
     /// </summary>
     public static string? OffDomainImposedBy =>
-        OffDomainForbiddenByPolicy ? "votre organisation (stratégie Windows)"
-        : Fleet.FleetCache.Read().OffDomain is not null ? "l'installateur (réglages du parc)" : null;
+        OffDomainForbiddenByPolicy ? T("votre organisation (stratégie Windows)", "your organization (Windows policy)")
+        : Fleet.FleetCache.Read().OffDomain is not null ? T("l'installateur (réglages du parc)", "the installer (fleet settings)") : null;
 
     /// <summary>Active ou désactive le mode sans domaine pour ce compte (sans effet si la stratégie ou le parc l'impose).</summary>
     public static void SetOffDomainAllowed(bool allowed)
@@ -107,7 +108,7 @@ public static class PcIdentity
         "compte-windows" => new WindowsAccountKeyProtection(),
         TpmKeyProtection.KindName => new TpmKeyProtection(),
         _ when kind.StartsWith(SmartCardKeyProtection.KindPrefix, StringComparison.Ordinal) => new SmartCardKeyProtection(kind[SmartCardKeyProtection.KindPrefix.Length..]),
-        _ => throw new NotSupportedException($"Protection « {kind} » non disponible dans cette version d'Algosafe."),
+        _ => throw new NotSupportedException(T($"Protection « {kind} » non disponible dans cette version d'Algosafe.", $"\"{kind}\" protection not available in this version of Algosafe.")),
     };
 
     /// <summary>Identité sans domaine ouverte (une seule fois par processus), ou null si ce poste n'en a pas.</summary>
@@ -139,7 +140,7 @@ public static class PcIdentity
     /// <summary>Enregistre une identité créée ou retrouvée sur ce poste.</summary>
     public static void Save(PcIdentityFile file)
     {
-        if (!OffDomainAllowed) throw new InvalidOperationException("Le mode sans domaine est désactivé sur ce poste.");
+        if (!OffDomainAllowed) throw new InvalidOperationException(T("Le mode sans domaine est désactivé sur ce poste.", "No-domain mode is turned off on this PC."));
         lock (Gate)
         {
             file.Save(DefaultFile);
@@ -159,7 +160,7 @@ public static class PcIdentity
     {
         lock (Gate)
         {
-            var file = PcIdentityFile.Load(DefaultFile) ?? throw new InvalidOperationException("Pas d'identité sans domaine sur ce poste.");
+            var file = PcIdentityFile.Load(DefaultFile) ?? throw new InvalidOperationException(T("Pas d'identité sans domaine sur ce poste.", "No no-domain identity on this PC."));
             var moved = OffDomainIdentity.Reprotect(file.Local, Protection(file.Local.Protection), to);
             using (OffDomainIdentity.Open(moved, to)) { }
             var updated = file with { Local = moved };

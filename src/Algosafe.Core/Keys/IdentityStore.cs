@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -30,7 +31,7 @@ public sealed class IdentityStore(string directory)
     private string PathFor(string sid)
     {
         if (sid.Length is 0 or > 200 || sid.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')))
-            throw new ArgumentException("Identifiant invalide.", nameof(sid));
+            throw new ArgumentException(T("Identifiant invalide.", "Invalid identifier."), nameof(sid));
         return Path.Combine(Directory, sid + ".json");
     }
 
@@ -43,7 +44,7 @@ public sealed class IdentityStore(string directory)
         OffDomainIdentity.Verify(record);
         var existing = Find(record.Sid);
         if (existing is not null && !existing.PublicKey.AsSpan().SequenceEqual(record.PublicKey))
-            throw new InvalidOperationException($"Une autre fiche existe déjà pour {record.Sid}.");
+            throw new InvalidOperationException(T($"Une autre fiche existe déjà pour {record.Sid}.", $"Another record already exists for {record.Sid}."));
         System.IO.Directory.CreateDirectory(Directory);
         var path = PathFor(record.Sid);
         var tmp = path + ".tmp";
@@ -80,8 +81,8 @@ public sealed class IdentityStore(string directory)
     public IdentityRecord Create(IMemberKeyProtector protector)
     {
         var sid = protector.CurrentUserSid;
-        if (OffDomainIdentity.IsKeyId(sid)) throw new InvalidOperationException("Une identité sans domaine se crée avec OffDomainIdentity.Create.");
-        if (File.Exists(PathFor(sid))) throw new InvalidOperationException($"Une identité existe déjà pour {sid}.");
+        if (OffDomainIdentity.IsKeyId(sid)) throw new InvalidOperationException(T("Une identité sans domaine se crée avec OffDomainIdentity.Create.", "A no-domain identity is created with OffDomainIdentity.Create."));
+        if (File.Exists(PathFor(sid))) throw new InvalidOperationException(T($"Une identité existe déjà pour {sid}.", $"An identity already exists for {sid}."));
         using var key = SigningKey.Generate();
         var pkcs8 = key.ExportPrivate();
         var record = new IdentityRecord(sid, key.PublicKey, protector.Protect(sid, pkcs8));
@@ -102,14 +103,14 @@ public sealed class IdentityStore(string directory)
             finally { Array.Clear(copy); }
         }
         var record = Find(protector.CurrentUserSid)
-            ?? throw new InvalidOperationException("Aucune clé de signature pour ce compte : créez-la d'abord.");
+            ?? throw new InvalidOperationException(T("Aucune clé de signature pour ce compte : créez-la d'abord.", "No signing key for this account: create it first."));
         var pkcs8 = protector.TryUnprotect(record.ProtectedPrivateKey)
-            ?? throw new UnauthorizedAccessException("Impossible d'ouvrir la clé de signature de ce compte.");
+            ?? throw new UnauthorizedAccessException(T("Impossible d'ouvrir la clé de signature de ce compte.", "Cannot open this account's signing key."));
         try
         {
             var key = SigningKey.ImportPrivate(pkcs8);
             if (!key.PublicKey.AsSpan().SequenceEqual(record.PublicKey))
-                throw new InvalidDataException("Fiche d'identité incohérente.");
+                throw new InvalidDataException(T("Fiche d'identité incohérente.", "Inconsistent identity record."));
             return key;
         }
         finally { Array.Clear(pkcs8); }

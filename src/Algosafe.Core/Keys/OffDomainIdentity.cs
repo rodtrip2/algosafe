@@ -5,6 +5,7 @@ using System.Text;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Keys;
 
@@ -28,7 +29,7 @@ public sealed class WindowsAccountKeyProtection : ILocalKeyProtection
     public string Kind => "compte-windows";
     public byte[] Protect(ReadOnlySpan<byte> secret) => DpapiNgProtector.ProtectWith("LOCAL=user", secret);
     public byte[] Unprotect(byte[] blob) => DpapiNgProtector.UnprotectBlob(blob, out var status)
-        ?? throw new UnauthorizedAccessException($"La clé de ce poste ne s'ouvre pas pour ce compte Windows (0x{status:X8}).");
+        ?? throw new UnauthorizedAccessException(T($"La clé de ce poste ne s'ouvre pas pour ce compte Windows (0x{status:X8}).", $"This PC's key does not open for this Windows account (0x{status:X8})."));
 }
 
 /// <summary>Copie de secours des clés privées, chiffrée par le code papier (Argon2id puis AES-256-GCM).</summary>
@@ -114,12 +115,12 @@ public static class OffDomainIdentity
     public static LocalIdentity Restore(IdentityRecord record, string code, ILocalKeyProtection protection)
     {
         var agreementPublic = Verify(record);
-        var backup = record.Backup ?? throw new InvalidDataException("Cette fiche n'a pas de copie de secours.");
+        var backup = record.Backup ?? throw new InvalidDataException(T("Cette fiche n'a pas de copie de secours.", "This record has no backup copy."));
         var digits = RecoveryKeys.NormalizeCode(code);
         var kek = RecoveryKeys.DeriveKey(digits, backup.Salt, backup.Argon2);
         byte[] plain;
         try { plain = Primitives.Open(kek, backup.Encrypted, Primitives.Concat(BackupContext, Encoding.UTF8.GetBytes(record.Sid))); }
-        catch (CryptographicException) { throw new UnauthorizedAccessException("Code papier incorrect."); }
+        catch (CryptographicException) { throw new UnauthorizedAccessException(T("Code papier incorrect.", "Incorrect paper code.")); }
         finally { CryptographicOperations.ZeroMemory(kek); }
         try
         {
@@ -127,7 +128,7 @@ public static class OffDomainIdentity
             using (var opened = Open(record.Sid, record.Name!, signingPrivate, agreementPrivate))
                 if (!opened.Signing.PublicKey.AsSpan().SequenceEqual(record.PublicKey)
                     || !opened.AgreementPublicKey.AsSpan().SequenceEqual(agreementPublic))
-                    throw new InvalidDataException("La copie de secours ne correspond pas à la fiche.");
+                    throw new InvalidDataException(T("La copie de secours ne correspond pas à la fiche.", "The backup copy does not match the record."));
             return new LocalIdentity(record.Sid, record.Name!, record.PublicKey, agreementPublic, protection.Kind,
                 protection.Protect(signingPrivate), protection.Protect(agreementPrivate));
         }
@@ -138,7 +139,7 @@ public static class OffDomainIdentity
     public static OpenedIdentity Open(LocalIdentity local, ILocalKeyProtection protection)
     {
         if (local.Protection != protection.Kind)
-            throw new InvalidOperationException($"Cette identité est protégée par « {local.Protection} », pas par « {protection.Kind} ».");
+            throw new InvalidOperationException(T($"Cette identité est protégée par « {local.Protection} », pas par « {protection.Kind} ».", $"This identity is protected by \"{local.Protection}\", not by \"{protection.Kind}\"."));
         var signingPrivate = protection.Unprotect(local.ProtectedSigningKey);
         var agreementPrivate = protection.Unprotect(local.ProtectedAgreementKey);
         try
@@ -148,7 +149,7 @@ public static class OffDomainIdentity
                 || !opened.AgreementPublicKey.AsSpan().SequenceEqual(local.AgreementPublicKey))
             {
                 opened.Dispose();
-                throw new InvalidDataException("Fichier d'identité de ce poste incohérent.");
+                throw new InvalidDataException(T("Fichier d'identité de ce poste incohérent.", "Inconsistent identity file on this PC."));
             }
             return opened;
         }
@@ -180,14 +181,14 @@ public static class OffDomainIdentity
     public static byte[] Verify(IdentityRecord record)
     {
         if (!IsKeyId(record.Sid) || record.Sid != IdFor(record.PublicKey))
-            throw new InvalidDataException("Identifiant sans domaine incohérent avec sa clé de signature.");
+            throw new InvalidDataException(T("Identifiant sans domaine incohérent avec sa clé de signature.", "No-domain identifier inconsistent with its signing key."));
         if (record.Name is null || record.AgreementPublicKey is null || record.AgreementSignature is null)
-            throw new InvalidDataException("Fiche sans domaine incomplète.");
+            throw new InvalidDataException(T("Fiche sans domaine incomplète.", "Incomplete no-domain record."));
         if (!SigningPublicKey.Verify(record.PublicKey, AgreementSignedBytes(record.Sid, record.Name, record.AgreementPublicKey), record.AgreementSignature))
-            throw new InvalidDataException("La clé d'échange de cette fiche n'est pas signée par sa clé de signature.");
+            throw new InvalidDataException(T("La clé d'échange de cette fiche n'est pas signée par sa clé de signature.", "This record's exchange key is not signed by its signing key."));
         using var check = ECDiffieHellman.Create();
         check.ImportSubjectPublicKeyInfo(record.AgreementPublicKey, out _);
-        if (check.KeySize != 256) throw new InvalidDataException("Clé d'échange inattendue.");
+        if (check.KeySize != 256) throw new InvalidDataException(T("Clé d'échange inattendue.", "Unexpected exchange key."));
         return record.AgreementPublicKey;
     }
 
@@ -265,9 +266,9 @@ public static class OffDomainIdentity
 
     private static (byte[] Signing, byte[] Agreement) SplitBackup(byte[] plain)
     {
-        if (plain.Length < 4) throw new InvalidDataException("Copie de secours illisible.");
+        if (plain.Length < 4) throw new InvalidDataException(T("Copie de secours illisible.", "Unreadable backup copy."));
         int len = (int)BinaryPrimitives.ReadUInt32BigEndian(plain);
-        if (len <= 0 || 4 + len >= plain.Length) throw new InvalidDataException("Copie de secours illisible.");
+        if (len <= 0 || 4 + len >= plain.Length) throw new InvalidDataException(T("Copie de secours illisible.", "Unreadable backup copy."));
         return (plain[4..(4 + len)], plain[(4 + len)..]);
     }
 
@@ -284,7 +285,7 @@ public static class OffDomainIdentity
     {
         name = name.Trim();
         if (name.Length is 0 or > 100 || name.Any(char.IsControl))
-            throw new ArgumentException("Nom vide, trop long ou avec des caractères de contrôle.", nameof(name));
+            throw new ArgumentException(T("Nom vide, trop long ou avec des caractères de contrôle.", "Name empty, too long or with control characters."), nameof(name));
         return name;
     }
 }
@@ -303,7 +304,7 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
     public IMemberKeyProtector? Domain => domain;
 
     public string CurrentUserSid => own?.Id ?? domain?.CurrentUserSid
-        ?? throw new InvalidOperationException("Aucune identité sur ce poste : créez-la d'abord.");
+        ?? throw new InvalidOperationException(T("Aucune identité sur ce poste : créez-la d'abord.", "No identity on this PC: create it first."));
 
     public byte[] Protect(string sid, ReadOnlySpan<byte> secret)
     {
@@ -311,12 +312,12 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
         {
             // Pour soi-même, la clé publique est déjà connue : pas besoin de l'annuaire (sauvegarde d'un dossier personnel…).
             if (own is not null && own.Id == sid) return OffDomainIdentity.Wrap(sid, own.AgreementPublicKey, secret);
-            var record = (directory ?? throw new InvalidOperationException("Annuaire inconnu : impossible de chiffrer pour un membre sans domaine."))
-                .Find(sid) ?? throw new InvalidOperationException($"Fiche introuvable dans l'annuaire pour {sid}.");
-            if (record.Sid != sid) throw new InvalidDataException("Fiche de l'annuaire rangée sous un autre identifiant.");
+            var record = (directory ?? throw new InvalidOperationException(T("Annuaire inconnu : impossible de chiffrer pour un membre sans domaine.", "Unknown directory: cannot encrypt for a no-domain member.")))
+                .Find(sid) ?? throw new InvalidOperationException(T($"Fiche introuvable dans l'annuaire pour {sid}.", $"Record not found in the directory for {sid}."));
+            if (record.Sid != sid) throw new InvalidDataException(T("Fiche de l'annuaire rangée sous un autre identifiant.", "Directory record stored under another identifier."));
             return OffDomainIdentity.Wrap(sid, OffDomainIdentity.Verify(record), secret);
         }
-        return (domain ?? throw new InvalidOperationException("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine."))
+        return (domain ?? throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine.", "This PC is not in a domain: cannot encrypt for a domain account.")))
             .Protect(sid, secret);
     }
 

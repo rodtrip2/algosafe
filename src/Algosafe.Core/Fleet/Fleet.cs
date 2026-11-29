@@ -2,6 +2,7 @@ using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Fleet;
 
@@ -77,7 +78,7 @@ public sealed record FleetRecord(
 
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static FleetRecord FromJson(byte[] json) =>
-        JsonSerializer.Deserialize<FleetRecord>(json, Json.Options) ?? throw new InvalidDataException("Réglages du parc vides.");
+        JsonSerializer.Deserialize<FleetRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Réglages du parc vides.", "Empty fleet settings."));
     public byte[] SignedBytes() => Primitives.Concat("ALGS-parc-v1"u8.ToArray(), (this with { Signature = [] }).ToJson());
     public byte[] Hash() => Primitives.Sha256(ToJson());
 
@@ -100,8 +101,8 @@ public static class FleetRules
     /// <summary>Version suivante, signée par un installateur de la version courante.</summary>
     public static FleetRecord Next(FleetRecord current, string change, SigningKey key, string sid, Func<FleetRecord, FleetRecord> edit)
     {
-        var me = current.Installer(sid) ?? throw new UnauthorizedAccessException("Vous n'êtes pas installateur de ce parc.");
-        if (!me.SigningKey.AsSpan().SequenceEqual(key.PublicKey)) throw new UnauthorizedAccessException("Votre clé de signature n'est pas celle notée pour vous dans les réglages du parc.");
+        var me = current.Installer(sid) ?? throw new UnauthorizedAccessException(T("Vous n'êtes pas installateur de ce parc.", "You are not an installer of this fleet."));
+        if (!me.SigningKey.AsSpan().SequenceEqual(key.PublicKey)) throw new UnauthorizedAccessException(T("Votre clé de signature n'est pas celle notée pour vous dans les réglages du parc.", "Your signing key is not the one recorded for you in the fleet settings."));
         var next = edit(current) with
         {
             Format = CurrentFormat, Sequence = current.Sequence + 1, PreviousHash = current.Hash(), Timestamp = DateTimeOffset.UtcNow, Change = change,
@@ -115,7 +116,7 @@ public static class FleetRules
 
     public static FleetRecord SetException(FleetRecord current, string label, IReadOnlyList<string> sids, FleetSettings settings, SigningKey key, string sid)
     {
-        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("Nom de l'exception vide.");
+        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException(T("Nom de l'exception vide.", "Empty exception name."));
         var others = current.Exceptions.Where(e => !string.Equals(e.Label, label.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         if (sids.Count > 0) others.Add(new FleetException(label.Trim(), sids.Distinct().ToList(), settings));
         return Next(current, sids.Count == 0 ? $"Exception « {label} » retirée" : $"Exception « {label} » : {settings.DescribeIn(false)}", key, sid,
@@ -124,7 +125,7 @@ public static class FleetRules
 
     public static FleetRecord AddInstaller(FleetRecord current, FleetInstaller installer, SigningKey key, string sid)
     {
-        if (current.Installer(installer.Sid) is not null) throw new InvalidOperationException($"{installer.Name} est déjà installateur.");
+        if (current.Installer(installer.Sid) is not null) throw new InvalidOperationException(T($"{installer.Name} est déjà installateur.", $"{installer.Name} is already an installer."));
         return Next(current, $"Installateur ajouté : {installer.Name}", key, sid, c => c with { Installers = c.Installers.Append(installer).ToList() });
     }
 
@@ -134,9 +135,9 @@ public static class FleetRules
     /// </summary>
     public static FleetInstaller InstallerFromStore(IdentityStore store, string sid, string name, string spokenFingerprint)
     {
-        var record = store.Find(sid) ?? throw new InvalidOperationException("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.");
+        var record = store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.", "This person has no Algosafe key yet: they must first open \"My fingerprint\" in their agent."));
         if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint))
-            throw new InvalidDataException("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire.");
+            throw new InvalidDataException(T("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire.", "The fingerprint read does not match this person's key in the directory."));
         return new FleetInstaller(sid, record.Name ?? name, record.PublicKey);
     }
 
@@ -148,19 +149,19 @@ public static class FleetRules
     public static FleetRecord MergeInto(FleetDirectory current, FleetDirectory target, string spokenFingerprint, SigningKey key, string sid)
     {
         var expected = spokenFingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
-        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        if (expected.Length < 16) throw new ArgumentException(T("Empreinte trop courte : recopiez au moins 16 caractères.", "Fingerprint too short: copy at least 16 characters."));
         if (!target.Fingerprint.StartsWith(expected, StringComparison.Ordinal))
-            throw new InvalidDataException("Le parc trouvé à cet emplacement ne correspond pas à l'empreinte donnée.");
+            throw new InvalidDataException(T("Le parc trouvé à cet emplacement ne correspond pas à l'empreinte donnée.", "The fleet found at this location does not match the fingerprint given."));
         if (target.Fingerprint == current.Fingerprint || SamePath(target.Path, current.Path))
-            throw new ArgumentException("Un parc ne peut pas être rattaché à lui-même.");
-        if (target.Current.MergedInto is not null) throw new InvalidOperationException("Ce parc est lui-même rattaché à un autre : rattachez-vous directement au parc final.");
+            throw new ArgumentException(T("Un parc ne peut pas être rattaché à lui-même.", "A fleet cannot be attached to itself."));
+        if (target.Current.MergedInto is not null) throw new InvalidOperationException(T("Ce parc est lui-même rattaché à un autre : rattachez-vous directement au parc final.", "This fleet is itself attached to another one: attach directly to the final fleet."));
         return Next(current.Current, $"Parc rattaché à {target.Path}", key, sid, c => c with { MergedInto = new FleetLink(target.Path, target.Fingerprint) });
     }
 
     /// <summary>Exceptions d'un parc rattaché, reprises sous un nom distinct (« … (ancien parc) » si le nom existe déjà).</summary>
     public static FleetRecord ImportExceptions(FleetRecord current, FleetRecord merged, SigningKey key, string sid)
     {
-        if (merged.Exceptions.Count == 0) throw new InvalidOperationException("Le parc rattaché n'a aucune exception à reprendre.");
+        if (merged.Exceptions.Count == 0) throw new InvalidOperationException(T("Le parc rattaché n'a aucune exception à reprendre.", "The attached fleet has no exception to take over."));
         return Next(current, $"{merged.Exceptions.Count} exception(s) reprise(s) d'un parc rattaché", key, sid, c =>
         {
             var list = c.Exceptions.ToList();
@@ -179,7 +180,7 @@ public static class FleetRules
 
     public static FleetRecord RemoveInstaller(FleetRecord current, string removed, SigningKey key, string sid)
     {
-        var who = current.Installer(removed) ?? throw new ArgumentException("Cette personne n'est pas installateur.");
+        var who = current.Installer(removed) ?? throw new ArgumentException(T("Cette personne n'est pas installateur.", "This person is not an installer."));
         return Next(current, $"Installateur retiré : {who.Name}", key, sid, c => c with { Installers = c.Installers.Where(i => i.Sid != removed).ToList() });
     }
 
@@ -191,21 +192,21 @@ public static class FleetRules
 
     public static void VerifyGenesis(FleetRecord first)
     {
-        Require(first.Format == CurrentFormat, "Format des réglages du parc non pris en charge.");
-        Require(first.Sequence == 1 && first.PreviousHash is null, "Première version des réglages du parc invalide.");
+        Require(first.Format == CurrentFormat, T("Format des réglages du parc non pris en charge.", "Unsupported fleet settings format."));
+        Require(first.Sequence == 1 && first.PreviousHash is null, T("Première version des réglages du parc invalide.", "Invalid first version of the fleet settings."));
         CheckShape(first);
-        Require(SignedBy(first, first), "La première version des réglages du parc doit être signée par un de ses installateurs.");
+        Require(SignedBy(first, first), T("La première version des réglages du parc doit être signée par un de ses installateurs.", "The first version of the fleet settings must be signed by one of its installers."));
     }
 
     public static void VerifySuccessor(FleetRecord previous, FleetRecord next)
     {
-        Require(previous.MergedInto is null, "Ce parc a été rattaché à un autre : il n'accepte plus de nouvelle version.");
-        Require(next.Format == CurrentFormat, "Format des réglages du parc non pris en charge.");
-        Require(next.Sequence == previous.Sequence + 1, "Numéro de version inattendu dans les réglages du parc.");
+        Require(previous.MergedInto is null, T("Ce parc a été rattaché à un autre : il n'accepte plus de nouvelle version.", "This fleet was attached to another one: it no longer accepts new versions."));
+        Require(next.Format == CurrentFormat, T("Format des réglages du parc non pris en charge.", "Unsupported fleet settings format."));
+        Require(next.Sequence == previous.Sequence + 1, T("Numéro de version inattendu dans les réglages du parc.", "Unexpected version number in the fleet settings."));
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
-            "La version ne cite pas la précédente : réglages du parc falsifiés ou incomplets.");
+            T("La version ne cite pas la précédente : réglages du parc falsifiés ou incomplets.", "The version does not cite the previous one: fleet settings forged or incomplete."));
         CheckShape(next);
-        Require(SignedBy(next, previous), "Réglages du parc signés par quelqu'un qui n'est pas installateur.");
+        Require(SignedBy(next, previous), T("Réglages du parc signés par quelqu'un qui n'est pas installateur.", "Fleet settings signed by someone who is not an installer."));
     }
 
     /// <summary>Signature valide d'un installateur de <paramref name="authority"/>.</summary>
@@ -216,11 +217,11 @@ public static class FleetRules
     {
         Require(r.Installers.Count > 0, "Il faut au moins un installateur.");
         Require(r.MergedInto is null || (r.MergedInto.Fingerprint.Length == 64 && r.MergedInto.Fingerprint.All(char.IsAsciiHexDigitUpper)),
-            "Rattachement : empreinte complète attendue.");
+            T("Rattachement : empreinte complète attendue.", "Attachment: full fingerprint expected."));
         Require(r.Installers.Select(i => i.Sid).Distinct().Count() == r.Installers.Count, "Installateur en double.");
         Require(r.Exceptions.Select(e => e.Label.ToUpperInvariant()).Distinct().Count() == r.Exceptions.Count, "Exception en double.");
         foreach (var s in r.Exceptions.Select(e => e.Settings).Prepend(r.Settings))
-            Require(s.MaxOfflineDays is null || OfflineDayChoices.Contains(s.MaxOfflineDays.Value), "Durée hors ligne maximale : 7, 14 ou 30 jours.");
+            Require(s.MaxOfflineDays is null || OfflineDayChoices.Contains(s.MaxOfflineDays.Value), T("Durée hors ligne maximale : 7, 14 ou 30 jours.", "Maximum offline duration: 7, 14 or 30 days."));
     }
 
     private static void Require(bool condition, string message)
@@ -251,7 +252,7 @@ public sealed class FleetDirectory
     public static FleetDirectory Create(string path, FleetRecord genesis, PinStore pins)
     {
         FleetRules.VerifyGenesis(genesis);
-        if (Exists(path)) throw new InvalidOperationException("Des réglages du parc existent déjà à cet emplacement.");
+        if (Exists(path)) throw new InvalidOperationException(T("Des réglages du parc existent déjà à cet emplacement.", "Fleet settings already exist at this location."));
         Directory.CreateDirectory(path);
         Write(path, genesis);
         pins.SetNamed(PinName(path), genesis.Hash());
@@ -260,12 +261,12 @@ public sealed class FleetDirectory
 
     public static FleetDirectory Load(string path)
     {
-        if (!Exists(path)) throw new DirectoryNotFoundException("Pas de réglages du parc à cet emplacement : " + path);
+        if (!Exists(path)) throw new DirectoryNotFoundException(T("Pas de réglages du parc à cet emplacement : ", "No fleet settings at this location: ") + path);
         var files = Directory.GetFiles(path, "??????.json").Order(StringComparer.Ordinal).ToList();
         var versions = new List<FleetRecord>();
         for (int i = 0; i < files.Count; i++)
         {
-            if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException($"Version {i + 1} manquante dans les réglages du parc.");
+            if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Version {i + 1} manquante dans les réglages du parc.", $"Version {i + 1} missing from the fleet settings."));
             var r = FleetRecord.FromJson(File.ReadAllBytes(files[i]));
             if (i == 0) FleetRules.VerifyGenesis(r); else FleetRules.VerifySuccessor(versions[^1], r);
             versions.Add(r);
@@ -280,7 +281,7 @@ public sealed class FleetDirectory
         if (pinned is null || !Exists(path)) return null;
         var d = Load(path);
         if (!d.Versions[0].Hash().AsSpan().SequenceEqual(pinned))
-            throw new InvalidDataException("Les réglages du parc ne correspondent pas à ceux épinglés sur ce poste.");
+            throw new InvalidDataException(T("Les réglages du parc ne correspondent pas à ceux épinglés sur ce poste.", "The fleet settings do not match the ones pinned on this PC."));
         return d;
     }
 
@@ -288,12 +289,12 @@ public sealed class FleetDirectory
     public static FleetDirectory PinExplicit(string path, PinStore pins, string fingerprint)
     {
         var expected = fingerprint.Replace(" ", "").Replace("-", "").ToUpperInvariant();
-        if (expected.Length < 16) throw new ArgumentException("Empreinte trop courte : recopiez au moins 16 caractères.");
+        if (expected.Length < 16) throw new ArgumentException(T("Empreinte trop courte : recopiez au moins 16 caractères.", "Fingerprint too short: copy at least 16 characters."));
         var d = Load(path);
         if (!d.Fingerprint.StartsWith(expected, StringComparison.Ordinal))
-            throw new InvalidDataException("Ces réglages du parc ne correspondent pas à l'empreinte donnée : ils ne sont pas épinglés.");
+            throw new InvalidDataException(T("Ces réglages du parc ne correspondent pas à l'empreinte donnée : ils ne sont pas épinglés.", "These fleet settings do not match the fingerprint given: they are not pinned."));
         if (pins.GetNamed(PinName(path)) is { } already && !already.AsSpan().SequenceEqual(d.Versions[0].Hash()))
-            throw new InvalidDataException("D'autres réglages du parc sont déjà épinglés sur ce poste pour cet emplacement.");
+            throw new InvalidDataException(T("D'autres réglages du parc sont déjà épinglés sur ce poste pour cet emplacement.", "Other fleet settings are already pinned on this PC for this location."));
         pins.SetNamed(PinName(path), d.Versions[0].Hash());
         return d;
     }
