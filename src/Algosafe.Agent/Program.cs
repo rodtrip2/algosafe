@@ -21,6 +21,8 @@ namespace Algosafe.Agent;
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
 ///   algosafe-agent parano "nom local" oui|non
+///   algosafe-agent icone-partage oui|non            icône « dossier Algosafe » aussi sur les dossiers du partage (non par défaut)
+///   algosafe-agent explorateur "<dossier>"          clic droit « Ajouter à Algosafe… » de l'Explorateur
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
 ///   algosafe-agent rapport [dossier]                rapport de diagnostic masqué (zip, Bureau par défaut)
@@ -46,6 +48,7 @@ internal static class Program
         // Raccourci du menu Démarrer ou du Bureau : si l'agent tourne déjà, on le signale au lieu de ne rien faire.
         bool fromShortcut = args is [Startup.ShortcutArgument];
         if (fromShortcut) args = [];
+        if (args is [ExplorerMenu.Command, var fromExplorer]) return FromExplorer(fromExplorer);
         if (args.Length > 0) return RunCommand(args);
         if (setup) return RunSetup();
 
@@ -64,8 +67,38 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Clic droit « Ajouter à Algosafe » : le dossier va à l'agent lancé, qui ouvre la fenêtre adaptée.
+    /// Si aucun agent ne tourne, ce processus devient l'agent et ouvre la fenêtre une fois les dossiers ouverts.
+    /// </summary>
+    private static int FromExplorer(string path)
+    {
+        if (ExplorerMenu.SendToRunningAgent(path, TimeSpan.FromSeconds(1))) return 0;
+        // Un agent démarre peut-être (verrou pris, canal pas encore ouvert) : on lui laisse quelques secondes.
+        if (Mutex.TryOpenExisting(@"Local\Algosafe-agent", out var running))
+        {
+            running.Dispose();
+            if (ExplorerMenu.SendToRunningAgent(path, TimeSpan.FromSeconds(15))) return 0;
+            ApplicationConfiguration.Initialize();
+            MessageBox.Show(T("Algosafe est lancé mais ne répond pas. Quittez-le (icône près de l'horloge) puis réessayez.",
+                              "Algosafe is running but does not answer. Quit it (icon next to the clock) and try again."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return 1;
+        }
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Fatal(e.ExceptionObject as Exception);
+        try
+        {
+            Log($"Démarrage de l'agent {Version} depuis le clic droit de l'Explorateur.");
+            return RunTray(fromExplorer: path);
+        }
+        catch (Exception ex)
+        {
+            Fatal(ex);
+            return 1;
+        }
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int RunTray(bool fromShortcut = false)
+    private static int RunTray(bool fromShortcut = false, string? fromExplorer = null)
     {
         using var mutex = new Mutex(true, @"Local\Algosafe-agent", out bool first);
         if (!first)
@@ -95,6 +128,13 @@ internal static class Program
         Log("Interface initialisée, ouverture des dossiers.");
         using var tray = new TrayApp(config, Log);
         Log("Icône affichée, agent en attente.");
+        if (fromExplorer is not null)
+        {
+            // Une fois la boucle de messages lancée : la fenêtre s'ouvre comme depuis le menu de l'icône.
+            EventHandler? once = null;
+            once = (_, _) => { Application.Idle -= once; tray.AddFromExplorer(fromExplorer); };
+            Application.Idle += once;
+        }
         Application.Run();
         Log("Agent arrêté.");
         return 0;
@@ -227,7 +267,19 @@ internal static class Program
                     config.Save();
                     try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
                     link.DeleteMirror();
+                    try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
+                    return 0;
+                }
+                case "icone-partage" when args.Length >= 2:
+                {
+                    // Icône « dossier Algosafe » aussi sur les dossiers du partage (desktop.ini visible sur le serveur).
+                    bool on = args[1] is "oui" or "on" or "1";
+                    FolderIcon.OnShare = on;
+                    if (on) foreach (var l in config.Folders) FolderIcon.ApplyTo(Path.Combine(config.Root, l.LocalName), l.SharePath, Log);
+                    else FolderIcon.RemoveFromShares(config.Folders.Select(l => l.SharePath), Log);
+                    Console.WriteLine(on ? T("Icône posée sur les dossiers du partage reliés à ce poste.", "Icon set on the share folders linked to this PC.")
+                                         : T("Icône retirée des dossiers du partage reliés à ce poste.", "Icon removed from the share folders linked to this PC."));
                     return 0;
                 }
                 case "hors-ligne" when args.Length >= 3:
@@ -300,7 +352,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -354,6 +406,9 @@ internal sealed class TrayApp : IDisposable
     private Algosafe.Core.Fleet.FleetSettings _fleet = Algosafe.Core.Fleet.FleetSettings.None;
     private enum FleetRole { None, Installer, CanCreate }
     private FleetRole _fleetRole;
+    private readonly IDisposable _explorer;
+    private bool _explorerBusy;
+    private string _iconVariant = FolderIcon.Variant;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -379,6 +434,8 @@ internal sealed class TrayApp : IDisposable
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Startup.EnsureStartMenuShortcut(_log);
         Installer.RefreshUninstallEntry(_log);
+        ExplorerMenu.Refresh(_log);
+        _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
         _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -397,6 +454,12 @@ internal sealed class TrayApp : IDisposable
         agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
         agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
         lock (_agents) _agents.Add(agent);
+        // Le partage peut être lent ou absent : l'icône est posée à côté, sans retenir l'ouverture.
+        Task.Run(() =>
+        {
+            try { if (FolderIcon.EnsureIconFile()) FolderIcon.ApplyTo(agent.LocalPath, link.SharePath, _log); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
+        });
         return agent;
     }
 
@@ -419,6 +482,153 @@ internal sealed class TrayApp : IDisposable
             MessageBox.Show(T($"Le dossier a été ajouté mais ne s'ouvre pas :\n\n{ex.Message}", $"The folder was added but does not open:\n\n{ex.Message}"), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
+
+    /// <summary>
+    /// Clic droit « Ajouter à Algosafe » sur un dossier : dossier Algosafe (ou rangé dans l'un d'eux) → le relier à ce poste ;
+    /// dossier ordinaire → le chiffrer sur place, ou y créer un dossier sécurisé. Rien n'est fait sans confirmation.
+    /// </summary>
+    internal void AddFromExplorer(string raw)
+    {
+        if (_explorerBusy) { _icon.ShowBalloonTip(5000, "Algosafe", T("Une fenêtre d'ajout est déjà ouverte.", "An add window is already open."), ToolTipIcon.Info); return; }
+        _explorerBusy = true;
+        try { AddFromExplorerCore(raw); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+                                       or InvalidOperationException or InvalidDataException or System.Security.Cryptography.CryptographicException)
+        {
+            _log($"Clic droit de l'Explorateur ({raw}) : {ex}");
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { _explorerBusy = false; }
+    }
+
+    private static bool SameOrUnder(string path, string dir)
+    {
+        var p = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+        var d = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+        return p.StartsWith(d, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void AddFromExplorerCore(string raw)
+    {
+        var path = InstallKitDialog.UncPath(raw.Trim().Trim('"'));
+        _log($"Clic droit de l'Explorateur : {path}");
+        if (SameOrUnder(path, _config.Root) || SameOrUnder(path, AgentConfig.AppData))
+        {
+            MessageBox.Show(T("Ce dossier fait déjà partie d'Algosafe sur ce poste.", "This folder is already part of Algosafe on this PC."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException(T($"Dossier introuvable : {path}", $"Folder not found: {path}"));
+
+        // Dossier Algosafe, ou dossier rangé dans un dossier Algosafe : on relie ce dernier.
+        if (Core.Sync.FolderImport.EnclosingAlgosafeFolder(path) is { } algosafe)
+        {
+            var linked = _config.Folders.FirstOrDefault(f => string.Equals(Path.GetFullPath(f.SharePath).TrimEnd('\\'), algosafe, StringComparison.OrdinalIgnoreCase));
+            FolderAgent? running;
+            lock (_agents) running = linked is null ? null : _agents.FirstOrDefault(a => a.Link == linked);
+            if (running is not null) { Process.Start(new ProcessStartInfo(running.LocalPath) { UseShellExecute = true }); return; }
+            using var add = new AddFolderDialog(_config, algosafe);
+            if (add.ShowDialog() == DialogResult.OK && add.Link is { } link) AddLink(link);
+            return;
+        }
+
+        // Dossier ordinaire : le chiffrer sur place, ou créer un dossier sécurisé dedans.
+        Core.Sync.FolderImport.Survey survey;
+        var cursor = Cursor.Current;
+        Cursor.Current = Cursors.WaitCursor;
+        try { survey = Core.Sync.FolderImport.Inspect(path); }
+        finally { Cursor.Current = cursor; }
+        var name = Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } leaf ? leaf : path;
+        var encrypt = new TaskDialogCommandLinkButton(T("Chiffrer ce dossier", "Encrypt this folder"),
+            survey.Blockers.Count > 0 ? string.Join("\n", survey.Blockers)
+            : survey.Files == 0 ? T("Le dossier est vide. Il devient un dossier Algosafe à son emplacement actuel, dont vous êtes propriétaire.", "The folder is empty. It becomes an Algosafe folder where it is, owned by you.")
+            : T($"Ses {survey.Files} fichier(s) ({FormatSize(survey.Bytes)}) sont chiffrés sur place. Le dossier garde son emplacement et devient un dossier Algosafe dont vous êtes propriétaire.",
+                $"Its {survey.Files} file(s) ({FormatSize(survey.Bytes)}) are encrypted in place. The folder keeps its location and becomes an Algosafe folder owned by you."))
+        { Enabled = survey.Blockers.Count == 0 };
+        var inside = new TaskDialogCommandLinkButton(T("Créer un dossier sécurisé à l'intérieur", "Create a secure folder inside"),
+            T("Un nouveau dossier Algosafe, vide, rangé dans celui-ci. Le reste du dossier n'est pas touché.", "A new, empty Algosafe folder inside this one. The rest of the folder is not touched."));
+        var page = new TaskDialogPage
+        {
+            Caption = "Algosafe",
+            Heading = T($"« {name} » n'est pas un dossier Algosafe", $"\"{name}\" is not an Algosafe folder"),
+            Text = path,
+            Icon = new TaskDialogIcon(AppIcons.Main),
+            AllowCancel = true,
+            Buttons = { encrypt, inside, TaskDialogButton.Cancel },
+        };
+        var choice = TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen);
+        if (choice == inside)
+        {
+            using var create = new CreateFolderDialog(_config, parent: path);
+            if (create.ShowDialog() != DialogResult.OK || create.Link is not { } created) return;
+            if (create.PersonalCode is { } c) { using var d = new PersonalCodeDialog(c); d.ShowDialog(); }
+            AddLink(created);
+            return;
+        }
+        if (choice != encrypt) return;
+        if (survey.Files > 0 && MessageBox.Show(
+                T("Avant de chiffrer :\n\n" +
+                  "• Les personnes qui ouvrent aujourd'hui ce dossier ne pourront plus lire ses fichiers : ajoutez-les ensuite comme membres (menu « Partager »).\n" +
+                  "• Les fichiers ouverts ailleurs restent en clair ; Algosafe les signalera pour les chiffrer plus tard.\n" +
+                  "• Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes du serveur.\n\nContinuer ?",
+                  "Before encrypting:\n\n" +
+                  "• People who open this folder today will no longer be able to read its files: add them afterwards as members (\"Share\" menu).\n" +
+                  "• Files open elsewhere stay unencrypted; Algosafe will flag them so you can encrypt them later.\n" +
+                  "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.\n\nContinue?"),
+                T("Chiffrer un dossier existant", "Encrypt an existing folder"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        using var secure = new CreateFolderDialog(_config, existing: path);
+        if (secure.ShowDialog() != DialogResult.OK || secure.Link is not { } link2) return;
+        if (secure.PersonalCode is { } code) { using var d = new PersonalCodeDialog(code); d.ShowDialog(); }
+        Core.Sync.FolderImport.Result? result = null;
+        Exception? error = null;
+        bool stopped = false;
+        if (survey.Files > 0)
+        {
+            using var import = new ImportForm(_config, path);
+            import.ShowDialog();
+            (result, error, stopped) = (import.Result, import.Error, import.Stopped);
+        }
+        AddLink(link2);
+        if (result is null && error is null) return;
+        var lines = new List<string>();
+        if (result is not null)
+        {
+            lines.Add(T($"{result.Encrypted} fichier(s) chiffré(s) ({FormatSize(result.Bytes)}).", $"{result.Encrypted} file(s) encrypted ({FormatSize(result.Bytes)})."));
+            if (result.Failed.Count > 0)
+            {
+                lines.Add(T($"\nRestés en clair ({result.Failed.Count}) :", $"\nLeft unencrypted ({result.Failed.Count}):"));
+                lines.AddRange(result.Failed.Take(10).Select(f => $"• {f.Path} : {f.Reason}"));
+                if (result.Failed.Count > 10) lines.Add(T($"… et {result.Failed.Count - 10} autre(s) (détail dans le journal).", $"… and {result.Failed.Count - 10} more (details in the log)."));
+                foreach (var f in result.Failed) _log($"[{link2.LocalName}] Resté en clair : {f.Path} ({f.Reason})");
+            }
+            if (result.NotDone > 0) lines.Add(T($"\nArrêté : {result.NotDone} fichier(s) pas encore chiffré(s).", $"\nStopped: {result.NotDone} file(s) not yet encrypted."));
+            if (result.Failed.Count > 0 || result.NotDone > 0)
+                lines.Add(T("\nAlgosafe les signale dans le menu de l'icône (« fichiers en clair ») : vous pourrez les chiffrer d'un clic.", "\nAlgosafe flags them in the icon menu (\"unencrypted files\"): you can encrypt them in one click."));
+        }
+        if (error is not null) lines.Add(T("\nChiffrement interrompu : ", "\nEncryption interrupted: ") + error.Message);
+        lines.Add(T("\nPensez à ajouter les membres du dossier (menu « Partager »).", "\nRemember to add the folder's members (\"Share\" menu)."));
+        _log($"[{link2.LocalName}] Dossier chiffré sur place : {result?.Encrypted ?? 0} fichier(s), {result?.Failed.Count ?? 0} resté(s) en clair{(stopped ? ", arrêté" : "")}.");
+        MessageBox.Show(string.Join("\n", lines), T("Dossier chiffré", "Folder encrypted"), MessageBoxButtons.OK,
+            (result?.Failed.Count ?? 1) > 0 || error is not null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+    }
+
+    /// <summary>Variante d'icône changée (réglages ou parc) : nouvelle icône sur les dossiers reliés.</summary>
+    internal void RefreshFolderIcons()
+    {
+        var variant = FolderIcon.Variant;
+        if (variant == _iconVariant) return;
+        _iconVariant = variant;
+        List<(string, string)> folders;
+        lock (_agents) folders = _agents.Select(a => (a.LocalPath, a.Link.SharePath)).ToList();
+        _log($"Icône des dossiers : variante {variant.ToUpperInvariant()}.");
+        Task.Run(() => FolderIcon.Reapply(folders, _log));
+    }
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 * 1024 => T($"{Math.Max(1, bytes / 1024):N0} Ko", $"{Math.Max(1, bytes / 1024):N0} KB"),
+        < 1024L * 1024 * 1024 => T($"{bytes / (1024.0 * 1024):N1} Mo", $"{bytes / (1024.0 * 1024):N1} MB"),
+        _ => T($"{bytes / (1024.0 * 1024 * 1024):N1} Go", $"{bytes / (1024.0 * 1024 * 1024):N1} GB"),
+    };
 
     private void AddExisting()
     {
@@ -445,6 +655,7 @@ internal sealed class TrayApp : IDisposable
         try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
         a.Link.DeleteMirror();
+        try { FolderIcon.Remove(a.LocalPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
         _config.Folders.RemoveAll(f => string.Equals(f.LocalName, a.Name, StringComparison.OrdinalIgnoreCase));
         SaveConfig();
         _log($"[{a.Name}] Dossier retiré de ce poste.");
@@ -533,6 +744,7 @@ internal sealed class TrayApp : IDisposable
             using var dlg = new SetupDialog(_config, install: false);
             if (dlg.ShowDialog() != DialogResult.OK) return;
             Task.Run(() => ApplyFleet()); // empreinte du parc saisie
+            RefreshFolderIcons();
             if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
                 MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -704,6 +916,7 @@ internal sealed class TrayApp : IDisposable
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
+            RefreshFolderIcons();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
             if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
                 _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),
@@ -976,6 +1189,7 @@ internal sealed class TrayApp : IDisposable
     {
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _explorer.Dispose();
         _updates.Dispose();
         _releases.Dispose();
         _fleetTimer.Dispose();

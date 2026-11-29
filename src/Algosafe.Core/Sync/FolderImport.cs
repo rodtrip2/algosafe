@@ -1,0 +1,117 @@
+using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
+
+namespace Algosafe.Core.Sync;
+
+/// <summary>
+/// Chiffrer sur place un dossier ordinaire (en clair) : le dossier devient un dossier Algosafe, puis chacun de ses
+/// fichiers est chiffré à son chemin, vérifié en le déchiffrant, et seulement alors effacé en clair
+/// (<see cref="SecureFolder.EncryptPlainFile"/>). Le chemin du dossier sur le partage ne change pas.
+/// </summary>
+public static class FolderImport
+{
+    /// <summary>Ce que contient le dossier, et ce qui empêche de le chiffrer sur place.</summary>
+    /// <param name="Blockers">Raisons de refuser (vide : on peut y aller).</param>
+    public sealed record Survey(int Files, long Bytes, int Directories, List<string> Blockers);
+
+    /// <summary>Résultat d'un passage : fichiers chiffrés, ceux restés en clair avec la raison, et ceux pas encore traités (arrêt).</summary>
+    public sealed record Result(int Encrypted, long Bytes, List<(string Path, string Reason)> Failed, int NotDone = 0);
+
+    /// <summary>
+    /// Inventaire avant import. Refuse un dossier qui est déjà un dossier Algosafe, qui est dans un dossier Algosafe,
+    /// ou dont un élément porterait un nom réservé par le format (sous-dossier nommé comme un identifiant, métadonnées).
+    /// </summary>
+    public static Survey Inspect(string folder)
+    {
+        var blockers = new List<string>();
+        folder = Path.GetFullPath(folder).TrimEnd('\\', '/');
+        if (!Directory.Exists(folder)) return new Survey(0, 0, 0, [T("Dossier introuvable.", "Folder not found.")]);
+        if (FolderJournal.Exists(folder)) blockers.Add(T("C'est déjà un dossier Algosafe.", "This is already an Algosafe folder."));
+        else if (EnclosingAlgosafeFolder(folder) is { } outer)
+            blockers.Add(T($"Ce dossier est rangé dans le dossier Algosafe « {outer} » : ajoutez plutôt celui-ci.", $"This folder is inside the Algosafe folder \"{outer}\": add that one instead."));
+        int files = 0, dirs = 0;
+        long bytes = 0;
+        var reserved = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(folder);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var f in Directory.EnumerateFiles(dir))
+            {
+                var name = Path.GetFileName(f);
+                if (IsShellNoise(name)) continue;
+                // Au premier niveau, un « .sec » serait pris pour un fichier déjà chiffré et resterait en clair.
+                if (dir == folder && (name.Equals(SecureFolder.DirectoryMetaFile, StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase)))
+                    reserved.Add(Relative(folder, f));
+                files++;
+                bytes += new FileInfo(f).Length;
+            }
+            foreach (var d in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(d);
+                // Au premier niveau, ces noms sont ceux du format : ils seraient pris pour des sous-dossiers chiffrés ou des métadonnées.
+                if (dir == folder && (Guid.TryParse(name, out _) || name.Equals(FolderJournal.MetaDirectory, StringComparison.OrdinalIgnoreCase)))
+                    reserved.Add(Relative(folder, d));
+                if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; // lien : son contenu est ailleurs
+                dirs++;
+                pending.Push(d);
+            }
+        }
+        if (reserved.Count > 0)
+            blockers.Add(T($"Ces éléments portent un nom réservé par Algosafe ; renommez-les d'abord : {string.Join(", ", reserved.Take(5))}{(reserved.Count > 5 ? "…" : "")}",
+                           $"These items have a name reserved by Algosafe; rename them first: {string.Join(", ", reserved.Take(5))}{(reserved.Count > 5 ? "…" : "")}"));
+        return new Survey(files, bytes, dirs, blockers);
+    }
+
+    /// <summary>Le dossier Algosafe qui contient <paramref name="path"/> (lui compris), ou null.</summary>
+    public static string? EnclosingAlgosafeFolder(string path)
+    {
+        var dir = Path.GetFullPath(path).TrimEnd('\\', '/');
+        while (!string.IsNullOrEmpty(dir))
+        {
+            try { if (FolderJournal.Exists(dir)) return dir; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            var parent = Path.GetDirectoryName(dir);
+            if (parent is null || parent == dir) break;
+            dir = parent;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Chiffre tous les fichiers en clair du dossier (déjà devenu dossier Algosafe). Un fichier ouvert ailleurs, modifié
+    /// pendant l'opération ou au nom impossible reste en clair et figure dans <see cref="Result.Failed"/> ; on peut relancer.
+    /// Un arrêt demandé par <paramref name="cancel"/> prend effet entre deux fichiers.
+    /// </summary>
+    public static Result Run(SecureFolder folder, IProgress<(int Done, int Total, string Path)>? progress = null, CancellationToken cancel = default)
+    {
+        var plain = folder.FindPlainFiles();
+        var failed = new List<(string, string)>();
+        int done = 0;
+        long bytes = 0;
+        for (int i = 0; i < plain.Count; i++)
+        {
+            var p = plain[i];
+            progress?.Report((i, plain.Count, p.LogicalPath));
+            if (cancel.IsCancellationRequested) break; // arrêt entre deux fichiers : le reste attend un prochain passage
+            try
+            {
+                folder.EncryptPlainFile(p);
+                done++;
+                bytes += p.Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                failed.Add((p.LogicalPath, ex.Message));
+            }
+        }
+        progress?.Report((done + failed.Count, plain.Count, ""));
+        return new Result(done, bytes, failed, plain.Count - done - failed.Count);
+    }
+
+    private static bool IsShellNoise(string name) =>
+        name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) || name.Equals("thumbs.db", StringComparison.OrdinalIgnoreCase) || name.Equals(".ds_store", StringComparison.OrdinalIgnoreCase);
+
+    private static string Relative(string root, string path) => Path.GetRelativePath(root, path);
+}

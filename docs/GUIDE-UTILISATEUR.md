@@ -30,6 +30,27 @@ menu de l'icône (et quand on survole l'icône).
 | Coche blanche sur fond vert | Le fichier est gardé sur le poste (« Toujours conserver sur cet appareil » ou dossier hors ligne). |
 | Flèches bleues | Envoi ou réception en cours. |
 
+Les dossiers Algosafe ont leur propre icône (par défaut, un dossier jaune avec un petit bouclier ; trois autres
+variantes au choix dans « Réglages… », ou imposées à tout le parc par l'installateur) : on les distingue d'un coup
+d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
+fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
+
+### Ajouter un dossier depuis l'Explorateur
+
+Clic droit sur un dossier du partage (ou dans le vide d'un dossier ouvert), puis « Ajouter à Algosafe… ». Sous
+Windows 11, l'entrée est dans « Afficher plus d'options » (ou Maj + clic droit).
+
+- **Dossier Algosafe** (ou dossier rangé dans l'un d'eux) : Algosafe vérifie que vous en êtes membre et le relie à ce
+  poste. S'il l'est déjà, il s'ouvre.
+- **Dossier ordinaire** : deux choix.
+  - « Chiffrer ce dossier » : le dossier devient un dossier Algosafe, au même emplacement, dont vous êtes
+    propriétaire. Chaque fichier est chiffré, relu pour vérification, puis son original en clair est effacé du partage.
+    Un fichier ouvert par quelqu'un reste en clair : Algosafe le signale ensuite (« fichiers en clair ») pour le
+    chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
+    comme membres. Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes
+    du serveur.
+  - « Créer un dossier sécurisé à l'intérieur » : un nouveau dossier Algosafe, vide, rangé dans celui-ci.
+
 ### Partager un fichier
 
 On ne partage pas un fichier seul : on ajoute une personne à la liste d'accès d'un dossier (voir partie 2).
