@@ -309,6 +309,8 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
     {
         if (OffDomainIdentity.IsKeyId(sid))
         {
+            // Pour soi-même, la clé publique est déjà connue : pas besoin de l'annuaire (sauvegarde d'un dossier personnel…).
+            if (own is not null && own.Id == sid) return OffDomainIdentity.Wrap(sid, own.AgreementPublicKey, secret);
             var record = (directory ?? throw new InvalidOperationException("Annuaire inconnu : impossible de chiffrer pour un membre sans domaine."))
                 .Find(sid) ?? throw new InvalidOperationException($"Fiche introuvable dans l'annuaire pour {sid}.");
             if (record.Sid != sid) throw new InvalidDataException("Fiche de l'annuaire rangée sous un autre identifiant.");

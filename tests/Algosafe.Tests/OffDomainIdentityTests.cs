@@ -22,6 +22,17 @@ public class OffDomainIdentityTests
         OffDomainIdentity.Create(name, protection, TestData.FastArgon);
 
     [Fact]
+    public void OwnIdentityCanProtectForItselfWithoutTheDirectory()
+    {
+        var (_, local, _) = NewIdentity("Alice Martin", _pc1);
+        using var opened = OffDomainIdentity.Open(local, _pc1);
+        var protector = new IdentityProtector(null, null, opened); // ex. sauvegarde d'un dossier personnel sans annuaire
+        var blob = protector.Protect(opened.Id, [1, 2, 3]);
+        Assert.Equal([1, 2, 3], protector.TryUnprotect(blob));
+        Assert.Throws<InvalidOperationException>(() => protector.Protect("K-" + new string('0', 32), [1]));
+    }
+
+    [Fact]
     public void CreatedIdentityOpensAndIdIsBoundToSigningKey()
     {
         var (record, local, code) = NewIdentity("Alice Martin", _pc1);

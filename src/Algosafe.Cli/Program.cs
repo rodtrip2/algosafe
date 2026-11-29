@@ -934,12 +934,12 @@ public static class Program
         var disk = a.RequirePositional(2, "disque");
         var folders = a.PositionalFrom(3);
         if (folders.Count == 0) throw new ArgumentException("Aucun dossier à sauvegarder.");
-        var protector = Protector(a);
         int failures = 0;
         foreach (var folder in folders)
         {
             try
             {
+                var protector = Protector(a, folder);
                 var journal = LoadJournal(folder);
                 if (journal.Current.Member(protector.CurrentUserSid) is null)
                     throw new UnauthorizedAccessException("vous n'êtes pas membre de ce dossier");
@@ -949,7 +949,8 @@ public static class Program
                 BackupStore.WriteMarker(folder, protector.CurrentUserSid);
                 Console.WriteLine($"{folder} : {r.Files} fichier(s), {r.NewObjects} nouveau(x) ({r.NewBytes:N0} o){(personal is null ? "" : ", dossier personnel")}.");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
+                                           or InvalidOperationException or CryptographicException)
             {
                 failures++;
                 Console.Error.WriteLine($"{folder} : ÉCHEC ({ex.Message})");
