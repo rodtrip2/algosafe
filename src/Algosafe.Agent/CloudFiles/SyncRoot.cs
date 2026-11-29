@@ -133,7 +133,7 @@ internal sealed unsafe class SyncRoot : IDisposable
                 _hydrate(fileId, transfer, self); // self : lecture par l'agent, pas une ouverture par l'utilisateur
                 transfer.Complete();
             }
-            _log($"Ouvert : {System.IO.Path.GetFileName(path)}{by}");
+            _log(self ? $"Téléchargé pour le hors ligne : {System.IO.Path.GetFileName(path)}" : $"Ouvert : {System.IO.Path.GetFileName(path)}{by}");
         }
         catch (Exception ex)
         {
