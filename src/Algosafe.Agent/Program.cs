@@ -424,6 +424,13 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add("Créer un dossier sécurisé…", null, (_, _) => CreateNew());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Mon empreinte…", null, (_, _) => ShowMyFingerprint());
+        if (PcIdentity.HasOffDomainIdentity)
+            menu.Items.Add("Protection de mon identité…", null, (_, _) =>
+            {
+                using var dlg = new ProtectionDialog();
+                if (dlg.ShowDialog() == DialogResult.OK && dlg.Applied is not null)
+                    MessageBox.Show("Protection changée. Elle servira au prochain démarrage de l'agent.", "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            });
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         var last = BackupService.LastSuccess;
         menu.Items.Add(_config.Backup is null ? "Sauvegarder maintenant (aucun disque réglé)"

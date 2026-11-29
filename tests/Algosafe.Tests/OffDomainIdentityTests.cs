@@ -248,7 +248,9 @@ public class OffDomainIdentityTests
     [Fact]
     public void ShareWindowFlowAddsOffDomainPersonWithSpokenFingerprint()
     {
-        var store = new IdentityStore(TestData.TempDir());
+        var root = TestData.TempDir();
+        var store = new IdentityStore(Path.Combine(root, "annuaire"));
+        var folder = Path.Combine(root, "dossier");
         store.Create(_claire.Protector);
         var (aliceRec, aliceLocal, _) = NewIdentity("Alice", _pc1);
         var (bobRec, _, _) = NewIdentity("Bob", _pc1);
@@ -259,9 +261,8 @@ public class OffDomainIdentityTests
         {
             var (genesis, ring) = FolderKeys.Create(claire, key, [TestData.Recovery.Public], "Essai");
             ring.Dispose();
-            FolderJournal.Create(Path.Combine(store.Directory, "..", "dossier"), genesis);
+            FolderJournal.Create(folder, genesis);
         }
-        var folder = Path.Combine(store.Directory, "..", "dossier");
         var access = new FolderAccess(() => FolderJournal.Load(folder), claire, store);
 
         Assert.Equal(["Alice", "Bob"], access.OffDomainCandidates().Select(r => r.Name));
