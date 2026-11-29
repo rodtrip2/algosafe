@@ -26,15 +26,19 @@ public sealed record FleetSettings(
     public bool IsEmpty => this == None;
 
     /// <summary>Description lisible (journal, fenêtre, outil en ligne de commande).</summary>
-    public string Describe()
+    public string Describe() => DescribeIn(Text.Lang.English);
+
+    /// <summary>Description dans une langue donnée (les changements signés sont décrits en français).</summary>
+    public string DescribeIn(bool english)
     {
+        string T(string fr, string en) => english ? en : fr;
         var parts = new List<string>();
-        if (OffDomain is { } o) parts.Add($"sans domaine {(o ? "autorisé" : "interdit")}");
-        if (OfflineAllowed is { } h) parts.Add($"hors ligne {(h ? "autorisé" : "interdit")}");
-        if (MaxOfflineDays is { } d) parts.Add($"durée hors ligne {d} jours au plus");
-        if (Paranoid is { } p) parts.Add($"mode parano {(p ? "imposé" : "interdit")}");
-        if (AutoUpdate is { } u) parts.Add($"mises à jour automatiques {(u ? "oui" : "non")}");
-        return parts.Count == 0 ? "aucun réglage imposé" : string.Join(", ", parts);
+        if (OffDomain is { } o) parts.Add(o ? T("sans domaine autorisé", "no-domain allowed") : T("sans domaine interdit", "no-domain forbidden"));
+        if (OfflineAllowed is { } h) parts.Add(h ? T("hors ligne autorisé", "offline allowed") : T("hors ligne interdit", "offline forbidden"));
+        if (MaxOfflineDays is { } d) parts.Add(T($"durée hors ligne {d} jours au plus", $"offline for {d} days at most"));
+        if (Paranoid is { } p) parts.Add(p ? T("mode parano imposé", "paranoid mode enforced") : T("mode parano interdit", "paranoid mode forbidden"));
+        if (AutoUpdate is { } u) parts.Add(u ? T("mises à jour automatiques oui", "automatic updates on") : T("mises à jour automatiques non", "automatic updates off"));
+        return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }
 }
 
@@ -107,14 +111,14 @@ public static class FleetRules
     }
 
     public static FleetRecord SetSettings(FleetRecord current, FleetSettings settings, SigningKey key, string sid) =>
-        Next(current, "Réglages du parc : " + settings.Describe(), key, sid, c => c with { Settings = settings });
+        Next(current, "Réglages du parc : " + settings.DescribeIn(false), key, sid, c => c with { Settings = settings });
 
     public static FleetRecord SetException(FleetRecord current, string label, IReadOnlyList<string> sids, FleetSettings settings, SigningKey key, string sid)
     {
         if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("Nom de l'exception vide.");
         var others = current.Exceptions.Where(e => !string.Equals(e.Label, label.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         if (sids.Count > 0) others.Add(new FleetException(label.Trim(), sids.Distinct().ToList(), settings));
-        return Next(current, sids.Count == 0 ? $"Exception « {label} » retirée" : $"Exception « {label} » : {settings.Describe()}", key, sid,
+        return Next(current, sids.Count == 0 ? $"Exception « {label} » retirée" : $"Exception « {label} » : {settings.DescribeIn(false)}", key, sid,
             c => c with { Exceptions = others });
     }
 

@@ -1,4 +1,5 @@
 using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -10,27 +11,29 @@ internal sealed class ConflictForm : Form
 {
     private readonly FolderAgent _agent;
     private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
-    private readonly Button _keepCopy = new() { Text = "Garder la version en conflit", AutoSize = true };
-    private readonly Button _keepShared = new() { Text = "Garder la version du partage", AutoSize = true };
+    private readonly Button _keepCopy = new() { Text = T("Garder la version en conflit", "Keep the conflicting version"), AutoSize = true };
+    private readonly Button _keepShared = new() { Text = T("Garder la version du partage", "Keep the share version"), AutoSize = true };
 
     public ConflictForm(FolderAgent agent)
     {
         _agent = agent;
-        Text = $"Conflits — {agent.Name}";
+        Text = T($"Conflits — {agent.Name}", $"Conflicts — {agent.Name}");
         Width = 760; Height = 380;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = SystemIcons.Shield;
-        _list.Columns.Add("Fichier", 300);
-        _list.Columns.Add("Copie de conflit de", 160);
-        _list.Columns.Add("Le", 140);
+        _list.Columns.Add(T("Fichier", "File"), 300);
+        _list.Columns.Add(T("Copie de conflit de", "Conflict copy from"), 160);
+        _list.Columns.Add(T("Le", "On"), 140);
         var header = new Label
         {
             Dock = DockStyle.Top, Height = 52, Padding = new Padding(8),
-            Text = "Ces fichiers ont été modifiés à deux endroits. Par défaut, les deux versions sont gardées. " +
+            Text = T("Ces fichiers ont été modifiés à deux endroits. Par défaut, les deux versions sont gardées. " +
                    "Choisissez celle à garder : l'autre reste dans l'historique du partage.",
+                   "These files were modified in two places. By default, both versions are kept. " +
+                   "Choose the one to keep: the other stays in the share history."),
         };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6) };
-        var close = new Button { Text = "Garder les deux et fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var close = new Button { Text = T("Garder les deux et fermer", "Keep both and close"), AutoSize = true, DialogResult = DialogResult.Cancel };
         buttons.Controls.AddRange([_keepCopy, _keepShared, close]);
         Controls.Add(_list);
         Controls.Add(buttons);
@@ -67,7 +70,7 @@ internal sealed class ConflictForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
         {
             Program.Log($"[{_agent.Name}] Résolution de conflit : {ex}");
-            MessageBox.Show(this, "Impossible : " + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { UseWaitCursor = false; }
         Fill();

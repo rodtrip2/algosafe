@@ -1,10 +1,11 @@
-using System.Security.AccessControl;
+﻿using System.Security.AccessControl;
 using System.Text.Json;
 using Algosafe.Agent.CloudFiles;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -33,7 +34,7 @@ public sealed record FolderLink(string SharePath, string LocalName)
     /// <summary>Limite effective (null : sans limite).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public TimeSpan? OfflineLimit => OfflineDays switch { null => SyncEngine.OfflineLimit, 0 => null, var d => TimeSpan.FromDays(d.Value) };
 
-    [System.Text.Json.Serialization.JsonIgnore] public string OfflineLabel => OfflineDays switch { null or 7 => "7 jours", 0 => "sans limite", var d => $"{d} jours" };
+    [System.Text.Json.Serialization.JsonIgnore] public string OfflineLabel => OfflineDays switch { null or 7 => T("7 jours", "7 days"), 0 => T("sans limite", "no limit"), var d => T($"{d} jours", $"{d} days") };
 }
 
 /// <summary>Réglages de l'agent, dans %LOCALAPPDATA%\Algosafe\agent.json.</summary>
@@ -107,7 +108,10 @@ internal sealed class FolderAgent : IDisposable
     public string LocalPath { get; }
     public string Name => _link.LocalName;
     public DateTimeOffset? LastSync { get; private set; }
-    public string LastStatus { get; private set; } = "démarrage";
+    /// <summary>État « à jour » (comparé par le diagnostic).</summary>
+    public static string UpToDate => T("à jour", "up to date");
+
+    public string LastStatus { get; private set; } = T("démarrage", "starting");
     /// <summary>Un problème mérite l'attention (icône d'alerte).</summary>
     public bool HasProblem { get; private set; }
     /// <summary>Avis d'utilisation des clés de récupération (administrateurs seulement), du plus ancien au plus récent.</summary>
@@ -141,7 +145,7 @@ internal sealed class FolderAgent : IDisposable
     {
         lock (_syncLock)
         {
-            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             if (keepCopy) Algosafe.Core.Sync.Conflicts.KeepCopy(_folder, pair); else Algosafe.Core.Sync.Conflicts.KeepShared(_folder, pair);
             _log($"Conflit résolu ({(keepCopy ? "copie gardée" : "version du partage gardée")}) : {pair.Original.Name}");
             Run();
@@ -184,9 +188,9 @@ internal sealed class FolderAgent : IDisposable
         var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
         if (fresh.Count == 0) return;
         foreach (var p in fresh) _log("Fichier en clair sur le partage : " + p.PhysicalPath);
-        Notify?.Invoke("Fichier en clair sur le partage",
-            $"{Name} : {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? $" et {fresh.Count - 3} autre(s)" : "")}. "
-            + (CanWrite ? "Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer." : "Prévenez un rédacteur du dossier."));
+        Notify?.Invoke(T("Fichier en clair sur le partage", "Unencrypted file on the share"),
+            $"{Name}: {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? T($" et {fresh.Count - 3} autre(s)", $" and {fresh.Count - 3} more") : "")}. "
+            + (CanWrite ? T("Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", "Algosafe menu > folder > \"Unencrypted files\" to encrypt them.") : T("Prévenez un rédacteur du dossier.", "Tell an editor of the folder.")));
     }
 
     /// <summary>Identifiant sur le partage d'un fichier de ce dossier local (null s'il n'en fait pas partie ou n'est pas encore envoyé).</summary>
@@ -208,7 +212,7 @@ internal sealed class FolderAgent : IDisposable
     {
         lock (_syncLock)
         {
-            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             var e = _folder.RestoreVersion(fileId, version);
             _log($"Version du {version.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm} remise : {e.Name}");
             Run();
@@ -249,7 +253,7 @@ internal sealed class FolderAgent : IDisposable
     {
         lock (_syncLock)
         {
-            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             var path = _folder.RestoreFromTrash(item);
             _log($"Restauré depuis la corbeille : {path}");
             Run();
@@ -281,7 +285,7 @@ internal sealed class FolderAgent : IDisposable
     {
         lock (_syncLock)
         {
-            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException("Il faut le droit d'écrire dans ce dossier.");
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             int n = 0;
             foreach (var p in _folder.FindPlainFiles())
             {
@@ -305,7 +309,7 @@ internal sealed class FolderAgent : IDisposable
         var days = (int)(DateTimeOffset.UtcNow - last).TotalDays;
         if (days < 7) return;
         _lastBackupWarning = DateTimeOffset.UtcNow;
-        Notify?.Invoke("Dossier non sauvegardé", $"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.");
+        Notify?.Invoke(T("Dossier non sauvegardé", "Folder not backed up"), T($"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.", $"\"{Name}\" has not been backed up by anyone for {days} days. Plug in your backup disk or ask a member."));
     }
     public IdentityStore Identities => _identities;
     public event Action<string, string>? Notify;
@@ -443,7 +447,7 @@ internal sealed class FolderAgent : IDisposable
         {
             _folder.Dispose();
             _folder = null;
-            throw new InvalidDataException("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.");
+            throw new InvalidDataException(T("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.", "This is no longer the same Algosafe folder at this location: remove it, then add it again."));
         }
     }
 
@@ -479,7 +483,7 @@ internal sealed class FolderAgent : IDisposable
     {
         if (_folder is null || !IsAdmin) return;
         try { LoadServices(); }
-        catch (InvalidDataException ex) { Warn("Liste des services refusée : " + ex.Message); return; }
+        catch (InvalidDataException ex) { Warn(T("Liste des services refusée : ", "Service list refused: ") + ex.Message); return; }
         if (_services is null) return;
         var list = _services.Current;
         var current = _folder.Journal.Current;
@@ -498,7 +502,7 @@ internal sealed class FolderAgent : IDisposable
         else
         {
             expected = list.RecoveryFor(service);
-            if (expected is null) { Warn($"Le service « {service} » n'est pas dans la liste des services."); return; }
+            if (expected is null) { Warn(T($"Le service « {service} » n'est pas dans la liste des services.", $"The service \"{service}\" is not in the service list.")); return; }
         }
         if (FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), current.Recovery.Select(r => r.PublicKey))) return;
         try
@@ -512,11 +516,12 @@ internal sealed class FolderAgent : IDisposable
             _folder.Journal.Append(record);
             var text = $"Récupération par {string.Join(", ", expected.Select(r => r.Label))} (liste des services v{list.Sequence}).";
             _log("Clés de récupération mises à jour : " + text);
-            Notify?.Invoke("Clés de récupération mises à jour", $"{Name} : {text}");
+            Notify?.Invoke(T("Clés de récupération mises à jour", "Recovery keys updated"),
+                T($"{Name} : {text}", $"{Name}: recovery by {string.Join(", ", expected.Select(r => r.Label))} (service list v{list.Sequence})."));
             RefreshIfJournalChanged();
         }
         catch (IOException ex) { _log("Ré-emballage différé (un autre administrateur l'a peut-être déjà fait) : " + ex.Message); }
-        catch (InvalidDataException ex) { Warn("Ré-emballage refusé : " + ex.Message); }
+        catch (InvalidDataException ex) { Warn(T("Ré-emballage refusé : ", "Re-wrapping refused: ") + ex.Message); }
     }
 
     private int _aclAppliedFor = -1;
@@ -544,7 +549,7 @@ internal sealed class FolderAgent : IDisposable
         if (_servicesWarning == message) return;
         _servicesWarning = message;
         _log(message);
-        Notify?.Invoke("Liste des services", $"{Name} : {message}");
+        Notify?.Invoke(T("Liste des services", "Service list"), $"{Name} : {message}");
     }
 
     private void CreateEngine()
@@ -590,9 +595,11 @@ internal sealed class FolderAgent : IDisposable
                 var length = engine.Hydrate(fileId, counted, logOpened: !byAgent).Length;
                 // Hors du rappel de Windows : retrouver le nom du compte peut interroger l'annuaire.
                 if (!byAgent && engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
-                    Task.Run(() => Notify?.Invoke("Fichier déjà ouvert ailleurs",
-                        $"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m.Sid)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
-                        + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier."));
+                    Task.Run(() => Notify?.Invoke(T("Fichier déjà ouvert ailleurs", "File already open elsewhere"),
+                        T($"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m.Sid)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
+                        + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier.",
+                        $"This file is open by {string.Join(", ", others.Select(m => Who(m.Sid)))} since {others[0].At.ToLocalTime():HH:mm}. "
+                        + "To avoid a conflict copy, wait until it is closed before editing it.")));
                 return length;
             }
             // Partage perdu depuis le dernier passage : en mode parano hors ligne, la copie chiffrée prend le relais,
@@ -602,7 +609,7 @@ internal sealed class FolderAgent : IDisposable
                 _log("Partage injoignable à l'ouverture, lecture depuis la copie chiffrée : " + ex.Message);
             }
         }
-        return (MirrorEngine() ?? throw new IOException("Partage injoignable : ce fichier n'est pas disponible hors ligne.")).Hydrate(fileId, output, logOpened: !byAgent).Length;
+        return (MirrorEngine() ?? throw new IOException(T("Partage injoignable : ce fichier n'est pas disponible hors ligne.", "Share unreachable: this file is not available offline."))).Hydrate(fileId, output, logOpened: !byAgent).Length;
     }
 
     private sealed class CountingStream(Stream inner) : Stream
@@ -666,35 +673,38 @@ internal sealed class FolderAgent : IDisposable
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log(Line(a));
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
-                Notify?.Invoke("Conflit de modification", $"{c.Name} : {c.Detail}");
+                Notify?.Invoke(T("Conflit de modification", "Edit conflict"), $"{c.Name} : {c.Detail}");
             // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
             foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
-                Notify?.Invoke("Version refusée", $"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste."
-                    + (IsAdmin ? " Vous êtes administrateur : vérifiez qui a modifié ce fichier." : ""));
+                Notify?.Invoke(T("Version refusée", "Version refused"), T($"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste.", $"{r.Name}: a version put on the share is not valid (signed by a person without write rights, or altered). The previous version stays on this PC.")
+                    + (IsAdmin ? T(" Vous êtes administrateur : vérifiez qui a modifié ce fichier.", " You are an administrator: check who modified this file.") : ""));
             if (_engine.HeldDeletions > 0 && _engine.HeldDeletions != _heldNotified)
-                Notify?.Invoke("Suppressions suspectes sur le partage",
-                    $"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
+                Notify?.Invoke(T("Suppressions suspectes sur le partage", "Suspicious deletions on the share"),
+                    T($"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
                     + "(suppression directe sur le serveur, droits modifiés, ou rançongiciel). Ils restent sur ce poste. "
-                    + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.");
+                    + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.",
+                    $"{_engine.HeldDeletions} item(s) of \"{Name}\" disappeared from the share without going through the Algosafe recycle bin "
+                    + "(direct deletion on the server, rights changed, or ransomware). They stay on this PC. "
+                    + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
             _heldNotified = _engine.HeldDeletions;
             int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;
-            LastStatus = errors > 0 ? $"{errors} problème(s)" : pending > 0 ? $"{pending} fichier(s) ouvert(s) en attente"
-                : ReencryptPending > 0 ? $"rechiffrement après un retrait : {ReencryptPending} restant(s)"
-                : KeepOffline ? (Paranoid ? "à jour, hors ligne (copie chiffrée)" : "à jour, disponible hors ligne") : "à jour";
+            LastStatus = errors > 0 ? T($"{errors} problème(s)", $"{errors} problem(s)") : pending > 0 ? T($"{pending} fichier(s) ouvert(s) en attente", $"{pending} open file(s) waiting")
+                : ReencryptPending > 0 ? T($"rechiffrement après un retrait : {ReencryptPending} restant(s)", $"re-encrypting after a removal: {ReencryptPending} left")
+                : KeepOffline ? (Paranoid ? T("à jour, hors ligne (copie chiffrée)", "up to date, offline (encrypted copy)") : T("à jour, disponible hors ligne", "up to date, available offline")) : UpToDate;
         }
-        catch (UnauthorizedAccessException ex) when (ex.Message.Contains("liste d'accès"))
+        catch (Algosafe.Core.Keys.NotAMemberException ex)
         {
             // Retiré du dossier par un administrateur : plus rien n'est synchronisé.
             HasProblem = true;
-            LastStatus = "vous n'êtes plus membre";
+            LastStatus = T("vous n'êtes plus membre", "you are no longer a member");
             _log("Synchronisation impossible : " + ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             HasProblem = true;
-            LastStatus = "partage injoignable";
+            LastStatus = T("partage injoignable", "share unreachable");
             _log("Synchronisation impossible : " + ex);
             ApplyParanoidOffline();
             ApplyOfflineLimit();
@@ -702,7 +712,7 @@ internal sealed class FolderAgent : IDisposable
         catch (Exception ex)
         {
             HasProblem = true;
-            LastStatus = "erreur";
+            LastStatus = T("erreur", "error");
             _log("Synchronisation impossible : " + ex);
         }
         finally
@@ -748,7 +758,7 @@ internal sealed class FolderAgent : IDisposable
             if (Access().RemoveExpired(now) is null) return;
             var who = string.Join(", ", expired.Select(m => Who(m.Sid)));
             _log($"Accès temporaire terminé, retiré : {who}");
-            Notify?.Invoke("Accès temporaire terminé", $"{Name} : accès retiré à {who} (date de fin passée). Les fichiers vont être rechiffrés.");
+            Notify?.Invoke(T("Accès temporaire terminé", "Temporary access ended"), T($"{Name} : accès retiré à {who} (date de fin passée). Les fichiers vont être rechiffrés.", $"{Name}: access removed for {who} (end date passed). The files will be re-encrypted."));
             RefreshIfJournalChanged();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -766,8 +776,10 @@ internal sealed class FolderAgent : IDisposable
         var today = DateOnly.FromDateTime(DateTime.Now);
         if (end - DateTimeOffset.UtcNow > TimeSpan.FromDays(3) || _expiryWarned == today) return;
         _expiryWarned = today;
-        Notify?.Invoke("Accès temporaire", $"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
-            + "Enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.");
+        Notify?.Invoke(T("Accès temporaire", "Temporary access"), T($"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
+            + "Enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.",
+            $"Your access to \"{Name}\" ends on {end.LocalDateTime:dd/MM} at {end.LocalDateTime:HH:mm}. "
+            + "Save your work; an administrator of the folder can extend the access."));
     }
 
     private HashSet<string> _togetherSeen = [];
@@ -795,9 +807,11 @@ internal sealed class FolderAgent : IDisposable
                 var key = $"{m.FileId}|{m.Sid}";
                 current.Add(key);
                 if (!_togetherSeen.Contains(key))
-                    Notify?.Invoke("Fichier ouvert sur un autre poste",
-                        $"« {name} » est aussi ouvert par {Who(m.Sid)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
-                        + "votre version sera gardée en copie « (conflit …) » : rien n'est perdu, mais il faudra choisir.");
+                    Notify?.Invoke(T("Fichier ouvert sur un autre poste", "File open on another PC"),
+                        T($"« {name} » est aussi ouvert par {Who(m.Sid)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
+                        + "votre version sera gardée en copie « (conflit …) » : rien n'est perdu, mais il faudra choisir.",
+                        $"\"{name}\" is also open by {Who(m.Sid)} (since {m.At.ToLocalTime():HH:mm}). If you both save it, "
+                        + "your version will be kept as a \"(conflit …)\" copy: nothing is lost, but you will have to choose."));
             }
         _togetherSeen = current;
     }
@@ -847,7 +861,7 @@ internal sealed class FolderAgent : IDisposable
         var actions = SyncEngine.PurgeOfflineCopies(_view, _state);
         foreach (var a in actions) _log(Line(a));
         if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
-        LastStatus = $"hors ligne depuis le {last.ToLocalTime():dd/MM}";
+        LastStatus = T($"hors ligne depuis le {last.ToLocalTime():dd/MM}", $"offline since {last.ToLocalTime():dd/MM}");
     }
 
     public void Dispose()

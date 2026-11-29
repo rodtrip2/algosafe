@@ -1,4 +1,5 @@
 using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -11,28 +12,28 @@ internal sealed class ActivityForm : Form
     private readonly FolderAgent _agent;
     private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill };
     private readonly ComboBox _period = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-    private readonly CheckBox _openings = new() { Text = "Afficher les ouvertures", AutoSize = true, Checked = true };
-    private readonly TextBox _filter = new() { Width = 220, PlaceholderText = "Filtrer (nom, personne)…" };
+    private readonly CheckBox _openings = new() { Text = T("Afficher les ouvertures", "Show openings"), AutoSize = true, Checked = true };
+    private readonly TextBox _filter = new() { Width = 220, PlaceholderText = T("Filtrer (nom, personne)…", "Filter (name, person)…") };
     private readonly Label _status = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
-    private static readonly (string Label, int Days)[] Periods = [("7 derniers jours", 7), ("30 derniers jours", 30), ("3 derniers mois", 92), ("13 mois", 400)];
+    private static (string Label, int Days)[] Periods => [(T("7 derniers jours", "Last 7 days"), 7), (T("30 derniers jours", "Last 30 days"), 30), (T("3 derniers mois", "Last 3 months"), 92), (T("13 mois", "13 months"), 400)];
     private List<ActivityEntry> _entries = [];
 
     public ActivityForm(FolderAgent agent)
     {
         _agent = agent;
-        Text = $"Activité — {agent.Name}";
+        Text = T($"Activité — {agent.Name}", $"Activity — {agent.Name}");
         Width = 900; Height = 520;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = SystemIcons.Shield;
         _list.Columns.Add("Date", 130);
-        _list.Columns.Add("Personne", 200);
+        _list.Columns.Add(T("Personne", "Person"), 200);
         _list.Columns.Add("Action", 540);
         foreach (var (label, _) in Periods) _period.Items.Add(label);
         _period.SelectedIndex = 1;
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(6) };
-        top.Controls.AddRange([new Label { Text = "Période :", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }, _period, _filter, _openings, _status]);
+        top.Controls.AddRange([new Label { Text = T("Période :", "Period:"), AutoSize = true, Padding = new Padding(0, 6, 0, 0) }, _period, _filter, _openings, _status]);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6) };
-        var close = new Button { Text = "Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
         buttons.Controls.Add(close);
         Controls.Add(_list);
         Controls.Add(buttons);
@@ -49,7 +50,7 @@ internal sealed class ActivityForm : Form
         var rejected = new List<string>();
         try { _entries = _agent.Activity(TimeSpan.FromDays(Periods[_period.SelectedIndex].Days), rejected); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _entries = []; rejected.Add(ex.Message); }
-        _status.Text = rejected.Count == 0 ? "" : $"{rejected.Count} événement(s) illisible(s) ou non signé(s) ignoré(s)";
+        _status.Text = rejected.Count == 0 ? "" : T($"{rejected.Count} événement(s) illisible(s) ou non signé(s) ignoré(s)", $"{rejected.Count} unreadable or unsigned event(s) ignored");
         Render();
     }
 

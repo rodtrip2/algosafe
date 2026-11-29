@@ -1,5 +1,6 @@
 using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -118,14 +119,14 @@ internal static class FleetService
     /// <summary>Épingle les réglages du parc avec l'empreinte donnée par l'installateur (installation ou « Réglages… »).</summary>
     public static FleetDirectory Pin(AgentConfig c, string? path, string fingerprint, Action<string> say)
     {
-        path ??= PathFor(c) ?? throw new ArgumentException("Indiquez l'emplacement des réglages du parc (dossier .algosafe-parc du partage).");
+        path ??= PathFor(c) ?? throw new ArgumentException(T("Indiquez l'emplacement des réglages du parc (dossier .algosafe-parc du partage).", "Give the location of the fleet settings (the share's .algosafe-parc folder)."));
         var d = FleetDirectory.PinExplicit(path, PinStore.Default(), fingerprint);
         if (PathFor(c) is not { } usual || !string.Equals(Path.GetFullPath(usual), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
         {
             c.Fleet = path;
             c.Save();
         }
-        say($"Réglages du parc épinglés : {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installateur(s)).");
+        say(T($"Réglages du parc épinglés : {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installateur(s)).", $"Fleet settings pinned: {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installer(s))."));
         return d;
     }
 

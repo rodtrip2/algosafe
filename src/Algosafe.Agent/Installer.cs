@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -27,18 +28,18 @@ internal static class Installer
     {
         if (services is not null)
         {
-            if (fingerprint is null) throw new ArgumentException("--services demande aussi --empreinte (affichée par « algosafe services creer »).");
+            if (fingerprint is null) throw new ArgumentException(T("--services demande aussi --empreinte (affichée par « algosafe services creer »).", "--services also requires --empreinte (shown by \"algosafe services creer\")."));
             var d = Core.Services.ServiceDirectory.PinExplicit(services, Core.Keys.PinStore.Default(), fingerprint);
-            say($"Liste des services épinglée : {services} (version {d.Current.Sequence}).");
+            say(T($"Liste des services épinglée : {services} (version {d.Current.Sequence}).", $"Service list pinned: {services} (version {d.Current.Sequence})."));
         }
-        var source = Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException("Emplacement du programme inconnu.");
-        if (IsInstalledCopy) { say("Ce programme est déjà la copie installée."); SetAutostart(InstalledAgent); return 0; }
+        var source = Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException(T("Emplacement du programme inconnu.", "Unknown program location."));
+        if (IsInstalledCopy) { say(T("Ce programme est déjà la copie installée.", "This program is already the installed copy.")); SetAutostart(InstalledAgent); return 0; }
 
         var current = InstalledVersion();
         var incoming = new Version(Program.Version);
         if (current is not null && current > incoming && !force)
         {
-            say($"Une version plus récente est déjà installée ({current}, celle-ci : {incoming}). Rien n'est changé. Ajoutez --forcer pour revenir en arrière.");
+            say(T($"Une version plus récente est déjà installée ({current}, celle-ci : {incoming}). Rien n'est changé. Ajoutez --forcer pour revenir en arrière.", $"A newer version is already installed ({current}, this one: {incoming}). Nothing is changed. Add --forcer to go back."));
             return 1;
         }
 
@@ -49,21 +50,21 @@ internal static class Installer
             var from = Path.Combine(source, name);
             if (!File.Exists(from))
             {
-                if (name == AgentExe) throw new FileNotFoundException("algosafe-agent.exe introuvable à côté de ce programme.", from);
-                say($"{name} absent à côté de l'agent : non installé (facultatif).");
+                if (name == AgentExe) throw new FileNotFoundException(T("algosafe-agent.exe introuvable à côté de ce programme.", "algosafe-agent.exe not found next to this program."), from);
+                say(T($"{name} absent à côté de l'agent : non installé (facultatif).", $"{name} missing next to the agent: not installed (optional)."));
                 continue;
             }
             var to = Path.Combine(InstallDir, name);
             File.Copy(from, to, overwrite: true);
             Unblock(to);
-            say($"Copié : {to}");
+            say(T($"Copié : {to}", $"Copied: {to}"));
         }
         SetAutostart(InstalledAgent);
-        say("Lancement automatique à l'ouverture de session : activé.");
+        say(T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on."));
         RegisterUninstall(incoming);
-        say("Ajouté à « Applications installées » de Windows (désinstallation en un clic).");
+        say(T("Ajouté à « Applications installées » de Windows (désinstallation en un clic).", "Added to Windows \"Installed apps\" (one-click uninstall)."));
         Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
-        say($"Agent {incoming} installé et démarré (icône près de l'horloge).");
+        say(T($"Agent {incoming} installé et démarré (icône près de l'horloge).", $"Agent {incoming} installed and started (icon next to the clock)."));
         return 0;
     }
 
@@ -73,17 +74,17 @@ internal static class Installer
         foreach (var link in config.Folders)
         {
             link.DeleteMirror();
-            try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); say($"Dossier local détaché : {link.LocalName}"); }
+            try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); say(T($"Dossier local détaché : {link.LocalName}", $"Local folder detached: {link.LocalName}")); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { say($"{link.LocalName} : {ex.Message}"); }
         }
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true)) run?.DeleteValue(RunValue, throwOnMissingValue: false);
-        say("Lancement automatique : retiré.");
+        say(T("Lancement automatique : retiré.", "Automatic start: removed."));
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         if (!IsInstalledCopy && Directory.Exists(InstallDir))
         {
             foreach (var f in Directory.GetFiles(InstallDir))
-                try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { say($"Non supprimé : {f} ({ex.Message})"); }
+                try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { say(T($"Non supprimé : {f} ({ex.Message})", $"Not deleted: {f} ({ex.Message})")); }
         }
         else if (IsInstalledCopy)
         {
@@ -92,10 +93,12 @@ internal static class Installer
                          $"Remove-Item -LiteralPath '{InstallDir.Replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue";
             Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"")
             { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-            say("Programme : supprimé dès la fermeture de cette fenêtre.");
+            say(T("Programme : supprimé dès la fermeture de cette fenêtre.", "Program: deleted as soon as this window closes."));
         }
-        say($"Conservés : votre identité et vos clés ({AgentConfig.AppData}), la liste des dossiers (agent.json), "
-            + $"les dossiers locaux ({config.Root}) et tout le partage. Réinstaller l'agent retrouve tout.");
+        say(T($"Conservés : votre identité et vos clés ({AgentConfig.AppData}), la liste des dossiers (agent.json), "
+            + $"les dossiers locaux ({config.Root}) et tout le partage. Réinstaller l'agent retrouve tout.",
+            $"Kept: your identity and keys ({AgentConfig.AppData}), the folder list (agent.json), "
+            + $"the local folders ({config.Root}) and the whole share. Reinstalling the agent finds everything again."));
         return 0;
     }
 
@@ -132,21 +135,25 @@ internal static class Installer
     {
         Application.EnableVisualStyles();
         if (MessageBox.Show(
-                "Désinstaller Algosafe de ce PC ?\n\n" +
+                T("Désinstaller Algosafe de ce PC ?\n\n" +
                 "Le programme, le lancement automatique et les dossiers locaux synchronisés sont retirés.\n" +
                 "Restent en place : vos fichiers chiffrés sur le partage, votre identité et vos clés (pour réinstaller plus tard " +
                 "sans rien perdre).\n\nLes fichiers ouverts depuis Algosafe doivent être fermés.",
-                "Désinstaller Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 1;
+                "Uninstall Algosafe from this PC?\n\n" +
+                "The program, the automatic start and the synchronised local folders are removed.\n" +
+                "Kept: your encrypted files on the share, your identity and your keys (to reinstall later " +
+                "without losing anything).\n\nFiles opened from Algosafe must be closed."),
+                T("Désinstaller Algosafe", "Uninstall Algosafe"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 1;
         var lines = new List<string>();
         try
         {
             Uninstall(config, lines.Add);
-            MessageBox.Show("Algosafe est désinstallé.\n\n" + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(T("Algosafe est désinstallé.\n\n", "Algosafe is uninstalled.\n\n") + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            MessageBox.Show("Désinstallation incomplète : " + ex.Message + "\n\n" + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(T("Désinstallation incomplète : ", "Uninstall incomplete: ") + ex.Message + "\n\n" + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 1;
         }
     }
@@ -165,7 +172,7 @@ internal static class Installer
             using (p)
             {
                 if (p.Id == Environment.ProcessId) continue;
-                try { p.Kill(); p.WaitForExit(10_000); say($"Agent en cours arrêté (processus {p.Id})."); }
+                try { p.Kill(); p.WaitForExit(10_000); say(T($"Agent en cours arrêté (processus {p.Id}).", $"Running agent stopped (process {p.Id}).")); }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
         }

@@ -22,7 +22,7 @@ public class FolderKeyTests
         var (journal, ring) = NewFolder();
         using var again = FolderKeys.Unlock(journal.Current, _claire.Protector);
         Assert.Equal(ring.Current, again.Current);
-        Assert.Throws<UnauthorizedAccessException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
+        Assert.Throws<NotAMemberException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public class FolderKeyTests
         journal.Append(removed);
         Assert.Equal(2u, journal.Current.KeyVersion);
         Assert.NotEqual(ring.Current, ring2.Current);
-        Assert.Throws<UnauthorizedAccessException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
+        Assert.Throws<NotAMemberException>(() => FolderKeys.Unlock(journal.Current, _marc.Protector));
 
         // Léa retrouve la version 1 par la chaîne et lit le fichier de Marc, signé quand il était rédacteur.
         using var leaRing = FolderKeys.Unlock(journal.Current, _lea.Protector);

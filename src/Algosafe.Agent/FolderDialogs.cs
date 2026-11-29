@@ -1,6 +1,7 @@
 using Algosafe.Core.Keys;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -20,7 +21,7 @@ internal static class ShareLayout
     /// <summary>Vérifie que le compte courant ouvre le dossier ; renvoie son identifiant et s'il peut écrire.</summary>
     public static (Guid FolderId, bool CanWrite) Check(AgentConfig c, string share)
     {
-        if (!FolderJournal.Exists(share)) throw new InvalidOperationException("Ce dossier n'est pas un dossier Algosafe.");
+        if (!FolderJournal.Exists(share)) throw new InvalidOperationException(T("Ce dossier n'est pas un dossier Algosafe.", "This is not an Algosafe folder."));
         var services = Services(c, share);
         var identities = Identities(c, share);
         using var test = SecureFolder.Open(share, PcIdentity.For(identities), identities, PinStore.Default(), services is null ? null : services.At);
@@ -58,7 +59,7 @@ internal abstract class SimpleDialog : Form
         {
             AddFull(Status);
             var ok = new Button { Text = okText, AutoSize = true };
-            var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+            var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
             var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
             buttons.Controls.AddRange([cancel, ok]);
             AddFull(buttons);
@@ -96,7 +97,7 @@ internal abstract class SimpleDialog : Form
 
     protected static Button Browse(TextBox target, string description)
     {
-        var b = new Button { Text = "Parcourir…", AutoSize = true };
+        var b = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
         b.Click += (_, _) =>
         {
             using var dlg = new FolderBrowserDialog { Description = description, UseDescriptionForTitle = true, ShowNewFolderButton = false };
@@ -113,15 +114,15 @@ internal sealed class AddFolderDialog : SimpleDialog
     private readonly AgentConfig _config;
     private readonly TextBox _share = new() { Width = 340 };
     private readonly TextBox _name = new() { Width = 340 };
-    private readonly CheckBox _offline = new() { Text = "Disponible hors ligne (7 jours)", AutoSize = true };
+    private readonly CheckBox _offline = new() { Text = T("Disponible hors ligne (7 jours)", "Available offline (7 days)"), AutoSize = true };
 
-    public AddFolderDialog(AgentConfig config) : base("Ajouter un dossier Algosafe", "Ajouter")
+    public AddFolderDialog(AgentConfig config) : base(T("Ajouter un dossier Algosafe", "Add an Algosafe folder"), T("Ajouter", "Add"))
     {
         _config = config;
-        AddRow("Dossier du partage :", _share, Browse(_share, "Dossier Algosafe sur le partage"));
-        AddRow("Nom sur ce poste :", _name);
+        AddRow(T("Dossier du partage :", "Share folder:"), _share, Browse(_share, T("Dossier Algosafe sur le partage", "Algosafe folder on the share")));
+        AddRow(T("Nom sur ce poste :", "Name on this PC:"), _name);
         AddFull(_offline);
-        AddFull(new Label { AutoSize = true, MaximumSize = new Size(520, 0), Text = "Vous devez faire partie des membres du dossier : demandez à son administrateur de vous ajouter (menu Partager)." });
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(520, 0), Text = T("Vous devez faire partie des membres du dossier : demandez à son administrateur de vous ajouter (menu Partager).", "You must be a member of the folder: ask its administrator to add you (Share menu).") });
         _share.TextChanged += (_, _) => { if (_name.Text.Length == 0 || _name.Tag is true) { _name.Text = Path.GetFileName(_share.Text.TrimEnd('\\', '/')); _name.Tag = true; } };
         _name.KeyPress += (_, _) => _name.Tag = false;
     }
@@ -132,7 +133,7 @@ internal sealed class AddFolderDialog : SimpleDialog
     {
         var share = Path.GetFullPath(_share.Text.Trim());
         var (id, canWrite) = ShareLayout.Check(_config, share);
-        if (_config.Folders.Any(f => f.FolderId == id)) throw new InvalidOperationException("Ce dossier est déjà relié à ce poste.");
+        if (_config.Folders.Any(f => f.FolderId == id)) throw new InvalidOperationException(T("Ce dossier est déjà relié à ce poste.", "This folder is already linked to this PC."));
         Link = new FolderLink(share, ShareLayout.UniqueLocalName(_config, _name.Text)) { FolderId = id, Offline = _offline.Checked };
         Program.Log($"Dossier ajouté depuis l'agent : {share} ({(canWrite ? "lecture et écriture" : "lecture seule")}).");
         return true;
@@ -145,26 +146,28 @@ internal sealed class CreateFolderDialog : SimpleDialog
     private readonly AgentConfig _config;
     private readonly TextBox _parent = new() { Width = 340 };
     private readonly TextBox _name = new() { Width = 340 };
-    private readonly RadioButton _serviceKind = new() { Text = "Dossier de service", AutoSize = true, Checked = true };
-    private readonly RadioButton _personalKind = new() { Text = "Dossier personnel (rattaché à aucun service, code papier personnel)", AutoSize = true };
+    private readonly RadioButton _serviceKind = new() { Text = T("Dossier de service", "Service folder"), AutoSize = true, Checked = true };
+    private readonly RadioButton _personalKind = new() { Text = T("Dossier personnel (rattaché à aucun service, code papier personnel)", "Personal folder (no service, personal paper code)"), AutoSize = true };
     private readonly ComboBox _service = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
     private ServiceDirectory? _services;
 
-    public CreateFolderDialog(AgentConfig config) : base("Créer un dossier sécurisé", "Créer")
+    public CreateFolderDialog(AgentConfig config) : base(T("Créer un dossier sécurisé", "Create a secure folder"), T("Créer", "Create"))
     {
         _config = config;
         var first = config.Folders.FirstOrDefault()?.SharePath;
         if (first is not null) _parent.Text = ShareLayout.Parent(first);
-        AddRow("Emplacement sur le partage :", _parent, Browse(_parent, "Emplacement du nouveau dossier sur le partage"));
-        AddRow("Nom du dossier :", _name);
+        AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent, Browse(_parent, T("Emplacement du nouveau dossier sur le partage", "Location of the new folder on the share")));
+        AddRow(T("Nom du dossier :", "Folder name:"), _name);
         AddFull(_serviceKind);
-        AddRow("Service :", _service);
+        AddRow(T("Service :", "Service:"), _service);
         AddFull(_personalKind);
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = "Vous serez propriétaire du dossier. Un dossier de service est récupérable par son responsable de service et le responsable des services ; " +
+            Text = T("Vous serez propriétaire du dossier. Un dossier de service est récupérable par son responsable de service et le responsable des services ; " +
                    "un dossier personnel, par vous seul grâce à un code papier (et par la clé de dernier recours, sur procédure écrite).",
+                   "You will own the folder. A service folder can be recovered by its service manager and the services manager; " +
+                   "a personal folder, by you alone with a paper code (and by the last-resort key, under a written procedure)."),
         });
         _parent.Leave += (_, _) => LoadServices();
         _serviceKind.CheckedChanged += (_, _) => _service.Enabled = _serviceKind.Checked;
@@ -181,31 +184,31 @@ internal sealed class CreateFolderDialog : SimpleDialog
         {
             if (_parent.Text.Length == 0) return;
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
-            if (_services is null) { Status.Text = "Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé."; _personalKind.Checked = true; return; }
+            if (_services is null) { Status.Text = T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created."); _personalKind.Checked = true; return; }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
             var mine = FolderCreation.DefaultService(_services.Current, PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Status.Text = "Liste des services illisible : " + ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Status.Text = T("Liste des services illisible : ", "Service list unreadable: ") + ex.Message; }
     }
 
     protected override bool Accept()
     {
         var name = _name.Text.Trim();
-        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException("Nom de dossier invalide.");
+        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException(T("Nom de dossier invalide.", "Invalid folder name."));
         var folder = Path.Combine(Path.GetFullPath(_parent.Text.Trim()), name);
-        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException("Un dossier non vide porte déjà ce nom.");
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException(T("Un dossier non vide porte déjà ce nom.", "A non-empty folder already has this name."));
         var identities = ShareLayout.Identities(_config, folder);
         var protector = PcIdentity.For(identities);
         if (identities.Find(protector.CurrentUserSid) is null)
         {
             if (PcIdentity.HasOffDomainIdentity)
-                throw new IOException("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).");
+                throw new IOException(T("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).", "Your record could not be published in the share directory (write rights?)."));
             identities.Create(protector);
             Program.Log("Clé de signature créée dans " + identities.Directory);
         }
         bool personal = _personalKind.Checked;
-        if (!personal && _service.SelectedItem is null) throw new ArgumentException("Choisissez le service du dossier.");
+        if (!personal && _service.SelectedItem is null) throw new ArgumentException(T("Choisissez le service du dossier.", "Choose the folder's service."));
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
             personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);
         PersonalCode = created.PersonalCode;
@@ -218,11 +221,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
 /// <summary>Affiche le code personnel une seule fois ; on ne ferme qu'après avoir confirmé l'avoir recopié.</summary>
 internal sealed class PersonalCodeDialog : Form
 {
-    public const string FolderCodeText = "Recopiez ce code sur papier et gardez-le chez vous. Lui seul vous rendra vos fichiers si votre compte est perdu. Il ne sera plus jamais affiché.";
+    public static string FolderCodeText => T("Recopiez ce code sur papier et gardez-le chez vous. Lui seul vous rendra vos fichiers si votre compte est perdu. Il ne sera plus jamais affiché.",
+        "Copy this code on paper and keep it at home. Only this code will give you back your files if your account is lost. It will never be shown again.");
 
-    public PersonalCodeDialog(string code, string title = "Votre code personnel — Algosafe", string text = FolderCodeText)
+    public PersonalCodeDialog(string code, string? title = null, string? text = null)
     {
-        Text = title;
+        Text = title ?? T("Votre code personnel — Algosafe", "Your personal code — Algosafe");
+        text ??= FolderCodeText;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false; ControlBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -231,8 +236,8 @@ internal sealed class PersonalCodeDialog : Form
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = text });
         layout.Controls.Add(new Label { AutoSize = true, Text = code, Font = new Font(FontFamily.GenericMonospace, 14, FontStyle.Bold), Padding = new Padding(0, 12, 0, 12) });
-        var copied = new CheckBox { Text = "J'ai recopié le code sur papier", AutoSize = true };
-        var ok = new Button { Text = "Fermer", AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
+        var copied = new CheckBox { Text = T("J'ai recopié le code sur papier", "I have copied the code on paper"), AutoSize = true };
+        var ok = new Button { Text = T("Fermer", "Close"), AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
         copied.CheckedChanged += (_, _) => ok.Enabled = copied.Checked;
         layout.Controls.Add(copied);
         layout.Controls.Add(ok);

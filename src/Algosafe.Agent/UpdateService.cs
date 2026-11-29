@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Algosafe.Core.Updates;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -110,7 +111,7 @@ internal sealed class UpdateService : IDisposable
     public void InstallStaged(string staged, UpdateManifest manifest)
     {
         var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
-        if (!IsUserWritable(installDir)) throw new InvalidOperationException($"L'agent est installé hors du profil ({installDir}) : mise à jour manuelle.");
+        if (!IsUserWritable(installDir)) throw new InvalidOperationException(T($"L'agent est installé hors du profil ({installDir}) : mise à jour manuelle.", $"The agent is installed outside the profile ({installDir}): manual update."));
         Updater.Install(staged, manifest, installDir);
         Directory.CreateDirectory(AgentConfig.AppData);
         File.WriteAllText(StatePath, JsonSerializer.Serialize(new UpdateState(manifest.Version)));

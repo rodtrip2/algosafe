@@ -20,6 +20,13 @@ public static class RoleExtensions
         Role.Owner => "propriétaire", Role.CoAdmin => "co-administrateur",
         Role.Writer => "rédacteur", _ => "lecteur",
     };
+
+    /// <summary>Nom du rôle dans la langue de l'interface (les journaux signés gardent <see cref="ToFrench"/>).</summary>
+    public static string ToDisplay(this Role r) => !Text.Lang.English ? r.ToFrench() : r switch
+    {
+        Role.Owner => "owner", Role.CoAdmin => "co-administrator",
+        Role.Writer => "editor", _ => "reader",
+    };
 }
 
 /// <summary>Un membre : son rôle, sa clé publique de signature et la clé de dossier emballée pour son seul compte.</summary>
@@ -252,7 +259,7 @@ public static class FolderKeys
     public static FolderKeyRing Unlock(FolderKeyRecord record, IMemberKeyProtector protector)
     {
         var me = record.Member(protector.CurrentUserSid)
-            ?? throw new UnauthorizedAccessException("Vous n'êtes pas dans la liste d'accès de ce dossier.");
+            ?? throw new NotAMemberException();
         var key = protector.TryUnprotect(me.Envelope)
             ?? throw new UnauthorizedAccessException("Votre enveloppe n'a pas pu être ouverte (DPAPI-NG).");
         return Unlock(record, key);
@@ -406,3 +413,6 @@ public static class FolderKeys
         if (!condition) throw new InvalidDataException(message);
     }
 }
+
+/// <summary>Le compte courant n'est pas (ou plus) dans la liste d'accès du dossier.</summary>
+public sealed class NotAMemberException() : UnauthorizedAccessException(Text.Lang.T("Vous n'êtes pas dans la liste d'accès de ce dossier.", "You are not in the access list of this folder."));
