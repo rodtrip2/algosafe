@@ -16,7 +16,7 @@ supprimer. Algosafe chiffre chaque fichier avant de l'envoyer sur le partage du 
 on ne voit que des fichiers aux noms illisibles : ni les noms, ni le contenu ne sont lisibles sans faire
 partie de la liste d'accès du dossier, même pour quelqu'un qui a les droits du serveur.
 
-L'icône Algosafe près de l'horloge donne accès à tous les menus. Si elle n'apparaît pas, l'agent n'est
+L'icône Algosafe près de l'horloge donne accès à tous les menus. Un double-clic sur l'icône ouvre le **tableau de bord** : vos dossiers à gauche, leur état, leurs réglages et leurs outils à droite, sans sous-menus. Si elle n'apparaît pas, l'agent n'est
 pas lancé : ouvrez « Algosafe » dans le menu Démarrer (ou sur le Bureau), ou prévenez la personne qui a installé Algosafe.
 Le démarrage à l'ouverture de session se règle dans « Réglages… ». La version de l'agent est affichée en tête du
 menu de l'icône (et quand on survole l'icône).

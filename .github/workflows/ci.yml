@@ -22,6 +22,15 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Tests (noyau et Cloud Files)
         run: dotnet test --configuration Release --logger "console;verbosity=normal"
+        env:
+          ALGOSAFE_CAPTURES: ${{ runner.temp }}/captures
+      # Captures des fenêtres de l'agent faites par les tests (aperçu sans Windows).
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: captures-fenetres
+          path: ${{ runner.temp }}/captures
+          if-no-files-found: ignore
       - name: Exécutables Windows autonomes
         run: |
           dotnet publish src/Algosafe.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
