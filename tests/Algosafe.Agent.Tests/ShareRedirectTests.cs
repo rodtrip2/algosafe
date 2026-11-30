@@ -1,7 +1,7 @@
 namespace Algosafe.Agent.Tests;
 
 /// <summary>Dossier du partage « transparent » : jonction locale, raccourci de dossier, zone intranet (CI Windows).</summary>
-public class ShareRedirectTests
+public class ShareRedirectTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static string TempDir(string prefix)
     {
@@ -65,6 +65,13 @@ public class ShareRedirectTests
             Assert.DoesNotContain(Path.GetFileName(writer), ShareRedirect.ReadRawTarget(lnk)!);
 
             Environment.SetEnvironmentVariable(variable, reader);
+            // Diagnostic : comment Windows lit le raccourci selon la méthode (journal de la CI).
+            output.WriteLine("GetPath : " + ShareRedirect.ResolveTarget(lnk, resolve: false));
+            output.WriteLine("Resolve + GetPath : " + ShareRedirect.ResolveTarget(lnk, resolve: true));
+            var bare = Path.Combine(dir, "nu.lnk");
+            File.WriteAllBytes(bare, ShareRedirect.BuildBareLink($"%{variable}%"));
+            output.WriteLine("Sans liste, GetPath : " + ShareRedirect.ResolveTarget(bare, resolve: false));
+            output.WriteLine("Sans liste, Resolve + GetPath : " + ShareRedirect.ResolveTarget(bare, resolve: true));
             Assert.Equal(Path.GetFullPath(reader).TrimEnd('\\'), Path.GetFullPath(ShareRedirect.ResolveTarget(lnk)).TrimEnd('\\'), ignoreCase: true);
         }
         finally { Environment.SetEnvironmentVariable(variable, null); Clean(dir); Directory.Delete(writer); Directory.Delete(reader); }

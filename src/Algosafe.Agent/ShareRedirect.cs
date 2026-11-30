@@ -181,17 +181,38 @@ internal static class ShareRedirect
     }
 
     /// <summary>Cible telle que Windows la résout pour le compte courant (essais, diagnostic).</summary>
-    internal static string ResolveTarget(string lnk)
+    internal static string ResolveTarget(string lnk, bool resolve = true)
     {
         var link = (Startup.IShellLinkW)new Startup.ShellLink();
         try
         {
             ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk, 0);
+            if (resolve) try { link.Resolve(IntPtr.Zero, 0x0001 | 0x0008 | 0x0010 /* NO_UI | NOUPDATE | NOSEARCH */); } catch (COMException) { }
             var path = new StringBuilder(520);
             link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
             return path.ToString();
         }
         finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    /// <summary>Raccourci sans liste d'éléments ni LinkInfo : seulement la variable (diagnostic des essais).</summary>
+    internal static byte[] BuildBareLink(string target)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(0x4C);
+        w.Write(new Guid("00021401-0000-0000-C000-000000000046").ToByteArray());
+        w.Write(0x00000200 | 0x00000080);
+        w.Write(0x10);
+        w.Write(0L); w.Write(0L); w.Write(0L);
+        w.Write(0); w.Write(0); w.Write(1);
+        w.Write((short)0); w.Write((short)0); w.Write(0); w.Write(0);
+        w.Write(0x314);
+        w.Write(unchecked((int)ExpSzSignature));
+        var ansi = new byte[260]; Encoding.ASCII.GetBytes(target, 0, Math.Min(target.Length, 259), ansi, 0); w.Write(ansi);
+        var unicode = new byte[520]; Encoding.Unicode.GetBytes(target, 0, Math.Min(target.Length, 259), unicode, 0); w.Write(unicode);
+        w.Write(0);
+        return ms.ToArray();
     }
 
     private const uint HasExpSz = 0x00000200, ExpSzSignature = 0xA0000001;
