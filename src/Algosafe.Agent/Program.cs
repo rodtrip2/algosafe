@@ -717,7 +717,23 @@ internal sealed partial class TrayApp : IDisposable
     private void ShowSearch()
     {
         if (_search is { IsDisposed: false }) { _search.Activate(); return; }
-        _search = new SearchForm(() => { lock (_agents) return _agents.Select(a => (Folder: a.Name, Root: a.LocalPath)).ToList(); });
+        List<FolderAgent> Agents() { lock (_agents) return _agents.ToList(); }
+        _search = new SearchForm(
+            () => Agents().Select(a => (Folder: a.Name, Root: a.LocalPath)).ToList(),
+            q => Agents().SelectMany(a => a.SearchContent(q).Select(h =>
+            {
+                var rel = h.Name.Replace('/', Path.DirectorySeparatorChar);
+                return new NameSearch.Hit(a.Name, Path.Combine(a.LocalPath, rel), rel, false, InContent: true);
+            })).ToList(),
+            () =>
+            {
+                var agents = Agents();
+                int pending = agents.Where(a => !a.Paranoid).Sum(a => a.IndexPending);
+                var parts = new List<string>();
+                if (pending > 0) parts.Add(T($"Index du contenu en préparation : {pending} fichier(s) pas encore lu(s).", $"Content index being built: {pending} file(s) not read yet."));
+                if (agents.Any(a => a.Paranoid)) parts.Add(T("Dossiers en mode parano : noms seulement.", "Paranoid folders: names only."));
+                return string.Join("  ", parts);
+            });
         _search.Show();
     }
 

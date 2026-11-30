@@ -92,9 +92,11 @@ keep both, keep yours, or keep the share's.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
   goes back to its place, or to "name (restored)" if the name has been taken.
 - **Backup drive**: see "Backing up to your USB drive" below.
-- **Search by name**: icon menu, "Search in Algosafe…". It searches the names of the files and folders of all
-  your Algosafe folders, ignoring case and accents. Nothing is downloaded or decrypted to search: it also works
-  offline and in paranoid mode.
+- **Search**: icon menu, "Search in Algosafe…". It searches the names of the files and folders of all your
+  Algosafe folders, and their content (text, CSV, Word, Excel, PowerPoint, OpenDocument; not PDF yet), ignoring
+  case and accents. For the content, the agent keeps an **encrypted** index on this PC, that only your account can
+  open and that is never copied to the share. It builds itself in the background after installation. In paranoid
+  mode there is no index: only names are searchable.
 - **In File Explorer**: the "Algosafe" entry of the navigation pane (on the left, like OneDrive) opens your
   local Algosafe folder. Windows search finds the files there by name.
 
