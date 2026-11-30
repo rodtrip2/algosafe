@@ -96,33 +96,46 @@ internal static class ExplorerMenu
     /// </summary>
     public static IDisposable Listen(Action<string> onPath, Action<string> log)
     {
+        // Le jeton est libéré par la tâche d'écoute elle-même, une fois sortie de la boucle : l'arrêt ne fait que l'annuler,
+        // et peut être appelé plusieurs fois (la fermeture de l'agent libère la zone de notification deux fois).
         var stop = new CancellationTokenSource();
         Task.Run(async () =>
         {
-            while (!stop.IsCancellationRequested)
+            try
             {
-                try
+                while (!stop.IsCancellationRequested)
                 {
-                    await using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                    await server.WaitForConnectionAsync(stop.Token);
-                    using var reader = new StreamReader(server);
-                    var line = await reader.ReadLineAsync(stop.Token);
-                    if (!string.IsNullOrWhiteSpace(line) && line.Length < 4096) onPath(line.Trim());
-                }
-                catch (OperationCanceledException) { break; }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    log("Canal du clic droit : " + ex.Message);
-                    try { await Task.Delay(2000, stop.Token); } catch (OperationCanceledException) { break; }
+                    try
+                    {
+                        await using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                        await server.WaitForConnectionAsync(stop.Token);
+                        using var reader = new StreamReader(server);
+                        var line = await reader.ReadLineAsync(stop.Token);
+                        if (!string.IsNullOrWhiteSpace(line) && line.Length < 4096) onPath(line.Trim());
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        log("Canal du clic droit : " + ex.Message);
+                        try { await Task.Delay(2000, stop.Token); } catch (OperationCanceledException) { break; }
+                    }
                 }
             }
+            finally { stop.Dispose(); }
         });
         return new Stopper(stop);
     }
 
-    private sealed class Stopper(CancellationTokenSource cts) : IDisposable
+    /// <summary>Arrête l'écoute. Sans effet après le premier appel.</summary>
+    internal sealed class Stopper(CancellationTokenSource cts) : IDisposable
     {
-        public void Dispose() { cts.Cancel(); cts.Dispose(); }
+        private int _stopped;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
     }
 }
