@@ -21,6 +21,10 @@ pas lancé : ouvrez « Algosafe » dans le menu Démarrer (ou sur le Bureau), ou
 Le démarrage à l'ouverture de session se règle dans « Réglages… ». La version de l'agent est affichée en tête du
 menu de l'icône (et quand on survole l'icône).
 
+L'icône est par défaut un cadenas jaune. « Réglages… » propose trois autres dessins (tuile « A » sarcelle, disque
+vert et serrure, dossier jaune et cadenas) et la forme de l'alerte quand un dossier a un problème (partage
+injoignable, fichier refusé…) : une pastille orange sur l'icône (par défaut), ou toute l'icône en rouge.
+
 ### Les icônes des fichiers
 
 | Icône dans l'Explorateur | Signification |

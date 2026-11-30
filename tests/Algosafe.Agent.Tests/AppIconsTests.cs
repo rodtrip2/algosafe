@@ -9,6 +9,18 @@ public class AppIconsTests
         if (!OperatingSystem.IsWindows()) return;
         Assert.NotEqual(SystemIcons.Shield.Handle, AppIcons.Main.Handle);
         Assert.NotEqual(SystemIcons.Warning.Handle, AppIcons.Warning.Handle);
+        // Chaque variante de la zone de notification existe dans ses trois états, à 16 et 24 px.
+        var names = typeof(AppIcons).Assembly.GetManifestResourceNames();
+        foreach (var (variant, _) in AppIcons.Variants)
+            foreach (var state in new[] { "" }.Concat(AppIcons.AlertStyles.Select(a => "-" + a.Id)))
+            {
+                Assert.Contains($"algosafe-zone-{variant}{state}.ico", names);
+                foreach (var size in new[] { 16, 24 })
+                {
+                    using var icon = new Icon(AppIcons.Get(variant, state), size, size);
+                    Assert.Equal(size, icon.Width);
+                }
+            }
         foreach (var size in new[] { 16, 24, 32, 48, 64 })
         {
             using var icon = new Icon(AppIcons.Main, size, size);

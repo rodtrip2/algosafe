@@ -13,7 +13,7 @@
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <!-- Cloud Files exige Windows 10 1709 : déclaré au niveau de l'assemblage (Program.cs). -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
-    <!-- Icône de l'exe, du raccourci et de « Applications installées » (source : assets/algosafe.svg). -->
+    <!-- Icône de l'exe, du raccourci et de « Applications installées » (variante A ; générée par assets/generer-icones.py). -->
     <ApplicationIcon>Assets\algosafe.ico</ApplicationIcon>
   </PropertyGroup>
 
@@ -29,7 +29,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\algosafe.ico" LogicalName="algosafe.ico" />
-    <EmbeddedResource Include="Assets\algosafe-alerte.ico" LogicalName="algosafe-alerte.ico" />
+    <EmbeddedResource Include="Assets\algosafe-zone-*.ico" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\algosafe-dossier-a.ico" LogicalName="algosafe-dossier-a.ico" />
     <EmbeddedResource Include="Assets\algosafe-dossier-b.ico" LogicalName="algosafe-dossier-b.ico" />
     <EmbeddedResource Include="Assets\algosafe-dossier-c.ico" LogicalName="algosafe-dossier-c.ico" />
