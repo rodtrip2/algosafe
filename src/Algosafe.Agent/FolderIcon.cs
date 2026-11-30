@@ -16,7 +16,7 @@ namespace Algosafe.Agent;
 internal static class FolderIcon
 {
     public const string FileName = "algosafe-dossier.ico";
-    private const string Marker = "; Algosafe";
+    internal const string Marker = "; Algosafe";
     private const string UserKey = @"Software\Algosafe", ShareValue = "IconeSurPartage", VariantValue = "IconeDossier";
     public const string DefaultVariant = "a";
 
@@ -115,10 +115,12 @@ internal static class FolderIcon
     /// Pose l'icône sur <paramref name="folder"/>. Un desktop.ini qui n'est pas d'Algosafe (icône choisie par
     /// quelqu'un d'autre) est laissé tel quel. Renvoie vrai si l'icône est en place.
     /// </summary>
-    public static bool Apply(string folder)
+    public static bool Apply(string folder) => Apply(folder, DesktopIni());
+
+    /// <summary>Pose le desktop.ini d'Algosafe <paramref name="content"/> (icône seule, ou dossier transparent du partage).</summary>
+    internal static bool Apply(string folder, string content)
     {
         var ini = Path.Combine(folder, "desktop.ini");
-        var content = DesktopIni();
         if (File.Exists(ini))
         {
             var existing = ReadIni(ini);
@@ -154,13 +156,20 @@ internal static class FolderIcon
     {
         if (!File.Exists(IconPath)) return;
         Try(() => Apply(localPath), localPath, log);
-        if (OnShare) Try(() => Apply(sharePath), sharePath, log);
+        // Un dossier rendu transparent (par ce poste ou un autre) garde son desktop.ini, qui porte déjà l'icône.
+        if (OnShare) Try(() => IsRedirect(sharePath) || Apply(sharePath), sharePath, log);
     }
 
     /// <summary>Retire l'icône des dossiers du partage reliés à ce poste.</summary>
     public static void RemoveFromShares(IEnumerable<string> sharePaths, Action<string> log)
     {
-        foreach (var share in sharePaths) Try(() => { Remove(share); return true; }, share, log);
+        foreach (var share in sharePaths) Try(() => { if (!IsRedirect(share)) Remove(share); return true; }, share, log);
+    }
+
+    private static bool IsRedirect(string folder)
+    {
+        var ini = Path.Combine(folder, "desktop.ini");
+        return File.Exists(ini) && ShareRedirect.IsRedirectIni(ReadIni(ini));
     }
 
     private static void Try(Func<bool> action, string folder, Action<string> log)
@@ -169,7 +178,7 @@ internal static class FolderIcon
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log($"Icône de dossier ({folder}) : {ex.Message}"); }
     }
 
-    private static string ReadIni(string ini)
+    internal static string ReadIni(string ini)
     {
         try { return File.ReadAllText(ini); } // détecte le BOM (UTF-16 ou UTF-8)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }

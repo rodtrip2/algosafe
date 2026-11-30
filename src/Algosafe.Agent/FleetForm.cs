@@ -282,7 +282,7 @@ internal sealed class FleetForm : SectionForm
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect;
     private readonly ComboBox? _sharedAccount;
 
     public SettingsEditor(bool forException)
@@ -306,6 +306,8 @@ internal sealed class SettingsEditor : TableLayoutPanel
         _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
         _folderIcon.Width = 320;
         Row(T("Icône des dossiers :", "Folder icon:"), _folderIcon);
+        _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        Row(T("Dossier du partage transparent :", "Transparent share folder:"), _shareRedirect);
         if (forException)
         {
             // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
@@ -340,6 +342,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
         {
             AutoStart = Bool(_autoStart), PersonalFolders = Bool(_personal),
             FolderIcon = _folderIcon.SelectedIndex > 0 ? FolderIcon.Variants[_folderIcon.SelectedIndex - 1].Id : null,
+            ShareRedirect = Bool(_shareRedirect),
             SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
         };
         set
@@ -352,6 +355,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _autoStart.SelectedIndex = Index(value.AutoStart);
             _personal.SelectedIndex = Index(value.PersonalFolders);
             _folderIcon.SelectedIndex = value.FolderIcon is { } fi ? FolderIcon.Variants.ToList().FindIndex(v => v.Id == fi) + 1 : 0;
+            _shareRedirect.SelectedIndex = Index(value.ShareRedirect);
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }

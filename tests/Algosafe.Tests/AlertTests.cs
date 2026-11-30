@@ -51,6 +51,19 @@ public class AlertTests
     }
 
     [Fact]
+    public void FolderShortcutAtTheRootIsNotAPlainFile()
+    {
+        var (share, _, folder, owner) = NewFolder();
+        using var _o = owner;
+        using var _f = folder;
+        File.WriteAllText(Path.Combine(share, SecureFolder.FolderShortcutFile), "raccourci du dossier transparent");
+        Directory.CreateDirectory(Path.Combine(share, "Nouveau dossier"));
+        File.WriteAllText(Path.Combine(share, "Nouveau dossier", SecureFolder.FolderShortcutFile), "déposé à la main");
+        // Seul celui de la racine est le raccourci de l'agent ; ailleurs, c'est un fichier en clair comme un autre.
+        Assert.Equal(["Nouveau dossier/target.lnk"], folder.FindPlainFiles().Select(p => p.LogicalPath).ToArray());
+    }
+
+    [Fact]
     public void BackupStopsWhenMoreThanAFifthOfTheFilesChanged()
     {
         var (share, journal, folder, owner) = NewFolder();

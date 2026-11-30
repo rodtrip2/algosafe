@@ -22,6 +22,7 @@ namespace Algosafe.Agent;
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
 ///   algosafe-agent parano "nom local" oui|non
 ///   algosafe-agent icone-partage oui|non            icône « dossier Algosafe » aussi sur les dossiers du partage (non par défaut)
+///   algosafe-agent partage-transparent oui|non      dossier du partage ouvert en clair dans l'Explorateur, avec l'icône (non par défaut)
 ///   algosafe-agent explorateur "<dossier>"          clic droit « Ajouter à Algosafe… » de l'Explorateur
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
@@ -268,6 +269,7 @@ internal static class Program
                     try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
                     link.DeleteMirror();
                     try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    try { if (link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
                     return 0;
                 }
@@ -280,6 +282,23 @@ internal static class Program
                     else FolderIcon.RemoveFromShares(config.Folders.Select(l => l.SharePath), Log);
                     Console.WriteLine(on ? T("Icône posée sur les dossiers du partage reliés à ce poste.", "Icon set on the share folders linked to this PC.")
                                          : T("Icône retirée des dossiers du partage reliés à ce poste.", "Icon removed from the share folders linked to this PC."));
+                    return 0;
+                }
+                case "partage-transparent" when args.Length >= 2:
+                {
+                    // Dossier du partage « transparent » : raccourci de dossier de Windows vers la copie du poste.
+                    bool on = args[1] is "oui" or "on" or "1";
+                    if (ShareRedirect.Imposed is { } imposed && imposed != on)
+                        throw new InvalidOperationException(T("Réglage imposé par l'installateur du parc.", "Setting enforced by the fleet installer."));
+                    ShareRedirect.UserChoice = on;
+                    foreach (var l in config.Folders)
+                    {
+                        if (on) { FolderIcon.EnsureIconFile(); ShareRedirect.ApplyTo(l, Path.Combine(config.Root, l.LocalName), Log); }
+                        else try { if (Directory.Exists(l.SharePath)) ShareRedirect.RemoveFromShare(l.SharePath); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{l.SharePath} : {ex.Message}"); }
+                    }
+                    Console.WriteLine(on ? T("Dossiers du partage reliés à ce poste rendus transparents (ils s'ouvrent en clair dans l'Explorateur).", "Share folders linked to this PC made transparent (they open in clear in Explorer).")
+                                         : T("Dossiers du partage reliés à ce poste redevenus ordinaires.", "Share folders linked to this PC are ordinary again."));
                     return 0;
                 }
                 case "hors-ligne" when args.Length >= 3:
@@ -352,7 +371,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | partage-transparent oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -409,6 +428,7 @@ internal sealed partial class TrayApp : IDisposable
     private readonly IDisposable _explorer;
     private bool _explorerBusy;
     private string _iconVariant = FolderIcon.Variant;
+    private bool _shareRedirect = ShareRedirect.Enabled;
 
     public TrayApp(AgentConfig config, Action<string> log)
     {
@@ -460,6 +480,7 @@ internal sealed partial class TrayApp : IDisposable
         {
             try { if (FolderIcon.EnsureIconFile()) FolderIcon.ApplyTo(agent.LocalPath, link.SharePath, _log); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
+            ShareRedirect.ApplyTo(link, agent.LocalPath, _log);
         });
         return agent;
     }
@@ -624,6 +645,26 @@ internal sealed partial class TrayApp : IDisposable
         Task.Run(() => FolderIcon.Reapply(folders, _log));
     }
 
+    /// <summary>Option « dossier du partage transparent » changée (réglages ou parc) : posée ou retirée sur les dossiers reliés.</summary>
+    internal void RefreshShareRedirect()
+    {
+        var on = ShareRedirect.Enabled;
+        if (on == _shareRedirect) return;
+        _shareRedirect = on;
+        List<FolderAgent> agents;
+        lock (_agents) agents = _agents.ToList();
+        _log(on ? "Dossier du partage transparent : activé." : "Dossier du partage transparent : désactivé.");
+        Task.Run(() =>
+        {
+            foreach (var a in agents)
+            {
+                if (on) ShareRedirect.ApplyTo(a.Link, a.LocalPath, _log);
+                else try { if (Directory.Exists(a.Link.SharePath)) ShareRedirect.RemoveFromShare(a.Link.SharePath); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"Dossier transparent ({a.Name}) : {ex.Message}"); }
+            }
+        });
+    }
+
     private static string FormatSize(long bytes) => bytes switch
     {
         < 1024 * 1024 => T($"{Math.Max(1, bytes / 1024):N0} Ko", $"{Math.Max(1, bytes / 1024):N0} KB"),
@@ -657,6 +698,7 @@ internal sealed partial class TrayApp : IDisposable
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
         a.Link.DeleteMirror();
         try { FolderIcon.Remove(a.LocalPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
+        try { if (a.Link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Lien du dossier transparent : " + ex.Message); }
         _config.Folders.RemoveAll(f => string.Equals(f.LocalName, a.Name, StringComparison.OrdinalIgnoreCase));
         SaveConfig();
         _log($"[{a.Name}] Dossier retiré de ce poste.");
@@ -750,6 +792,7 @@ internal sealed partial class TrayApp : IDisposable
             Task.Run(() => ApplyFleet()); // empreinte du parc saisie
             RefreshFolderIcons();
             Refresh(); // icône de la zone de notification choisie
+            RefreshShareRedirect();
             if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
                 MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -923,6 +966,7 @@ internal sealed partial class TrayApp : IDisposable
             _fleet = s;
             _fleetRole = ComputeFleetRole();
             RefreshFolderIcons();
+            RefreshShareRedirect();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
             if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
                 _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),

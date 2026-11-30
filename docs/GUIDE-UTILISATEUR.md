@@ -39,6 +39,23 @@ variantes au choix dans « Réglages… », ou imposées à tout le parc par l'i
 d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
+### Dossier du partage transparent (facultatif)
+
+Option « Dossier du partage transparent » dans « Réglages… » (ou `algosafe-agent partage-transparent oui`, ou imposée
+à tout le parc par l'installateur), coupée par défaut. Une fois cochée, le dossier chiffré du partage, ouvert dans
+l'Explorateur ou dans une fenêtre « Ouvrir » (Word…), affiche directement vos fichiers en clair, avec l'icône Algosafe,
+comme si rien n'était chiffré. Il suffit qu'un seul poste l'active pour que ce soit le cas chez toutes les personnes
+qui ont Algosafe et accès au dossier.
+
+- Comment : c'est le « raccourci de dossier » de Windows. Deux fichiers cachés sont posés dans le dossier du partage
+  (`desktop.ini` et `target.lnk`) ; ils désignent `%LOCALAPPDATA%\Algosafe\liens\<identifiant du dossier>`, que chaque
+  agent fait pointer vers sa propre copie du poste. Les fichiers chiffrés ne changent pas.
+- Sans Algosafe (ou sans accès au dossier), l'ouverture affiche « emplacement indisponible ».
+- Si le partage est désigné par son adresse IP (`\\192.168…`), Windows le classe « Internet » et demande confirmation à
+  chaque ouverture : l'agent ajoute alors ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré
+  à la désinstallation). Si l'organisation impose les zones par stratégie de groupe, utilisez plutôt le nom du serveur.
+- Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
+
 ### Ajouter un dossier depuis l'Explorateur
 
 Clic droit sur un dossier du partage (ou dans le vide d'un dossier ouvert), puis « Ajouter à Algosafe… ». Sous

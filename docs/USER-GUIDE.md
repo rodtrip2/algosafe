@@ -42,6 +42,22 @@ chosen in "Settings…", or imposed on the whole fleet by the installer), so you
 glance. On the share, this icon is optional (`algosafe-agent icone-partage oui`): it writes a `desktop.ini` file that
 is visible on the server. PCs without Algosafe see an ordinary folder.
 
+### Transparent share folder (optional)
+
+"Transparent share folder" option in "Settings…" (or `algosafe-agent partage-transparent oui`, or imposed on the whole
+fleet by the installer), off by default. Once ticked, the encrypted folder on the share, opened in File Explorer or in
+an "Open" window (Word…), directly shows your files in clear, with the Algosafe icon, as if nothing were encrypted. One
+PC turning it on is enough for everyone who has Algosafe and access to the folder.
+
+- How: Windows' "folder shortcut". Two hidden files are placed in the share folder (`desktop.ini` and `target.lnk`);
+  they point to `%LOCALAPPDATA%\Algosafe\liens\<folder id>`, which each agent links to its own local copy. The
+  encrypted files do not change.
+- Without Algosafe (or without access to the folder), opening it shows "location is not available".
+- If the share is reached by IP address (`\\192.168…`), Windows treats it as "Internet" and asks for confirmation on
+  every opening: the agent then adds that one server to the account's intranet sites (a per-user setting, removed on
+  uninstall). If the organisation enforces zones by group policy, use the server name instead.
+- Unticking the option removes those two files from the folders linked to this PC.
+
 ### Adding a folder from File Explorer
 
 Right-click a folder on the share (or the empty space of an open folder), then "Add to Algosafe…". On Windows 11, the
