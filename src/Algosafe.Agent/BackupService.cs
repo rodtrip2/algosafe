@@ -62,7 +62,7 @@ internal sealed class BackupService : IDisposable
     {
         if (_config.Backup is not { } disk)
         {
-            if (!silent) _notify(T("Sauvegarde Algosafe", "Algosafe backup"), T("Aucun disque de sauvegarde réglé : algosafe-agent sauvegarde <lecteur>, par exemple E:\\", "No backup disk set: algosafe-agent sauvegarde <drive>, for example E:\\"), ToolTipIcon.Info);
+            if (!silent) _notify(T("Sauvegarde Algosafe", "Algosafe backup"), T("Aucun disque de sauvegarde choisi : Réglages, section « Sauvegarde ».", "No backup disk chosen: Settings, \"Backup\" section."), ToolTipIcon.Info);
             return;
         }
         if (!Directory.Exists(disk)) { if (!silent) _notify(T("Sauvegarde Algosafe", "Algosafe backup"), T($"Le disque {disk} n'est pas branché.", $"The disk {disk} is not plugged in."), ToolTipIcon.Warning); return; }

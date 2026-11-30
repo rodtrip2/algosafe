@@ -39,7 +39,7 @@ choose another one in "Settings…"; it applies the next time the agent starts.
 
 Algosafe folders have their own icon (by default a yellow folder with a small shield; three other variants can be
 chosen in "Settings…", or imposed on the whole fleet by the installer), so you can tell them from ordinary folders at a
-glance. On the share, this icon is optional (`algosafe-agent icone-partage oui`): it writes a `desktop.ini` file that
+glance. On the share, this icon is optional ("Settings…", "Folders and Explorer" section): it writes a `desktop.ini` file that
 is visible on the server. PCs without Algosafe see an ordinary folder.
 
 ### Transparent share folder (optional)
@@ -90,7 +90,8 @@ keep both, keep yours, or keep the share's.
 - **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions
   are kept. Restoring a version does not destroy the current one: it joins the history.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
-  goes back to its place, or to "name (restored)" if the name has been taken.
+  goes back to its place, or to "name (restored)" if the name has been taken. A folder administrator can also
+  empty it right away ("Empty the recycle bin…"): nobody can restore those items any more.
 - **Backup drive**: see "Backing up to your USB drive" below.
 - **Search**: icon menu, "Search in Algosafe…". It searches the names of the files and folders of all your
   Algosafe folders, and their content (text, CSV, Word, Excel, PowerPoint, OpenDocument; not PDF yet), ignoring
@@ -116,13 +117,19 @@ opened file would stay in plaintext in the Windows index after it is erased.
 
 ### Backing up to your USB drive
 
-Plug in your personal backup drive: the agent makes one backup a day, without asking anything. The
+Choose the drive once: "Settings…", "Backup" section, "Choose a disk…" (or "Choose a disk…" on the dashboard's Backup
+card). Then plug in your personal backup drive: the agent makes one backup a day, without asking anything. The
 drive contains only encrypted files: if it is lost, it reveals neither names nor contents. The agent
 reminds you to plug in the drive after 3 days without a backup.
 
 If the agent shows "Backup stopped as a precaution" (more than 20% of the files changed), do not click
 "Back up anyway" right away: open a few recent files. If they are unreadable or have a strange
 name, it may be ransomware; tell IT immediately and keep the drive unplugged.
+
+**Restoring**: "Settings…", "Backup" section, "Restore from a backup…" (or "Restore…" on the dashboard's Backup card).
+Plug in one or more drives (yours, or those of colleagues who are members of the same folders): for each folder ticked,
+the most recent snapshot across all the drives is used, at a given date if needed. The restored folders stay encrypted:
+copy them to the share (or ask IT to), then link them with "Add a folder…".
 
 ### Alerts to take seriously
 
@@ -144,6 +151,12 @@ It contains no file names, no content and no key, and can be sent to the person 
 When a personal folder is created, a paper code is shown **only once**. Write it down and lock it
 away, far from the PC. Only it lets you reopen your files if your Windows account is recreated, and only it
 opens this folder's backups on your USB drive.
+
+Code lost, or seen by someone else? Dashboard, folder page, "Recovery if an account is lost" card, "New personal
+code…". The old code no longer opens files written afterwards; keep it anyway for older files and backups already made.
+
+To reopen the folder after losing your account: dashboard, "Recover files with a code…", choose the folder and
+"This folder's personal code".
 
 ### On a PC outside a domain: your identity and its paper code
 
@@ -195,6 +208,10 @@ The person who creates a folder is its owner. They can designate co-administrato
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
+- **Recovery if an account is lost**: dashboard, folder page. The card shows who can recover the folder. The owner of
+  a department folder can **attach it to another department** ("Change department…"): the new department's manager
+  recovers it from then on, the old one no longer opens files written afterwards. The department list must have changed
+  since the folder was last attached (the departments manager adds the wanted department, for example).
 
 ### Departments and managers
 
@@ -222,9 +239,9 @@ Procedure:
 
 1. Write down who is asking for access, for which folder, and why.
 2. Bring your key (USB key, YubiKey or `.prive.json` file) and your paper code.
-3. On your PC, in a command prompt:
-   `algosafe dechiffrer "\\server\share\Folder" "File name.docx" --recuperation <your key> --motif "reason" --sortie <folder>`
-   You are asked for the code. The notice is sent **before** the file is decrypted.
+3. On your PC: "Departments and managers…", "Recover files…" (or "Recover files with a code…" on the dashboard).
+   Choose the share folder and your `.prive.json` file, enter your paper code and the reason, then tick only the files
+   needed. A notice is sent **before** each file is decrypted. (Command line: `algosafe dechiffrer … --recuperation <your key> --motif "reason"`.)
 4. Hand the file to the authorized person, then delete the decrypted copy.
 5. If the folder must go on being used, ask an administrator to add the new person rather than
    repeating the recovery.

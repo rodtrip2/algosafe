@@ -706,6 +706,32 @@ internal sealed partial class TrayApp : IDisposable
         Refresh();
     }
 
+    /// <summary>« Réglages… » : fenêtre à sections ; chaque changement s'applique tout de suite à l'agent en cours.</summary>
+    internal void ShowSettings(string? section = null)
+    {
+        List<FolderAgent> Agents() { lock (_agents) return _agents.ToList(); }
+        using var form = new SettingsForm(_config, new SettingsActions
+        {
+            FolderIcons = RefreshFolderIcons,
+            TrayIcon = Refresh,
+            ShareRedirect = RefreshShareRedirect,
+            Fleet = () => Task.Run(() => ApplyFleet()),
+            BackupNow = () => Task.Run(() => _backup.RunNow()),
+            Folders = () => Agents().Select(a => (a.LocalPath, a.Link.SharePath)).ToList(),
+            Protector = () => Agents().FirstOrDefault()?.Protector,
+        }, section);
+        form.ShowDialog();
+        Refresh();
+    }
+
+    /// <summary>« Récupérer des fichiers… » : clé de récupération ou code personnel, pour un dossier dont on n'est pas membre.</summary>
+    internal void RecoverFiles(IWin32Window? owner = null)
+    {
+        string? share;
+        lock (_agents) share = _agents.FirstOrDefault()?.Link.SharePath;
+        RecoveryFiles.Run(owner, _config, share is null ? null : ShareLayout.Parent(share));
+    }
+
     private void SaveConfig()
     {
         try { _config.Save(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglages non enregistrés : " + ex.Message); }
@@ -811,20 +837,7 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(T("Services et responsables…", "Departments and managers…"), null, (_, _) => ShowServices());
         if (_fleetRole == FleetRole.Installer) menu.Items.Add(T("Gérer le parc…", "Manage the fleet…"), null, (_, _) => ManageFleet());
         else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add(T("Devenir installateur du parc…", "Become the fleet installer…"), null, (_, _) => CreateFleet());
-        menu.Items.Add(T("Réglages…", "Settings…"), null, (_, _) =>
-        {
-            bool before = PcIdentity.OffDomainAllowed;
-            var root = _config.Root;
-            using var dlg = new SetupDialog(_config, install: false);
-            if (dlg.ShowDialog() != DialogResult.OK) return;
-            Task.Run(() => ApplyFleet()); // empreinte du parc saisie
-            RefreshFolderIcons();
-            Refresh(); // icône de la zone de notification choisie
-            RefreshShareRedirect();
-            if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
-                MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
-                    "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        });
+        menu.Items.Add(T("Réglages…", "Settings…"), null, (_, _) => ShowSettings());
         menu.Items.Add(T("Synchroniser maintenant", "Sync now"), null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         var last = BackupService.LastSuccess;
         menu.Items.Add(_config.Backup is null ? T("Sauvegarder maintenant (aucun disque réglé)", "Back up now (no disk set)")
@@ -1088,7 +1101,7 @@ internal sealed partial class TrayApp : IDisposable
         }
         try
         {
-            using var form = new ServicesForm(ShareLayout.ServicesPath(_config, a.Link.SharePath), a.Identities, a.MySid);
+            using var form = new ServicesForm(ShareLayout.ServicesPath(_config, a.Link.SharePath), a.Identities, a.MySid, owner => RecoverFiles(owner));
             form.ShowDialog();
             Task.Run(() => _agents.ForEach(x => x.SyncNow())); // nouvelles clés de récupération appliquées par les administrateurs
         }

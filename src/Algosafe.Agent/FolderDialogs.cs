@@ -349,3 +349,40 @@ internal sealed class PersonalCodeDialog : Form
         return true;
     }
 }
+
+/// <summary>Rattacher un dossier de service à un autre service (propriétaire) : ses clés de récupération suivent ce service.</summary>
+internal sealed class ChangeServiceDialog : SimpleDialog
+{
+    private readonly FolderAgent _agent;
+    private readonly ComboBox _service = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+
+    public ChangeServiceDialog(FolderAgent agent, FolderAgent.RecoveryInfo info)
+        : base(T($"Changer le service de « {agent.Name} »", $"Change the department of \"{agent.Name}\""), T("Changer", "Change"))
+    {
+        _agent = agent;
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(520, 0),
+            Text = T($"Aujourd'hui : service « {info.Service} ». Le responsable du nouveau service et le responsable des services pourront récupérer ce dossier ; " +
+                     "l'ancien service n'ouvrira plus les fichiers écrits ensuite. Les membres du dossier ne changent pas.",
+                     $"Today: \"{info.Service}\" department. The new department's manager and the departments manager will be able to recover this folder; " +
+                     "the old department will no longer open files written afterwards. The folder's members do not change."),
+        });
+        _service.Items.AddRange(info.OtherServices.Cast<object>().ToArray());
+        if (_service.Items.Count > 0) _service.SelectedIndex = 0;
+        AddRow(T("Nouveau service :", "New department:"), _service);
+    }
+
+    public string? Chosen { get; private set; }
+    public string? Who { get; private set; }
+
+    protected override bool Accept()
+    {
+        if (_service.SelectedItem is not string service) throw new ArgumentException(T("Choisissez un service.", "Choose a department."));
+        UseWaitCursor = true;
+        try { Who = _agent.ChangeService(service); }
+        finally { UseWaitCursor = false; }
+        Chosen = service;
+        return true;
+    }
+}

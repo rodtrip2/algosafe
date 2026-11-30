@@ -35,6 +35,18 @@ public static class RecoveryKeyFiles
         throw new InvalidDataException(T("Clé publique de récupération illisible : ", "Unreadable recovery public key: ") + path);
     }
 
+    /// <summary>Lit une clé privée de récupération (<c>.prive.json</c>), encore fermée par son code papier.</summary>
+    public static RecoveryPrivateFile ReadPrivate(string path)
+    {
+        try
+        {
+            var key = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(path), Json.Options);
+            if (key is { Label: not null, PublicKey.Length: > 0 }) return key;
+        }
+        catch (JsonException) { }
+        throw new InvalidDataException(T("Clé privée de récupération illisible (choisissez le fichier .prive.json) : ", "Unreadable recovery private key (choose the .prive.json file): ") + path);
+    }
+
     private static string SafeFileName(string name)
     {
         var clean = new string(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '\\' or '/' or ':' ? '_' : c).ToArray());

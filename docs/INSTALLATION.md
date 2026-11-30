@@ -106,7 +106,7 @@ Ensuite, par le menu de l'icône près de l'horloge :
 2. Un administrateur de dossier l'ajoute par « Partager… » (compte du domaine + empreinte lue de vive voix).
 3. L'utilisateur relie le dossier par « Ajouter un dossier existant… », ou crée le sien par « Créer un dossier sécurisé… ».
 
-Sauvegarde quotidienne sur le disque USB personnel : `algosafe-agent sauvegarde E:\`.
+Sauvegarde quotidienne sur le disque USB personnel : « Réglages… », section « Sauvegarde » (ou `algosafe-agent sauvegarde E:\`).
 
 ### 5 bis. Postes hors domaine
 
@@ -244,7 +244,7 @@ retrouve tout).
 | Situation | Réponse |
 | --- | --- |
 | Un utilisateur a perdu l'accès (compte recréé, autre SID) | un administrateur du dossier le retire puis l'ajoute avec son nouveau compte |
-| Fichiers à récupérer sans l'utilisateur | `algosafe dechiffrer … --recuperation <clé>.prive.json --motif "…"` : un avis est déposé pour les administrateurs |
-| Dossier vidé ou abîmé sur le serveur | l'agent garde les copies du poste (« Suppressions suspectes ») ; restaurer avec `algosafe sauvegarde restaurer` depuis les disques USB |
+| Fichiers à récupérer sans l'utilisateur | « Services et responsables… », « Récupérer des fichiers… » (ou `algosafe dechiffrer … --recuperation <clé>.prive.json --motif "…"`) : un avis est déposé pour les administrateurs |
+| Dossier vidé ou abîmé sur le serveur | l'agent garde les copies du poste (« Suppressions suspectes ») ; restaurer depuis les disques USB : « Réglages… », « Sauvegarde », « Restaurer depuis une sauvegarde… » (ou `algosafe sauvegarde restaurer`) |
 | Responsable de service remplacé | le responsable des services lance `algosafe services cadre …` ; les agents des administrateurs ré-emballent les dossiers du service |
 | Clé du responsable des services perdue | deux responsables de service signent ensemble `algosafe services pole …` |
