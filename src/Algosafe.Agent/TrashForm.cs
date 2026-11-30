@@ -5,13 +5,15 @@ namespace Algosafe.Agent;
 
 /// <summary>
 /// Corbeille d'un dossier : les fichiers et sous-dossiers supprimés (sur ce poste ou ailleurs), qui les a supprimés et quand.
-/// Un rédacteur les remet à leur place ; la corbeille est vidée après 90 jours par l'agent d'un administrateur.
+/// Un rédacteur les remet à leur place ; la corbeille est vidée après 90 jours par l'agent d'un administrateur, ou tout
+/// de suite par un administrateur (« Vider la corbeille… »).
 /// </summary>
 internal sealed class TrashForm : Form
 {
     private readonly FolderAgent _agent;
     private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, MultiSelect = true, Dock = DockStyle.Fill, HideSelection = false };
     private readonly Button _restore = new() { Text = T("Restaurer", "Restore"), AutoSize = true };
+    private readonly Button _empty = new() { Text = T("Vider la corbeille…", "Empty the recycle bin…"), AutoSize = true, ForeColor = Theme.Danger };
 
     public TrashForm(FolderAgent agent)
     {
@@ -35,11 +37,14 @@ internal sealed class TrashForm : Form
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6) };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
         buttons.Controls.AddRange([_restore, close]);
+        // Seuls les administrateurs vident la corbeille : c'est le filet de sécurité des autres membres.
+        if (_agent.IsAdmin) { buttons.Controls.Add(_empty); _empty.Margin = new Padding(24, 3, 3, 3); }
         Controls.Add(_list);
         Controls.Add(buttons);
         Controls.Add(header);
         CancelButton = close;
         _restore.Click += (_, _) => Restore();
+        _empty.Click += (_, _) => Empty();
         _list.SelectedIndexChanged += (_, _) => _restore.Enabled = _agent.CanWrite && _list.SelectedItems.Count > 0;
         Fill();
     }
@@ -54,7 +59,31 @@ internal sealed class TrashForm : Form
             _list.Items.Add(new ListViewItem([t.Name + (t.IsDirectory ? T(" (dossier)", " (folder)") : ""), size, t.DeletedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"), by]) { Tag = t });
         }
         _restore.Enabled = false;
+        _empty.Enabled = _list.Items.Count > 0;
         if (!_agent.CanWrite) _restore.Text = T("Restaurer (lecteur : impossible)", "Restore (reader: not allowed)");
+    }
+
+    private void Empty()
+    {
+        int count = _list.Items.Count;
+        if (MessageBox.Show(this, T($"Effacer définitivement les {count} élément(s) de la corbeille de « {_agent.Name} » ?\n\n" +
+                                    "Personne, ni sur ce poste ni ailleurs, ne pourra plus les restaurer. Les sauvegardes déjà faites ne sont pas touchées.",
+                                    $"Permanently erase the {count} item(s) in the recycle bin of \"{_agent.Name}\"?\n\n" +
+                                    "Nobody, on this PC or elsewhere, will be able to restore them. Backups already made are not affected."),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        try
+        {
+            UseWaitCursor = true;
+            var n = _agent.EmptyTrash();
+            MessageBox.Show(this, T($"{n} élément(s) effacé(s) définitivement.", $"{n} item(s) permanently erased."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Program.Log($"[{_agent.Name}] Corbeille non vidée : {ex}");
+            MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { UseWaitCursor = false; }
+        Fill();
     }
 
     private void Restore()

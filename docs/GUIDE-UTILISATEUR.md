@@ -36,7 +36,7 @@ injoignable, fichier refusé…) : une pastille orange sur l'icône (par défaut
 
 Les dossiers Algosafe ont leur propre icône (par défaut, un dossier jaune avec un petit bouclier ; trois autres
 variantes au choix dans « Réglages… », ou imposées à tout le parc par l'installateur) : on les distingue d'un coup
-d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
+d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (« Réglages… », section « Dossiers et Explorateur ») : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
 ### Dossier du partage transparent (facultatif)
@@ -89,7 +89,8 @@ garder les deux, garder la vôtre, ou garder celle du partage.
 - **Version précédente** : menu du dossier, « Versions précédentes d'un fichier… ». Les 10 dernières versions
   sont gardées. Remettre une version ne détruit pas la version actuelle : elle rejoint l'historique.
 - **Fichier supprimé** : menu du dossier, « Corbeille du dossier… ». Les éléments restent 90 jours. Un fichier
-  restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris.
+  restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris. Un administrateur du dossier peut
+  aussi la vider tout de suite (« Vider la corbeille… ») : plus personne ne peut alors restaurer ces éléments.
 - **Disque de sauvegarde** : voir « Sauvegarder sur votre disque USB » plus bas.
 - **Rechercher** : menu de l'icône, « Rechercher dans Algosafe… ». La recherche porte sur les noms des fichiers
   et des dossiers de tous vos dossiers Algosafe, et sur leur contenu (textes, CSV, Word, Excel, PowerPoint,
@@ -116,13 +117,20 @@ sinon, les mots d'un fichier ouvert resteraient en clair dans l'index de Windows
 
 ### Sauvegarder sur votre disque USB
 
-Branchez votre disque de sauvegarde personnel : l'agent fait une sauvegarde par jour, sans rien demander. Le
+Choisissez le disque une fois : « Réglages… », section « Sauvegarde », « Choisir un disque… » (ou, dans le tableau de
+bord, « Choisir un disque… » sur la carte Sauvegarde). Branchez ensuite votre disque de sauvegarde personnel : l'agent fait une sauvegarde par jour, sans rien demander. Le
 disque ne contient que des fichiers chiffrés : perdu, il ne révèle ni noms ni contenus. L'agent vous rappelle
 de brancher le disque après 3 jours sans sauvegarde.
 
 Si l'agent affiche « Sauvegarde arrêtée par précaution » (plus de 20 % des fichiers ont changé), ne cliquez pas tout de
 suite sur « Sauvegarder quand même » : ouvrez quelques fichiers récents. S'ils sont illisibles ou ont un nom
 étrange, c'est peut-être un rançongiciel ; prévenez immédiatement l'informatique et gardez le disque débranché.
+
+**Restaurer** : « Réglages… », section « Sauvegarde », « Restaurer depuis une sauvegarde… » (ou « Restaurer… » sur la carte
+Sauvegarde du tableau de bord). Branchez un ou plusieurs disques (les vôtres, ou ceux de collègues membres des mêmes
+dossiers) : pour chaque dossier coché, l'instantané le plus récent de l'ensemble des disques est repris, à la date
+voulue si besoin. Les dossiers restaurés restent chiffrés : copiez-les sur le partage (ou demandez-le à l'informatique),
+puis reliez-les avec « Ajouter un dossier… ».
 
 ### Les alertes à prendre au sérieux
 
@@ -144,6 +152,13 @@ Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé �
 À la création d'un dossier personnel, un code papier s'affiche **une seule fois**. Recopiez-le et rangez-le
 sous clé, loin du poste. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
 seul ouvre les sauvegardes de ce dossier sur votre disque USB.
+
+Code perdu, ou vu par quelqu'un d'autre ? Tableau de bord, page du dossier, carte « Récupération en cas de compte
+perdu », « Nouveau code personnel… ». L'ancien code n'ouvre plus les fichiers écrits ensuite ; gardez-le quand même
+pour les fichiers plus anciens et les sauvegardes déjà faites.
+
+Pour rouvrir le dossier après la perte de votre compte : tableau de bord, « Récupérer des fichiers avec un code… »,
+choisissez le dossier et « Le code personnel de ce dossier ».
 
 ### Sur un poste hors domaine : votre identité et son code papier
 
@@ -195,6 +210,11 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
 - **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
   retirer la propriétaire.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
+- **Récupération en cas de compte perdu** : tableau de bord, page du dossier. La carte indique qui peut récupérer le
+  dossier. La propriétaire d'un dossier de service peut le **rattacher à un autre service** (« Changer de service… ») :
+  le responsable du nouveau service le récupère désormais, l'ancien n'ouvre plus les fichiers écrits ensuite. Il faut
+  que la liste des services ait changé depuis le dernier rattachement du dossier (le responsable des services y ajoute
+  par exemple le service voulu).
 
 ### Services et responsables
 
@@ -224,9 +244,10 @@ Procédure :
 
 1. Notez par écrit qui demande l'accès, pour quel dossier, et pourquoi.
 2. Munissez-vous de votre clé (clé USB, YubiKey ou fichier `.prive.json`) et de votre code papier.
-3. Sur votre poste, dans une invite de commandes :
-   `algosafe dechiffrer "\\serveur\partage\Dossier" "Nom du fichier.docx" --recuperation <votre clé> --motif "raison" --sortie <dossier>`
-   Le code vous est demandé. L'avis part **avant** que le fichier ne soit déchiffré.
+3. Sur votre poste : « Services et responsables… », « Récupérer des fichiers… » (ou, dans le tableau de bord,
+   « Récupérer des fichiers avec un code… »). Choisissez le dossier du partage, votre fichier `.prive.json`, saisissez
+   votre code papier et le motif, puis cochez seulement les fichiers nécessaires. Un avis part **avant** que chaque
+   fichier ne soit déchiffré. (En ligne de commande : `algosafe dechiffrer … --recuperation <votre clé> --motif "raison"`.)
 4. Remettez le fichier à la personne autorisée, puis effacez la copie déchiffrée.
 5. Si le dossier doit continuer à vivre, demandez à un administrateur d'ajouter la nouvelle personne plutôt que
    de répéter la récupération.

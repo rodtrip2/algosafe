@@ -113,7 +113,7 @@ Then, from the icon menu next to the clock:
 2. A folder administrator adds the user with "Share…" (domain account + fingerprint read out loud).
 3. The user links the folder with "Add an existing folder…", or creates their own with "Create a secure folder…".
 
-Daily backup to the personal USB drive: `algosafe-agent sauvegarde E:\`.
+Daily backup to the personal USB drive: "Settings…", "Backup" section (or `algosafe-agent sauvegarde E:\`).
 
 ### 5a. PCs outside a domain
 
@@ -250,7 +250,7 @@ finds everything again).
 | Situation | Answer |
 | --- | --- |
 | A user lost access (account recreated, different SID) | a folder administrator removes them, then adds them with their new account |
-| Files to recover without the user | `algosafe dechiffrer … --recuperation <key>.prive.json --motif "…"`: a notice is left for the administrators |
-| Folder emptied or damaged on the server | the agent keeps the PC's copies ("Suspicious deletions"); restore with `algosafe sauvegarde restaurer` from the USB drives |
+| Files to recover without the user | "Departments and managers…", "Recover files…" (or `algosafe dechiffrer … --recuperation <key>.prive.json --motif "…"`): a notice is left for the administrators |
+| Folder emptied or damaged on the server | the agent keeps the PC's copies ("Suspicious deletions"); restore from the USB drives: "Settings…", "Backup", "Restore from a backup…" (or `algosafe sauvegarde restaurer`) |
 | Department manager replaced | the departments manager runs `algosafe services cadre …`; the administrators' agents re-wrap the department's folders |
 | Departments manager's key lost | two department managers sign `algosafe services pole …` together |

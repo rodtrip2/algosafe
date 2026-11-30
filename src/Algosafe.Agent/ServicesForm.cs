@@ -18,13 +18,16 @@ internal sealed class ServicesForm : SectionForm
     private readonly string _mySid;
     private ServiceDirectory? _services;
     private readonly ListBox _list;
+    private readonly Action<IWin32Window>? _recover;
 
-    public ServicesForm(string path, IdentityStore store, string mySid)
+    /// <param name="recover">« Récupérer des fichiers… » (clé de récupération d'un responsable) ; absent dans les essais.</param>
+    public ServicesForm(string path, IdentityStore store, string mySid, Action<IWin32Window>? recover = null)
         : base(T("Algosafe — services et responsables", "Algosafe — departments and managers"), new Size(860, 560))
     {
         _path = path;
         _store = store;
         _mySid = mySid;
+        _recover = recover;
         People.Learn(store);
         _list = Theme.List(S(30));
         _list.DoubleClick += (_, _) => Members();
@@ -53,6 +56,7 @@ internal sealed class ServicesForm : SectionForm
                 Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
             AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
             AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
             Select(0);
             return;
         }
@@ -105,6 +109,7 @@ internal sealed class ServicesForm : SectionForm
                 : [Theme.Button(T("Membres…", "Members…"), Members)],
         });
         AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
         NavFooter = T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
         Select(keep);
     }

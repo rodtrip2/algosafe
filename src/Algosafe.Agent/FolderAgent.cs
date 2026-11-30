@@ -267,6 +267,113 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    /// <summary>
+    /// Vide toute la corbeille du dossier (administrateurs) : les éléments sont effacés définitivement du partage.
+    /// Renvoie le nombre d'éléments effacés.
+    /// </summary>
+    public int EmptyTrash()
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            if (!IsAdmin || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier vident sa corbeille.", "Only the folder's administrators can empty its recycle bin."));
+            var n = _folder.PurgeTrash(TimeSpan.Zero);
+            _log($"Corbeille vidée par l'utilisateur : {n} élément(s) effacé(s) définitivement.");
+            return n;
+        }
+    }
+
+    /// <summary>Identité de ce poste pour ce dossier (ouvre aussi les sauvegardes des dossiers personnels).</summary>
+    internal IMemberKeyProtector Protector => _protector;
+
+    /// <summary>Ce qui permet de récupérer le dossier si son propriétaire ou ses membres perdent leur compte.</summary>
+    public sealed record RecoveryInfo(string? Service, IReadOnlyList<string> Labels, bool IsOwner, IReadOnlyList<string> OtherServices, string? ServicesProblem);
+
+    /// <summary>Service du dossier, clés de récupération et services proposés pour un changement (null si le partage est injoignable).</summary>
+    public RecoveryInfo? Recovery()
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        if (folder is null) return null;
+        var current = folder.Journal.Current;
+        var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => Convert.ToBase64String(v.LastResort!.PublicKey)).ToHashSet() ?? [];
+        var labels = current.Recovery.Select(r => lastResorts.Contains(Convert.ToBase64String(r.PublicKey)) ? T($"{r.Label} (dernier recours)", $"{r.Label} (last resort)") : r.Label).ToList();
+        var others = new List<string>();
+        string? problem = null;
+        if (current.Service is not null)
+        {
+            if (_services is null) problem = T("Pas de liste des services à côté de ce dossier.", "No department list next to this folder.");
+            else
+            {
+                others = _services.Current.Services.Select(s => s.Name).Where(n => !string.Equals(n, current.Service, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (_services.Current.Sequence <= (current.ServiceListSequence ?? 0))
+                    problem = T("La liste des services n'a pas changé depuis le dernier rattachement de ce dossier : demandez au responsable des services de la mettre à jour (par exemple d'y ajouter le service voulu), puis recommencez.",
+                                "The department list has not changed since this folder was last attached: ask the departments manager to update it (for example to add the wanted department), then try again.");
+            }
+        }
+        return new RecoveryInfo(current.Service, labels, current.Member(folder.MySid)?.Role == Role.Owner, others, problem);
+    }
+
+    /// <summary>
+    /// Rattache le dossier à un autre service (propriétaire) : les clés de récupération deviennent celles de ce service
+    /// (nouvelle version de clé, l'ancien service n'ouvre pas les fichiers écrits ensuite).
+    /// </summary>
+    public string ChangeService(string service)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            var current = _folder.Journal.Current;
+            if (current.Service is null) throw new InvalidOperationException(T("Dossier personnel : il n'est rattaché à aucun service.", "Personal folder: it belongs to no department."));
+            if (current.Member(_folder.MySid)?.Role != Role.Owner) throw new UnauthorizedAccessException(T("Seul le propriétaire change le service du dossier.", "Only the owner changes the folder's department."));
+            LoadServices();
+            if (_services is null) throw new InvalidOperationException(T("Pas de liste des services à côté de ce dossier.", "No department list next to this folder."));
+            var list = _services.Current;
+            var expected = list.RecoveryFor(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
+            if (list.Sequence <= (current.ServiceListSequence ?? 0))
+                throw new InvalidOperationException(T("La liste des services n'a pas changé depuis le dernier rattachement de ce dossier : demandez au responsable des services de la mettre à jour, puis recommencez.",
+                                                      "The department list has not changed since this folder was last attached: ask the departments manager to update it, then try again."));
+            var name = list.Service(service)!.Name;
+            using var key = _identities.OpenOwn(_protector);
+            using var ring = FolderKeys.Unlock(current, _protector);
+            var (record, newRing) = FolderKeys.Rewrap(current, ring, expected, name, list.Sequence, _protector, key);
+            newRing.Dispose();
+            _folder.Journal.Append(record);
+            var who = string.Join(", ", expected.Select(r => r.Label));
+            _log($"Dossier rattaché au service {name} : récupération par {who} (version de clé {record.KeyVersion}).");
+            RefreshIfJournalChanged();
+            return who;
+        }
+    }
+
+    /// <summary>
+    /// Dossier personnel (propriétaire) : nouveau code personnel, montré une seule fois. L'ancien code n'ouvre plus les
+    /// fichiers écrits ensuite (nouvelle version de clé).
+    /// </summary>
+    public string NewPersonalCode()
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            var current = _folder.Journal.Current;
+            if (current.Service is not null) throw new InvalidOperationException(T("Ce dossier est rattaché à un service : ses clés de récupération viennent de la liste des services.", "This folder belongs to a department: its recovery keys come from the department list."));
+            if (current.Member(_folder.MySid)?.Role != Role.Owner) throw new UnauthorizedAccessException(T("Seul le propriétaire change le code personnel.", "Only the owner can change the personal code."));
+            try { LoadServices(); } catch (InvalidDataException) { _services = null; }
+            var lastResort = _services?.Current.LastResort;
+            var (pub, priv, code) = PersonalFolder.NewKey(Environment.UserName);
+            using var key = _identities.OpenOwn(_protector);
+            using var ring = FolderKeys.Unlock(current, _protector);
+            var (record, newRing) = FolderKeys.Rewrap(current, ring, PersonalFolder.Recovery(pub, lastResort), null, null, _protector, key);
+            newRing.Dispose();
+            _folder.Journal.Append(record);
+            PersonalFolder.SavePrivate(_link.SharePath, priv);
+            _log($"Nouveau code personnel (version de clé {record.KeyVersion}) ; le code n'est pas journalisé.");
+            RefreshIfJournalChanged();
+            return code;
+        }
+    }
+
     private DateTimeOffset _lastTrashPurge = DateTimeOffset.MinValue;
 
     /// <summary>Une fois par jour, l'agent d'un administrateur vide la corbeille (plus de 90 jours), le journal d'activité (plus de 13 mois) et les restes d'opérations interrompues.</summary>

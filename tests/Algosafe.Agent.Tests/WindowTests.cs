@@ -143,6 +143,78 @@ public class WindowTests
         });
     }
 
+    [Fact]
+    public void SettingsWindowShowsItsFourSectionsAndFitsTheScreen()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var disk = Path.Combine(Path.GetTempPath(), "algosafe-reglages-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(disk);
+            using var form = new SettingsForm(new AgentConfig { Backup = disk }, new SettingsActions(), "backup");
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(0, 0);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            var area = Screen.FromControl(form).WorkingArea;
+            Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
+            Assert.Equal(4, form.SectionCount);
+            for (int i = 0; i < form.SectionCount; i++)
+            {
+                form.ShowSectionAt(i);
+                Application.DoEvents();
+                Capture(form, $"reglages-{i + 1}");
+            }
+            form.Size = form.MinimumSize;
+            form.ShowSectionAt(2);
+            Application.DoEvents();
+            Capture(form, "reglages-petit-ecran");
+            form.Close();
+        });
+    }
+
+    [Fact]
+    public void RestoreWindowListsTheFoldersFoundOnTheBackupDisk()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "algosafe-restaurer-" + Guid.NewGuid().ToString("N")[..8]);
+            var owner = new InsecureSimulationProtector("S-1-5-21-7-7-7-920");
+            var store = new IdentityStore(Path.Combine(dir, "annuaire"));
+            store.Create(owner);
+            using var ownerKey = store.OpenOwn(owner);
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var (genesis, ring) = FolderKeys.Create(owner, ownerKey, [new Algosafe.Core.Recovery.RecoveryPublicKey("Responsable", rsa.ExportSubjectPublicKeyInfo())], "Essai");
+            ring.Dispose();
+            var folder = Path.Combine(dir, "dossier");
+            var journal = FolderJournal.Create(folder, genesis);
+            var disk = Path.Combine(dir, "disque");
+            Algosafe.Core.Backup.BackupStore.Backup(disk, folder, journal, owner, null);
+            var config = new AgentConfig { Backup = disk };
+            config.Folders.Add(new FolderLink(folder, "Cardiologie") { FolderId = journal.Current.FolderId });
+
+            using var dlg = new RestoreBackupDialog(config, () => owner) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            dlg.Show();
+            Application.DoEvents();
+            var list = FindAll<ListView>(dlg).Single();
+            Assert.Single(list.Items.Cast<ListViewItem>());
+            Assert.Equal("Cardiologie", list.Items[0].Text);
+            Capture(dlg, "restaurer");
+            dlg.Close();
+
+            using var open = new RecoveryOpenDialog(config, dir) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            open.Show();
+            Application.DoEvents();
+            Capture(open, "recuperer-fichiers");
+            open.Close();
+        });
+    }
+
+    private static IEnumerable<T> FindAll<T>(Control root) where T : Control =>
+        root.Controls.Cast<Control>().SelectMany(c => (c is T t ? new[] { t } : Array.Empty<T>()).Concat(FindAll<T>(c)));
+
     private static void Capture(Form form, string name)
     {
         var target = Environment.GetEnvironmentVariable("ALGOSAFE_CAPTURES");

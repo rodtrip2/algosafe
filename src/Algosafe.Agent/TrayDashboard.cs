@@ -106,7 +106,7 @@ internal sealed partial class TrayApp
             AddNavAction(Theme.Icon.Add, T("Ajouter un dossier…", "Add a folder…"), _app.AddExisting);
             AddNavAction(Theme.Icon.Folder, T("Créer un dossier sécurisé…", "Create a secure folder…"), _app.CreateNew);
             AddNavAction(Theme.Icon.Shield, T("Chiffrer un dossier existant…", "Encrypt an existing folder…"), PickAndEncrypt);
-            AddNavAction(Theme.Icon.Settings, T("Réglages…", "Settings…"), () => _app.PerformMenu(T("Réglages…", "Settings…")), bottom: true);
+            AddNavAction(Theme.Icon.Settings, T("Réglages…", "Settings…"), () => _app.ShowSettings(), bottom: true);
             AddNavAction(Theme.Icon.Fingerprint, T("Mon empreinte…", "My fingerprint…"), _app.ShowMyFingerprint, bottom: true);
             if (PcIdentity.HasOffDomainIdentity)
                 AddNavAction(Theme.Icon.Shield, T("Protection de mon identité…", "Protect my identity…"), _app.ChangeProtection, bottom: true);
@@ -185,8 +185,9 @@ internal sealed partial class TrayApp
                     Theme.Link(T("Synchroniser maintenant", "Sync now"), () => Task.Run(() => Agents.ForEach(a => a.SyncNow())))),
                 Theme.Card(T("Sauvegarde", "Backup"), tile,
                     Theme.Label(_app._config.Backup is null ? T("Aucun disque réglé", "No disk set") : last is null ? T("Pas encore faite", "Not done yet") : $"{last.Value.ToLocalTime():dd/MM HH:mm}", font: Theme.Bold),
-                    _app._config.Backup is null ? Theme.Link(T("Choisir un disque…", "Choose a disk…"), () => _app.PerformMenu(T("Réglages…", "Settings…")))
-                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => Task.Run(() => _app._backup.RunNow()))),
+                    _app._config.Backup is null ? Theme.Link(T("Choisir un disque…", "Choose a disk…"), () => _app.ShowSettings("backup"))
+                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => Task.Run(() => _app._backup.RunNow())),
+                    Theme.Link(T("Restaurer…", "Restore…"), () => RestoreBackupDialog.Run(this, _app._config, () => Agents.FirstOrDefault()?.Protector))),
                 Theme.Card(T("Version", "Version"), tile,
                     Theme.Label(Program.ShortVersion, font: Theme.Bold),
                     Theme.Link(T("Rechercher une mise à jour", "Check for updates"), () => Task.Run(async () => { _app._updates.CheckNow(); await _app._releases.CheckAsync(manual: true); }))),
@@ -220,6 +221,7 @@ internal sealed partial class TrayApp
             page.Controls.Add(Theme.Label(T("Aide et diagnostic", "Help and diagnostics"), font: Theme.Section));
             page.Controls.Add(Theme.Row(
                 Theme.Link(T("Ouvrir le journal", "Open the log"), Program.OpenLog),
+                Theme.Link(T("Récupérer des fichiers avec un code…", "Recover files with a code…"), () => _app.RecoverFiles(this)),
                 Theme.Link(T("Créer un rapport de diagnostic", "Create a diagnostic report"), _app.CreateReport),
                 Theme.Link(T("Désinstaller Algosafe…", "Uninstall Algosafe…"), () => Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "desinstaller --fenetre") { UseShellExecute = false }))));
             return page;
@@ -311,7 +313,69 @@ internal sealed partial class TrayApp
             foreach (Control t in tools) t.Margin = new Padding(0, 0, S(8), S(8));
             var toolCard = Theme.Card(T("Outils du dossier", "Folder tools"), width - S(12), Wrap(width - S(40), tools.ToArray()));
             page.Controls.Add(toolCard);
+            if (a.IsAdmin && a.Recovery() is { } recovery) page.Controls.Add(RecoveryCard(a, recovery, width - S(12)));
             return page;
+        }
+
+        /// <summary>
+        /// Administrateurs : qui peut récupérer le dossier si un compte est perdu ; le propriétaire change le service
+        /// (dossier de service) ou le code personnel (dossier personnel).
+        /// </summary>
+        private Control RecoveryCard(FolderAgent a, FolderAgent.RecoveryInfo r, int width)
+        {
+            int text = width - S(28);
+            var who = string.Join(", ", r.Labels);
+            var card = Theme.Card(T("Récupération en cas de compte perdu", "Recovery if an account is lost"), width,
+                Theme.Label(r.Service is null
+                    ? T($"Dossier personnel, rattaché à aucun service. Il s'ouvre avec le code papier personnel de son propriétaire : {who}.", $"Personal folder, attached to no department. It opens with its owner's personal paper code: {who}.")
+                    : T($"Service « {r.Service} ». Peuvent le récupérer : {who}.", $"Department \"{r.Service}\". Can recover it: {who}."), maxWidth: text));
+            if (!r.IsOwner)
+            {
+                card.Controls.Add(Theme.Label(T("Seul le propriétaire du dossier peut changer ces réglages.", "Only the folder's owner can change these settings."), Theme.Muted, Theme.Small, text));
+                return card;
+            }
+            if (r.Service is null)
+            {
+                card.Controls.Add(Theme.Label(T("Code perdu, ou vu par quelqu'un d'autre ? Créez-en un nouveau : l'ancien n'ouvrira plus les fichiers écrits ensuite.",
+                                                "Code lost, or seen by someone else? Create a new one: the old one will no longer open files written afterwards."), Theme.Muted, maxWidth: text));
+                card.Controls.Add(Theme.Row(Theme.Button(T("Nouveau code personnel…", "New personal code…"), () => NewPersonalCode(a))));
+            }
+            else
+            {
+                if (r.ServicesProblem is { } problem) card.Controls.Add(Theme.Label(problem, Theme.Muted, Theme.Small, text));
+                var change = Theme.Button(T("Changer de service…", "Change department…"), () => ChangeService(a, r));
+                change.Enabled = r.ServicesProblem is null && r.OtherServices.Count > 0;
+                card.Controls.Add(Theme.Row(change));
+            }
+            return card;
+        }
+
+        private void NewPersonalCode(FolderAgent a)
+        {
+            if (MessageBox.Show(this, T($"Créer un nouveau code personnel pour « {a.Name} » ?\n\nLe nouveau code s'affichera une seule fois : préparez de quoi le recopier. " +
+                                        "L'ancien code n'ouvrira plus les fichiers écrits à partir de maintenant ; gardez-le quand même pour les fichiers plus anciens et vos sauvegardes déjà faites.",
+                                        $"Create a new personal code for \"{a.Name}\"?\n\nThe new code will be shown only once: get ready to copy it. " +
+                                        "The old code will no longer open files written from now on; keep it anyway for older files and the backups already made."),
+                    "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            string code;
+            try { code = a.NewPersonalCode(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                           or System.Security.Cryptography.CryptographicException)
+            {
+                Program.Log($"[{a.Name}] Nouveau code personnel : {ex}");
+                MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            using (var d = new PersonalCodeDialog(code)) d.ShowDialog(this);
+            Render();
+        }
+
+        private void ChangeService(FolderAgent a, FolderAgent.RecoveryInfo r)
+        {
+            using var dlg = new ChangeServiceDialog(a, r);
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            SetStatus(T($"« {a.Name} » est rattaché au service {dlg.Chosen} : récupération par {dlg.Who}.", $"\"{a.Name}\" is attached to the {dlg.Chosen} department: recovery by {dlg.Who}."));
+            Render();
         }
 
         /// <summary>Même chemin que le clic droit « Ajouter à Algosafe… » de l'Explorateur : relier, chiffrer sur place ou créer dedans.</summary>
