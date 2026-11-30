@@ -18,6 +18,14 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     private const uint FILE_ATTRIBUTE_NORMAL = 0x80;
 
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+    /// <summary>Case « Autoriser l'indexation du contenu » décochée : Windows Search garde le nom, pas les mots du fichier.</summary>
+    private const uint FILE_ATTRIBUTE_NOT_CONTENT_INDEXED = 0x2000;
+
+    /// <summary>
+    /// Mode parano : la recherche de Windows ne doit pas garder dans son index (Windows.edb, en clair) les mots d'un fichier
+    /// déchiffré quelques minutes. Les noms restent cherchables.
+    /// </summary>
+    public Func<bool> NoContentIndex { get; init; } = () => false;
     /// <summary>« Toujours conserver sur cet appareil » (Explorateur, attrib +P).</summary>
     private const FileAttributes Pinned = (FileAttributes)0x00080000;
     private static readonly EnumerationOptions Listing = new() { AttributesToSkip = 0, IgnoreInaccessible = true, RecurseSubdirectories = false };
@@ -115,7 +123,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
                     BasicInfo = new FILE_BASIC_INFO
                     {
                         CreationTime = time, LastWriteTime = time, ChangeTime = time, LastAccessTime = time,
-                        FileAttributes = attributes,
+                        FileAttributes = NoContentIndex() ? attributes | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED : attributes,
                     },
                 },
                 FileIdentity = idp,
@@ -187,6 +195,8 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
 
     private void MarkInSyncCore(string full, Guid id, string label, bool directory)
     {
+        // Un fichier créé par l'utilisateur dans un dossier parano devient espace réservé ici : même réglage d'indexation.
+        if (NoContentIndex()) SetContentIndexed(full, false);
         var identity = id.ToByteArray();
         var isPlaceholder = PlaceholderInfo(full).Kind == Kind.Placeholder;
         using var h = OpenNoRecall(full, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
@@ -196,6 +206,76 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
             SyncRoot.Check(PInvoke.CfUpdatePlaceholder(h, null, identity, default,
                 CF_UPDATE_FLAGS.CF_UPDATE_FLAG_MARK_IN_SYNC | (directory ? CF_UPDATE_FLAGS.CF_UPDATE_FLAG_DISABLE_ON_DEMAND_POPULATION : 0)),
                 $"CfUpdatePlaceholder({label})");
+    }
+
+    /// <summary>
+    /// Applique le réglage d'indexation du contenu (<see cref="NoContentIndex"/>) au dossier, à ses sous-dossiers et à ses
+    /// fichiers, sans rien télécharger. Un élément « à jour » le reste : changer un attribut le marquerait sinon à envoyer.
+    /// Renvoie le nombre d'éléments changés.
+    /// </summary>
+    public int ApplyContentIndexing()
+    {
+        bool indexed = !NoContentIndex();
+        int changed = 0;
+        foreach (var dir in AllDirectories().Prepend(""))
+        {
+            var full = Full(dir);
+            if (Update(full)) changed++;
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(full, "*", Listing).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var f in files) if (Update(f)) changed++;
+        }
+        return changed;
+
+        bool Update(string path)
+        {
+            try
+            {
+                var attrs = File.GetAttributes(path);
+                if (((attrs & FileAttributes.NotContentIndexed) == 0) == indexed) return false;
+                var (kind, id, inSync) = SyncInfo(path);
+                if (kind == Kind.Unknown || kind == Kind.Gone) return false;
+                SetContentIndexed(path, indexed);
+                if (kind == Kind.Placeholder && inSync && id is { } fileId && path != root)
+                    MarkInSyncCore(path, fileId, Path.GetFileName(path), (attrs & FileAttributes.Directory) != 0);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log?.Invoke($"Indexation de {Path.GetFileName(path)} non réglée ({ex.Message}) : reprise au démarrage suivant.");
+                return false;
+            }
+        }
+    }
+
+    private static void SetContentIndexed(string path, bool indexed)
+    {
+        // GetAttributes/SetAttributes ne font pas venir le contenu d'un espace réservé.
+        var attrs = File.GetAttributes(path);
+        var wanted = indexed ? attrs & ~FileAttributes.NotContentIndexed : attrs | FileAttributes.NotContentIndexed;
+        if (wanted != attrs) File.SetAttributes(path, wanted);
+    }
+
+    /// <summary>Nature de l'élément, identifiant et état « à jour » de l'espace réservé.</summary>
+    private (Kind Kind, Guid? Id, bool InSync) SyncInfo(string path)
+    {
+        try
+        {
+            using var h = OpenNoRecall(path, FILE_READ_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> buffer = stackalloc byte[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + 64];
+            var hr = PInvoke.CfGetPlaceholderInfo(h, CF_PLACEHOLDER_INFO_CLASS.CF_PLACEHOLDER_INFO_STANDARD, buffer, out _);
+            if (hr.Value == ErrorNotACloudFile) return (Kind.Plain, null, false);
+            if (hr.Failed) return (Kind.Unknown, null, false);
+            fixed (byte* p = buffer)
+            {
+                var info = (CF_PLACEHOLDER_STANDARD_INFO*)p;
+                if (info->FileIdentityLength != 16) return (Kind.Plain, null, false);
+                return (Kind.Placeholder, new Guid(new ReadOnlySpan<byte>(&info->FileIdentity, 16)),
+                    info->InSyncState == CF_IN_SYNC_STATE.CF_IN_SYNC_STATE_IN_SYNC);
+            }
+        }
+        catch (FileNotFoundException) { return (Kind.Gone, null, false); }
     }
 
     /// <summary>

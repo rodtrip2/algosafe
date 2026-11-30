@@ -327,7 +327,7 @@ internal sealed class FolderAgent : IDisposable
         _ = Task.Run(() => People.Learn(_identities));
         _servicesPath = config.Services
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
-        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);
+        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log) { NoContentIndex = () => _link.Paranoid };
 
         try { OpenFolder(); }
         catch (Exception ex) when (ex is IOException && link.FolderId is not null)
@@ -346,6 +346,7 @@ internal sealed class FolderAgent : IDisposable
         _log("Connexion de la racine Cloud Files");
         _root.Connect();
         _log("Racine connectée");
+        _ = Task.Run(ApplyContentIndexing);
 
         _debounce = new System.Threading.Timer(_ => SyncFromTimer(), null, Timeout.Infinite, Timeout.Infinite);
         _timer = new System.Threading.Timer(_ => SyncFromTimer(), null, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
@@ -371,7 +372,28 @@ internal sealed class FolderAgent : IDisposable
     public bool Paranoid
     {
         get => _link.Paranoid;
-        set { _link.Paranoid = value; if (_engine is not null) _engine.Paranoid = value; }
+        set
+        {
+            bool changed = _link.Paranoid != value;
+            _link.Paranoid = value;
+            if (_engine is not null) _engine.Paranoid = value;
+            if (changed) _ = Task.Run(ApplyContentIndexing);
+        }
+    }
+
+    /// <summary>
+    /// Mode parano : contenu exclu de l'index de Windows Search (les noms restent cherchables) ; sinon, indexation rétablie.
+    /// </summary>
+    private void ApplyContentIndexing()
+    {
+        try
+        {
+            int n;
+            lock (_syncLock) n = _view.ApplyContentIndexing();
+            if (n > 0) _log(Paranoid ? $"Mode parano : contenu de {n} élément(s) exclu de l'index de recherche de Windows (noms toujours cherchables)."
+                : $"Indexation du contenu par Windows rétablie pour {n} élément(s).");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglage de l'indexation impossible : " + ex.Message); }
     }
 
     /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>

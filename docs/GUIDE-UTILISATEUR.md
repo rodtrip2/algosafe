@@ -91,6 +91,11 @@ garder les deux, garder la vôtre, ou garder celle du partage.
 - **Fichier supprimé** : menu du dossier, « Corbeille du dossier… ». Les éléments restent 90 jours. Un fichier
   restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris.
 - **Disque de sauvegarde** : voir « Sauvegarder sur votre disque USB » plus bas.
+- **Rechercher par nom** : menu de l'icône, « Rechercher dans Algosafe… ». La recherche porte sur les noms des
+  fichiers et des dossiers de tous vos dossiers Algosafe, sans tenir compte des majuscules ni des accents. Rien
+  n'est téléchargé ni déchiffré pour chercher : elle marche aussi hors ligne et en mode parano.
+- **Dans l'Explorateur** : l'entrée « Algosafe » du volet de navigation (à gauche, comme OneDrive) ouvre votre
+  dossier local Algosafe. La recherche de Windows y trouve les fichiers par leur nom.
 
 ### Travailler sans réseau
 
@@ -103,7 +108,8 @@ voir le partage (durée réglable dans le même menu : 14 jours, 30 jours ou san
 Pour un dossier très sensible, le menu du dossier propose « Mode parano (aucune copie en clair sur ce poste) » :
 un fichier est effacé du poste 2 minutes après sa fermeture, et tout de suite quand vous verrouillez la session
 ou mettez le poste en veille. Hors ligne, le dossier est gardé chiffré sur le poste. C'est un peu plus lent à
-l'ouverture.
+l'ouverture. La recherche de Windows trouve toujours les fichiers par leur nom, mais n'indexe pas leur contenu :
+sinon, les mots d'un fichier ouvert resteraient en clair dans l'index de Windows après son effacement.
 
 ### Sauvegarder sur votre disque USB
 

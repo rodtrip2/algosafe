@@ -456,6 +456,7 @@ internal sealed partial class TrayApp : IDisposable
         Startup.EnsureStartMenuShortcut(_log);
         Installer.RefreshUninstallEntry(_log);
         ExplorerMenu.Refresh(_log);
+        NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
         _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
@@ -710,12 +711,23 @@ internal sealed partial class TrayApp : IDisposable
         try { _config.Save(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglages non enregistrés : " + ex.Message); }
     }
 
+    private SearchForm? _search;
+
+    /// <summary>Recherche par nom dans les dossiers du poste (une seule fenêtre à la fois).</summary>
+    private void ShowSearch()
+    {
+        if (_search is { IsDisposed: false }) { _search.Activate(); return; }
+        _search = new SearchForm(() => { lock (_agents) return _agents.Select(a => (Folder: a.Name, Root: a.LocalPath)).ToList(); });
+        _search.Show();
+    }
+
     private void Refresh()
     {
         var menu = new ContextMenuStrip();
         Theme.Apply(menu);
         menu.Items.Add(new ToolStripMenuItem($"Algosafe {Program.ShortVersion}") { Enabled = false });
         menu.Items.Add(new ToolStripMenuItem(T("Ouvrir le tableau de bord", "Open the dashboard"), null, (_, _) => ShowDashboard()) { Font = Theme.Bold });
+        menu.Items.Add(new ToolStripMenuItem(T("Rechercher dans Algosafe…", "Search in Algosafe…"), null, (_, _) => ShowSearch()));
         menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
         {

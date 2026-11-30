@@ -92,6 +92,11 @@ keep both, keep yours, or keep the share's.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
   goes back to its place, or to "name (restored)" if the name has been taken.
 - **Backup drive**: see "Backing up to your USB drive" below.
+- **Search by name**: icon menu, "Search in Algosafe…". It searches the names of the files and folders of all
+  your Algosafe folders, ignoring case and accents. Nothing is downloaded or decrypted to search: it also works
+  offline and in paranoid mode.
+- **In File Explorer**: the "Algosafe" entry of the navigation pane (on the left, like OneDrive) opens your
+  local Algosafe folder. Windows search finds the files there by name.
 
 ### Working without a network
 
@@ -104,6 +109,8 @@ seeing the share (duration adjustable in the same menu: 14 days, 30 days or no l
 For a very sensitive folder, the folder menu offers "Paranoid mode (no plaintext copy on this PC)":
 a file is erased from the PC 2 minutes after it is closed, and at once when you lock the session
 or put the PC to sleep. Offline, the folder is kept encrypted on the PC. Opening is a little slower.
+Windows search still finds the files by name, but does not index their content: otherwise the words of an
+opened file would stay in plaintext in the Windows index after it is erased.
 
 ### Backing up to your USB drive
 
