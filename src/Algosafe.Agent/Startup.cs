@@ -144,10 +144,10 @@ internal static class Startup
     }
 
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
-    private class ShellLink { }
+    internal class ShellLink { }
 
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
-    private interface IShellLinkW
+    internal interface IShellLinkW
     {
         void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
         void GetIDList(out IntPtr ppidl);
