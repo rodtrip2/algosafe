@@ -110,11 +110,12 @@ internal static class ShareRedirect
         var ini = Path.Combine(sharePath, "desktop.ini");
         if (File.Exists(ini) && !FolderIcon.ReadIni(ini).StartsWith(FolderIcon.Marker, StringComparison.Ordinal)) return false;
         var lnk = Path.Combine(sharePath, LinkFileName);
-        var bytes = BuildLink(TargetReference(folderId));
-        if (!File.Exists(lnk) || !File.ReadAllBytes(lnk).AsSpan().SequenceEqual(bytes))
+        var reference = TargetReference(folderId);
+        // Comparé sur la cible non développée : le raccourci écrit par un autre poste convient tel quel.
+        if (!File.Exists(lnk) || !string.Equals(ReadRawTarget(lnk), reference, StringComparison.OrdinalIgnoreCase))
         {
             if (File.Exists(lnk)) File.SetAttributes(lnk, FileAttributes.Normal);
-            File.WriteAllBytes(lnk, bytes);
+            WriteLink(lnk, reference);
             File.SetAttributes(lnk, FileAttributes.Hidden);
         }
         return FolderIcon.Apply(sharePath, DesktopIni());
@@ -132,33 +133,77 @@ internal static class ShareRedirect
     }
 
     /// <summary>
-    /// Raccourci (format MS-SHLLINK) sans chemin propre à un poste : seulement le bloc « variables d'environnement »,
-    /// que Windows développe pour chaque compte à l'ouverture. Octets identiques sur tous les postes.
+    /// Raccourci dont la cible garde la variable d'environnement (bloc EXP_SZ_LINK) : Windows la développe pour le compte
+    /// qui ouvre le dossier, et non pour celui qui a créé le raccourci.
     /// </summary>
-    internal static byte[] BuildLink(string target)
+    internal static void WriteLink(string lnk, string reference)
     {
-        using var ms = new MemoryStream();
-        using var w = new BinaryWriter(ms);
-        w.Write(0x4C);                                                        // HeaderSize
-        w.Write(new Guid("00021401-0000-0000-C000-000000000046").ToByteArray()); // LinkCLSID
-        w.Write(0x00000200 | 0x00000080);                                     // HasExpString | IsUnicode
-        w.Write(0x10);                                                        // FILE_ATTRIBUTE_DIRECTORY
-        w.Write(0L); w.Write(0L); w.Write(0L);                                // dates
-        w.Write(0);                                                           // FileSize
-        w.Write(0);                                                           // IconIndex
-        w.Write(1);                                                           // SW_SHOWNORMAL
-        w.Write((short)0); w.Write((short)0); w.Write(0); w.Write(0);         // HotKey, réservés
-        // EnvironmentVariableDataBlock
-        w.Write(0x314);
-        w.Write(unchecked((int)0xA0000001));
-        var ansi = new byte[260];
-        Encoding.ASCII.GetBytes(target, 0, Math.Min(target.Length, 259), ansi, 0);
-        w.Write(ansi);
-        var unicode = new byte[520];
-        Encoding.Unicode.GetBytes(target, 0, Math.Min(target.Length, 259), unicode, 0);
-        w.Write(unicode);
-        w.Write(0);                                                           // TerminalBlock
-        return ms.ToArray();
+        var expanded = Environment.ExpandEnvironmentVariables(reference);
+        var link = (Startup.IShellLinkW)new Startup.ShellLink();
+        try
+        {
+            link.SetPath(expanded);
+            var data = (IShellLinkDataList)link;
+            data.GetFlags(out var flags);
+            if ((flags & HasExpSz) != 0) data.RemoveDataBlock(ExpSzSignature);
+            var block = new byte[0x314];
+            BitConverter.GetBytes(0x314).CopyTo(block, 0);
+            BitConverter.GetBytes(ExpSzSignature).CopyTo(block, 4);
+            Encoding.ASCII.GetBytes(reference, 0, Math.Min(reference.Length, 259), block, 8);
+            Encoding.Unicode.GetBytes(reference, 0, Math.Min(reference.Length, 259), block, 8 + 260);
+            var native = Marshal.AllocHGlobal(block.Length);
+            try { Marshal.Copy(block, 0, native, block.Length); data.AddDataBlock(native); }
+            finally { Marshal.FreeHGlobal(native); }
+            data.GetFlags(out flags);
+            data.SetFlags(flags | HasExpSz);
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnk, true);
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    /// <summary>Cible du raccourci telle qu'écrite (variable non développée), ou null.</summary>
+    internal static string? ReadRawTarget(string lnk)
+    {
+        var link = (Startup.IShellLinkW)new Startup.ShellLink();
+        try
+        {
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk, 0);
+            var data = (IShellLinkDataList)link;
+            data.GetFlags(out var flags);
+            if ((flags & HasExpSz) == 0) return null;
+            data.CopyDataBlock(ExpSzSignature, out var block);
+            if (block == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUni(block + 8 + 260); }
+            finally { Marshal.FreeHGlobal(block); } // alloué par LocalAlloc, libéré par LocalFree (même tas)
+        }
+        catch (COMException) { return null; }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    /// <summary>Cible telle que Windows la résout pour le compte courant (essais, diagnostic).</summary>
+    internal static string ResolveTarget(string lnk)
+    {
+        var link = (Startup.IShellLinkW)new Startup.ShellLink();
+        try
+        {
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk, 0);
+            var path = new StringBuilder(520);
+            link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
+            return path.ToString();
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    private const uint HasExpSz = 0x00000200, ExpSzSignature = 0xA0000001;
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("45E2B4AE-B1C3-11D0-B92F-00A0C90312E1")]
+    private interface IShellLinkDataList
+    {
+        void AddDataBlock(IntPtr pDataBlock);
+        void CopyDataBlock(uint dwSig, out IntPtr ppDataBlock);
+        void RemoveDataBlock(uint dwSig);
+        void GetFlags(out uint pdwFlags);
+        void SetFlags(uint dwFlags);
     }
 
     // ---------- Zone intranet ----------

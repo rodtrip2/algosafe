@@ -1,6 +1,3 @@
-using System.Runtime.InteropServices.ComTypes;
-using System.Text;
-
 namespace Algosafe.Agent.Tests;
 
 /// <summary>Dossier du partage « transparent » : jonction locale, raccourci de dossier, zone intranet (CI Windows).</summary>
@@ -50,27 +47,27 @@ public class ShareRedirectTests
     }
 
     [Fact]
-    public void LinkIsTheSameEverywhereAndResolvesForTheCurrentAccount()
+    public void LinkKeepsTheVariableAndResolvesForWhoeverOpensIt()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var id = Guid.NewGuid();
-        Assert.Equal(ShareRedirect.BuildLink(ShareRedirect.TargetReference(id)), ShareRedirect.BuildLink(ShareRedirect.TargetReference(id)));
-        Assert.DoesNotContain(Environment.UserName, Encoding.Unicode.GetString(ShareRedirect.BuildLink(ShareRedirect.TargetReference(id))), StringComparison.OrdinalIgnoreCase);
-
-        // Windows développe la variable d'environnement pour le compte qui ouvre le raccourci.
-        var target = TempDir("algosafe-cible-");
+        // Une variable propre à l'essai joue le rôle de %LOCALAPPDATA% : sa valeur change entre l'écriture et la lecture,
+        // comme d'un compte à l'autre.
+        const string variable = "ALGOSAFE_ESSAI_LIEN";
+        var writer = TempDir("algosafe-compte-a-");
+        var reader = TempDir("algosafe-compte-b-");
         var dir = TempDir("algosafe-lnk-");
         try
         {
             var lnk = Path.Combine(dir, "target.lnk");
-            File.WriteAllBytes(lnk, ShareRedirect.BuildLink(@"%TEMP%\" + Path.GetFileName(target)));
-            var link = (Startup.IShellLinkW)new Startup.ShellLink();
-            ((IPersistFile)link).Load(lnk, 0);
-            var path = new StringBuilder(520);
-            link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
-            Assert.Equal(Path.GetFullPath(target).TrimEnd('\\'), Path.GetFullPath(path.ToString()).TrimEnd('\\'), ignoreCase: true);
+            Environment.SetEnvironmentVariable(variable, writer);
+            ShareRedirect.WriteLink(lnk, $"%{variable}%");
+            Assert.Equal($"%{variable}%", ShareRedirect.ReadRawTarget(lnk));
+            Assert.DoesNotContain(Path.GetFileName(writer), ShareRedirect.ReadRawTarget(lnk)!);
+
+            Environment.SetEnvironmentVariable(variable, reader);
+            Assert.Equal(Path.GetFullPath(reader).TrimEnd('\\'), Path.GetFullPath(ShareRedirect.ResolveTarget(lnk)).TrimEnd('\\'), ignoreCase: true);
         }
-        finally { Clean(dir); Directory.Delete(target, recursive: true); }
+        finally { Environment.SetEnvironmentVariable(variable, null); Clean(dir); Directory.Delete(writer); Directory.Delete(reader); }
     }
 
     [Fact]
@@ -87,7 +84,7 @@ public class ShareRedirectTests
             Assert.Contains(FolderIcon.IconReference, ini);
             var lnk = Path.Combine(share, "target.lnk");
             Assert.True(File.GetAttributes(lnk).HasFlag(FileAttributes.Hidden));
-            Assert.Equal(ShareRedirect.BuildLink(ShareRedirect.TargetReference(id)), File.ReadAllBytes(lnk));
+            Assert.Equal(ShareRedirect.TargetReference(id), ShareRedirect.ReadRawTarget(lnk));
             Assert.True(File.GetAttributes(share).HasFlag(FileAttributes.ReadOnly));
             Assert.True(ShareRedirect.ApplyToShare(share, id)); // déjà en place
 
