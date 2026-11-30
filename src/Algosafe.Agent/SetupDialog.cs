@@ -15,6 +15,7 @@ internal sealed class SetupDialog : SimpleDialog
     private readonly CheckBox _offDomain = new() { AutoSize = true, Text = T("Autoriser les personnes sans domaine (identité Algosafe créée sur ce PC, code papier)", "Allow people without a domain (Algosafe identity created on this PC, paper code)") };
     private readonly CheckBox _autoStart = new() { AutoSize = true, Text = T("Démarrer Algosafe à l'ouverture de session Windows", "Start Algosafe when I sign in to Windows") };
     private readonly CheckBox _desktop = new() { AutoSize = true, Text = T("Icône Algosafe sur le Bureau (elle est aussi dans le menu Démarrer)", "Algosafe icon on the Desktop (it is also in the Start menu)") };
+    private readonly CheckBox _shareRedirect = new() { AutoSize = true, Text = T("Dossier du partage transparent : ouvert dans l'Explorateur, il affiche vos fichiers en clair, avec l'icône Algosafe", "Transparent share folder: opened in Explorer, it shows your files in clear, with the Algosafe icon") };
     private readonly TextBox _services = new() { Width = 360 };
     private readonly TextBox _fingerprint = new() { Width = 360 };
     private readonly TextBox _fleet = new() { Width = 360 };
@@ -60,6 +61,13 @@ internal sealed class SetupDialog : SimpleDialog
             AddFull(new Label { AutoSize = true, Text = T("Icône des dossiers réglée par l'installateur du parc.", "Folder icon set by the fleet installer.") });
         }
         ShowFolderIcon();
+        AddFull(_shareRedirect);
+        _shareRedirect.Checked = ShareRedirect.Enabled;
+        if (ShareRedirect.Imposed is not null)
+        {
+            _shareRedirect.Enabled = false;
+            _shareRedirect.Text += T(" — réglé par l'installateur du parc", " — set by the fleet installer");
+        }
         AddFull(_autoStart);
         _autoStart.Checked = Startup.AutoStartEnabled;
         if (Startup.AutoStartImposedBy is { } startBy)
@@ -79,10 +87,10 @@ internal sealed class SetupDialog : SimpleDialog
         if (install)
         {
             AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Organisation (facultatif) : liste des services et son empreinte, donnée par le responsable des services.", "Organisation (optional): service list and its fingerprint, given by the services manager.") });
-            AddRow(T("Liste des services :", "Service list:"), _services, Browse(_services, T("Dossier .algosafe-services du partage", "The share's .algosafe-services folder")));
+            AddRow(T("Liste des services :", "Service list:"), _services, Browse(_services, T("Dossier du partage (qui contient .algosafe-services)", "Share folder (containing .algosafe-services)"), Algosafe.Core.Services.ServiceDirectory.DefaultName));
             AddRow(T("Empreinte :", "Fingerprint:"), _fingerprint);
             AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Réglages du parc (facultatif) : dossier .algosafe-parc et son empreinte, donnés par l'installateur. Il réglera ce poste et validera ses mises à jour.", "Fleet settings (optional): .algosafe-parc folder and its fingerprint, given by the installer. They will configure this PC and approve its updates.") });
-            AddRow(T("Réglages du parc :", "Fleet settings:"), _fleet, Browse(_fleet, T("Dossier .algosafe-parc du partage", "The share's .algosafe-parc folder")));
+            AddRow(T("Réglages du parc :", "Fleet settings:"), _fleet, Browse(_fleet, T("Dossier du partage (qui contient .algosafe-parc)", "Share folder (containing .algosafe-parc)"), Algosafe.Core.Fleet.FleetDirectory.DefaultName));
             AddRow(T("Empreinte :", "Fingerprint:"), _fleetFingerprint);
             _askFleet = true;
         }
@@ -185,6 +193,7 @@ internal sealed class SetupDialog : SimpleDialog
             var chosen = FolderIcon.Variants[_folderIcon.SelectedIndex].Id;
             FolderIcon.UserVariant = chosen == FolderIcon.DefaultVariant ? null : chosen;
         }
+        if (ShareRedirect.Imposed is null) ShareRedirect.UserChoice = _shareRedirect.Checked;
         var language = _language.SelectedIndex switch { 1 => "fr", 2 => "en", _ => null };
         if (language != Choice) { Choice = language; LanguageChanged = true; }
         _config.Save();

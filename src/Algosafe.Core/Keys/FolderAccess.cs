@@ -11,6 +11,9 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
 {
     public FolderKeyRecord Current => loadJournal().Current;
 
+    /// <summary>Annuaire des clés de signature utilisé pour les ajouts (personnes proposées dans la fenêtre « Partager »).</summary>
+    public IdentityStore Identities => identities;
+
     /// <summary>Empreinte lisible (8 groupes de 4 caractères hexadécimaux) d'une clé publique de signature.</summary>
     public static string Fingerprint(byte[] publicKey)
     {

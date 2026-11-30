@@ -25,6 +25,7 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
   .algosafe-services\        liste des services, signée par le responsable des services
   .algosafe-parc\            réglages du parc, signés par un installateur (facultatif, section 6)
   .algosafe-postes\          fiches de présence des agents (indicatives, sans nom ; section 6)
+                             (ces quatre dossiers sont marqués « cachés » par l'agent : rien de secret, mais inutiles à voir)
   algosafe\mises-a-jour\     versions signées de l'agent (facultatif, section 6)
   Comptabilite\               un dossier chiffré par service ou par équipe
   Personnel - Dupont\        dossiers personnels
@@ -41,6 +42,9 @@ algosafe recuperation creer --nom "Responsable des services" --sortie E:\cles
 
 Le code papier de 48 chiffres s'affiche **une seule fois** : il est imprimé ou recopié, puis rangé sous clé.
 Seul le fichier `.pub.json` circule ; le fichier `.prive.json` reste sur la clé USB du détenteur.
+
+Sans ligne de commande : menu de l'icône Algosafe, « Services et responsables… », « Créer ma clé de récupération… ».
+La même fenêtre crée la liste des services (section 4), ajoute les services et désigne leurs responsables.
 
 ## 4. Liste des services (responsable des services désigné par le déployeur)
 

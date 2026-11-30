@@ -282,7 +282,7 @@ internal sealed class FleetForm : SectionForm
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect;
     private readonly ComboBox? _sharedAccount;
 
     public SettingsEditor(bool forException)
@@ -306,6 +306,8 @@ internal sealed class SettingsEditor : TableLayoutPanel
         _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
         _folderIcon.Width = 320;
         Row(T("Icône des dossiers :", "Folder icon:"), _folderIcon);
+        _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        Row(T("Dossier du partage transparent :", "Transparent share folder:"), _shareRedirect);
         if (forException)
         {
             // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
@@ -340,6 +342,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
         {
             AutoStart = Bool(_autoStart), PersonalFolders = Bool(_personal),
             FolderIcon = _folderIcon.SelectedIndex > 0 ? FolderIcon.Variants[_folderIcon.SelectedIndex - 1].Id : null,
+            ShareRedirect = Bool(_shareRedirect),
             SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
         };
         set
@@ -352,6 +355,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _autoStart.SelectedIndex = Index(value.AutoStart);
             _personal.SelectedIndex = Index(value.PersonalFolders);
             _folderIcon.SelectedIndex = value.FolderIcon is { } fi ? FolderIcon.Variants.ToList().FindIndex(v => v.Id == fi) + 1 : 0;
+            _shareRedirect.SelectedIndex = Index(value.ShareRedirect);
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }
@@ -421,13 +425,15 @@ internal sealed class FleetExceptionDialog : SimpleDialog
 internal sealed class FleetInstallerDialog : SimpleDialog
 {
     private readonly IdentityStore _store;
-    private readonly TextBox _who = new() { Width = 320 };
+    private readonly PersonPicker _who;
     private readonly TextBox _fingerprint = new() { Width = 320, CharacterCasing = CharacterCasing.Upper };
 
     public FleetInstallerDialog(IdentityStore store) : base(T("Ajouter un installateur", "Add an installer"), T("Ajouter", "Add"))
     {
         _store = store;
-        AddRow(T("Compte ou identifiant K- :", "Account or K- identifier:"), _who);
+        _who = new PersonPicker(store, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+        AddFull(new Label { Text = T("Personne :", "Person:"), AutoSize = true });
+        AddFull(_who);
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
         AddFull(new Label
         {
@@ -443,8 +449,7 @@ internal sealed class FleetInstallerDialog : SimpleDialog
 
     protected override bool Accept()
     {
-        var who = _who.Text.Trim();
-        var sid = OffDomainIdentity.IsKeyId(who) ? who : ShareForm.SidOf(who) ?? throw new ArgumentException(T("Compte introuvable dans le domaine.", "Account not found in the domain."));
+        var sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         Installer = FleetRules.InstallerFromStore(_store, sid, People.Name(sid), _fingerprint.Text);
         return true;
     }
@@ -459,7 +464,7 @@ internal sealed class FleetMergeDialog : SimpleDialog
     public FleetMergeDialog(string path) : base(T("Rattacher ce parc à un autre", "Merge this fleet into another"), T("Rattacher", "Merge"))
     {
         _path.Text = path;
-        AddRow(T("Parc à rejoindre :", "Fleet to join:"), _path, Browse(_path, T("Dossier .algosafe-parc de l'autre parc", "The other fleet's .algosafe-parc folder")));
+        AddRow(T("Parc à rejoindre :", "Fleet to join:"), _path, Browse(_path, T("Dossier du partage de l'autre parc (qui contient .algosafe-parc)", "The other fleet's share folder (containing .algosafe-parc)"), FleetDirectory.DefaultName));
         AddRow(T("Son empreinte :", "Its fingerprint:"), _fingerprint);
         AddFull(new Label
         {

@@ -110,6 +110,7 @@ internal sealed partial class TrayApp
             AddNavAction(Theme.Icon.Fingerprint, T("Mon empreinte…", "My fingerprint…"), _app.ShowMyFingerprint, bottom: true);
             if (PcIdentity.HasOffDomainIdentity)
                 AddNavAction(Theme.Icon.Shield, T("Protection de mon identité…", "Protect my identity…"), _app.ChangeProtection, bottom: true);
+            AddNavAction(Theme.Icon.People, T("Services et responsables…", "Departments and managers…"), _app.ShowServices, bottom: true);
             if (_app._fleetRole == FleetRole.Installer)
                 AddNavAction(Theme.Icon.Fleet, T("Gérer le parc…", "Manage the fleet…"), _app.ManageFleet, bottom: true);
             else if (_app._fleetRole == FleetRole.CanCreate)

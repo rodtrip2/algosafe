@@ -38,6 +38,22 @@ chosen in "Settings…", or imposed on the whole fleet by the installer), so you
 glance. On the share, this icon is optional (`algosafe-agent icone-partage oui`): it writes a `desktop.ini` file that
 is visible on the server. PCs without Algosafe see an ordinary folder.
 
+### Transparent share folder (optional)
+
+"Transparent share folder" option in "Settings…" (or `algosafe-agent partage-transparent oui`, or imposed on the whole
+fleet by the installer), off by default. Once ticked, the encrypted folder on the share, opened in File Explorer or in
+an "Open" window (Word…), directly shows your files in clear, with the Algosafe icon, as if nothing were encrypted. One
+PC turning it on is enough for everyone who has Algosafe and access to the folder.
+
+- How: Windows' "folder shortcut". Two hidden files are placed in the share folder (`desktop.ini` and `target.lnk`);
+  they point to `%LOCALAPPDATA%\Algosafe\liens\<folder id>`, which each agent links to its own local copy. The
+  encrypted files do not change.
+- Without Algosafe (or without access to the folder), opening it shows "location is not available".
+- If the share is reached by IP address (`\\192.168…`), Windows treats it as "Internet" and asks for confirmation on
+  every opening: the agent then adds that one server to the account's intranet sites (a per-user setting, removed on
+  uninstall). If the organisation enforces zones by group policy, use the server name instead.
+- Unticking the option removes those two files from the folders linked to this PC.
+
 ### Adding a folder from File Explorer
 
 Right-click a folder on the share (or the empty space of an open folder), then "Add to Algosafe…". On Windows 11, the
@@ -152,8 +168,9 @@ finds everything again.
 
 The person who creates a folder is its owner. They can designate co-administrators.
 
-- **Adding someone**: folder menu, "Share…", "Add…". You need their Windows account (or, for a
-  person without a domain, their name in the directory list) and their
+- **Adding someone**: folder menu, "Share…", "Add…". Choose the person in the list: those who already
+  have an Algosafe key come first, and once you type 2 letters (name, first name or login) the search
+  also covers the whole domain. You then need their
   **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
   Never accept it by email or chat: this check is what stops another key being slipped in in its place.
 - **Roles**: reader (read only), editor (read and modify), administrator (manages the list).
@@ -165,6 +182,22 @@ The person who creates a folder is its owner. They can designate co-administrato
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
+
+### Departments and managers
+
+Icon menu (or dashboard), "Departments and managers…": everyone sees who the departments manager is, each
+department's manager and members, and their own role.
+
+- **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),
+  hands over their own role ("Hand over my role…") and sets the last-resort key. To appoint a department manager,
+  they need that person's fingerprint, read aloud, and the `.pub.json` file of their recovery key.
+- **Department manager**: manages their department's members ("Members…"). Being a member gives access to no
+  folder: it only sets the department suggested when the person creates a folder.
+- **Create my recovery key…** (bottom left of the window): each manager creates their key on their own PC,
+  preferably on a USB drive. The paper code is shown only once; only the `.pub.json` file is given to the
+  departments manager.
+- If the share has no department list yet, the window offers to create it: the person who creates it becomes
+  the departments manager. The list fingerprint is then shown under "General", for installing the PCs.
 
 ## 3. Managers: using a recovery key
 

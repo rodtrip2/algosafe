@@ -48,6 +48,101 @@ public class WindowTests
         });
     }
 
+    [Fact]
+    public void ShareWindowHeaderWrapsInsteadOfBeingCut()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "algosafe-partager-" + Guid.NewGuid().ToString("N")[..8]);
+            var owner = new InsecureSimulationProtector("S-1-5-21-7-7-7-900");
+            var store = new IdentityStore(Path.Combine(dir, "annuaire"));
+            store.Create(owner);
+            store.Create(new InsecureSimulationProtector("S-1-5-21-7-7-7-901"));
+            using var ownerKey = store.OpenOwn(owner);
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var recovery = new Algosafe.Core.Recovery.RecoveryPublicKey("Code personnel de quelqu'un dont le nom est assez long pour passer à la ligne", rsa.ExportSubjectPublicKeyInfo());
+            var (genesis, ring) = FolderKeys.Create(owner, ownerKey, [recovery], "Essai");
+            ring.Dispose();
+            FolderJournal.Create(Path.Combine(dir, "dossier"), genesis);
+            var access = new FolderAccess(() => FolderJournal.Load(Path.Combine(dir, "dossier")), owner, store);
+
+            using var form = new ShareForm("Essai", access, owner.CurrentUserSid, () => { });
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(0, 0);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            var area = Screen.FromControl(form).WorkingArea;
+            Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
+            var header = form.Controls.OfType<Label>().Single();
+            void HeaderFits()
+            {
+                var need = TextRenderer.MeasureText(header.Text, header.Font, new Size(header.Width - header.Padding.Horizontal, int.MaxValue), TextFormatFlags.WordBreak).Height;
+                Assert.True(header.Height >= need + header.Padding.Vertical, $"en-tête {header.Height} < {need + header.Padding.Vertical}");
+            }
+            HeaderFits();
+            Capture(form, "partager");
+            form.Size = form.MinimumSize;
+            Application.DoEvents();
+            HeaderFits();
+            Capture(form, "partager-petit-ecran");
+
+            using var add = new AddMemberDialog(access) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            add.Show();
+            for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); } // annuaire lu en arrière-plan
+            Capture(add, "ajouter-personne");
+            add.Close();
+            form.Close();
+        });
+    }
+
+    [Fact]
+    public void ServicesWindowShowsRolesAndFitsTheScreen()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "algosafe-services-" + Guid.NewGuid().ToString("N")[..8]);
+            var pole = new InsecureSimulationProtector("S-1-5-21-7-7-7-910");
+            var cadre = new InsecureSimulationProtector("S-1-5-21-7-7-7-911");
+            var store = new IdentityStore(Path.Combine(dir, "annuaire"));
+            store.Create(pole);
+            var cadreRecord = store.Create(cadre);
+            using var poleKey = store.OpenOwn(pole);
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var rk = new Algosafe.Core.Recovery.RecoveryPublicKey("Responsable des services", rsa.ExportSubjectPublicKeyInfo());
+            var path = Path.Combine(dir, Algosafe.Core.Services.ServiceDirectory.DefaultName);
+            var services = Algosafe.Core.Services.ServiceDirectory.Create(path, Algosafe.Core.Services.ServiceRules.Create(poleKey, pole.CurrentUserSid, rk, null));
+            services.Append(Algosafe.Core.Services.ServiceRules.Sign(Algosafe.Core.Services.ServiceRules.AddService(services.Current, "Cardiologie", cadre.CurrentUserSid, cadreRecord.PublicKey, rk with { Label = "Responsable cardiologie" }), pole.CurrentUserSid, poleKey));
+
+            using var form = new ServicesForm(path, store, pole.CurrentUserSid);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(0, 0);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            var area = Screen.FromControl(form).WorkingArea;
+            Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
+            Assert.Equal(2, form.SectionCount);
+            for (int i = 0; i < form.SectionCount; i++)
+            {
+                form.ShowSectionAt(i);
+                Application.DoEvents();
+                Capture(form, $"services-{i + 1}");
+            }
+            form.Close();
+
+            // Sans liste : une seule section, pour la créer.
+            using var empty = new ServicesForm(Path.Combine(dir, "aucune"), store, cadre.CurrentUserSid) { ShowInTaskbar = false };
+            empty.Show();
+            Application.DoEvents();
+            Assert.Equal(1, empty.SectionCount);
+            Capture(empty, "services-aucune-liste");
+            empty.Close();
+        });
+    }
+
     private static void Capture(Form form, string name)
     {
         var target = Environment.GetEnvironmentVariable("ALGOSAFE_CAPTURES");

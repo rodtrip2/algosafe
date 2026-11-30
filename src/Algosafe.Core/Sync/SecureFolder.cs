@@ -139,6 +139,9 @@ public sealed class SecureFolder : IDisposable
     /// <summary>Un fichier déposé en clair sur le partage, sans passer par Algosafe.</summary>
     public sealed record PlainFile(string PhysicalPath, string LogicalPath, long Length);
 
+    /// <summary>Raccourci de dossier posé à la racine du partage par l'option « dossier du partage transparent ».</summary>
+    public const string FolderShortcutFile = "target.lnk";
+
     private static readonly HashSet<string> ShellNoise = new(StringComparer.OrdinalIgnoreCase) { "desktop.ini", "thumbs.db", ".ds_store" };
 
     /// <summary>
@@ -163,6 +166,8 @@ public sealed class SecureFolder : IDisposable
             var name = System.IO.Path.GetFileName(f);
             if (encryptedDir && (name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) || name == DirectoryMetaFile)) continue;
             if (ShellNoise.Contains(name)) continue;
+            // Raccourci du dossier « transparent » posé par l'agent à la racine (voir l'agent, ShareRedirect).
+            if (logical.Length == 0 && name.Equals(FolderShortcutFile, StringComparison.OrdinalIgnoreCase)) continue;
             found.Add(new PlainFile(f, FolderPaths.Combine(logical, name), new FileInfo(f).Length));
         }
         foreach (var sub in Directory.GetDirectories(phys))

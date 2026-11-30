@@ -35,6 +35,23 @@ variantes au choix dans « Réglages… », ou imposées à tout le parc par l'i
 d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (`algosafe-agent icone-partage oui`) : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
+### Dossier du partage transparent (facultatif)
+
+Option « Dossier du partage transparent » dans « Réglages… » (ou `algosafe-agent partage-transparent oui`, ou imposée
+à tout le parc par l'installateur), coupée par défaut. Une fois cochée, le dossier chiffré du partage, ouvert dans
+l'Explorateur ou dans une fenêtre « Ouvrir » (Word…), affiche directement vos fichiers en clair, avec l'icône Algosafe,
+comme si rien n'était chiffré. Il suffit qu'un seul poste l'active pour que ce soit le cas chez toutes les personnes
+qui ont Algosafe et accès au dossier.
+
+- Comment : c'est le « raccourci de dossier » de Windows. Deux fichiers cachés sont posés dans le dossier du partage
+  (`desktop.ini` et `target.lnk`) ; ils désignent `%LOCALAPPDATA%\Algosafe\liens\<identifiant du dossier>`, que chaque
+  agent fait pointer vers sa propre copie du poste. Les fichiers chiffrés ne changent pas.
+- Sans Algosafe (ou sans accès au dossier), l'ouverture affiche « emplacement indisponible ».
+- Si le partage est désigné par son adresse IP (`\\192.168…`), Windows le classe « Internet » et demande confirmation à
+  chaque ouverture : l'agent ajoute alors ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré
+  à la désinstallation). Si l'organisation impose les zones par stratégie de groupe, utilisez plutôt le nom du serveur.
+- Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
+
 ### Ajouter un dossier depuis l'Explorateur
 
 Clic droit sur un dossier du partage (ou dans le vide d'un dossier ouvert), puis « Ajouter à Algosafe… ». Sous
@@ -151,8 +168,9 @@ retrouve tout.
 
 La personne qui crée un dossier en est la propriétaire. Elle peut désigner des co-administrateurs.
 
-- **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Il faut son compte Windows (ou, pour une
-  personne sans domaine, son nom dans la liste de l'annuaire) et son
+- **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Choisissez la personne dans la liste :
+  celles qui ont déjà une clé Algosafe apparaissent d'abord, et dès 2 lettres tapées (nom, prénom ou identifiant),
+  la recherche porte aussi sur tout le domaine. Il faut ensuite son
   **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
   Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
 - **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).
@@ -164,6 +182,24 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
 - **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
   retirer la propriétaire.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
+
+### Services et responsables
+
+Menu de l'icône (ou tableau de bord), « Services et responsables… » : chacun y voit qui est responsable des
+services, le responsable de chaque service et ses membres, et son propre rôle.
+
+- **Responsable des services** : ajoute un service (« Ajouter un service… »), change son responsable
+  (« Changer de responsable… »), transmet son propre rôle (« Transmettre mon rôle… ») et règle la clé de dernier
+  recours. Pour désigner un responsable de service, il lui faut son empreinte, lue de vive voix, et le fichier
+  `.pub.json` de sa clé de récupération.
+- **Responsable de service** : gère les membres de son service (« Membres… »). Être membre ne donne accès à aucun
+  dossier : cela choisit seulement le service proposé quand la personne crée un dossier.
+- **Créer ma clé de récupération…** (en bas à gauche de la fenêtre) : chaque responsable crée sa clé sur son propre
+  poste, de préférence sur une clé USB. Le code papier s'affiche une seule fois ; seul le fichier `.pub.json` se
+  donne au responsable des services.
+- Si le partage n'a pas encore de liste des services, la fenêtre propose de la créer : la personne qui la crée
+  devient responsable des services. L'empreinte de la liste s'affiche ensuite dans « Général », pour l'installation
+  des postes.
 
 ## 3. Cadres : utiliser une clé de récupération
 

@@ -104,6 +104,8 @@ internal static class Installer
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { say($"{link.LocalName} : {ex.Message}"); }
         }
+        try { ShareRedirect.RemoveAllJunctions(); ShareRedirect.RemoveIntranetEntries(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { say(T("Liens du dossier transparent : ", "Transparent folder links: ") + ex.Message); }
         Startup.RemoveAutoStart();
         say(T("Lancement automatique : retiré.", "Automatic start: removed."));
         ExplorerMenu.Unregister();
