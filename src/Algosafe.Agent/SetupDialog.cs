@@ -22,6 +22,10 @@ internal sealed class SetupDialog : SimpleDialog
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
     private readonly ComboBox _folderIcon = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
     private readonly PictureBox _folderIconPreview = new() { Width = 32, Height = 32, SizeMode = PictureBoxSizeMode.Zoom };
+    private readonly ComboBox _trayIcon = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+    private readonly ComboBox _alertStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+    private readonly PictureBox _trayIconPreview = new() { Width = 24, Height = 24, SizeMode = PictureBoxSizeMode.CenterImage };
+    private readonly PictureBox _alertPreview = new() { Width = 24, Height = 24, SizeMode = PictureBoxSizeMode.CenterImage };
     private bool _askFleet;
 
     public SetupDialog(AgentConfig config, bool install, Version? installed = null)
@@ -60,6 +64,16 @@ internal sealed class SetupDialog : SimpleDialog
             AddFull(new Label { AutoSize = true, Text = T("Icône des dossiers réglée par l'installateur du parc.", "Folder icon set by the fleet installer.") });
         }
         ShowFolderIcon();
+        // Icône de la zone de notification (et des fenêtres), et sa forme quand un dossier a un problème.
+        foreach (var (_, name) in AppIcons.Variants) _trayIcon.Items.Add(name);
+        _trayIcon.SelectedIndex = Math.Max(0, AppIcons.Variants.ToList().FindIndex(v => v.Id == AppIcons.Variant));
+        foreach (var (_, name) in AppIcons.AlertStyles) _alertStyle.Items.Add(name);
+        _alertStyle.SelectedIndex = Math.Max(0, AppIcons.AlertStyles.ToList().FindIndex(v => v.Id == AppIcons.AlertStyle));
+        _trayIcon.SelectedIndexChanged += (_, _) => ShowTrayIcon();
+        _alertStyle.SelectedIndexChanged += (_, _) => ShowTrayIcon();
+        AddRow(T("Icône de la barre des tâches :", "Taskbar icon:"), _trayIcon, _trayIconPreview);
+        AddRow(T("En cas de problème :", "When there is a problem:"), _alertStyle, _alertPreview);
+        ShowTrayIcon();
         AddFull(_autoStart);
         _autoStart.Checked = Startup.AutoStartEnabled;
         if (Startup.AutoStartImposedBy is { } startBy)
@@ -157,6 +171,22 @@ internal sealed class SetupDialog : SimpleDialog
         old?.Dispose();
     }
 
+    private void ShowTrayIcon()
+    {
+        var variant = AppIcons.Variants[Math.Max(0, _trayIcon.SelectedIndex)].Id;
+        var alert = AppIcons.AlertStyles[Math.Max(0, _alertStyle.SelectedIndex)].Id;
+        Preview(_trayIconPreview, AppIcons.Get(variant, ""));
+        Preview(_alertPreview, AppIcons.Get(variant, "-" + alert));
+    }
+
+    /// <summary>Aperçu à la taille réelle de la zone de notification (16 px à 100 %).</summary>
+    private static void Preview(PictureBox box, Icon icon)
+    {
+        var old = box.Image;
+        using (var small = new Icon(icon, SystemInformation.SmallIconSize)) box.Image = small.ToBitmap();
+        old?.Dispose();
+    }
+
     /// <summary>La langue a changé : elle s'applique au prochain démarrage de l'agent.</summary>
     public bool LanguageChanged { get; private set; }
 
@@ -185,6 +215,8 @@ internal sealed class SetupDialog : SimpleDialog
             var chosen = FolderIcon.Variants[_folderIcon.SelectedIndex].Id;
             FolderIcon.UserVariant = chosen == FolderIcon.DefaultVariant ? null : chosen;
         }
+        if (_trayIcon.SelectedIndex >= 0) AppIcons.Variant = AppIcons.Variants[_trayIcon.SelectedIndex].Id;
+        if (_alertStyle.SelectedIndex >= 0) AppIcons.AlertStyle = AppIcons.AlertStyles[_alertStyle.SelectedIndex].Id;
         var language = _language.SelectedIndex switch { 1 => "fr", 2 => "en", _ => null };
         if (language != Choice) { Choice = language; LanguageChanged = true; }
         _config.Save();

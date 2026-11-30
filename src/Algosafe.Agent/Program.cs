@@ -748,6 +748,7 @@ internal sealed partial class TrayApp : IDisposable
             if (dlg.ShowDialog() != DialogResult.OK) return;
             Task.Run(() => ApplyFleet()); // empreinte du parc saisie
             RefreshFolderIcons();
+            Refresh(); // icône de la zone de notification choisie
             if (before != PcIdentity.OffDomainAllowed || root != _config.Root || dlg.LanguageChanged)
                 MessageBox.Show(T("Réglages enregistrés. Ils s'appliquent au prochain démarrage de l'agent (Quitter, puis relancer Algosafe).", "Settings saved. They apply the next time the agent starts (Quit, then start Algosafe again)."),
                     "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);

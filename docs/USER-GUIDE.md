@@ -21,6 +21,10 @@ not running: open "Algosafe" from the Start menu (or the Desktop), or tell the p
 Starting at sign-in is set in "Settings…". The agent's version is shown at the top of the icon menu (and when
 hovering over the icon).
 
+The icon is a yellow padlock by default. "Settings…" offers three other designs (teal "A" tile, green disc with a
+keyhole, yellow folder with a padlock) and how a problem with a folder (share unreachable, file refused…) is shown:
+an orange badge on the icon (default), or the whole icon turning red.
+
 The agent's windows and messages follow the Windows display language (French or English). You can
 choose another one in "Settings…"; it applies the next time the agent starts.
 
