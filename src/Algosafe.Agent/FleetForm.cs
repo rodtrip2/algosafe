@@ -421,13 +421,15 @@ internal sealed class FleetExceptionDialog : SimpleDialog
 internal sealed class FleetInstallerDialog : SimpleDialog
 {
     private readonly IdentityStore _store;
-    private readonly TextBox _who = new() { Width = 320 };
+    private readonly PersonPicker _who;
     private readonly TextBox _fingerprint = new() { Width = 320, CharacterCasing = CharacterCasing.Upper };
 
     public FleetInstallerDialog(IdentityStore store) : base(T("Ajouter un installateur", "Add an installer"), T("Ajouter", "Add"))
     {
         _store = store;
-        AddRow(T("Compte ou identifiant K- :", "Account or K- identifier:"), _who);
+        _who = new PersonPicker(store, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+        AddFull(new Label { Text = T("Personne :", "Person:"), AutoSize = true });
+        AddFull(_who);
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
         AddFull(new Label
         {
@@ -443,8 +445,7 @@ internal sealed class FleetInstallerDialog : SimpleDialog
 
     protected override bool Accept()
     {
-        var who = _who.Text.Trim();
-        var sid = OffDomainIdentity.IsKeyId(who) ? who : ShareForm.SidOf(who) ?? throw new ArgumentException(T("Compte introuvable dans le domaine.", "Account not found in the domain."));
+        var sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         Installer = FleetRules.InstallerFromStore(_store, sid, People.Name(sid), _fingerprint.Text);
         return true;
     }
@@ -459,7 +460,7 @@ internal sealed class FleetMergeDialog : SimpleDialog
     public FleetMergeDialog(string path) : base(T("Rattacher ce parc à un autre", "Merge this fleet into another"), T("Rattacher", "Merge"))
     {
         _path.Text = path;
-        AddRow(T("Parc à rejoindre :", "Fleet to join:"), _path, Browse(_path, T("Dossier .algosafe-parc de l'autre parc", "The other fleet's .algosafe-parc folder")));
+        AddRow(T("Parc à rejoindre :", "Fleet to join:"), _path, Browse(_path, T("Dossier du partage de l'autre parc (qui contient .algosafe-parc)", "The other fleet's share folder (containing .algosafe-parc)"), FleetDirectory.DefaultName));
         AddRow(T("Son empreinte :", "Its fingerprint:"), _fingerprint);
         AddFull(new Label
         {

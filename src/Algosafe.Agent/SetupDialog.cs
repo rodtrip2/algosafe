@@ -93,10 +93,10 @@ internal sealed class SetupDialog : SimpleDialog
         if (install)
         {
             AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Organisation (facultatif) : liste des services et son empreinte, donnée par le responsable des services.", "Organisation (optional): service list and its fingerprint, given by the services manager.") });
-            AddRow(T("Liste des services :", "Service list:"), _services, Browse(_services, T("Dossier .algosafe-services du partage", "The share's .algosafe-services folder")));
+            AddRow(T("Liste des services :", "Service list:"), _services, Browse(_services, T("Dossier du partage (qui contient .algosafe-services)", "Share folder (containing .algosafe-services)"), Algosafe.Core.Services.ServiceDirectory.DefaultName));
             AddRow(T("Empreinte :", "Fingerprint:"), _fingerprint);
             AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), Text = T("Réglages du parc (facultatif) : dossier .algosafe-parc et son empreinte, donnés par l'installateur. Il réglera ce poste et validera ses mises à jour.", "Fleet settings (optional): .algosafe-parc folder and its fingerprint, given by the installer. They will configure this PC and approve its updates.") });
-            AddRow(T("Réglages du parc :", "Fleet settings:"), _fleet, Browse(_fleet, T("Dossier .algosafe-parc du partage", "The share's .algosafe-parc folder")));
+            AddRow(T("Réglages du parc :", "Fleet settings:"), _fleet, Browse(_fleet, T("Dossier du partage (qui contient .algosafe-parc)", "Share folder (containing .algosafe-parc)"), Algosafe.Core.Fleet.FleetDirectory.DefaultName));
             AddRow(T("Empreinte :", "Fingerprint:"), _fleetFingerprint);
             _askFleet = true;
         }

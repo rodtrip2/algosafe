@@ -101,14 +101,21 @@ internal abstract class SimpleDialog : Form
         _row++;
     }
 
-    protected static Button Browse(TextBox target, string description)
+    /// <param name="technical">Dossier technique attendu (.algosafe-parc…) : il est caché, donc invisible dans le choix de
+    /// dossier ; choisir le dossier du partage qui le contient suffit.</param>
+    protected static Button Browse(TextBox target, string description, string? technical = null)
     {
         var b = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
         b.Click += (_, _) =>
         {
             using var dlg = new FolderBrowserDialog { Description = description, UseDescriptionForTitle = true, ShowNewFolderButton = false };
             if (Directory.Exists(target.Text)) dlg.InitialDirectory = target.Text;
-            if (dlg.ShowDialog() == DialogResult.OK) target.Text = dlg.SelectedPath;
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            var chosen = dlg.SelectedPath;
+            if (technical is not null && !string.Equals(Path.GetFileName(chosen.TrimEnd('\\', '/')), technical, StringComparison.OrdinalIgnoreCase)
+                && Directory.Exists(Path.Combine(chosen, technical)))
+                chosen = Path.Combine(chosen, technical);
+            target.Text = chosen;
         };
         return b;
     }

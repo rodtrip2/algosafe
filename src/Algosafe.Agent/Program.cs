@@ -738,6 +738,7 @@ internal sealed partial class TrayApp : IDisposable
                 if (dlg.ShowDialog() == DialogResult.OK && dlg.Applied is not null)
                     MessageBox.Show(T("Protection changée. Elle servira au prochain démarrage de l'agent.", "Protection changed. It will be used the next time the agent starts."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+        menu.Items.Add(T("Services et responsables…", "Departments and managers…"), null, (_, _) => ShowServices());
         if (_fleetRole == FleetRole.Installer) menu.Items.Add(T("Gérer le parc…", "Manage the fleet…"), null, (_, _) => ManageFleet());
         else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add(T("Devenir installateur du parc…", "Become the fleet installer…"), null, (_, _) => CreateFleet());
         menu.Items.Add(T("Réglages…", "Settings…"), null, (_, _) =>
@@ -1001,6 +1002,28 @@ internal sealed partial class TrayApp : IDisposable
         {
             _log("[Parc] Création impossible : " + ex);
             MessageBox.Show(T("Les réglages du parc n'ont pas pu être créés : ", "The fleet settings could not be created: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    /// <summary>« Services et responsables… » : liste des services du partage du premier dossier (rôles, membres, clés de récupération).</summary>
+    internal void ShowServices()
+    {
+        var a = _agents.FirstOrDefault();
+        if (a is null)
+        {
+            MessageBox.Show(T("Ajoutez d'abord un dossier : la liste des services se trouve à côté des dossiers, sur le partage.", "Add a folder first: the department list is next to the folders, on the share."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            using var form = new ServicesForm(ShareLayout.ServicesPath(_config, a.Link.SharePath), a.Identities, a.MySid);
+            form.ShowDialog();
+            Task.Run(() => _agents.ForEach(x => x.SyncNow())); // nouvelles clés de récupération appliquées par les administrateurs
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            _log("[Services] " + ex);
+            MessageBox.Show(T("Liste des services indisponible : ", "Department list unavailable: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
