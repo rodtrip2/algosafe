@@ -10,72 +10,105 @@ namespace Algosafe.Agent;
 /// installateurs, postes et autres parcs repérés, rattachement. Chaque modification est une nouvelle version signée de la
 /// clé de l'installateur.
 /// </summary>
-internal sealed class FleetForm : Form
+internal sealed class FleetForm : SectionForm
 {
     private readonly FleetDirectory _fleet;
     private readonly IdentityStore _store;
     private readonly SettingsEditor _settings = new(forException: false);
-    private readonly ListBox _exceptions = new() { Width = 520, Height = 110 };
-    private readonly ListBox _installers = new() { Width = 520, Height = 80 };
-    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
-    private readonly Label _version = new() { AutoSize = true };
-    private readonly Label _posts = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
-    private readonly ListBox _others = new() { Width = 520, Height = 80 };
+    private readonly ListBox _exceptions;
+    private readonly ListBox _installers;
+    private Label _status => Status;
+    private readonly Label _version = Theme.Label("");
+    private readonly Label _posts = Theme.Label("");
+    private readonly ListBox _others;
     private readonly List<(SeenFleet Fleet, FleetDirectory? Loaded)> _otherFleets = [];
     private readonly FleetSurvey _survey;
     private readonly AgentConfig _config;
+    private readonly Section _exceptionsSection, _installersSection;
 
     public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config)
+        : base(T("Algosafe — gérer le parc", "Algosafe — manage the fleet"), new Size(860, 560))
     {
         _config = config;
         _fleet = fleet;
         _store = store;
         _survey = survey;
         People.Learn(store);
-        Text = T("Algosafe — gérer le parc", "Algosafe — manage the fleet");
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(12);
-        Icon = AppIcons.Main;
+        _exceptions = Theme.List(S(30));
+        _installers = Theme.List(S(30));
+        _others = Theme.List(S(30));
+        _exceptions.DoubleClick += (_, _) => EditException(SelectedException);
+        int width = S(520);
 
-        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-        layout.Controls.Add(_version);
-        var fp = new TextBox { ReadOnly = true, Width = 520, Text = FleetFingerprintDialog.Format(fleet.Fingerprint) };
-        layout.Controls.Add(new Label { AutoSize = true, Text = T("Empreinte à saisir sur chaque poste (installation, « Réglages… » ou --parc-empreinte) :", "Fingerprint to enter on each PC (setup, \"Settings…\" or --parc-empreinte):") });
-        layout.Controls.Add(fp);
-        layout.Controls.Add(Buttons((T("Créer le programme d'installation des postes…", "Create the installation program for the PCs…"), CreateInstallKit)));
+        // Général : version des réglages, empreinte à donner aux postes, programme d'installation.
+        var fp = new TextBox { ReadOnly = true, Width = width, Font = new Font(FontFamily.GenericMonospace, 10f), Text = FleetFingerprintDialog.Format(fleet.Fingerprint), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background };
+        var general = Stack(
+            Theme.Card(T("Version des réglages", "Settings version"), width + S(28), _version),
+            Theme.Card(T("Empreinte du parc", "Fleet fingerprint"), width + S(28),
+                Theme.Label(T("À saisir sur chaque poste : à l'installation, dans « Réglages… » ou avec --parc-empreinte.", "To enter on each PC: at setup, in \"Settings…\" or with --parc-empreinte."), Theme.Muted, maxWidth: width),
+                fp, Theme.Row(Theme.Link(T("Copier", "Copy"), () => { Clipboard.SetText(fp.Text); SetStatus(T("Empreinte copiée.", "Fingerprint copied.")); }))),
+            Theme.Card(T("Installer des postes", "Install PCs"), width + S(28),
+                Theme.Label(T("Un dossier prêt à l'emploi (partage ou clé USB) : l'agent et un script qui l'installe relié à ce parc.", "A ready-to-use folder (share or USB drive): the agent and a script that installs it linked to this fleet."), Theme.Muted, maxWidth: width),
+                Theme.Row(Theme.Button(T("Créer le programme d'installation des postes…", "Create the installation program for the PCs…"), CreateInstallKit, primary: true))));
+        AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Parc", "Fleet"), () => general));
 
-        layout.Controls.Add(Title(T("Réglages pour tout le parc (« Libre » : chaque personne choisit)", "Settings for the whole fleet (\"Free\": each person chooses)")));
-        layout.Controls.Add(_settings);
-        var save = new Button { Text = T("Enregistrer les réglages du parc", "Save the fleet settings"), AutoSize = true };
-        save.Click += (_, _) =>
+        AddSection(new Section("settings", Theme.Icon.Settings, T("Réglages", "Settings"), T("Réglages pour tout le parc", "Settings for the whole fleet"), () => _settings)
         {
-            if (!ConfirmForOldAgents(_settings.Value, _fleet.Current.Settings)) return;
-            Sign(T("Réglages enregistrés.", "Settings saved."), (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
+            Subtitle = T("« Libre » : chaque personne choisit dans ses réglages.", "\"Free\": each person chooses in their settings."),
+            Actions = () => [Theme.Button(T("Enregistrer", "Save"), () =>
+            {
+                if (!ConfirmForOldAgents(_settings.Value, _fleet.Current.Settings)) return;
+                Sign(T("Réglages enregistrés.", "Settings saved."), (r, k, sid) => FleetRules.SetSettings(r, _settings.Value, k, sid));
+            }, primary: true)],
+        });
+
+        _exceptionsSection = new Section("exceptions", Theme.Icon.People, T("Exceptions", "Exceptions"), T("Exceptions par personne", "Exceptions per person"), () => _exceptions)
+        {
+            Subtitle = T("Remplacent les réglages du parc pour ces personnes.", "Replace the fleet settings for these people."), Fill = true,
+            Actions = () => [Theme.Button(T("Ajouter…", "Add…"), () => EditException(null), primary: true), Theme.Button(T("Modifier…", "Edit…"), () => EditException(SelectedException)), Theme.Button(T("Retirer", "Remove"), RemoveException)],
         };
-        layout.Controls.Add(save);
+        AddSection(_exceptionsSection);
 
-        layout.Controls.Add(Title(T("Exceptions par personne (remplacent les réglages du parc pour ces personnes)", "Exceptions per person (replace the fleet settings for these people)")));
-        layout.Controls.Add(_exceptions);
-        layout.Controls.Add(Buttons((T("Ajouter…", "Add…"), () => EditException(null)), (T("Modifier…", "Edit…"), () => EditException(SelectedException)), (T("Retirer", "Remove"), RemoveException)));
+        _installersSection = new Section("installers", Theme.Icon.Key, T("Installateurs", "Installers"), T("Installateurs", "Installers"), () => _installers)
+        {
+            Subtitle = T("Règlent le parc et valident les mises à jour. Ils n'ont accès à aucun dossier.", "They configure the fleet and approve updates. They have no access to any folder."), Fill = true,
+            Actions = () => [Theme.Button(T("Ajouter…", "Add…"), AddInstaller, primary: true), Theme.Button(T("Retirer", "Remove"), RemoveInstaller)],
+        };
+        AddSection(_installersSection);
 
-        layout.Controls.Add(Title(T("Installateurs (règlent le parc et valident les mises à jour ; aucun accès aux dossiers)", "Installers (configure the fleet and approve updates; no access to folders)")));
-        layout.Controls.Add(_installers);
-        layout.Controls.Add(Buttons((T("Ajouter…", "Add…"), AddInstaller), (T("Retirer", "Remove"), RemoveInstaller)));
+        var posts = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, BackColor = Theme.Surface };
+        posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        posts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        posts.Controls.Add(_posts, 0, 0);
+        posts.Controls.Add(Theme.Label(T("Autres parcs repérés :", "Other fleets found:"), font: Theme.Section), 0, 1);
+        _others.Dock = DockStyle.Fill;
+        posts.Controls.Add(_others, 0, 2);
+        posts.SizeChanged += (_, _) => _posts.MaximumSize = new Size(Math.Max(S(200), posts.Width - S(10)), 0);
+        AddSection(new Section("posts", Theme.Icon.Devices, T("Postes et parcs", "PCs and fleets"), T("Postes et autres parcs", "PCs and other fleets"), () => posts)
+        {
+            Subtitle = T("D'après les fiches de présence des partages (indicatif).", "From the presence records on the shares (indicative)."), Fill = true,
+            Actions = () => [Theme.Button(T("Reprendre ses installateurs et exceptions…", "Take over its installers and exceptions…"), ImportFrom), Theme.Button(T("Rattacher ce parc à un autre…", "Merge this fleet into another…"), MergeThis)],
+        });
 
-        layout.Controls.Add(Title(T("Postes et autres parcs (d'après les fiches de présence des partages, indicatif)", "PCs and other fleets (from the presence records on the shares, indicative)")));
-        layout.Controls.Add(_posts);
-        layout.Controls.Add(_others);
-        layout.Controls.Add(Buttons((T("Reprendre ses installateurs et exceptions…", "Take over its installers and exceptions…"), ImportFrom), (T("Rattacher ce parc à un autre…", "Merge this fleet into another…"), MergeThis)));
-
-        layout.Controls.Add(_status);
-        var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        layout.Controls.Add(close);
-        CancelButton = close;
-        Controls.Add(layout);
         Show(fleet.Current);
+        Select(0);
+    }
+
+    private static FlowLayoutPanel Stack(params Control[] content)
+    {
+        var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Theme.Surface, Padding = new Padding(0, 6, 0, 0) };
+        stack.Controls.AddRange(content);
+        return stack;
+    }
+
+    /// <summary>Nombre d'exceptions et d'installateurs, à droite de leur entrée.</summary>
+    private void ShowCounts(FleetRecord r)
+    {
+        _exceptionsSection.Badge = r.Exceptions.Count.ToString();
+        _installersSection.Badge = r.Installers.Count.ToString();
+        NavFooter = T($"Version {r.Sequence} du parc", $"Fleet version {r.Sequence}");
+        RefreshNav();
     }
 
     /// <summary>Dossier prêt à l'emploi : l'agent de cette version et un script qui l'installe relié à ce parc.</summary>
@@ -90,21 +123,7 @@ internal sealed class FleetForm : Form
         };
         if (pick.ShowDialog(this) != DialogResult.OK) return;
         using var dlg = new InstallKitDialog(_config, _fleet, pick.SelectedPath);
-        if (dlg.ShowDialog(this) == DialogResult.OK) _status.Text = dlg.Done ?? "";
-    }
-
-    private static Label Title(string text) => new() { AutoSize = true, Text = text, Font = new Font(SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) };
-
-    private static FlowLayoutPanel Buttons(params (string Text, Action Click)[] buttons)
-    {
-        var panel = new FlowLayoutPanel { AutoSize = true };
-        foreach (var (text, click) in buttons)
-        {
-            var b = new Button { Text = text, AutoSize = true };
-            b.Click += (_, _) => click();
-            panel.Controls.Add(b);
-        }
-        return panel;
+        if (dlg.ShowDialog(this) == DialogResult.OK) SetStatus(dlg.Done ?? "");
     }
 
     private void Show(FleetRecord r)

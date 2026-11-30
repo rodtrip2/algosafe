@@ -392,7 +392,7 @@ internal static class Program
 }
 
 /// <summary>Icône de la zone de notification et ses menus.</summary>
-internal sealed class TrayApp : IDisposable
+internal sealed partial class TrayApp : IDisposable
 {
     private readonly NotifyIcon _icon;
     private readonly List<FolderAgent> _agents = [];
@@ -416,6 +416,7 @@ internal sealed class TrayApp : IDisposable
         _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = AppIcons.TrayMain, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
+        _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowDashboard(); };
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
@@ -670,7 +671,9 @@ internal sealed class TrayApp : IDisposable
     private void Refresh()
     {
         var menu = new ContextMenuStrip();
+        Theme.Apply(menu);
         menu.Items.Add(new ToolStripMenuItem($"Algosafe {Program.ShortVersion}") { Enabled = false });
+        menu.Items.Add(new ToolStripMenuItem(T("Ouvrir le tableau de bord", "Open the dashboard"), null, (_, _) => ShowDashboard()) { Font = Theme.Bold });
         menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
         {
@@ -775,6 +778,7 @@ internal sealed class TrayApp : IDisposable
         var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
         var tip = $"Algosafe {Program.ShortVersion} — {status}";
         _icon.Text = tip[..Math.Min(127, tip.Length)];
+        RefreshDashboard();
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
@@ -1196,6 +1200,7 @@ internal sealed class TrayApp : IDisposable
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
+        _dashboard?.Close();
         _icon.Visible = false;
         _icon.Dispose();
     }
