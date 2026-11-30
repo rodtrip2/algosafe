@@ -1,4 +1,4 @@
-using Algosafe.Core.Fleet;
+﻿using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
 using static Algosafe.Core.Text.Lang;
@@ -205,6 +205,7 @@ internal sealed class FleetForm : SectionForm
         if (next.AutoStart is not null && before?.AutoStart is null) needed.Add((new Version(0, 4), T("Démarrage à l'ouverture de session", "Start at sign-in")));
         if (next.PersonalFolders is not null && before?.PersonalFolders is null) needed.Add((new Version(0, 5), T("Dossier personnel", "Personal folder")));
         if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));
+        if (next.FolderIcon is not null && before?.FolderIcon is null) needed.Add((new Version(0, 6), T("Icône des dossiers", "Folder icon")));
         if (needed.Count == 0) return true;
         var min = needed.Max(n => n.Min);
         int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min)
@@ -281,7 +282,7 @@ internal sealed class FleetForm : SectionForm
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon;
     private readonly ComboBox? _sharedAccount;
 
     public SettingsEditor(bool forException)
@@ -302,6 +303,9 @@ internal sealed class SettingsEditor : TableLayoutPanel
         Row(T("Démarrage à l'ouverture de session :", "Start at sign-in:"), _autoStart);
         _personal = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
         Row(T("Dossier personnel :", "Personal folder:"), _personal);
+        _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
+        _folderIcon.Width = 320;
+        Row(T("Icône des dossiers :", "Folder icon:"), _folderIcon);
         if (forException)
         {
             // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
@@ -335,6 +339,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
                    Bool(_paranoid), Bool(_update))
         {
             AutoStart = Bool(_autoStart), PersonalFolders = Bool(_personal),
+            FolderIcon = _folderIcon.SelectedIndex > 0 ? FolderIcon.Variants[_folderIcon.SelectedIndex - 1].Id : null,
             SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
         };
         set
@@ -346,6 +351,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _update.SelectedIndex = Index(value.AutoUpdate);
             _autoStart.SelectedIndex = Index(value.AutoStart);
             _personal.SelectedIndex = Index(value.PersonalFolders);
+            _folderIcon.SelectedIndex = value.FolderIcon is { } fi ? FolderIcon.Variants.ToList().FindIndex(v => v.Id == fi) + 1 : 0;
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }

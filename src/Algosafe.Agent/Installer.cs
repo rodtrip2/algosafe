@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Microsoft.Win32;
 using static Algosafe.Core.Text.Lang;
 
@@ -79,6 +79,14 @@ internal static class Installer
         { say(T("Raccourci non créé : ", "Shortcut not created: ") + ex.Message); }
         RegisterUninstall(incoming);
         say(T("Ajouté à « Applications installées » de Windows (désinstallation en un clic).", "Added to Windows \"Installed apps\" (one-click uninstall)."));
+        try
+        {
+            ExplorerMenu.Register(InstalledAgent);
+            FolderIcon.EnsureIconFile();
+            say(T("Clic droit de l'Explorateur : « Ajouter à Algosafe… » (sous Windows 11 : « Afficher plus d'options »).", "Explorer right-click: \"Add to Algosafe…\" (on Windows 11: \"Show more options\")."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { say(T("Entrée du clic droit non créée : ", "Right-click entry not created: ") + ex.Message); }
         Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
         say(T($"Agent {incoming} installé et démarré (icône près de l'horloge).", $"Agent {incoming} installed and started (icon next to the clock)."));
         return 0;
@@ -90,12 +98,16 @@ internal static class Installer
         foreach (var link in config.Folders)
         {
             link.DeleteMirror();
+            try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); say(T($"Dossier local détaché : {link.LocalName}", $"Local folder detached: {link.LocalName}")); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { say($"{link.LocalName} : {ex.Message}"); }
         }
         Startup.RemoveAutoStart();
         say(T("Lancement automatique : retiré.", "Automatic start: removed."));
+        ExplorerMenu.Unregister();
+        say(T("Clic droit de l'Explorateur : retiré.", "Explorer right-click: removed."));
         Startup.RemoveShortcuts(say);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         if (!IsInstalledCopy && Directory.Exists(InstallDir))

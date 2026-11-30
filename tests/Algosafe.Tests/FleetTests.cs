@@ -1,4 +1,4 @@
-using Algosafe.Core.Fleet;
+﻿using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
 
@@ -135,6 +135,23 @@ public class FleetTests
         var path = Path.Combine(TestData.TempDir(), "parc.json");
         FleetCache.Write(reloaded.Current.For("K-0123"), path);
         Assert.Equal(reloaded.Current.For("K-0123"), FleetCache.Read(path));
+    }
+
+    [Fact]
+    public void FolderIconIsSignedAndAbsentWhenFree()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-702");
+        var (fleet, pins) = NewFleet(inst);
+        Assert.DoesNotContain("folderIcon", System.Text.Encoding.UTF8.GetString(fleet.Current.ToJson()));
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings { FolderIcon = "b" }, inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetException(fleet.Current, "Direction", ["K-0789"], new FleetSettings { FolderIcon = "d" }, inst.Key, inst.Sid));
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Equal("b", reloaded.Current.For("S-1-5-21-7-7-7-999").FolderIcon);
+        Assert.Equal("d", reloaded.Current.For("K-0789").FolderIcon);
+        Assert.Equal("icône des dossiers B", reloaded.Current.Settings.DescribeIn(false));
+        var path = Path.Combine(TestData.TempDir(), "parc.json");
+        FleetCache.Write(reloaded.Current.For("K-0789"), path);
+        Assert.Equal("d", FleetCache.Read(path).FolderIcon);
     }
 
     [Fact]

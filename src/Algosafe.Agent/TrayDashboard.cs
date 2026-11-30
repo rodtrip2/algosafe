@@ -105,6 +105,7 @@ internal sealed partial class TrayApp
                 AddSection(new Section("folder:" + a.Name, "", a.Name, a.Name, () => FolderPage(a)) { Dynamic = true, Actions = () => FolderActions(a) });
             AddNavAction(Theme.Icon.Add, T("Ajouter un dossier…", "Add a folder…"), _app.AddExisting);
             AddNavAction(Theme.Icon.Folder, T("Créer un dossier sécurisé…", "Create a secure folder…"), _app.CreateNew);
+            AddNavAction(Theme.Icon.Shield, T("Chiffrer un dossier existant…", "Encrypt an existing folder…"), PickAndEncrypt);
             AddNavAction(Theme.Icon.Settings, T("Réglages…", "Settings…"), () => _app.PerformMenu(T("Réglages…", "Settings…")), bottom: true);
             AddNavAction(Theme.Icon.Fingerprint, T("Mon empreinte…", "My fingerprint…"), _app.ShowMyFingerprint, bottom: true);
             if (PcIdentity.HasOffDomainIdentity)
@@ -310,6 +311,17 @@ internal sealed partial class TrayApp
             var toolCard = Theme.Card(T("Outils du dossier", "Folder tools"), width - S(12), Wrap(width - S(40), tools.ToArray()));
             page.Controls.Add(toolCard);
             return page;
+        }
+
+        /// <summary>Même chemin que le clic droit « Ajouter à Algosafe… » de l'Explorateur : relier, chiffrer sur place ou créer dedans.</summary>
+        private void PickAndEncrypt()
+        {
+            using var pick = new FolderBrowserDialog
+            {
+                Description = T("Dossier à protéger avec Algosafe (sur le partage ou sur ce poste)", "Folder to protect with Algosafe (on the share or on this PC)"),
+                UseDescriptionForTitle = true, ShowNewFolderButton = false,
+            };
+            if (pick.ShowDialog(this) == DialogResult.OK) _app.AddFromExplorer(pick.SelectedPath);
         }
 
         private Control[] FolderActions(FolderAgent a) =>

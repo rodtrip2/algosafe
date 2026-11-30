@@ -20,6 +20,8 @@ internal sealed class SetupDialog : SimpleDialog
     private readonly TextBox _fleet = new() { Width = 360 };
     private readonly TextBox _fleetFingerprint = new() { Width = 360 };
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+    private readonly ComboBox _folderIcon = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+    private readonly PictureBox _folderIconPreview = new() { Width = 32, Height = 32, SizeMode = PictureBoxSizeMode.Zoom };
     private bool _askFleet;
 
     public SetupDialog(AgentConfig config, bool install, Version? installed = null)
@@ -47,6 +49,17 @@ internal sealed class SetupDialog : SimpleDialog
         _language.Items.AddRange([T("Langue de Windows", "Windows language"), "Français", "English"]);
         _language.SelectedIndex = Choice switch { "fr" => 1, "en" => 2, _ => 0 };
         AddRow(T("Langue :", "Language:"), _language);
+        // Icône des dossiers Algosafe dans l'Explorateur : A par défaut, ou celle imposée par l'installateur du parc.
+        foreach (var (_, name) in FolderIcon.Variants) _folderIcon.Items.Add(name);
+        _folderIcon.SelectedIndex = Math.Max(0, FolderIcon.Variants.ToList().FindIndex(v => v.Id == FolderIcon.Variant));
+        _folderIcon.SelectedIndexChanged += (_, _) => ShowFolderIcon();
+        AddRow(T("Icône des dossiers :", "Folder icon:"), _folderIcon, _folderIconPreview);
+        if (FolderIcon.ImposedVariant is not null)
+        {
+            _folderIcon.Enabled = false;
+            AddFull(new Label { AutoSize = true, Text = T("Icône des dossiers réglée par l'installateur du parc.", "Folder icon set by the fleet installer.") });
+        }
+        ShowFolderIcon();
         AddFull(_autoStart);
         _autoStart.Checked = Startup.AutoStartEnabled;
         if (Startup.AutoStartImposedBy is { } startBy)
@@ -136,6 +149,14 @@ internal sealed class SetupDialog : SimpleDialog
         return path;
     }
 
+    private void ShowFolderIcon()
+    {
+        using var stream = FolderIcon.OpenVariant(FolderIcon.Variants[Math.Max(0, _folderIcon.SelectedIndex)].Id);
+        var old = _folderIconPreview.Image;
+        _folderIconPreview.Image = stream is null ? null : new Icon(stream, 32, 32).ToBitmap();
+        old?.Dispose();
+    }
+
     /// <summary>La langue a changé : elle s'applique au prochain démarrage de l'agent.</summary>
     public bool LanguageChanged { get; private set; }
 
@@ -159,6 +180,11 @@ internal sealed class SetupDialog : SimpleDialog
         string? services = _services.Text.Trim() is { Length: > 0 } s ? s : null;
         string? fingerprint = _fingerprint.Text.Trim() is { Length: > 0 } f ? f : null;
         if (services is not null && fingerprint is null) throw new ArgumentException(T("Saisissez aussi l'empreinte de la liste des services.", "Also enter the fingerprint of the service list."));
+        if (FolderIcon.ImposedVariant is null && _folderIcon.SelectedIndex >= 0)
+        {
+            var chosen = FolderIcon.Variants[_folderIcon.SelectedIndex].Id;
+            FolderIcon.UserVariant = chosen == FolderIcon.DefaultVariant ? null : chosen;
+        }
         var language = _language.SelectedIndex switch { 1 => "fr", 2 => "en", _ => null };
         if (language != Choice) { Choice = language; LanguageChanged = true; }
         _config.Save();

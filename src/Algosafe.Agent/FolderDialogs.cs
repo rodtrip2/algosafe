@@ -1,4 +1,4 @@
-using Algosafe.Core.Keys;
+﻿using Algosafe.Core.Keys;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
 using static Algosafe.Core.Text.Lang;
@@ -21,11 +21,17 @@ internal static class ShareLayout
     /// <summary>Vérifie que le compte courant ouvre le dossier ; renvoie son identifiant et s'il peut écrire.</summary>
     public static (Guid FolderId, bool CanWrite) Check(AgentConfig c, string share)
     {
+        using var test = Open(c, share);
+        return (test.Journal.Current.FolderId, test.CanWrite);
+    }
+
+    /// <summary>Ouvre le dossier du partage avec l'identité de ce poste.</summary>
+    public static SecureFolder Open(AgentConfig c, string share)
+    {
         if (!FolderJournal.Exists(share)) throw new InvalidOperationException(T("Ce dossier n'est pas un dossier Algosafe.", "This is not an Algosafe folder."));
         var services = Services(c, share);
         var identities = Identities(c, share);
-        using var test = SecureFolder.Open(share, PcIdentity.For(identities), identities, PinStore.Default(), services is null ? null : services.At);
-        return (test.Journal.Current.FolderId, test.CanWrite);
+        return SecureFolder.Open(share, PcIdentity.For(identities), identities, PinStore.Default(), services is null ? null : services.At);
     }
 
     public static string UniqueLocalName(AgentConfig c, string wanted)
@@ -116,7 +122,8 @@ internal sealed class AddFolderDialog : SimpleDialog
     private readonly TextBox _name = new() { Width = 340 };
     private readonly CheckBox _offline = new() { Text = T("Disponible hors ligne (7 jours)", "Available offline (7 days)"), AutoSize = true };
 
-    public AddFolderDialog(AgentConfig config) : base(T("Ajouter un dossier Algosafe", "Add an Algosafe folder"), T("Ajouter", "Add"))
+    /// <param name="share">Dossier choisi d'avance (clic droit de l'Explorateur).</param>
+    public AddFolderDialog(AgentConfig config, string? share = null) : base(T("Ajouter un dossier Algosafe", "Add an Algosafe folder"), T("Ajouter", "Add"))
     {
         _config = config;
         AddRow(T("Dossier du partage :", "Share folder:"), _share, Browse(_share, T("Dossier Algosafe sur le partage", "Algosafe folder on the share")));
@@ -125,6 +132,7 @@ internal sealed class AddFolderDialog : SimpleDialog
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(520, 0), Text = T("Vous devez faire partie des membres du dossier : demandez à son administrateur de vous ajouter (menu Partager).", "You must be a member of the folder: ask its administrator to add you (Share menu).") });
         _share.TextChanged += (_, _) => { if (_name.Text.Length == 0 || _name.Tag is true) { _name.Text = Path.GetFileName(_share.Text.TrimEnd('\\', '/')); _name.Tag = true; } };
         _name.KeyPress += (_, _) => _name.Tag = false;
+        if (share is not null) _share.Text = share;
     }
 
     public FolderLink? Link { get; private set; }
@@ -151,12 +159,22 @@ internal sealed class CreateFolderDialog : SimpleDialog
     private readonly ComboBox _service = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
     private ServiceDirectory? _services;
 
-    public CreateFolderDialog(AgentConfig config) : base(T("Créer un dossier sécurisé", "Create a secure folder"), T("Créer", "Create"))
+    private readonly string? _existing;
+
+    /// <param name="parent">Emplacement choisi d'avance (clic droit de l'Explorateur).</param>
+    /// <param name="existing">Dossier ordinaire à chiffrer sur place : il devient le dossier Algosafe (son contenu est chiffré ensuite).</param>
+    public CreateFolderDialog(AgentConfig config, string? parent = null, string? existing = null)
+        : base(existing is null ? T("Créer un dossier sécurisé", "Create a secure folder") : T("Chiffrer un dossier existant", "Encrypt an existing folder"),
+               existing is null ? T("Créer", "Create") : T("Chiffrer", "Encrypt"))
     {
         _config = config;
+        _existing = existing is null ? null : Path.GetFullPath(existing).TrimEnd('\\', '/');
         var first = config.Folders.FirstOrDefault()?.SharePath;
-        if (first is not null) _parent.Text = ShareLayout.Parent(first);
-        AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent, Browse(_parent, T("Emplacement du nouveau dossier sur le partage", "Location of the new folder on the share")));
+        if (_existing is not null) { _parent.Text = ShareLayout.Parent(_existing); _name.Text = Path.GetFileName(_existing); _parent.ReadOnly = _name.ReadOnly = true; }
+        else if (parent is not null) _parent.Text = parent;
+        else if (first is not null) _parent.Text = ShareLayout.Parent(first);
+        if (_existing is not null) AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent);
+        else AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent, Browse(_parent, T("Emplacement du nouveau dossier sur le partage", "Location of the new folder on the share")));
         AddRow(T("Nom du dossier :", "Folder name:"), _name);
         AddFull(_serviceKind);
         AddRow(T("Service :", "Service:"), _service);
@@ -210,7 +228,12 @@ internal sealed class CreateFolderDialog : SimpleDialog
         var name = _name.Text.Trim();
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException(T("Nom de dossier invalide.", "Invalid folder name."));
         var folder = Path.Combine(Path.GetFullPath(_parent.Text.Trim()), name);
-        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException(T("Un dossier non vide porte déjà ce nom.", "A non-empty folder already has this name."));
+        if (_existing is not null)
+        {
+            var survey = Core.Sync.FolderImport.Inspect(_existing);
+            if (survey.Blockers.Count > 0) throw new InvalidOperationException(string.Join("\n", survey.Blockers));
+        }
+        else if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException(T("Un dossier non vide porte déjà ce nom.", "A non-empty folder already has this name."));
         var identities = ShareLayout.Identities(_config, folder);
         var protector = PcIdentity.For(identities);
         if (identities.Find(protector.CurrentUserSid) is null)
