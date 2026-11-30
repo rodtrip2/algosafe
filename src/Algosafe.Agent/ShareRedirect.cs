@@ -195,26 +195,6 @@ internal static class ShareRedirect
         finally { Marshal.FinalReleaseComObject(link); }
     }
 
-    /// <summary>Raccourci sans liste d'éléments ni LinkInfo : seulement la variable (diagnostic des essais).</summary>
-    internal static byte[] BuildBareLink(string target)
-    {
-        using var ms = new MemoryStream();
-        using var w = new BinaryWriter(ms);
-        w.Write(0x4C);
-        w.Write(new Guid("00021401-0000-0000-C000-000000000046").ToByteArray());
-        w.Write(0x00000200 | 0x00000080);
-        w.Write(0x10);
-        w.Write(0L); w.Write(0L); w.Write(0L);
-        w.Write(0); w.Write(0); w.Write(1);
-        w.Write((short)0); w.Write((short)0); w.Write(0); w.Write(0);
-        w.Write(0x314);
-        w.Write(unchecked((int)ExpSzSignature));
-        var ansi = new byte[260]; Encoding.ASCII.GetBytes(target, 0, Math.Min(target.Length, 259), ansi, 0); w.Write(ansi);
-        var unicode = new byte[520]; Encoding.Unicode.GetBytes(target, 0, Math.Min(target.Length, 259), unicode, 0); w.Write(unicode);
-        w.Write(0);
-        return ms.ToArray();
-    }
-
     private const uint HasExpSz = 0x00000200, ExpSzSignature = 0xA0000001;
 
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("45E2B4AE-B1C3-11D0-B92F-00A0C90312E1")]
