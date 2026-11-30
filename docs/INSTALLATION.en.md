@@ -28,6 +28,7 @@ directory, `--empreinte` = fingerprint, `--sortie` = output); the tool's message
   .algosafe-services\        department list, signed by the departments manager
   .algosafe-parc\            fleet settings, signed by an installer (optional, section 6)
   .algosafe-postes\          agents' presence records (approximate, nameless; section 6)
+                             (the agent marks these four folders "hidden": nothing secret, but no need to see them)
   algosafe\mises-a-jour\     signed versions of the agent (optional, section 6)
   Accounting\                one encrypted folder per department or team
   Personal - Smith\          personal folders
@@ -44,6 +45,9 @@ algosafe recuperation creer --nom "Departments manager" --sortie E:\keys
 
 The 48-digit paper code is shown **only once**: it is printed or copied by hand, then locked away.
 Only the `.pub.json` file is passed around; the `.prive.json` file stays on the holder's USB key.
+
+Without the command line: Algosafe icon menu, "Departments and managers…", "Create my recovery key…".
+The same window creates the department list (section 4), adds departments and appoints their managers.
 
 ## 4. Department list (departments manager designated by the person deploying)
 
