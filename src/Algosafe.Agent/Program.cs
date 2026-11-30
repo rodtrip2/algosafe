@@ -456,6 +456,7 @@ internal sealed partial class TrayApp : IDisposable
         Startup.EnsureStartMenuShortcut(_log);
         Installer.RefreshUninstallEntry(_log);
         ExplorerMenu.Refresh(_log);
+        NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
         _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
@@ -710,12 +711,39 @@ internal sealed partial class TrayApp : IDisposable
         try { _config.Save(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglages non enregistrés : " + ex.Message); }
     }
 
+    private SearchForm? _search;
+
+    /// <summary>Recherche par nom dans les dossiers du poste (une seule fenêtre à la fois).</summary>
+    private void ShowSearch()
+    {
+        if (_search is { IsDisposed: false }) { _search.Activate(); return; }
+        List<FolderAgent> Agents() { lock (_agents) return _agents.ToList(); }
+        _search = new SearchForm(
+            () => Agents().Select(a => (Folder: a.Name, Root: a.LocalPath)).ToList(),
+            q => Agents().SelectMany(a => a.SearchContent(q).Select(h =>
+            {
+                var rel = h.Name.Replace('/', Path.DirectorySeparatorChar);
+                return new NameSearch.Hit(a.Name, Path.Combine(a.LocalPath, rel), rel, false, InContent: true);
+            })).ToList(),
+            () =>
+            {
+                var agents = Agents();
+                int pending = agents.Where(a => !a.Paranoid).Sum(a => a.IndexPending);
+                var parts = new List<string>();
+                if (pending > 0) parts.Add(T($"Index du contenu en préparation : {pending} fichier(s) pas encore lu(s).", $"Content index being built: {pending} file(s) not read yet."));
+                if (agents.Any(a => a.Paranoid)) parts.Add(T("Dossiers en mode parano : noms seulement.", "Paranoid folders: names only."));
+                return string.Join("  ", parts);
+            });
+        _search.Show();
+    }
+
     private void Refresh()
     {
         var menu = new ContextMenuStrip();
         Theme.Apply(menu);
         menu.Items.Add(new ToolStripMenuItem($"Algosafe {Program.ShortVersion}") { Enabled = false });
         menu.Items.Add(new ToolStripMenuItem(T("Ouvrir le tableau de bord", "Open the dashboard"), null, (_, _) => ShowDashboard()) { Font = Theme.Bold });
+        menu.Items.Add(new ToolStripMenuItem(T("Rechercher dans Algosafe…", "Search in Algosafe…"), null, (_, _) => ShowSearch()));
         menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
         {

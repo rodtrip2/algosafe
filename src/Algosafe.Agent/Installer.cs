@@ -110,6 +110,8 @@ internal static class Installer
         say(T("Lancement automatique : retiré.", "Automatic start: removed."));
         ExplorerMenu.Unregister();
         say(T("Clic droit de l'Explorateur : retiré.", "Explorer right-click: removed."));
+        try { NavigationPane.Unregister(); say(T("Volet de navigation de l'Explorateur : entrée « Algosafe » retirée.", "Explorer navigation pane: \"Algosafe\" entry removed.")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { say(T("Entrée du volet de navigation : ", "Navigation pane entry: ") + ex.Message); }
         Startup.RemoveShortcuts(say);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         if (!IsInstalledCopy && Directory.Exists(InstallDir))

@@ -21,6 +21,32 @@ public class ExplorerTests
     }
 
     [Fact]
+    public void NavigationPaneEntryFollowsTheLocalFolderAndIsRemoved()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = @"Software\AlgosafeEssais\" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            Assert.Null(NavigationPane.RegisteredTarget(root));
+            NavigationPane.Register(@"C:\Users\essai\Documents\Algosafe", @"C:\programme\algosafe-agent.exe,0", root);
+            Assert.Equal(@"C:\Users\essai\Documents\Algosafe", NavigationPane.RegisteredTarget(root));
+            var id = NavigationPane.Clsid.ToString("B").ToUpperInvariant();
+            using (var cls = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{root}\Classes\CLSID\{id}"))
+                Assert.Equal(1, cls!.GetValue("System.IsPinnedToNameSpaceTree"));
+            using (var hide = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{root}\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"))
+                Assert.Equal(1, hide!.GetValue(id));
+
+            NavigationPane.Register(@"D:\Algosafe", @"C:\programme\algosafe-agent.exe,0", root); // dossier local déplacé
+            Assert.Equal(@"D:\Algosafe", NavigationPane.RegisteredTarget(root));
+
+            NavigationPane.Unregister(root);
+            Assert.Null(NavigationPane.RegisteredTarget(root));
+            using (var cls = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{root}\Classes\CLSID\{id}")) Assert.Null(cls);
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(root, throwOnMissingSubKey: false); }
+    }
+
+    [Fact]
     public void FolderIconIsSetWithoutTouchingSomeoneElsesDesktopIni()
     {
         if (!OperatingSystem.IsWindows()) return;

@@ -29,7 +29,13 @@ public sealed record FolderLink(string SharePath, string LocalName)
     public string MirrorPath => Path.Combine(AgentConfig.AppData, "copie-chiffree", (FolderId ?? Guid.Empty).ToString());
 
     /// <summary>Efface la copie chiffrée (dossier retiré du poste, désinstallation).</summary>
-    public void DeleteMirror() { try { EncryptedMirror.Delete(MirrorPath); } catch (IOException) { } }
+    public void DeleteMirror() { try { EncryptedMirror.Delete(MirrorPath); } catch (IOException) { } DeleteIndex(); }
+
+    /// <summary>Index de recherche dans le contenu, chiffré, sur ce poste seulement (jamais en mode parano).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string IndexPath => Path.Combine(AgentConfig.AppData, "index", (FolderId ?? Guid.Empty) + ".idx");
+
+    public bool DeleteIndex() => Algosafe.Core.Search.ContentIndex.Delete(IndexPath);
 
     /// <summary>Limite effective (null : sans limite).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public TimeSpan? OfflineLimit => OfflineDays switch { null => SyncEngine.OfflineLimit, 0 => null, var d => TimeSpan.FromDays(d.Value) };
@@ -327,7 +333,7 @@ internal sealed class FolderAgent : IDisposable
         _ = Task.Run(() => People.Learn(_identities));
         _servicesPath = config.Services
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
-        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log);
+        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log) { NoContentIndex = () => _link.Paranoid };
 
         try { OpenFolder(); }
         catch (Exception ex) when (ex is IOException && link.FolderId is not null)
@@ -346,6 +352,7 @@ internal sealed class FolderAgent : IDisposable
         _log("Connexion de la racine Cloud Files");
         _root.Connect();
         _log("Racine connectée");
+        _ = Task.Run(ApplyContentIndexing);
 
         _debounce = new System.Threading.Timer(_ => SyncFromTimer(), null, Timeout.Infinite, Timeout.Infinite);
         _timer = new System.Threading.Timer(_ => SyncFromTimer(), null, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
@@ -371,7 +378,116 @@ internal sealed class FolderAgent : IDisposable
     public bool Paranoid
     {
         get => _link.Paranoid;
-        set { _link.Paranoid = value; if (_engine is not null) _engine.Paranoid = value; }
+        set
+        {
+            bool changed = _link.Paranoid != value;
+            _link.Paranoid = value;
+            if (_engine is not null) _engine.Paranoid = value;
+            if (changed) _ = Task.Run(ApplyContentIndexing);
+            if (value) DropIndex();
+        }
+    }
+
+    // ---------- Recherche dans le contenu ----------
+
+    private readonly object _indexLock = new();
+    private Algosafe.Core.Search.ContentIndex? _index;
+    private int _indexing;
+    private readonly CancellationTokenSource _indexStop = new();
+    /// <summary>Lecture par passage : la suite au passage suivant (une minute plus tard), pour ne pas encombrer le réseau.</summary>
+    private const long IndexBytesPerPass = 256L << 20;
+
+    /// <summary>Fichiers pas encore lus par l'index (0 : index à jour).</summary>
+    public int IndexPending { get; private set; }
+
+    /// <summary>Fichiers dont le contenu contient tous les mots (rien en mode parano : pas d'index).</summary>
+    public List<Algosafe.Core.Search.ContentIndex.Hit> SearchContent(string query) =>
+        Paranoid ? [] : LoadIndex()?.Search(query) ?? [];
+
+    private Algosafe.Core.Search.ContentIndex? LoadIndex()
+    {
+        lock (_indexLock)
+        {
+            if (_index is null && _link.FolderId is { } id && !Paranoid)
+            {
+                try { _index = Algosafe.Core.Search.ContentIndex.Open(_link.IndexPath, id, _protector); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+                { _log("Index de recherche indisponible : " + ex.Message); }
+            }
+            return _index;
+        }
+    }
+
+    /// <summary>Mode parano, ou accès perdu : l'index est effacé du poste.</summary>
+    private void DropIndex()
+    {
+        lock (_indexLock) _index = null;
+        IndexPending = 0;
+        if (_link.DeleteIndex()) _log("Index de recherche dans le contenu effacé de ce poste.");
+    }
+
+    /// <summary>Après un passage réussi : met l'index à jour en arrière-plan (fichiers nouveaux ou modifiés seulement).</summary>
+    private void ScheduleIndexing()
+    {
+        if (Paranoid) { if (File.Exists(_link.IndexPath)) DropIndex(); return; }
+        if (_folder is null || Interlocked.Exchange(ref _indexing, 1) == 1) return;
+        var folder = _folder;
+        _ = Task.Run(() =>
+        {
+            try { IndexPass(folder); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
+            { _log("Index de recherche non mis à jour : " + ex.Message); }
+            finally { Interlocked.Exchange(ref _indexing, 0); }
+        });
+    }
+
+    private void IndexPass(SecureFolder folder)
+    {
+        var index = LoadIndex();
+        if (index is null) return;
+        List<Algosafe.Core.Search.ContentIndex.Source> files;
+        lock (_syncLock) files = folder.List().Select(e => new Algosafe.Core.Search.ContentIndex.Source(e.FileId, e.Name, e.VersionTag, e.Length)).ToList();
+        Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        try
+        {
+            var result = index.Update(files, id =>
+            {
+                // Un fichier à la fois sous le verrou de synchronisation : un passage n'attend jamais plus d'un fichier.
+                lock (_syncLock)
+                {
+                    if (Paranoid || _folder != folder) throw new OperationCanceledException();
+                    var plain = new MemoryStream();
+                    folder.DecryptTo(id, plain);
+                    plain.Position = 0;
+                    return plain;
+                }
+            }, IndexBytesPerPass, _indexStop.Token);
+            IndexPending = result.Remaining;
+            if (Paranoid) { DropIndex(); return; }
+            if (result.Changed)
+            {
+                index.Save(_link.IndexPath);
+                if (result.Indexed > 0)
+                    _log($"Index de recherche : {result.Indexed} fichier(s) lu(s)" + (result.Remaining > 0 ? $", {result.Remaining} restant(s)." : "."));
+            }
+        }
+        finally { Thread.CurrentThread.Priority = ThreadPriority.Normal; }
+    }
+
+    /// <summary>
+    /// Mode parano : contenu exclu de l'index de Windows Search (les noms restent cherchables) ; sinon, indexation rétablie.
+    /// </summary>
+    private void ApplyContentIndexing()
+    {
+        try
+        {
+            int n;
+            lock (_syncLock) n = _view.ApplyContentIndexing();
+            if (n > 0) _log(Paranoid ? $"Mode parano : contenu de {n} élément(s) exclu de l'index de recherche de Windows (noms toujours cherchables)."
+                : $"Indexation du contenu par Windows rétablie pour {n} élément(s).");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglage de l'indexation impossible : " + ex.Message); }
     }
 
     /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>
@@ -670,6 +786,7 @@ internal sealed class FolderAgent : IDisposable
             CheckPlainFiles();
             CheckBackupAge();
             PurgeTrash();
+            ScheduleIndexing();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
                 _log(Line(a));
             foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
@@ -700,6 +817,7 @@ internal sealed class FolderAgent : IDisposable
             HasProblem = true;
             LastStatus = T("vous n'êtes plus membre", "you are no longer a member");
             _log("Synchronisation impossible : " + ex.Message);
+            DropIndex();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -866,6 +984,7 @@ internal sealed class FolderAgent : IDisposable
 
     public void Dispose()
     {
+        _indexStop.Cancel();
         _timer.Dispose();
         _debounce.Dispose();
         _localWatcher.Dispose();
