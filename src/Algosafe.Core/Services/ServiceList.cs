@@ -92,6 +92,19 @@ public static class ServiceRules
         return record with { Signatures = record.Signatures.Append(new ServiceSignature(sid, key.Sign(record.SignedBytes()))).ToList() };
     }
 
+    /// <summary>
+    /// Clé de signature d'une personne, lue dans l'annuaire : l'empreinte vérifiée de vive voix (8 caractères au moins)
+    /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
+    /// </summary>
+    public static byte[] VerifiedKey(IdentityStore store, string sid, string spokenFingerprint)
+    {
+        var record = store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.", "This person has no Algosafe key yet: they must first open \"My fingerprint\" in their agent."));
+        if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
+        if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint))
+            throw new UnauthorizedAccessException(T("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire. Ne continuez pas : une clé a pu être substituée.", "The fingerprint read does not match this person's key in the directory. Do not continue: a key may have been substituted."));
+        return record.PublicKey;
+    }
+
     // ---------- Modifications courantes ----------
 
     public static ServiceListRecord AddService(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)

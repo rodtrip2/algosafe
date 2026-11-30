@@ -71,6 +71,16 @@ public sealed class IdentityStore(string directory)
         return list.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
+    /// <summary>SID des comptes du domaine qui ont une fiche dans l'annuaire (ils ont déjà une clé Algosafe).</summary>
+    public IReadOnlyList<string> ListDomainSids()
+    {
+        if (!System.IO.Directory.Exists(Directory)) return [];
+        return System.IO.Directory.EnumerateFiles(Directory, "S-1-*.json")
+            .Select(Path.GetFileNameWithoutExtension).OfType<string>()
+            .Where(s => s.All(c => char.IsAsciiDigit(c) || c is '-' or 'S'))
+            .Order(StringComparer.Ordinal).ToList();
+    }
+
     public IdentityRecord? Find(string sid)
     {
         var path = PathFor(sid);

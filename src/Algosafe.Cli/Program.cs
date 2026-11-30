@@ -944,15 +944,7 @@ public static class Program
     /// Clé de signature d'un cadre, lue dans l'annuaire : l'empreinte vérifiée de vive voix (--empreinte, 8 caractères au moins)
     /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
     /// </summary>
-    private static byte[] VerifiedKey(Args a, string sid)
-    {
-        var record = ServiceIdentities(a).Find(sid) ?? throw new InvalidOperationException(T($"{sid} n'a pas encore de clé de signature dans l'annuaire.", $"{sid} has no signing key in the directory yet."));
-        var given = new string(a.Require("empreinte").Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
-        var actual = Convert.ToHexString(Algosafe.Core.Signing.SigningPublicKey.FingerprintOf(record.PublicKey));
-        if (given.Length < 8 || !actual.StartsWith(given, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException(T($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(record.PublicKey)} : elle ne correspond pas à celle donnée.", $"The fingerprint of {sid} in the directory is {Fingerprint(record.PublicKey)}: it does not match the one given."));
-        return record.PublicKey;
-    }
+    private static byte[] VerifiedKey(Args a, string sid) => ServiceRules.VerifiedKey(ServiceIdentities(a), sid, a.Require("empreinte"));
 
     private static int CreateServices(Args a)
     {

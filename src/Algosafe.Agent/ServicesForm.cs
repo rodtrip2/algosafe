@@ -1,0 +1,435 @@
+using Algosafe.Core.Keys;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Services;
+using static Algosafe.Core.Text.Lang;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// « Services et responsables… » : la liste des services signée (qui est responsable des services, responsable de chaque
+/// service, membres), visible par tous. Le responsable des services ajoute des services, change leurs responsables,
+/// transmet son rôle et règle la clé de dernier recours ; un responsable de service gère les membres de son service.
+/// Chaque modification est une nouvelle version signée, vérifiée par tous les agents (mêmes règles que l'outil).
+/// </summary>
+internal sealed class ServicesForm : SectionForm
+{
+    private readonly string _path;
+    private readonly IdentityStore _store;
+    private readonly string _mySid;
+    private ServiceDirectory? _services;
+    private readonly ListBox _list;
+
+    public ServicesForm(string path, IdentityStore store, string mySid)
+        : base(T("Algosafe — services et responsables", "Algosafe — departments and managers"), new Size(860, 560))
+    {
+        _path = path;
+        _store = store;
+        _mySid = mySid;
+        People.Learn(store);
+        _list = Theme.List(S(30));
+        _list.DoubleClick += (_, _) => Members();
+        Reload();
+    }
+
+    private ServiceListRecord? Listing => _services?.Current;
+    private bool IsPole => Listing?.PoleSid == _mySid;
+    private ServiceEntry? Selected => _list.SelectedIndex >= 0 && Listing is { } c ? c.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ElementAt(_list.SelectedIndex) : null;
+
+    /// <summary>Relit la liste sur le partage et reconstruit les sections.</summary>
+    private void Reload(string? keep = null)
+    {
+        _services = ServiceDirectory.Exists(_path) ? ServiceDirectory.LoadPinned(_path, PinStore.Default()) : null;
+        ClearSections(bottomToo: true);
+        int width = S(520);
+        if (Listing is not { } l)
+        {
+            var intro = Stack(Theme.Card(T("Aucune liste des services sur ce partage", "No department list on this share"), width + S(28),
+                Theme.Label(T("La liste des services dit qui peut récupérer les dossiers de chaque service : le responsable du service et le responsable des services. " +
+                              "Sans elle, chaque créateur de dossier donne lui-même les clés de récupération, et seuls les dossiers personnels sont simples à créer.",
+                              "The department list says who can recover each department's folders: the department manager and the departments manager. " +
+                              "Without it, each folder creator gives the recovery keys themselves, and only personal folders are simple to create."), Theme.Muted, maxWidth: width),
+                Theme.Label(T("La personne qui la crée devient responsable des services. Il lui faut d'abord sa clé de récupération (bouton en bas à gauche).",
+                              "The person who creates it becomes the departments manager. They first need their recovery key (button at the bottom left)."), maxWidth: width),
+                Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
+            AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
+            AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+            Select(0);
+            return;
+        }
+
+        var myRoles = new List<string>();
+        if (IsPole) myRoles.Add(T("responsable des services", "departments manager"));
+        foreach (var s in l.Services.Where(s => s.CadreSid == _mySid)) myRoles.Add(T($"responsable du service « {s.Name} »", $"manager of the \"{s.Name}\" department"));
+        foreach (var s in l.Services.Where(s => s.Members.Contains(_mySid))) myRoles.Add(T($"membre du service « {s.Name} »", $"member of the \"{s.Name}\" department"));
+        var fp = new TextBox { ReadOnly = true, Width = width, Font = new Font(FontFamily.GenericMonospace, 10f), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background,
+            Text = FleetFingerprintDialog.Format(Convert.ToHexString(_services!.Versions[0].Hash())) };
+        var cards = new List<Control>
+        {
+            Theme.Card(T("Votre rôle", "Your role"), width + S(28), Theme.Label(myRoles.Count == 0 ? T("Aucun rôle dans la liste des services.", "No role in the department list.") : Capitalize(string.Join(", ", myRoles)) + ".", maxWidth: width)),
+            Theme.Card(T("Responsable des services", "Departments manager"), width + S(28),
+                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : ""), font: Theme.Bold, maxWidth: width),
+                Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
+                Theme.Label(T($"Clé de récupération : « {l.PoleRecovery.Label} »", $"Recovery key: \"{l.PoleRecovery.Label}\""), Theme.Muted, maxWidth: width),
+                Theme.Label(T("Désigne les responsables de service, ajoute des services, et peut récupérer les dossiers de tous les services.", "Appoints the department managers, adds departments, and can recover the folders of every department."), maxWidth: width)),
+            Theme.Card(T("Clé de dernier recours", "Last-resort key"), width + S(28),
+                Theme.Label(l.LastResort is null ? T("Aucune.", "None.") : $"« {l.LastResort.Label} »", maxWidth: width),
+                Theme.Label(T("Ouvre aussi les dossiers personnels, sur demande de la direction (procédure écrite).", "Also opens personal folders, at management's request (written procedure)."), Theme.Muted, maxWidth: width)),
+            Theme.Card(T("Empreinte de la liste", "List fingerprint"), width + S(28),
+                Theme.Label(T("À saisir à l'installation de chaque poste (« Organisation » de l'assistant, ou --empreinte).", "To enter when installing each PC (setup wizard \"Organisation\", or --empreinte)."), Theme.Muted, maxWidth: width),
+                fp, Theme.Row(Theme.Link(T("Copier", "Copy"), () => { Clipboard.SetText(fp.Text); SetStatus(T("Empreinte copiée.", "Fingerprint copied.")); }))),
+            Theme.Card(T("Version", "Version"), width + S(28), Theme.Label(T($"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm})", $"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm})"), maxWidth: width)),
+        };
+        if (SafeProposal() is { } p)
+            cards.Insert(1, Theme.Card(T("En attente d'une seconde signature", "Waiting for a second signature"), width + S(28),
+                Theme.Label(T($"{p.Change}, signée par {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Un autre responsable de service la contresigne avec « algosafe services pole ».",
+                              $"{p.Change}, signed by {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Another department manager countersigns it with \"algosafe services pole\"."), Theme.Warning, maxWidth: width)));
+        var general = Stack([.. cards]);
+        AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => general)
+        {
+            Subtitle = T("Liste signée par le responsable des services ; chaque poste la vérifie.", "List signed by the departments manager; every PC verifies it."),
+            Actions = () => IsPole
+                ? [Theme.Button(T("Transmettre mon rôle…", "Hand over my role…"), HandOver), Theme.Button(T("Clé de dernier recours…", "Last-resort key…"), LastResort)]
+                : [],
+        });
+
+        _list.Items.Clear();
+        foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
+            _list.Items.Add(T($"{s.Name} — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)"));
+        AddSection(new Section("services", Theme.Icon.People, T("Services", "Departments"), T("Services", "Departments"), () => _list)
+        {
+            Fill = true, Badge = l.Services.Count.ToString(),
+            Subtitle = T("Double-clic : membres du service. Être membre ne donne accès à aucun dossier : cela choisit le service proposé à la création d'un dossier.",
+                         "Double-click: department members. Being a member gives access to no folder: it sets the department suggested when creating a folder."),
+            Actions = () => IsPole
+                ? [Theme.Button(T("Ajouter un service…", "Add a department…"), AddService, primary: true), Theme.Button(T("Changer de responsable…", "Change manager…"), ChangeCadre), Theme.Button(T("Membres…", "Members…"), Members)]
+                : [Theme.Button(T("Membres…", "Members…"), Members)],
+        });
+        AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+        NavFooter = T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
+        Select(keep);
+    }
+
+    private ServiceListRecord? SafeProposal()
+    {
+        try { return _services?.Proposal; }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { return null; }
+    }
+
+    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
+
+    private static FlowLayoutPanel Stack(params Control[] content)
+    {
+        var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Theme.Surface, Padding = new Padding(0, 6, 0, 0) };
+        stack.Controls.AddRange(content);
+        return stack;
+    }
+
+    private void Create()
+    {
+        using var dlg = new CreateServicesDialog(People.Name(_mySid));
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Guarded(T("Liste des services créée : vous êtes responsable des services.", "Department list created: you are the departments manager."), () =>
+        {
+            var protector = PcIdentity.For(_store);
+            using var key = _store.OpenOwn(protector);
+            var created = ServiceDirectory.Create(_path, ServiceRules.Create(key, protector.CurrentUserSid, dlg.PoleRecovery!, dlg.LastResortKey));
+            PinStore.Default().SetNamed(ServiceDirectory.PinName(_path), created.Versions[0].Hash());
+            Program.Log($"[Services] Liste des services créée dans {_path}.");
+        }, "general");
+    }
+
+    /// <summary>Signe et ajoute la version suivante, préparée sur la liste relue du partage.</summary>
+    private void Sign(string done, Func<ServiceListRecord, ServiceListRecord> edit, string? keep = null) => Guarded(done, () =>
+    {
+        var services = ServiceDirectory.LoadPinned(_path, PinStore.Default());
+        var protector = PcIdentity.For(_store);
+        using var key = _store.OpenOwn(protector);
+        var next = ServiceRules.Sign(edit(services.Current), protector.CurrentUserSid, key);
+        services.Append(next);
+        Program.Log($"[Services] Version {next.Sequence} : {next.Change}");
+    }, keep);
+
+    private void Guarded(string done, Action action, string? keep)
+    {
+        try
+        {
+            action();
+            Reload(keep);
+            SetStatus(done);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                       or ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            Program.Log("[Services] " + ex);
+            try { Reload(keep); } catch (Exception) { }
+            SetStatus(ex.Message, error: true);
+        }
+    }
+
+    private void AddService()
+    {
+        using var dlg = new ServiceManagerDialog(_store, null);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Sign(T($"Service « {dlg.ServiceName} » ajouté. Les dossiers de ce service seront récupérables par {People.Name(dlg.Sid!)}.", $"Department \"{dlg.ServiceName}\" added. Its folders will be recoverable by {People.Name(dlg.Sid!)}."),
+            l => ServiceRules.AddService(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
+    }
+
+    private void ChangeCadre()
+    {
+        if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
+        using var dlg = new ServiceManagerDialog(_store, s.Name);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Sign(T($"{People.Name(dlg.Sid!)} est responsable du service « {s.Name} ». Les agents des administrateurs de dossiers appliqueront sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{s.Name}\" department. The folder administrators' agents will apply their recovery key."),
+            l => ServiceRules.ChangeCadre(l, s.Name, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
+    }
+
+    private void Members()
+    {
+        if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
+        bool canEdit = IsPole || s.CadreSid == _mySid;
+        using var dlg = new ServiceMembersDialog(s, _store, canEdit, (sid, member) =>
+        {
+            Sign(member ? T($"{People.Name(sid)} ajouté(e) au service « {s.Name} ».", $"{People.Name(sid)} added to the \"{s.Name}\" department.")
+                        : T($"{People.Name(sid)} retiré(e) du service « {s.Name} ».", $"{People.Name(sid)} removed from the \"{s.Name}\" department."),
+                l => ServiceRules.SetMember(l, s.Name, sid, member), "services");
+            return Listing?.Service(s.Name);
+        });
+        dlg.ShowDialog(this);
+    }
+
+    private void HandOver()
+    {
+        using var dlg = new ServiceManagerDialog(_store, null, pole: true);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
+                $"Hand over the departments manager role to {People.Name(dlg.Sid!)}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        Sign(T($"{People.Name(dlg.Sid!)} est maintenant responsable des services.", $"{People.Name(dlg.Sid!)} is now the departments manager."),
+            l => ServiceRules.ChangePole(l, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "general");
+    }
+
+    private void LastResort()
+    {
+        using var dlg = new LastResortDialog(Listing?.LastResort);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Sign(dlg.Key is null ? T("Clé de dernier recours retirée.", "Last-resort key removed.") : T($"Clé de dernier recours « {dlg.Key.Label} » enregistrée.", $"Last-resort key \"{dlg.Key.Label}\" saved."),
+            l => ServiceRules.SetLastResort(l, dlg.Key), "general");
+    }
+
+    /// <summary>Bouton « Parcourir… » qui choisit un fichier .pub.json.</summary>
+    internal static Button BrowsePublic(TextBox target)
+    {
+        var b = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
+        b.Click += (_, _) =>
+        {
+            using var f = new OpenFileDialog { Filter = T("Clé publique de récupération (*.pub.json)|*.pub.json|Tous les fichiers|*.*", "Recovery public key (*.pub.json)|*.pub.json|All files|*.*"), CheckFileExists = true };
+            if (f.ShowDialog() == DialogResult.OK) target.Text = f.FileName;
+        };
+        return b;
+    }
+}
+
+/// <summary>Création de la liste : clé de récupération du futur responsable des services, clé de dernier recours facultative.</summary>
+internal sealed class CreateServicesDialog : SimpleDialog
+{
+    private readonly TextBox _pole = new() { Width = 360 };
+    private readonly TextBox _lastResort = new() { Width = 360 };
+    private readonly string _me;
+
+    public CreateServicesDialog(string me) : base(T("Créer la liste des services", "Create the department list"), T("Créer", "Create"))
+    {
+        _me = me;
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = T($"Vous ({me}) deviendrez responsable des services. Choisissez votre clé publique de récupération (fichier .pub.json) ; " +
+            "si vous n'en avez pas, créez-la ici : le code papier s'affichera une seule fois.",
+            $"You ({me}) will become the departments manager. Choose your recovery public key (.pub.json file); if you have none, create it here: the paper code will be shown only once.") });
+        var create = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
+        create.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, me) is { } path) _pole.Text = path; };
+        AddRow(T("Ma clé de récupération :", "My recovery key:"), _pole, Pair(ServicesForm.BrowsePublic(_pole), create));
+        AddRow(T("Clé de dernier recours (facultatif) :", "Last-resort key (optional):"), _lastResort, ServicesForm.BrowsePublic(_lastResort));
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T("La clé de dernier recours (direction) ouvre aussi les dossiers personnels. Elle peut être ajoutée plus tard.",
+            "The last-resort key (management) also opens personal folders. It can be added later.") });
+    }
+
+    public RecoveryPublicKey? PoleRecovery { get; private set; }
+    public RecoveryPublicKey? LastResortKey { get; private set; }
+
+    internal static FlowLayoutPanel Pair(params Control[] c)
+    {
+        var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        p.Controls.AddRange(c);
+        return p;
+    }
+
+    protected override bool Accept()
+    {
+        if (_pole.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez votre clé de récupération, ou créez-la.", "Choose your recovery key, or create it."));
+        PoleRecovery = RecoveryKeyFiles.ReadPublic(_pole.Text.Trim());
+        LastResortKey = _lastResort.Text.Trim().Length == 0 ? null : RecoveryKeyFiles.ReadPublic(_lastResort.Text.Trim());
+        return true;
+    }
+}
+
+/// <summary>
+/// Responsable d'un service (nouveau service ou changement), ou nouveau responsable des services : personne choisie, empreinte lue
+/// de vive voix, et sa clé publique de récupération (fichier .pub.json qu'elle a créé sur son poste).
+/// </summary>
+internal sealed class ServiceManagerDialog : SimpleDialog
+{
+    private readonly IdentityStore _store;
+    private readonly string? _existing;
+    private readonly bool _pole;
+    private readonly TextBox _name = new() { Width = 360 };
+    private readonly PersonPicker _who;
+    private readonly TextBox _fingerprint = new() { Width = 360, CharacterCasing = CharacterCasing.Upper };
+    private readonly TextBox _recovery = new() { Width = 360 };
+
+    public ServiceManagerDialog(IdentityStore store, string? existing, bool pole = false)
+        : base(pole ? T("Nouveau responsable des services", "New departments manager") : existing is null ? T("Ajouter un service", "Add a department") : T($"Responsable du service « {existing} »", $"Manager of the \"{existing}\" department"),
+               pole ? T("Transmettre", "Hand over") : existing is null ? T("Ajouter", "Add") : T("Enregistrer", "Save"))
+    {
+        _store = store;
+        _existing = existing;
+        _pole = pole;
+        _who = new PersonPicker(store, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+        if (existing is null && !pole) AddRow(T("Nom du service :", "Department name:"), _name);
+        AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
+        AddFull(_who);
+        AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
+        AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, ServicesForm.BrowsePublic(_recovery));
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(560, 0),
+            Text = T("1. La personne lit son empreinte (« Mon empreinte » dans son agent) de vive voix ou en face à face : saisissez au moins 8 caractères.\n" +
+                     "2. Sur son poste, elle crée sa clé de récupération (« Services et responsables… » > « Créer ma clé de récupération… »), recopie le code papier et vous donne le fichier .pub.json (clé USB, partage). " +
+                     "Le fichier .prive.json et le code restent chez elle.",
+                     "1. The person reads their fingerprint (\"My fingerprint\" in their agent) aloud or face to face: enter at least 8 characters.\n" +
+                     "2. On their PC, they create their recovery key (\"Departments and managers…\" > \"Create my recovery key…\"), write down the paper code and give you the .pub.json file (USB drive, share). " +
+                     "The .prive.json file and the code stay with them."),
+        });
+    }
+
+    public string ServiceName => _existing ?? _name.Text.Trim();
+    public string? Sid { get; private set; }
+    public byte[]? SigningKey { get; private set; }
+    public RecoveryPublicKey? Recovery { get; private set; }
+
+    protected override bool Accept()
+    {
+        if (_existing is null && !_pole && ServiceName.Length == 0) throw new ArgumentException(T("Donnez un nom au service.", "Give the department a name."));
+        Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
+        SigningKey = ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
+        if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
+        Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
+        return true;
+    }
+}
+
+/// <summary>Clé de dernier recours : nouvelle clé publique, ou aucune.</summary>
+internal sealed class LastResortDialog : SimpleDialog
+{
+    private readonly TextBox _file = new() { Width = 360 };
+    private readonly CheckBox _none = new() { Text = T("Aucune clé de dernier recours", "No last-resort key"), AutoSize = true };
+
+    public LastResortDialog(RecoveryPublicKey? current) : base(T("Clé de dernier recours", "Last-resort key"), T("Enregistrer", "Save"))
+    {
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = (current is null ? T("Aucune clé actuellement.", "No key currently.") : T($"Clé actuelle : « {current.Label} ».", $"Current key: \"{current.Label}\".")) + " " +
+            T("Elle est détenue par la direction et ouvre aussi les dossiers personnels ; son usage est signalé à la personne concernée.", "It is held by management and also opens personal folders; its use is reported to the person concerned.") });
+        AddRow(T("Nouvelle clé (.pub.json) :", "New key (.pub.json):"), _file, ServicesForm.BrowsePublic(_file));
+        AddFull(_none);
+        _none.CheckedChanged += (_, _) => _file.Enabled = !_none.Checked;
+    }
+
+    public RecoveryPublicKey? Key { get; private set; }
+
+    protected override bool Accept()
+    {
+        if (_none.Checked) { Key = null; return true; }
+        if (_file.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json, ou cochez « Aucune ».", "Choose the .pub.json file, or tick \"None\"."));
+        Key = RecoveryKeyFiles.ReadPublic(_file.Text.Trim());
+        return true;
+    }
+}
+
+/// <summary>Membres d'un service (sans accès aux dossiers) : liste, ajout et retrait, chacun une version signée.</summary>
+internal sealed class ServiceMembersDialog : Form
+{
+    private readonly ListBox _list = new() { Width = 460, Height = 220, IntegralHeight = false };
+    private readonly IdentityStore _store;
+    private readonly Func<string, bool, ServiceEntry?> _change;
+    private ServiceEntry _service;
+
+    public ServiceMembersDialog(ServiceEntry service, IdentityStore store, bool canEdit, Func<string, bool, ServiceEntry?> change)
+    {
+        _service = service;
+        _store = store;
+        _change = change;
+        Text = T($"Membres du service « {service.Name} »", $"Members of the \"{service.Name}\" department");
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(460, 0), Text = T($"Responsable : {People.Name(service.CadreSid)}. Les membres ne reçoivent aucun accès : ce service leur est proposé par défaut quand ils créent un dossier.",
+            $"Manager: {People.Name(service.CadreSid)}. Members receive no access: this department is suggested by default when they create a folder.") });
+        layout.Controls.Add(_list);
+        var buttons = new FlowLayoutPanel { AutoSize = true };
+        var add = new Button { Text = T("Ajouter…", "Add…"), AutoSize = true, Enabled = canEdit };
+        var remove = new Button { Text = T("Retirer", "Remove"), AutoSize = true, Enabled = canEdit };
+        var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        buttons.Controls.AddRange([add, remove, close]);
+        layout.Controls.Add(buttons);
+        if (!canEdit) layout.Controls.Add(new Label { AutoSize = true, ForeColor = Theme.Muted, Text = T("Seuls le responsable de ce service et le responsable des services modifient les membres.", "Only this department's manager and the departments manager change the members.") });
+        Controls.Add(layout);
+        CancelButton = close;
+        add.Click += (_, _) => Add();
+        remove.Click += (_, _) => Remove();
+        Fill();
+    }
+
+    private void Fill()
+    {
+        _list.Items.Clear();
+        foreach (var m in _service.Members) _list.Items.Add(People.Name(m));
+    }
+
+    private void Add()
+    {
+        using var dlg = new PickPersonDialog(_store, T("Ajouter un membre", "Add a member"), sid => _service.Members.Contains(sid) || sid == _service.CadreSid);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Apply(dlg.Sid!, true);
+    }
+
+    private void Remove()
+    {
+        if (_list.SelectedIndex < 0) return;
+        Apply(_service.Members[_list.SelectedIndex], false);
+    }
+
+    private void Apply(string sid, bool member)
+    {
+        if (_change(sid, member) is { } updated) _service = updated;
+        Fill();
+    }
+}
+
+/// <summary>Choix d'une personne, sans empreinte (pour ce qui ne donne aucun accès, comme l'appartenance à un service).</summary>
+internal sealed class PickPersonDialog : SimpleDialog
+{
+    private readonly PersonPicker _who;
+
+    public PickPersonDialog(IdentityStore store, string title, Func<string, bool>? exclude = null) : base(title, T("Ajouter", "Add"))
+    {
+        _who = new PersonPicker(store, exclude, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+        AddFull(_who);
+    }
+
+    public string? Sid { get; private set; }
+
+    protected override bool Accept()
+    {
+        Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
+        return true;
+    }
+}
