@@ -55,6 +55,8 @@ internal static class FleetService
         {
             try { Presence.Publish(parent, record); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            // Annuaire, liste des services, parc et fiches de présence : cachés dans l'Explorateur (rien de secret, mais inutiles à voir).
+            if (Algosafe.Core.Files.TechnicalFolders.Hide(parent) is > 0 and var n) log($"[Partage] {n} dossier(s) technique(s) masqué(s) dans {parent}.");
         }
     }
 

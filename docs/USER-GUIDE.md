@@ -152,8 +152,9 @@ finds everything again.
 
 The person who creates a folder is its owner. They can designate co-administrators.
 
-- **Adding someone**: folder menu, "Share…", "Add…". You need their Windows account (or, for a
-  person without a domain, their name in the directory list) and their
+- **Adding someone**: folder menu, "Share…", "Add…". Choose the person in the list: those who already
+  have an Algosafe key come first, and once you type 2 letters (name, first name or login) the search
+  also covers the whole domain. You then need their
   **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
   Never accept it by email or chat: this check is what stops another key being slipped in in its place.
 - **Roles**: reader (read only), editor (read and modify), administrator (manages the list).
@@ -165,6 +166,22 @@ The person who creates a folder is its owner. They can designate co-administrato
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
+
+### Departments and managers
+
+Icon menu (or dashboard), "Departments and managers…": everyone sees who the departments manager is, each
+department's manager and members, and their own role.
+
+- **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),
+  hands over their own role ("Hand over my role…") and sets the last-resort key. To appoint a department manager,
+  they need that person's fingerprint, read aloud, and the `.pub.json` file of their recovery key.
+- **Department manager**: manages their department's members ("Members…"). Being a member gives access to no
+  folder: it only sets the department suggested when the person creates a folder.
+- **Create my recovery key…** (bottom left of the window): each manager creates their key on their own PC,
+  preferably on a USB drive. The paper code is shown only once; only the `.pub.json` file is given to the
+  departments manager.
+- If the share has no department list yet, the window offers to create it: the person who creates it becomes
+  the departments manager. The list fingerprint is then shown under "General", for installing the PCs.
 
 ## 3. Managers: using a recovery key
 

@@ -14,7 +14,7 @@ internal sealed class ShareForm : Form
     private readonly string _mySid;
     private readonly Action _changed;
     private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
-    private readonly Label _header = new() { Dock = DockStyle.Top, Height = 48, Padding = new Padding(8) };
+    private readonly Label _header = new() { Dock = DockStyle.Top, AutoSize = false, Padding = new Padding(8, 8, 8, 6) };
     private readonly Button _add = new() { Text = T("Ajouter…", "Add…"), AutoSize = true };
     private readonly Button _role = new() { Text = T("Changer le rôle…", "Change role…"), AutoSize = true };
     private readonly Button _remove = new() { Text = T("Retirer", "Remove"), AutoSize = true };
@@ -28,14 +28,18 @@ internal sealed class ShareForm : Form
         _mySid = mySid;
         _changed = changed;
         Text = T($"Partager « {folderName} » — Algosafe", $"Share \"{folderName}\" — Algosafe");
-        Width = 840; Height = 460;
+        // Taille voulue, ramenée à l'écran de travail (petits écrans, zoom à 125-150 %) : la fenêtre ne déborde jamais.
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = new Size(Math.Min(LogicalToDeviceUnits(840), area.Width - 16), Math.Min(LogicalToDeviceUnits(460), area.Height - 16));
+        MinimumSize = new Size(Math.Min(LogicalToDeviceUnits(520), area.Width), Math.Min(LogicalToDeviceUnits(300), area.Height));
         StartPosition = FormStartPosition.CenterScreen;
         Icon = AppIcons.Main;
         _list.Columns.Add(T("Personne", "Person"), 260);
         _list.Columns.Add(T("Rôle", "Role"), 140);
         _list.Columns.Add(T("Empreinte de sa clé", "Key fingerprint"), 280);
         _list.Columns.Add(T("Jusqu'au", "Until"), 110);
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
+        // Les boutons passent à la ligne si la fenêtre est étroite, au lieu d'être coupés.
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight, WrapContents = true };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
         buttons.Controls.AddRange([_add, _role, _expiry, _remove, _transfer, close]);
         Controls.Add(_list);
@@ -48,6 +52,8 @@ internal sealed class ShareForm : Form
         _expiry.Click += (_, _) => Guarded(ChangeExpiry);
         _transfer.Click += (_, _) => Guarded(Transfer);
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
+        _header.SizeChanged += (_, _) => FitHeader();
+        _list.Resize += (_, _) => FitColumns();
         Load += (_, _) => Guarded(Reload);
     }
 
@@ -68,7 +74,30 @@ internal sealed class ShareForm : Form
         _header.Text = (MyRole is { } r ? T($"Votre rôle : {r.ToDisplay()}.", $"Your role: {r.ToDisplay()}.") : T("Vous n'êtes plus membre de ce dossier.", "You are no longer a member of this folder."))
             + (_current.Service is null ? T(" Dossier personnel.", " Personal folder.") : T($" Service : {_current.Service}.", $" Service: {_current.Service}."))
             + T($"\nRécupération possible par : {recovery}.", $"\nCan be recovered by: {recovery}.");
+        FitHeader();
         UpdateButtons();
+    }
+
+    /// <summary>Hauteur de l'en-tête d'après son texte, qui passe à la ligne selon la largeur de la fenêtre.</summary>
+    private void FitHeader()
+    {
+        int width = Math.Max(50, _header.Width - _header.Padding.Horizontal);
+        var text = TextRenderer.MeasureText(_header.Text.Length == 0 ? " " : _header.Text, _header.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak);
+        int height = text.Height + _header.Padding.Vertical + 2;
+        if (_header.Height != height) _header.Height = height;
+    }
+
+    /// <summary>Colonnes à la largeur de la liste : l'empreinte reste lisible, la colonne « Personne » prend le reste.</summary>
+    private void FitColumns()
+    {
+        int w = _list.ClientSize.Width;
+        if (w <= 0 || _list.Columns.Count < 4) return;
+        int role = LogicalToDeviceUnits(120), until = LogicalToDeviceUnits(90);
+        int fingerprint = Math.Min(LogicalToDeviceUnits(330), Math.Max(LogicalToDeviceUnits(160), (w - role - until) / 2));
+        _list.Columns[1].Width = role;
+        _list.Columns[2].Width = fingerprint;
+        _list.Columns[3].Width = until;
+        _list.Columns[0].Width = Math.Max(LogicalToDeviceUnits(120), w - role - fingerprint - until - 4);
     }
 
     private void UpdateButtons()
@@ -173,20 +202,16 @@ internal sealed class ShareForm : Form
     }
 }
 
-/// <summary>Ajout d'un membre : compte, empreinte lue par la personne (jamais affichée ici), rôle.</summary>
+/// <summary>Ajout d'un membre : personne choisie dans la liste (annuaire du partage, Active Directory), empreinte lue par la personne (jamais affichée ici), rôle.</summary>
 internal sealed class AddMemberDialog : Form
 {
     private readonly FolderAccess _access;
-    private readonly RadioButton _domainKind = new() { Text = T("Compte du domaine (nom ou DOMAINE\\nom) :", "Domain account (name or DOMAIN\\name):"), AutoSize = true, Anchor = AnchorStyles.Left, Checked = true };
-    private readonly TextBox _account = new() { Width = 300 };
-    private readonly RadioButton _offDomainKind = new() { Text = T("Personne sans domaine (annuaire) :", "Person without a domain (directory):"), AutoSize = true, Anchor = AnchorStyles.Left };
-    private readonly ComboBox _person = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
-    private readonly List<IdentityRecord> _people;
+    private readonly PersonPicker _picker;
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
     private readonly ComboBox _role = RoleDialog.RoleBox(Role.Reader);
     private readonly CheckBox _temporary = new() { Text = T("Accès temporaire, jusqu'au :", "Temporary access, until:"), AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, Enabled = false, MinDate = DateTime.Today, Value = DateTime.Today.AddMonths(1) };
-    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(460, 0) };
+    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
 
     public AddMemberDialog(FolderAccess access)
     {
@@ -198,52 +223,41 @@ internal sealed class AddMemberDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(12);
+        var current = access.Current;
+        // Sur un poste hors domaine, seules les personnes sans domaine peuvent être ajoutées.
+        _picker = new PersonPicker(access.Identities, sid => current.Member(sid) is not null,
+            domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+        _picker.SelectionChanged += () => _status.Text = "";
+        _picker.Chosen += () => _fingerprint.Focus();
         var ok = new Button { Text = T("Ajouter", "Add"), AutoSize = true };
         var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
         var layout = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
-        _people = access.OffDomainCandidates().ToList();
-        People.Learn(_people);
-        foreach (var p in _people) _person.Items.Add($"{p.Name} ({p.Sid[..10]}…)");
-        if (_people.Count > 0) _person.SelectedIndex = 0;
-        // Sur un poste hors domaine, seules les personnes sans domaine peuvent être ajoutées.
-        bool domain = !PcIdentity.HasOffDomainIdentity;
-        _domainKind.Enabled = _account.Enabled = domain;
-        _offDomainKind.Checked = !domain;
-        bool offDomainAllowed = PcIdentity.OffDomainAllowed;
-        _offDomainKind.Enabled = offDomainAllowed && _people.Count > 0;
-        _offDomainKind.Visible = _person.Visible = offDomainAllowed;
-        _person.Enabled = !domain && _people.Count > 0;
-        _domainKind.CheckedChanged += (_, _) => { _account.Enabled = _domainKind.Checked; _person.Enabled = !_domainKind.Checked; };
-        var top = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
-        top.Controls.Add(_domainKind, 0, 0);
-        top.Controls.Add(_account, 1, 0);
-        top.Controls.Add(_offDomainKind, 0, 1);
-        top.Controls.Add(_person, 1, 1);
-        layout.Controls.Add(top, 0, 0);
-        layout.SetColumnSpan(top, 2);
-        layout.Controls.Add(new Label { Text = T("Empreinte lue par la personne :", "Fingerprint read by the person:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
-        layout.Controls.Add(_fingerprint, 1, 1);
-        layout.Controls.Add(new Label { Text = T("Rôle :", "Role:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
-        layout.Controls.Add(_role, 1, 2);
-        layout.Controls.Add(_temporary, 0, 3);
-        layout.Controls.Add(_until, 1, 3);
+        layout.Controls.Add(new Label { Text = T("Personne :", "Person:"), AutoSize = true, Font = new Font(Font, FontStyle.Bold) }, 0, 0);
+        layout.SetColumnSpan(layout.GetControlFromPosition(0, 0)!, 2);
+        layout.Controls.Add(_picker, 0, 1);
+        layout.SetColumnSpan(_picker, 2);
+        layout.Controls.Add(new Label { Text = T("Empreinte lue par la personne :", "Fingerprint read by the person:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        layout.Controls.Add(_fingerprint, 1, 2);
+        layout.Controls.Add(new Label { Text = T("Rôle :", "Role:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+        layout.Controls.Add(_role, 1, 3);
+        layout.Controls.Add(_temporary, 0, 4);
+        layout.Controls.Add(_until, 1, 4);
         _temporary.CheckedChanged += (_, _) => _until.Enabled = _temporary.Checked;
-        layout.Controls.Add(new Label
+        var help = new Label
         {
-            AutoSize = true, MaximumSize = new Size(460, 0),
+            AutoSize = true, MaximumSize = new Size(520, 0),
             Text = T("Demandez à la personne d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
                    "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel.",
                    "Ask the person to open the Algosafe icon menu > \"My fingerprint\" and to read you, aloud " +
-                   "or face to face, at least the first 8 characters. Do not copy it from an email.") +
-                   (_people.Count == 0 ? "" : T("\nUne personne sans domaine apparaît ici dès qu'elle a ouvert un dossier de ce partage, ou qu'elle a publié sa fiche dans l'annuaire.",
-                   "\nA person without a domain appears here once they have opened a folder on this share, or published their record in the directory.")),
-        }, 0, 4);
-        layout.SetColumnSpan(layout.GetControlFromPosition(0, 4)!, 2);
-        layout.Controls.Add(_status, 0, 5);
+                   "or face to face, at least the first 8 characters. Do not copy it from an email."),
+        };
+        layout.Controls.Add(help, 0, 5);
+        layout.SetColumnSpan(help, 2);
+        layout.Controls.Add(_status, 0, 6);
         layout.SetColumnSpan(_status, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
-        layout.Controls.Add(buttons, 0, 6);
+        layout.Controls.Add(buttons, 0, 7);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -258,17 +272,14 @@ internal sealed class AddMemberDialog : Form
 
     private new void Validate()
     {
-        if (_offDomainKind.Checked)
+        Sid = _picker.ResolveSid();
+        if (Sid is null)
         {
-            if (_person.SelectedIndex < 0) { _status.Text = T("Choisissez une personne de l'annuaire.", "Choose a person from the directory."); return; }
-            Sid = _people[_person.SelectedIndex].Sid;
+            _status.Text = _picker.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain.");
+            return;
         }
-        else
-        {
-            Sid = ShareForm.SidOf(_account.Text);
-            if (Sid is null) { _status.Text = T("Compte introuvable dans le domaine.", "Account not found in the domain."); return; }
-        }
-        if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.", "This person has no Algosafe key yet: they must first open \"My fingerprint\" in their agent."); return; }
+        if (_access.Current.Member(Sid) is not null) { _status.Text = T("Cette personne est déjà membre du dossier.", "This person is already a member of the folder."); return; }
+        if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord installer Algosafe et ouvrir « Mon empreinte ».", "This person has no Algosafe key yet: they must first install Algosafe and open \"My fingerprint\"."); return; }
         if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < 8) { _status.Text = T("Saisissez au moins 8 caractères de l'empreinte.", "Enter at least 8 characters of the fingerprint."); return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = T("Un co-administrateur ne peut pas avoir d'accès temporaire.", "A co-administrator cannot have temporary access."); return; }
         DialogResult = DialogResult.OK;
