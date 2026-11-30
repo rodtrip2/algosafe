@@ -1257,8 +1257,16 @@ internal sealed partial class TrayApp : IDisposable
         if (e.Mode == Microsoft.Win32.PowerModes.Suspend) PurgeParanoid("mise en veille");
     }
 
+    private bool _disposed;
+
+    /// <summary>
+    /// Arrête tout. Appelé par « Quitter » (ou après une mise à jour) puis encore à la sortie de <c>RunTray</c> :
+    /// le second appel ne fait rien.
+    /// </summary>
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _explorer.Dispose();
