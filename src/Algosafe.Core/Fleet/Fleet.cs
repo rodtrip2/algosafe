@@ -44,6 +44,13 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? FolderIcon { get; init; }
 
+    /// <summary>
+    /// Dossier du partage « transparent » (0.9.0) : ouvert dans l'Explorateur, il affiche la copie en clair du poste
+    /// (raccourci de dossier de Windows posé sur le partage). Absent du JSON quand chacun choisit.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShareRedirect { get; init; }
+
     /// <summary>Variantes d'icône de dossier connues.</summary>
     public static readonly IReadOnlyList<string> FolderIcons = ["a", "b", "c", "d"];
 
@@ -54,7 +61,7 @@ public sealed record FleetSettings(
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon };
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon, ShareRedirect = over.ShareRedirect ?? ShareRedirect };
 
     public bool IsEmpty => this == None;
 
@@ -74,6 +81,7 @@ public sealed record FleetSettings(
         if (AutoStart is { } a) parts.Add(a ? T("démarrage automatique oui", "automatic start on") : T("démarrage automatique non", "automatic start off"));
         if (PersonalFolders is { } pf) parts.Add(pf ? T("dossier personnel autorisé", "personal folder allowed") : T("dossier personnel interdit", "personal folder forbidden"));
         if (FolderIcon is { } fi) parts.Add(T($"icône des dossiers {fi.ToUpperInvariant()}", $"folder icon {fi.ToUpperInvariant()}"));
+        if (ShareRedirect is { } sr) parts.Add(sr ? T("dossier du partage transparent oui", "transparent share folder on") : T("dossier du partage transparent non", "transparent share folder off"));
         if (SharedAccount is { } sh) parts.Add(sh ? T("compte partagé", "shared account") : T("compte individuel", "individual account"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }

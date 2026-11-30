@@ -1,0 +1,118 @@
+namespace Algosafe.Agent.Tests;
+
+/// <summary>Dossier du partage « transparent » : jonction locale, raccourci de dossier, zone intranet (CI Windows).</summary>
+public class ShareRedirectTests
+{
+    private static string TempDir(string prefix)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void Clean(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+        File.SetAttributes(dir, FileAttributes.Directory);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
+    public void JunctionPointsToTheLocalCopyAndIsRetargeted()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = TempDir("algosafe-jonction-");
+        try
+        {
+            var first = Directory.CreateDirectory(Path.Combine(root, "copie 1")).FullName;
+            var second = Directory.CreateDirectory(Path.Combine(root, "copie 2")).FullName;
+            File.WriteAllText(Path.Combine(first, "essai.txt"), "un");
+            File.WriteAllText(Path.Combine(second, "essai.txt"), "deux");
+            var junction = Path.Combine(root, "liens", Guid.NewGuid().ToString());
+
+            ShareRedirect.EnsureJunction(junction, first);
+            Assert.True(new DirectoryInfo(junction).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            Assert.Equal("un", File.ReadAllText(Path.Combine(junction, "essai.txt")));
+            ShareRedirect.EnsureJunction(junction, first); // déjà en place
+
+            ShareRedirect.EnsureJunction(junction, second);
+            Assert.Equal("deux", File.ReadAllText(Path.Combine(junction, "essai.txt")));
+            Assert.True(File.Exists(Path.Combine(first, "essai.txt"))); // l'ancienne cible n'est pas touchée
+
+            Directory.Delete(junction);
+            Assert.True(File.Exists(Path.Combine(second, "essai.txt")));
+        }
+        finally { Directory.Delete(root, recursive: true); } // une jonction est supprimée sans suivre sa cible
+    }
+
+    [Fact]
+    public void LinkKeepsTheVariableAndResolvesForWhoeverOpensIt()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        // Une variable propre à l'essai joue le rôle de %LOCALAPPDATA% : sa valeur change entre l'écriture et la lecture,
+        // comme d'un compte à l'autre.
+        const string variable = "ALGOSAFE_ESSAI_LIEN";
+        var writer = TempDir("algosafe-compte-a-");
+        var reader = TempDir("algosafe-compte-b-");
+        var dir = TempDir("algosafe-lnk-");
+        try
+        {
+            var lnk = Path.Combine(dir, "target.lnk");
+            Environment.SetEnvironmentVariable(variable, writer);
+            ShareRedirect.WriteLink(lnk, $"%{variable}%");
+            Assert.Equal($"%{variable}%", ShareRedirect.ReadRawTarget(lnk));
+            Assert.DoesNotContain(Path.GetFileName(writer), ShareRedirect.ReadRawTarget(lnk)!);
+
+            Environment.SetEnvironmentVariable(variable, reader);
+            // Windows développe la variable pour le compte qui ouvre (ici, la nouvelle valeur) à la résolution du raccourci.
+            Assert.Equal(Path.GetFullPath(reader).TrimEnd('\\'), Path.GetFullPath(ShareRedirect.ResolveTarget(lnk)).TrimEnd('\\'), ignoreCase: true);
+        }
+        finally { Environment.SetEnvironmentVariable(variable, null); Clean(dir); Directory.Delete(writer); Directory.Delete(reader); }
+    }
+
+    [Fact]
+    public void ShareFolderBecomesAFolderShortcutAndBackWithoutTouchingSomeoneElsesDesktopIni()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var share = TempDir("algosafe-partage-");
+        try
+        {
+            var id = Guid.NewGuid();
+            Assert.True(ShareRedirect.ApplyToShare(share, id));
+            var ini = File.ReadAllText(Path.Combine(share, "desktop.ini"));
+            Assert.Contains("CLSID2=" + ShareRedirect.FolderShortcutClsid, ini);
+            Assert.Contains(FolderIcon.IconReference, ini);
+            var lnk = Path.Combine(share, "target.lnk");
+            Assert.True(File.GetAttributes(lnk).HasFlag(FileAttributes.Hidden));
+            Assert.Equal(ShareRedirect.TargetReference(id), ShareRedirect.ReadRawTarget(lnk));
+            Assert.True(File.GetAttributes(share).HasFlag(FileAttributes.ReadOnly));
+            Assert.True(ShareRedirect.ApplyToShare(share, id)); // déjà en place
+
+            // « icone-partage non » ne casse pas un dossier transparent.
+            FolderIcon.RemoveFromShares([share], _ => { });
+            Assert.True(File.Exists(Path.Combine(share, "desktop.ini")));
+
+            ShareRedirect.RemoveFromShare(share);
+            Assert.False(File.Exists(lnk));
+            if (File.Exists(Path.Combine(share, "desktop.ini")))
+                Assert.DoesNotContain("CLSID2", File.ReadAllText(Path.Combine(share, "desktop.ini")));
+
+            FolderIcon.Remove(share);
+            File.WriteAllText(Path.Combine(share, "desktop.ini"), "[.ShellClassInfo]\r\nIconResource=C:\\icone-perso.ico,0\r\n");
+            Assert.False(ShareRedirect.ApplyToShare(share, id));
+            ShareRedirect.RemoveFromShare(share);
+            Assert.Contains("icone-perso", File.ReadAllText(Path.Combine(share, "desktop.ini")));
+        }
+        finally { Clean(share); }
+    }
+
+    [Fact]
+    public void ServerIsReadFromTheSharePath()
+    {
+        Assert.Equal("192.168.0.10", ShareRedirect.ServerOf(@"\\192.168.0.10\Bureautique\Services\Dossier"));
+        Assert.Equal("srv-fichiers", ShareRedirect.ServerOf(@"\\srv-fichiers\partage"));
+        Assert.Null(ShareRedirect.ServerOf(@"C:\Users\essai\Algosafe"));
+        Assert.Null(ShareRedirect.ServerOf(@"\\?\C:\essai"));
+    }
+}
