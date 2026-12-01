@@ -206,7 +206,7 @@ internal sealed partial class TrayApp
                     Theme.Link(T("Restaurer…", "Restore…"), () => RestoreBackupDialog.Run(this, _app._config, () => Agents.FirstOrDefault()?.Protector))),
                 Theme.Card(T("Version", "Version"), tile,
                     Theme.Label(Program.ShortVersion, font: Theme.Bold),
-                    Theme.Link(T("Rechercher une mise à jour", "Check for updates"), () => Task.Run(async () => { _app._updates.CheckNow(); await _app._releases.CheckAsync(manual: true); }))),
+                    Theme.Link(T("Rechercher une mise à jour", "Check for updates"), _app.CheckForUpdates)),
                 Theme.Card(T("Mon identité", "My identity"), tile,
                     Theme.Label(PcIdentity.HasOffDomainIdentity ? T("Sans domaine", "Without a domain") : T("Compte du domaine", "Domain account"), font: Theme.Bold),
                     Theme.Link(T("Voir mon empreinte", "Show my fingerprint"), _app.ShowMyFingerprint)));

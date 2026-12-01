@@ -82,27 +82,41 @@ internal sealed class UpdateService : IDisposable
         return string.IsNullOrWhiteSpace(config.PublisherKey) ? null : Convert.FromBase64String(config.PublisherKey);
     }
 
-    public void CheckNow()
+    /// <summary>
+    /// Regarde le dossier des mises à jour du partage et installe une version plus récente signée. Renvoie une phrase
+    /// lisible sur le résultat (à jour, désactivé, refusé, erreur), montrée quand la recherche est lancée à la main.
+    /// </summary>
+    public string CheckNow()
     {
-        if (_updatesDir == "" || Interlocked.Exchange(ref _running, 1) == 1) return;
+        if (_updatesDir == "") return T("Partage : aucun dossier des mises à jour (aucun dossier Algosafe sur un partage).", "Share: no updates folder (no Algosafe folder on a share).");
+        if (Interlocked.Exchange(ref _running, 1) == 1) return T("Partage : une vérification est déjà en cours.", "Share: a check is already running.");
         try
         {
-            if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) return; // désactivé par l'installateur pour ce poste
+            if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) // désactivé par l'installateur pour ce poste
+                return T("Partage : les mises à jour automatiques de ce poste sont désactivées par l'installateur du parc.", "Share: automatic updates for this PC are turned off by the fleet installer.");
+            if (!Directory.Exists(_updatesDir))
+                return T($"Partage : dossier des mises à jour introuvable ou injoignable ({_updatesDir}).", $"Share: updates folder not found or unreachable ({_updatesDir}).");
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
-            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, _log, _publisherKey);
-            if (manifest is null) return;
+            string? refused = null;
+            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _publisherKey);
+            if (manifest is null)
+                return refused is not null
+                    ? T("Partage : ", "Share: ") + refused
+                    : T($"Partage : aucune version plus récente dans {_updatesDir}.", $"Share: no newer version in {_updatesDir}.");
             if (!IsUserWritable(installDir))
             {
                 _log($"Version {manifest.Version} disponible, mais l'agent est installé hors du profil ({installDir}) : mise à jour manuelle.");
-                return;
+                return T($"Partage : version {manifest.Version} disponible, mais l'agent est installé hors du profil ({installDir}) : mise à jour manuelle.", $"Share: version {manifest.Version} available, but the agent is installed outside the profile ({installDir}): manual update.");
             }
             _log($"Version {manifest.Version} disponible : vérification des fichiers.");
             var staged = Updater.Stage(_updatesDir, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"));
             InstallStaged(staged, manifest);
+            return T($"Partage : version {manifest.Version} installée, l'agent redémarre.", $"Share: version {manifest.Version} installed, the agent restarts.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or FormatException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or FormatException or InvalidOperationException)
         {
             _log("Vérification impossible : " + ex.Message);
+            return T("Partage : vérification impossible : ", "Share: check failed: ") + ex.Message;
         }
         finally { Interlocked.Exchange(ref _running, 0); }
     }
