@@ -257,7 +257,7 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
 
 Une clé de récupération sert quand plus personne ne peut ouvrir un dossier : membre absent longtemps, compte
 supprimé, poste remplacé. Chaque utilisation est **signalée aux administrateurs du dossier** par un avis signé
-que personne ne peut effacer ni fabriquer.
+que personne ne peut fabriquer.
 
 Procédure :
 
@@ -270,6 +270,11 @@ Procédure :
 4. Remettez le fichier à la personne autorisée, puis effacez la copie déchiffrée.
 5. Si le dossier doit continuer à vivre, demandez à un administrateur d'ajouter la nouvelle personne plutôt que
    de répéter la récupération.
+
+L'avis est déposé sur le partage, ou dans la copie elle-même pour une sauvegarde sur disque USB. **Limite** : une
+récupération faite sur une autre copie du dossier, hors ligne (copie du serveur, ancienne sauvegarde), ne peut prévenir
+personne. Une copie du dossier est donc aussi sensible que la clé de récupération : gardez la trace écrite de l'étape 1
+dans tous les cas.
 
 Ne communiquez jamais votre code papier, même à l'informatique. Si vous pensez qu'il a été vu, prévenez le cadre
 de pôle : il remplace votre clé, et l'ancienne n'ouvre pas les fichiers écrits ensuite.

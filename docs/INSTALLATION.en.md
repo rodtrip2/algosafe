@@ -12,7 +12,9 @@ directory, `--empreinte` = fingerprint, `--sortie` = output); the tool's message
 
 - Windows 10 (1709 or later) or Windows 11 PCs.
 - **With** an Active Directory **domain**: KDS root key (used by DPAPI-NG); Windows Server 2012 or later
-  domain controllers. Domain accounts are recognized directly.
+  domain controllers. Domain accounts are recognized directly. Note: the KDS root key lets a domain administrator
+  open the DPAPI-NG envelopes of every account, hence every folder, without a recovery notice (see the limits in the
+  README); protect those accounts accordingly.
 - **Without a domain**: nothing to prepare; each person creates their Algosafe identity the first time the agent starts
   (section 5a). Domain and no-domain people can be mixed in the same folder.
 - A network share where users can read and write. NTFS permissions remain useful, but a
@@ -33,6 +35,23 @@ directory, `--empreinte` = fingerprint, `--sortie` = output); the tool's message
   Accounting\                one encrypted folder per department or team
   Personal - Smith\          personal folders
 ```
+
+### Recommended NTFS permissions
+
+Signatures protect the content even when the share's permissions are too broad. These permissions further limit what
+a malicious account can **erase, replace or block**. They are optional: for the server administrator to set, if they can.
+
+| Location | Recommended permissions | Why |
+|---|---|---|
+| `.algosafe-annuaire\` | Users: read, and **create files** on this folder only; CREATOR OWNER: full control on files | Everyone drops their own record without being able to rewrite a colleague's. The agent already removes others' right to modify the record it creates, but only if it is allowed to change permissions. |
+| `.algosafe-services\` | Write: departments manager and department managers (replacement proposal); read for everyone else | A list replaced by someone else is refused by the PCs, but it would block changes of recovery keys. |
+| `.algosafe-parc\` | Write: installers only; read for everyone else | Same reason, for the settings and the updates. |
+| `algosafe\mises-a-jour\` | Write: the people who approve updates (installer, otherwise managers); read for everyone else | A version dropped by someone else is refused (signature), but the folder could be emptied. |
+| `<folder>\.algosafe\journal\` | Members: read, **create files**; deny "Delete" and "Write data" on existing files | A journal entry is never changed or erased. PCs already put back a deleted entry, but the deny avoids having to. The "Repair the key journal…" repair (diverged journal) moves entries: the server administrator then has to lift this deny for the time of the repair. |
+
+The rest of a folder (`.sec`, subfolders, `.algosafe\versions`, `corbeille`, `ouverts`, `activite`, `tmp`) must stay
+readable and writable for members who modify files. For readers, an administrator's agent sets a write deny by
+itself when it can.
 
 ## 3. Recovery keys (once, offline)
 
