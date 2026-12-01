@@ -23,7 +23,21 @@ public sealed record ServiceEntry(string Name, string CadreSid, byte[] CadreSign
     public IReadOnlyList<string>? SharedMembers { get; init; }
 
     public bool IsShared(string sid) => SharedMembers?.Contains(sid) == true;
+
+    /// <summary>
+    /// Pôle de rattachement (0.15.0) : son responsable de pôle récupère les dossiers du service à la place du responsable
+    /// des services, et peut gérer le service. Absent du JSON pour un service sans pôle (mêmes octets qu'avant).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Pole { get; init; }
 }
+
+/// <summary>
+/// Un pôle (0.15.0) : regroupe des services sous un responsable de pôle (cadre de pôle), désigné par le responsable des
+/// services. Le responsable de pôle ajoute des services à son pôle, change leurs responsables et leurs membres, et récupère
+/// leurs dossiers ; il ne touche ni aux autres pôles, ni aux services sans pôle, ni au haut de la liste.
+/// </summary>
+public sealed record PoleEntry(string Name, string CadreSid, byte[] CadreSigningKey, RecoveryPublicKey CadreRecovery);
 
 /// <summary>Signature d'une entrée de la liste des services.</summary>
 public sealed record ServiceSignature(string Sid, byte[] Signature);
@@ -49,6 +63,27 @@ public sealed record ServiceListRecord(
     public ServiceEntry? Service(string? name) =>
         name is null ? null : Services.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Pôles (0.15.0), absents du JSON quand il n'y en a aucun : les versions déjà signées gardent exactement les mêmes octets ;
+    /// un agent plus ancien refuse une version qui les utilise (sa signature ne se vérifie plus sans ce champ).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PoleEntry>? Poles { get; init; }
+
+    public IReadOnlyList<PoleEntry> PoleList => Poles ?? [];
+
+    public PoleEntry? PoleNamed(string? name) =>
+        name is null ? null : PoleList.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Pôle d'un service, ou null s'il dépend directement du responsable des services.</summary>
+    public PoleEntry? PoleOf(ServiceEntry s) => PoleNamed(s.Pole);
+
+    /// <summary>Pôles dont le compte est responsable.</summary>
+    public IEnumerable<PoleEntry> PolesManagedBy(string sid) => PoleList.Where(p => p.CadreSid == sid);
+
+    /// <summary>Le compte peut-il gérer ce service (responsable des services, ou responsable de son pôle) ?</summary>
+    public bool CanManage(string sid, ServiceEntry s) => sid == PoleSid || PoleOf(s)?.CadreSid == sid;
+
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static ServiceListRecord FromJson(byte[] json) =>
         JsonSerializer.Deserialize<ServiceListRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Liste des services vide.", "Empty department list."));
@@ -56,14 +91,14 @@ public sealed record ServiceListRecord(
     public byte[] Hash() => Primitives.Sha256(ToJson());
 
     /// <summary>
-    /// Clés de récupération attendues pour un dossier de ce service : responsable de service, responsable des services,
-    /// et clé de dernier recours si elle existe. Null si le service est inconnu.
+    /// Clés de récupération attendues pour un dossier de ce service : responsable de service, responsable de son pôle (ou
+    /// responsable des services si le service n'a pas de pôle), et clé de dernier recours si elle existe. Null si le service est inconnu.
     /// </summary>
     public IReadOnlyList<RecoveryPublicKey>? RecoveryFor(string service)
     {
         var s = Service(service);
         if (s is null) return null;
-        var keys = new List<RecoveryPublicKey> { s.CadreRecovery, PoleRecovery };
+        var keys = new List<RecoveryPublicKey> { s.CadreRecovery, PoleOf(s)?.CadreRecovery ?? PoleRecovery };
         if (LastResort is not null) keys.Add(LastResort);
         return keys;
     }
@@ -123,13 +158,14 @@ public static class ServiceRules
 
     // ---------- Modifications courantes ----------
 
-    public static ServiceListRecord AddService(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
+    public static ServiceListRecord AddService(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery, string? pole = null)
     {
+        var p = pole is null ? null : current.PoleNamed(pole) ?? throw new ArgumentException(T($"Pôle inconnu : {pole}.", $"Unknown pole: {pole}."));
         if (current.Service(name) is not null) throw new InvalidOperationException(T($"Le service « {name} » existe déjà.", $"The department \"{name}\" already exists."));
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException(T("Nom de service vide.", "Empty department name."));
-        return Next(current, $"Service « {name} » ajouté", c => c with
+        return Next(current, p is null ? $"Service « {name} » ajouté" : $"Service « {name} » ajouté au pôle « {p.Name} »", c => c with
         {
-            Services = c.Services.Append(new ServiceEntry(name.Trim(), cadreSid, cadreSigningKey, cadreRecovery, [])).ToList(),
+            Services = c.Services.Append(new ServiceEntry(name.Trim(), cadreSid, cadreSigningKey, cadreRecovery, []) { Pole = p?.Name }).ToList(),
         });
     }
 
@@ -179,8 +215,53 @@ public static class ServiceRules
 
     private static void RequireCanBeShared(ServiceListRecord r, string sid)
     {
-        if (sid == r.PoleSid || r.Services.Any(s => s.CadreSid == sid))
+        if (sid == r.PoleSid || r.Services.Any(s => s.CadreSid == sid) || r.PoleList.Any(p => p.CadreSid == sid))
             throw new InvalidOperationException(T("Un responsable ne peut pas être un identifiant partagé : ce rôle doit désigner une personne.", "A manager cannot be a shared account: this role must designate a person."));
+    }
+
+    // ---------- Pôles (0.15.0) ----------
+
+    /// <summary>Nouveau pôle et son responsable (responsable des services seulement).</summary>
+    public static ServiceListRecord AddPole(ServiceListRecord current, string name, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException(T("Nom de pôle vide.", "Empty pole name."));
+        if (current.PoleNamed(name.Trim()) is not null) throw new InvalidOperationException(T($"Le pôle « {name} » existe déjà.", $"The pole \"{name}\" already exists."));
+        return Next(current, $"Pôle « {name.Trim()} » ajouté", c => c with
+        {
+            Poles = c.PoleList.Append(new PoleEntry(name.Trim(), cadreSid, cadreSigningKey, cadreRecovery)).ToList(),
+        });
+    }
+
+    /// <summary>Nouveau responsable d'un pôle (responsable des services seulement) ; les dossiers de ses services seront ré-emballés.</summary>
+    public static ServiceListRecord ChangePoleManager(ServiceListRecord current, string pole, string cadreSid, byte[] cadreSigningKey, RecoveryPublicKey cadreRecovery)
+    {
+        var p = current.PoleNamed(pole) ?? throw new ArgumentException(T($"Pôle inconnu : {pole}.", $"Unknown pole: {pole}."));
+        return Next(current, $"Nouveau responsable de pôle pour « {p.Name} »", c => c with
+        {
+            Poles = c.PoleList.Select(x => x.Name == p.Name ? x with { CadreSid = cadreSid, CadreSigningKey = cadreSigningKey, CadreRecovery = cadreRecovery } : x).ToList(),
+        });
+    }
+
+    /// <summary>Retire un pôle sans service (responsable des services seulement).</summary>
+    public static ServiceListRecord RemovePole(ServiceListRecord current, string pole)
+    {
+        var p = current.PoleNamed(pole) ?? throw new ArgumentException(T($"Pôle inconnu : {pole}.", $"Unknown pole: {pole}."));
+        if (current.Services.Any(s => s.Pole == p.Name))
+            throw new InvalidOperationException(T("Ce pôle a encore des services : rattachez-les d'abord à un autre pôle.", "This pole still has departments: attach them to another pole first."));
+        var rest = current.PoleList.Where(x => x.Name != p.Name).ToList();
+        return Next(current, $"Pôle « {p.Name} » retiré", c => c with { Poles = rest.Count == 0 ? null : rest });
+    }
+
+    /// <summary>Rattache un service à un pôle, ou le rend directement dépendant du responsable des services (null).</summary>
+    public static ServiceListRecord SetServicePole(ServiceListRecord current, string service, string? pole)
+    {
+        var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
+        var p = pole is null ? null : current.PoleNamed(pole) ?? throw new ArgumentException(T($"Pôle inconnu : {pole}.", $"Unknown pole: {pole}."));
+        if (s.Pole == p?.Name) throw new InvalidOperationException(T("Le service est déjà rattaché à ce pôle.", "The department is already attached to this pole."));
+        return Next(current, p is null ? $"Service « {s.Name} » sans pôle" : $"Service « {s.Name} » rattaché au pôle « {p.Name} »", c => c with
+        {
+            Services = c.Services.Select(x => x.Name == s.Name ? x with { Pole = p?.Name } : x).ToList(),
+        });
     }
 
     /// <summary>Passation du rôle de responsable des services (signée par le responsable des services sortant, ou par deux responsables de service si sa clé est perdue).</summary>
@@ -214,9 +295,17 @@ public static class ServiceRules
         Require(signers.Count > 0, "Aucune signature valide.");
         if (signers.Contains(previous.PoleSid)) return; // le responsable des services peut tout modifier
 
+        bool samePoles = Same(next.Poles, previous.Poles);
+        var managers = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid) || previous.PoleList.Any(p => p.CadreSid == sid)).ToHashSet();
+        bool poleOnly = Same(next.Services, previous.Services) && Same(next.LastResort, previous.LastResort) && samePoles;
+        if (managers.Count >= 2 && poleOnly && next.PoleSid != previous.PoleSid) return; // clé du responsable des services perdue
+
+        // Un responsable de pôle : les services de son pôle seulement (ajout, responsable, membres), sans les en sortir.
+        if (samePoles && SamePole(next, previous) && Same(next.LastResort, previous.LastResort))
+            foreach (var pole in previous.PoleList.Where(p => signers.Contains(p.CadreSid)))
+                if (OnlyPoleServicesChanged(previous, next, pole.Name)) return;
+
         var cadres = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid)).ToHashSet();
-        bool poleOnly = Same(next.Services, previous.Services) && Same(next.LastResort, previous.LastResort);
-        if (cadres.Count >= 2 && poleOnly && next.PoleSid != previous.PoleSid) return; // clé de pôle perdue
 
         // Un responsable de service : seulement les membres de son service.
         foreach (var sid in cadres)
@@ -226,13 +315,27 @@ public static class ServiceRules
                 var before = previous.Service(s.Name);
                 return before is not null && before.CadreSid == sid ? s with { Members = before.Members, SharedMembers = before.SharedMembers } : s;
             }).ToList();
-            if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort)) return;
+            if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort) && samePoles) return;
         }
         throw new InvalidDataException(T("Modification de la liste des services non autorisée pour ses signataires.", "Change to the department list not allowed for its signers."));
     }
 
     private static byte[]? KeyIn(ServiceListRecord r, string sid) =>
-        sid == r.PoleSid ? r.PoleSigningKey : r.Services.FirstOrDefault(s => s.CadreSid == sid)?.CadreSigningKey;
+        sid == r.PoleSid ? r.PoleSigningKey
+            : r.PoleList.FirstOrDefault(p => p.CadreSid == sid)?.CadreSigningKey ?? r.Services.FirstOrDefault(s => s.CadreSid == sid)?.CadreSigningKey;
+
+    /// <summary>Aucun service retiré ; seuls changent (ou s'ajoutent) des services du pôle, qui y restent.</summary>
+    private static bool OnlyPoleServicesChanged(ServiceListRecord previous, ServiceListRecord next, string pole)
+    {
+        if (previous.Services.Any(p => next.Service(p.Name) is null)) return false;
+        foreach (var s in next.Services)
+        {
+            var before = previous.Service(s.Name);
+            if (before is null || before.Pole == pole) { if (s.Pole != pole) return false; }
+            else if (!Same(s, before)) return false;
+        }
+        return true;
+    }
 
     private static HashSet<string> ValidSigners(ServiceListRecord r, Func<string, byte[]?> keyOf)
     {
@@ -247,8 +350,13 @@ public static class ServiceRules
         Require(r.Services.All(s => s.Members.Distinct().Count() == s.Members.Count), "Membre en double dans un service.");
         Require(r.Services.All(s => s.SharedMembers is null || (s.SharedMembers.Count > 0 && s.SharedMembers.Distinct().Count() == s.SharedMembers.Count
             && s.SharedMembers.All(m => s.Members.Contains(m)))), T("Identifiant partagé invalide dans un service.", "Invalid shared account in a department."));
+        Require(r.Poles is null || r.Poles.Count > 0, "Liste de pôles vide.");
+        Require(r.PoleList.Select(p => p.Name.ToUpperInvariant()).Distinct().Count() == r.PoleList.Count, "Pôle en double.");
+        Require(r.PoleList.All(p => !string.IsNullOrWhiteSpace(p.Name)), "Nom de pôle vide.");
+        Require(r.Services.All(s => s.Pole is null || r.PoleList.Any(p => p.Name == s.Pole)),
+            T("Service rattaché à un pôle inconnu.", "Department attached to an unknown pole."));
         var shared = r.SharedAccounts().ToHashSet();
-        Require(!shared.Contains(r.PoleSid) && !r.Services.Any(s => shared.Contains(s.CadreSid)),
+        Require(!shared.Contains(r.PoleSid) && !r.Services.Any(s => shared.Contains(s.CadreSid)) && !r.PoleList.Any(p => shared.Contains(p.CadreSid)),
             T("Un responsable ne peut pas être un identifiant partagé.", "A manager cannot be a shared account."));
     }
 

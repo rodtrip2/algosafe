@@ -167,4 +167,83 @@ public class ServiceListTests
         Assert.DoesNotContain("serviceListSequence", System.Text.Encoding.UTF8.GetString(genesis.ToJson()));
         FolderKeys.VerifyGenesis(FolderKeyRecord.FromJson(genesis.ToJson()));
     }
+
+    // ---------- Pôles (0.15.0) ----------
+
+    [Fact]
+    public void PolesAreAbsentFromTheJsonUntilUsed()
+    {
+        using var w = new World();
+        var json = System.Text.Encoding.UTF8.GetString(w.Dir.Current.ToJson());
+        Assert.DoesNotContain("\"poles\"", json);
+        Assert.DoesNotContain("\"pole\"", json);
+    }
+
+    [Fact]
+    public void PoleManagerRecoversAndManagesOnlyTheDepartmentsOfTheirPole()
+    {
+        using var w = new World();
+        using var poleCadre = new User("S-1-5-21-9-9-9-600");
+        using var c = new User("S-1-5-21-9-9-9-601");
+        var poleKey = Fake("Cadre de pôle");
+        var cadreC = Fake("Cadre C");
+
+        // Seul le responsable des services crée un pôle et y rattache un service.
+        Assert.Throws<InvalidDataException>(() => w.Sign(w.A, ServiceRules.AddPole(w.Dir.Current, "Médecine", poleCadre.Sid, poleCadre.Key.PublicKey, poleKey)));
+        w.Sign(w.PoleUser, ServiceRules.AddPole(w.Dir.Current, "Médecine", poleCadre.Sid, poleCadre.Key.PublicKey, poleKey));
+        w.Sign(w.PoleUser, ServiceRules.SetServicePole(w.Dir.Current, "Cardiologie", "médecine"));
+        Assert.Equal("Médecine", w.Dir.Current.Service("Cardiologie")!.Pole);
+
+        // Récupération : responsable du service + responsable du pôle (au lieu du responsable des services) + dernier recours.
+        Assert.Equal(["Cadre A", "Cadre de pôle", "Responsable de service"], w.Dir.Current.RecoveryFor("Cardiologie")!.Select(r => r.Label).ToArray());
+        Assert.Equal(["Cadre B", "Responsable des services", "Responsable de service"], w.Dir.Current.RecoveryFor("Pneumologie")!.Select(r => r.Label).ToArray());
+
+        // Le responsable de pôle : ajoute un service à son pôle, change son responsable et ses membres.
+        w.Sign(poleCadre, ServiceRules.AddService(w.Dir.Current, "Gériatrie", c.Sid, c.Key.PublicKey, cadreC, "Médecine"));
+        w.Sign(poleCadre, ServiceRules.ChangeCadre(w.Dir.Current, "Cardiologie", c.Sid, c.Key.PublicKey, cadreC));
+        w.Sign(poleCadre, ServiceRules.SetMember(w.Dir.Current, "Gériatrie", w.Nurse.Sid, true));
+
+        // … mais rien en dehors : service sans pôle, service hors pôle, sortie du pôle, pôles, haut de la liste.
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.AddService(w.Dir.Current, "Urgences", c.Sid, c.Key.PublicKey, cadreC)));
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.SetMember(w.Dir.Current, "Pneumologie", w.Nurse.Sid, true)));
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.SetServicePole(w.Dir.Current, "Gériatrie", null)));
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.AddPole(w.Dir.Current, "Chirurgie", c.Sid, c.Key.PublicKey, cadreC)));
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.SetLastResort(w.Dir.Current, null)));
+
+        // Relu depuis le partage avec l'empreinte d'origine : tout se vérifie.
+        var loaded = ServiceDirectory.Load(w.Dir.Path, w.Dir.Versions[0].Hash());
+        Assert.Equal(2, loaded.Current.Services.Count(s => s.Pole == "Médecine"));
+    }
+
+    [Fact]
+    public void PoleManagerChangeAndRemovalAreReservedToTheDepartmentsManager()
+    {
+        using var w = new World();
+        using var poleCadre = new User("S-1-5-21-9-9-9-600");
+        using var other = new User("S-1-5-21-9-9-9-602");
+        w.Sign(w.PoleUser, ServiceRules.AddPole(w.Dir.Current, "Médecine", poleCadre.Sid, poleCadre.Key.PublicKey, Fake("Cadre de pôle")));
+        w.Sign(w.PoleUser, ServiceRules.SetServicePole(w.Dir.Current, "Cardiologie", "Médecine"));
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.ChangePoleManager(w.Dir.Current, "Médecine", other.Sid, other.Key.PublicKey, Fake("Autre"))));
+        Assert.Throws<InvalidOperationException>(() => ServiceRules.RemovePole(w.Dir.Current, "Médecine"));
+        w.Sign(w.PoleUser, ServiceRules.ChangePoleManager(w.Dir.Current, "Médecine", other.Sid, other.Key.PublicKey, Fake("Autre")));
+        Assert.Equal("Autre", w.Dir.Current.RecoveryFor("Cardiologie")![1].Label);
+        // L'ancien responsable de pôle ne signe plus rien.
+        Assert.Throws<InvalidDataException>(() => w.Sign(poleCadre, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, true)));
+        w.Sign(w.PoleUser, ServiceRules.SetServicePole(w.Dir.Current, "Cardiologie", null));
+        w.Sign(w.PoleUser, ServiceRules.RemovePole(w.Dir.Current, "Médecine"));
+        Assert.Null(w.Dir.Current.Poles);
+        Assert.DoesNotContain("\"poles\"", System.Text.Encoding.UTF8.GetString(w.Dir.Current.ToJson()));
+    }
+
+    [Fact]
+    public void DepartmentCannotPointToAnUnknownPole()
+    {
+        using var w = new World();
+        // Refusé dès la préparation, et par toute vérification (même chemin : CheckShape).
+        Assert.Throws<InvalidDataException>(() => ServiceRules.Next(w.Dir.Current, "rattachement forgé", c => c with
+        {
+            Services = c.Services.Select(s => s.Name == "Cardiologie" ? s with { Pole = "Fantôme" } : s).ToList(),
+        }));
+        Assert.Throws<ArgumentException>(() => ServiceRules.AddService(w.Dir.Current, "Urgences", w.A.Sid, w.A.Key.PublicKey, CadreA, "Fantôme"));
+    }
 }
