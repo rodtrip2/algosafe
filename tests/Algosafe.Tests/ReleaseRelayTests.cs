@@ -91,9 +91,11 @@ public class ReleaseRelayTests
 
         // L'éditeur ne signe pas une version dont un fichier ne correspond pas au manifeste.
         Assert.Throws<InvalidDataException>(() => ReleaseRelay.SignPublished(DownloadedRelease(tampered: true), editor));
-        // Il télécharge la version, vérifie et signe le manifeste, puis le remet sur la page GitHub.
-        var dir = DownloadedRelease();
+        // Une seule commande sur son poste : téléchargement de la version, vérification, signature (puis envoi sur GitHub).
+        var dir = Path.Combine(TestData.TempDir(), "v0.3.0");
+        await ReleaseRelay.DownloadForSigning(release, dir, Download);
         ReleaseRelay.SignPublished(dir, editor);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.DownloadForSigning(Release("v0.4.0"), TestData.TempDir(), Download));
         var signedServer = new Dictionary<string, byte[]>(Server) { ["https://example.invalid/manifeste.json"] = File.ReadAllBytes(Path.Combine(dir, "manifeste.json")) };
         Task<byte[]> SignedDownload(Uri u) => Task.FromResult(signedServer[u.ToString()]);
         var manifest = await ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), SignedDownload, editor.PublicKey);

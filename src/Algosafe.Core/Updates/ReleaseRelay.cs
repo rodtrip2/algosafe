@@ -26,6 +26,31 @@ public static class ReleaseRelay
 {
     public static readonly Uri LatestRelease = new("https://api.github.com/repos/rodtrip2/algosafe/releases/latest");
 
+    /// <summary>Adresse de l'API GitHub pour une version donnée (étiquette vX.Y.Z).</summary>
+    public static Uri ReleaseByTag(string tag) => new($"https://api.github.com/repos/rodtrip2/algosafe/releases/tags/{Uri.EscapeDataString(tag)}");
+
+    /// <summary>
+    /// Sur le poste de l'éditeur : télécharge dans <paramref name="dir"/> le manifeste de la CI et les fichiers qu'il
+    /// liste, joints à la version <paramref name="release"/>, pour <see cref="SignPublished"/>.
+    /// </summary>
+    public static async Task DownloadForSigning(PublishedRelease release, string dir, Func<Uri, Task<byte[]>> download)
+    {
+        if (!release.Assets.TryGetValue(Publisher.ManifestFile, out var url))
+            throw new InvalidDataException(T($"Pas de {Publisher.ManifestFile} joint à la version {release.Tag} (la CI n'a peut-être pas fini).", $"No {Publisher.ManifestFile} attached to version {release.Tag} (the CI may not have finished)."));
+        Directory.CreateDirectory(dir);
+        var manifestBytes = await download(url);
+        var manifest = UpdateManifest.FromJson(manifestBytes);
+        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException(T("Manifeste refusé : ", "Manifest refused: ") + problem);
+        if (!release.Tag.StartsWith('v') || manifest.ParsedVersion != System.Version.Parse(release.Tag[1..]))
+            throw new InvalidDataException(T($"Le manifeste annonce {manifest.Version}, pas {release.Tag}.", $"The manifest announces {manifest.Version}, not {release.Tag}."));
+        await File.WriteAllBytesAsync(Path.Combine(dir, Publisher.ManifestFile), manifestBytes);
+        foreach (var f in manifest.Files)
+        {
+            if (!release.Assets.TryGetValue(f.Name, out var fileUrl)) throw new InvalidDataException(T($"{f.Name} n'est pas joint à la version {release.Tag}.", $"{f.Name} is not attached to version {release.Tag}."));
+            await File.WriteAllBytesAsync(Path.Combine(dir, f.Name), await download(fileUrl));
+        }
+    }
+
     /// <summary>Manifeste signé par l'éditeur, déposé à côté du manifeste de l'installateur dans le dossier de la version.</summary>
     public const string PublisherManifestFile = "manifeste-editeur.json";
 

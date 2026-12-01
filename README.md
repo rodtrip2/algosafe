@@ -294,15 +294,16 @@ intégrée à l'agent à la compilation (ou `PublisherKey` en base64 dans `agent
 **Double signature des versions GitHub.** Dès que la clé de l'éditeur est intégrée, une version GitHub n'est annoncée
 que si son `manifeste.json` est signé par l'éditeur, et les agents du partage n'installent une version validée par un
 installateur que si le manifeste de l'éditeur (`manifeste-editeur.json`) est déposé à côté. Un compte GitHub volé ou
-une action de la CI compromise ne suffit donc plus. Après chaque version, l'éditeur télécharge les exécutables et
-`manifeste.json` dans un dossier, puis :
+une action de la CI compromise ne suffit donc plus. Après chaque version, une fois la CI terminée, une seule commande
+sur le poste de l'éditeur :
 
 ```
-algosafe publication signer D:\version-0.13.0 --cle D:\cle-publication\publication.prive.json
+algosafe publication signer v0.13.0 --cle D:\cle-publication\publication.prive.json
 ```
 
-La commande vérifie chaque fichier contre le manifeste avant de le signer ; il reste à remplacer `manifeste.json` sur
-la page GitHub de la version. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
+Elle télécharge la version depuis GitHub, vérifie chaque exécutable contre le manifeste, demande la phrase secrète,
+signe le manifeste et le remet sur la page de la version : avec `gh` s'il est installé et connecté (`gh auth login`),
+sinon avec un jeton GitHub dans `GH_TOKEN`. Sans l'un ni l'autre, elle indique le fichier signé à joindre à la main. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
 
 Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
 `algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient de la clé de l'éditeur
