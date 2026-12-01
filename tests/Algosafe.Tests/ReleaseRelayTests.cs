@@ -62,6 +62,22 @@ public class ReleaseRelayTests
     }
 
     [Fact]
+    public async Task ReleaseStillUploadingIsNotComplete()
+    {
+        // Pendant l'envoi par la CI : le manifeste est joint, l'agent est encore en cours d'envoi (état « starter »).
+        var release = ReleaseRelay.Parse("""
+            {"tag_name":"v0.3.0","body":"","assets":[
+              {"name":"manifeste.json","state":"uploaded","browser_download_url":"https://example.invalid/manifeste.json"},
+              {"name":"algosafe.exe","state":"uploaded","browser_download_url":"https://example.invalid/algosafe.exe"},
+              {"name":"algosafe-agent.exe","state":"starter","browser_download_url":"https://example.invalid/algosafe-agent.exe"}]}
+            """);
+        Assert.False(release.Assets.ContainsKey("algosafe-agent.exe"));
+        var manifest = (await ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), Download))!;
+        Assert.Equal(["algosafe-agent.exe"], ReleaseRelay.MissingFiles(release, manifest));
+        Assert.Empty(ReleaseRelay.MissingFiles(Release(), manifest));
+    }
+
+    [Fact]
     public async Task TamperedDownloadOrMismatchedTagIsRefused()
     {
         var release = Release();
