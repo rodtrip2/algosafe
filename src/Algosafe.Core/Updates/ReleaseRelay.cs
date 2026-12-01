@@ -86,9 +86,13 @@ public static class ReleaseRelay
         var assets = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("assets", out var list))
             foreach (var a in list.EnumerateArray())
+            {
+                // Fichier encore en cours d'envoi par la CI (état « starter ») : pas encore téléchargeable.
+                if (a.TryGetProperty("state", out var st) && st.GetString() != "uploaded") continue;
                 if (a.TryGetProperty("name", out var n) && a.TryGetProperty("browser_download_url", out var u)
                     && Uri.TryCreate(u.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
                     assets[n.GetString()!] = uri;
+            }
         return new PublishedRelease(root.GetProperty("tag_name").GetString() ?? "", root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "", assets);
     }
 
@@ -108,6 +112,13 @@ public static class ReleaseRelay
         if (manifest.ParsedVersion != Version.Parse(release.Tag[1..])) throw new InvalidDataException(T($"Version {release.Tag} refusée : le manifeste annonce {manifest.Version}.", $"Version {release.Tag} refused: the manifest announces {manifest.Version}."));
         return manifest.ParsedVersion > installed ? manifest : null;
     }
+
+    /// <summary>
+    /// Fichiers listés par le manifeste mais pas encore joints à la version : la CI envoie les fichiers un par un, et une
+    /// recherche faite pendant l'envoi ne doit pas proposer une version incomplète.
+    /// </summary>
+    public static IReadOnlyList<string> MissingFiles(PublishedRelease release, UpdateManifest manifest) =>
+        manifest.Files.Where(f => !release.Assets.ContainsKey(f.Name)).Select(f => f.Name).ToList();
 
     /// <summary>Validation par un responsable : le manifeste vérifié est signé de sa clé (celle de la liste des services).</summary>
     public static UpdateManifest Endorse(UpdateManifest manifest, SigningKey responsible, string validatedBy)

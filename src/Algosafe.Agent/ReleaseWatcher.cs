@@ -75,6 +75,12 @@ internal sealed class ReleaseWatcher : IDisposable
                 if (manual) _log("Aucune version plus récente sur la page GitHub.");
                 return T($"Page GitHub : aucune version plus récente (dernière publiée : {release.Tag}).", $"GitHub page: no newer version (latest published: {release.Tag}).");
             }
+            if (ReleaseRelay.MissingFiles(release, manifest) is { Count: > 0 } missing)
+            {
+                _log($"Version {manifest.Version} publiée, fichiers pas encore tous joints ({string.Join(", ", missing)}) : pas encore annoncée.");
+                return T($"Page GitHub : la version {release.Tag} est en cours de publication (fichiers pas encore tous joints). Réessayez dans quelques minutes.",
+                         $"GitHub page: version {release.Tag} is being published (not all files attached yet). Try again in a few minutes.");
+            }
             if (!manual && state.Ignored == manifest.Version) return null;
             _log($"Version {manifest.Version} publiée sur GitHub : annoncée ({(role == Role.Installer ? "installateur" : "ce poste seulement")}).");
             _announce(release, manifest, role);

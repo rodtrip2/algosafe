@@ -92,7 +92,9 @@ jobs:
             > publish/manifeste.json
           # La version a pu être créée depuis la page Releases de GitHub : on y ajoute alors les fichiers.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json publish/signer-mise-a-jour.cmd --clobber
+            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/signer-mise-a-jour.cmd --clobber
           else
-            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json publish/signer-mise-a-jour.cmd --title "Algosafe $version" --generate-notes
+            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/signer-mise-a-jour.cmd --title "Algosafe $version" --generate-notes
           fi
+          # Le manifeste en dernier : les agents ne voient la version qu'une fois tous ses fichiers joints.
+          gh release upload "$TAG" publish/manifeste.json --clobber
