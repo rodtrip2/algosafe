@@ -243,7 +243,7 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
 
 - **Responsable des services** : ajoute un service (« Ajouter un service… »), change son responsable
   (« Changer de responsable… »), transmet son propre rôle (« Transmettre le rôle de responsable des services… », dans la
-  carte « Responsable des services ») et règle la clé de dernier recours depuis sa carte : « Créer la clé de dernier
+  carte « Responsable des services » ; case « À titre provisoire » si la personne ne le gardera pas) et règle la clé de dernier recours depuis sa carte : « Créer la clé de dernier
   recours… » (en présence de la personne de la direction qui la détiendra) ou « Ajouter une clé déjà créée… » tant
   qu'il n'y en a pas, puis « Remplacer… » ou « Retirer… ». Une fois la clé enregistrée, la même carte propose
   « Utiliser la clé de dernier recours… » à la personne qui la détient. Pour désigner un responsable de service, il lui faut son empreinte, lue de vive voix, et le fichier

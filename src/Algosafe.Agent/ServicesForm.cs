@@ -39,6 +39,15 @@ internal sealed class ServicesForm : SectionForm
     /// <summary>Fin du nom d'une clé de récupération provisoire (rôle à attribuer plus tard) ; le nom fait partie de la liste signée.</summary>
     internal const string ProvisionalSuffix = " - provisoire";
     internal static bool IsProvisional(RecoveryPublicKey k) => k.Label.EndsWith("provisoire", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Ajoute ou retire la mention « - provisoire » au nom de la clé (même clé publique).</summary>
+    internal static RecoveryPublicKey WithProvisional(RecoveryPublicKey k, bool provisional)
+    {
+        if (provisional == IsProvisional(k)) return k;
+        if (provisional) return k with { Label = k.Label.TrimEnd() + ProvisionalSuffix };
+        var label = k.Label.TrimEnd();
+        label = label[..^"provisoire".Length].TrimEnd(' ', '-', '(', '–');
+        return k with { Label = label.Length == 0 ? k.Label : label };
+    }
     private static string Tag(RecoveryPublicKey k) => IsProvisional(k) ? T(" (provisoire)", " (provisional)") : "";
 
     /// <summary>Rappel après une désignation provisoire.</summary>
@@ -99,7 +108,7 @@ internal sealed class ServicesForm : SectionForm
                     ? T($"À attribuer plus tard (clé provisoire) : {string.Join(", ", todo)}. « Changer de responsable… » le moment venu.", $"To assign later (provisional key): {string.Join(", ", todo)}. \"Change manager…\" when the time comes.")
                     : "", Theme.Warning, maxWidth: width)),
             Theme.Card(T("Responsable des services", "Departments manager"), width + S(28),
-                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : ""), font: Theme.Bold, maxWidth: width),
+                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : "") + Tag(l.PoleRecovery), font: Theme.Bold, maxWidth: width),
                 Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
                 Theme.Label(T($"Clé de récupération : « {l.PoleRecovery.Label} »", $"Recovery key: \"{l.PoleRecovery.Label}\""), Theme.Muted, maxWidth: width),
                 Theme.Label(T("Crée les pôles et désigne leurs responsables, ajoute des services, et récupère les dossiers des services qui ne dépendent d'aucun pôle.", "Creates the poles and appoints their managers, adds departments, and recovers the folders of the departments that belong to no pole."), maxWidth: width)),
@@ -381,8 +390,8 @@ internal sealed class ServicesForm : SectionForm
     {
         using var dlg = new ServiceManagerDialog(_store, null, pole: true);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
-                $"Hand over the departments manager role to {People.Name(dlg.Sid!)}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
+        if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)}{(IsProvisional(dlg.Recovery!) ? " à titre provisoire" : "")} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
+                $"Hand over the departments manager role to {People.Name(dlg.Sid!)}{(IsProvisional(dlg.Recovery!) ? " provisionally" : "")}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         var oldKey = Listing?.PoleRecovery;
         Sign(T($"{People.Name(dlg.Sid!)} est maintenant responsable des services.", $"{People.Name(dlg.Sid!)} is now the departments manager."),
@@ -533,6 +542,9 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     private readonly TextBox _recovery = new() { Width = 360 };
     private readonly ComboBox? _poleChoice;
     private readonly bool _poleEntry;
+    private readonly CheckBox _temporary = new() { AutoSize = true, MaximumSize = new Size(560, 0),
+        Text = T("À titre provisoire : ce rôle sera transmis plus tard à la personne prévue",
+                 "Provisionally: this role will be handed over later to the intended person") };
 
     /// <param name="pole">Passation du rôle de responsable des services.</param>
     /// <param name="poles">Ajout d'un service : pôles proposés ; <paramref name="allowNoPole"/> ajoute « aucun pôle ».</param>
@@ -574,6 +586,17 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
         mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
         AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, CreateServicesDialog.Pair(ServicesForm.BrowsePublic(_recovery), mine));
+        // Provisoire ou définitif : simple mention « - provisoire » au nom de la clé dans la liste signée (aucun changement
+        // de format ; la clé est toujours reconnue par sa clé publique). La case suit le nom du fichier choisi, modifiable.
+        AddFull(_temporary);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "Un rôle provisoire est signalé à son détenteur (« À attribuer plus tard ») et dans les listes. Le moment venu, il le transmet, puis détruit la clé utilisée.",
+            "A provisional role is shown to its holder (\"To assign later\") and in the lists. When the time comes, they hand it over, then destroy the key used.") });
+        _recovery.TextChanged += (_, _) =>
+        {
+            try { if (File.Exists(_recovery.Text.Trim())) _temporary.Checked = ServicesForm.IsProvisional(RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim())); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or FormatException) { }
+        };
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
@@ -600,6 +623,7 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         if (RecoveryKeyDialog.Run(this, ServiceName + ServicesForm.ProvisionalSuffix) is not { } path) return;
         _recovery.Text = path;
         Provisional = true;
+        _temporary.Checked = true;
         (AcceptButton as Button)?.PerformClick();
     }
     /// <summary>Pôle choisi pour un nouveau service, ou null.</summary>
@@ -627,7 +651,7 @@ internal sealed class ServiceManagerDialog : SimpleDialog
             : _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         SigningKey = OwnKey(Sid) ?? ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
         if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
-        Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
+        Recovery = ServicesForm.WithProvisional(RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim()), _temporary.Checked);
         return true;
     }
 }

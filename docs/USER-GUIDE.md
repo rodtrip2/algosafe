@@ -238,7 +238,7 @@ Icon menu, dashboard, or "Settings…" > "Organisation", "Departments and manage
 department's manager and members, and their own role.
 
 - **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),
-  hands over their own role ("Hand over the departments manager role…", in the "Departments manager" card) and
+  hands over their own role ("Hand over the departments manager role…", in the "Departments manager" card; tick "Provisionally" if that person will not keep it) and
   sets the last-resort key from its card: "Create the last-resort key…" (with the management person who will hold it)
   or "Add an existing key…" while there is none, then "Replace…" or "Remove…". Once the key is saved, the same card
   offers "Use the last-resort key…" to the person who holds it. To appoint a department manager,
