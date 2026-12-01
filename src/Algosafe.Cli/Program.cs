@@ -999,16 +999,16 @@ public static class Program
         Console.WriteLine(T($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}", $"Department list, version {l.Sequence} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}): {l.Change}"));
         Console.WriteLine(T($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »", $"Departments manager: {l.PoleSid}  fingerprint {Fingerprint(l.PoleSigningKey)}  recovery \"{l.PoleRecovery.Label}\""));
         Console.WriteLine(l.LastResort is null ? T("Clé de dernier recours : aucune", "Last-resort key: none") : T($"Clé de dernier recours : « {l.LastResort.Label} »", $"Last-resort key: \"{l.LastResort.Label}\""));
-        foreach (var p in l.PoleList.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
-            Console.WriteLine(T($"Pôle {p.Name} : responsable {p.CadreSid}  empreinte {Fingerprint(p.CadreSigningKey)}  récupération « {p.CadreRecovery.Label} »", $"Pole {p.Name}: manager {p.CadreSid}  fingerprint {Fingerprint(p.CadreSigningKey)}  recovery \"{p.CadreRecovery.Label}\""));
+        foreach (var pole in l.PoleList.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            Console.WriteLine(T($"Pôle {pole.Name} : responsable {pole.CadreSid}  empreinte {Fingerprint(pole.CadreSigningKey)}  récupération « {pole.CadreRecovery.Label} »", $"Pole {pole.Name}: manager {pole.CadreSid}  fingerprint {Fingerprint(pole.CadreSigningKey)}  recovery \"{pole.CadreRecovery.Label}\""));
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             Console.WriteLine(s.Pole is null ? T($"Service {s.Name}", $"Department {s.Name}") : T($"Service {s.Name} (pôle {s.Pole})", $"Department {s.Name} (pole {s.Pole})"));
             Console.WriteLine(T($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »", $"  department manager: {s.CadreSid}  fingerprint {Fingerprint(s.CadreSigningKey)}  recovery \"{s.CadreRecovery.Label}\""));
             foreach (var m in s.Members) Console.WriteLine(s.IsShared(m) ? T($"  membre : {m} (identifiant partagé)", $"  member: {m} (shared account)") : T($"  membre : {m}", $"  member: {m}"));
         }
-        if (services.Proposal is { } p)
-            Console.WriteLine(T($"En attente d'une seconde signature : {p.Change} (signée par {string.Join(", ", p.Signatures.Select(x => x.Sid))})", $"Waiting for a second signature: {p.Change} (signed by {string.Join(", ", p.Signatures.Select(x => x.Sid))})"));
+        if (services.Proposal is { } proposal)
+            Console.WriteLine(T($"En attente d'une seconde signature : {proposal.Change} (signée par {string.Join(", ", proposal.Signatures.Select(x => x.Sid))})", $"Waiting for a second signature: {proposal.Change} (signed by {string.Join(", ", proposal.Signatures.Select(x => x.Sid))})"));
         return 0;
     }
 
