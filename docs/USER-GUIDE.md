@@ -249,7 +249,8 @@ department's manager and members, and their own role.
   the departments manager. The list fingerprint is then shown under "General", for installing the PCs.
 - **Provisionally**: a department manager can create the list to start with their own departments, then hand the
   role over later ("Hand over my role…") to the intended person. Tick "Provisionally" and create a recovery key
-  reserved for this role, separate from your departments' key. The list fingerprint does not change with the
+  reserved for this role ("Create the provisional key…"). Your own department manager key is created afterwards,
+  when adding your department ("Add a department…" > "Create my key…"). The list fingerprint does not change with the
   handover. After the handover, the agents re-wrap the folders; then destroy the provisional key (`.prive.json` and
   paper code), which would still open the files written before. The new departments manager can add the
   last-resort key afterwards.

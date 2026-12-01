@@ -278,16 +278,34 @@ internal sealed class CreateServicesDialog : SimpleDialog
     public CreateServicesDialog(string me) : base(T("Créer la liste des services", "Create the department list"), T("Créer", "Create"))
     {
         _me = me;
-        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = T($"Vous ({me}) deviendrez responsable des services. Choisissez votre clé publique de récupération (fichier .pub.json) ; " +
-            "si vous n'en avez pas, créez-la ici : le code papier s'affichera une seule fois.",
-            $"You ({me}) will become the departments manager. Choose your recovery public key (.pub.json file); if you have none, create it here: the paper code will be shown only once.") });
-        var create = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
+        var intro = new Label { AutoSize = true, MaximumSize = new Size(560, 0) };
+        var hint = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted };
+        var keyLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+        var create = new Button { AutoSize = true };
+        void ApplyMode()
+        {
+            bool p = _provisional.Checked;
+            intro.Text = p
+                ? T($"Vous ({me}) serez responsable des services à titre provisoire, jusqu'à la passation à la personne prévue.",
+                    $"You ({me}) will be the departments manager provisionally, until the handover to the intended person.")
+                : T($"Vous ({me}) deviendrez responsable des services. Choisissez votre clé publique de récupération (fichier .pub.json) ; si vous n'en avez pas, créez-la ici : le code papier s'affichera une seule fois.",
+                    $"You ({me}) will become the departments manager. Choose your recovery public key (.pub.json file); if you have none, create it here: the paper code will be shown only once.");
+            hint.Text = p
+                ? T("Ici, créez seulement la clé provisoire du responsable des services (« Créer la clé provisoire… »). Vous la détruirez après la passation.\n" +
+                    "Votre clé personnelle de responsable de service se crée ensuite, quand vous ajoutez votre service (« Ajouter un service… » > « Créer ma clé… »). Ce sont deux clés différentes.",
+                    "Here, create only the departments manager's provisional key (\"Create the provisional key…\"). You will destroy it after the handover.\n" +
+                    "Your own department manager key is created afterwards, when you add your department (\"Add a department…\" > \"Create my key…\"). They are two different keys.")
+                : T("Cochez cette case si une autre personne doit prendre ce rôle plus tard.", "Tick this box if someone else is to take this role later.");
+            keyLabel.Text = p ? T("Clé provisoire du responsable des services :", "Departments manager's provisional key:") : T("Ma clé de récupération :", "My recovery key:");
+            create.Text = p ? T("Créer la clé provisoire…", "Create the provisional key…") : T("Créer ma clé…", "Create my key…");
+        }
         create.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, _provisional.Checked ? T($"{Short(me)} - pôle provisoire", $"{Short(me)} - provisional departments manager") : me) is { } path) _pole.Text = path; };
+        _provisional.CheckedChanged += (_, _) => ApplyMode();
+        ApplyMode();
+        AddFull(intro);
         AddFull(_provisional);
-        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
-            "Dans ce cas, créez ici une clé réservée à ce rôle (« Créer ma clé… »), distincte de celle de vos services : après la passation, vous la détruirez.",
-            "In that case, create a key reserved for this role here (\"Create my key…\"), separate from your departments' key: after the handover, you will destroy it.") });
-        AddRow(T("Ma clé de récupération :", "My recovery key:"), _pole, Pair(ServicesForm.BrowsePublic(_pole), create));
+        AddFull(hint);
+        AddRow(keyLabel, _pole, Pair(ServicesForm.BrowsePublic(_pole), create));
         AddRow(T("Clé de dernier recours (facultatif) :", "Last-resort key (optional):"), _lastResort, ServicesForm.BrowsePublic(_lastResort));
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T("La clé de dernier recours (direction) ouvre aussi les dossiers personnels. Elle peut être ajoutée plus tard.",
             "The last-resort key (management) also opens personal folders. It can be added later.") });
@@ -341,16 +359,20 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
         AddFull(_who);
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
-        AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, ServicesForm.BrowsePublic(_recovery));
+        var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
+        mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
+        AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, CreateServicesDialog.Pair(ServicesForm.BrowsePublic(_recovery), mine));
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
             Text = T("1. La personne lit son empreinte (« Mon empreinte » dans son agent) de vive voix ou en face à face : saisissez au moins 16 caractères (4 groupes).\n" +
                      "2. Sur son poste, elle crée sa clé de récupération (« Services et responsables… » > « Créer ma clé de récupération… »), recopie le code papier et vous donne le fichier .pub.json (clé USB, partage). " +
-                     "Le fichier .prive.json et le code restent chez elle.",
+                     "Le fichier .prive.json et le code restent chez elle.\n" +
+                     "3. Si c'est vous (votre propre service), cliquez sur « Créer ma clé… » : utilisez une clé distincte de celle du responsable des services.",
                      "1. The person reads their fingerprint (\"My fingerprint\" in their agent) aloud or face to face: enter at least 16 characters (4 groups).\n" +
                      "2. On their PC, they create their recovery key (\"Departments and managers…\" > \"Create my recovery key…\"), write down the paper code and give you the .pub.json file (USB drive, share). " +
-                     "The .prive.json file and the code stay with them."),
+                     "The .prive.json file and the code stay with them.\n" +
+                     "3. If it is you (your own department), click \"Create my key…\": use a key separate from the departments manager's."),
         });
     }
 
