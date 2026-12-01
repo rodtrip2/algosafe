@@ -255,7 +255,8 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   des postes.
 - **À titre provisoire** : un responsable de service peut créer la liste pour démarrer avec ses propres services,
   puis transmettre le rôle plus tard (« Transmettre mon rôle… ») à la personne prévue. Cochez « À titre provisoire »
-  et créez une clé de récupération réservée à ce rôle, distincte de celle de vos services. L'empreinte de la liste
+  et cliquez sur « Créer la clé provisoire… » : cette clé est réservée à ce rôle. Votre propre clé de responsable de
+  service se crée ensuite, à l'ajout de votre service (« Ajouter un service… » > « Créer ma clé… »). L'empreinte de la liste
   ne change pas avec la passation. Après la passation, les agents ré-emballent les dossiers ; détruisez alors la clé
   provisoire (`.prive.json` et code papier), qui ouvrirait encore les fichiers écrits avant. La clé de dernier
   recours peut être ajoutée ensuite par le nouveau responsable des services.

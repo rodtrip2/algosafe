@@ -92,9 +92,13 @@ internal abstract class SimpleDialog : Form
 
     protected abstract bool Accept();
 
-    protected void AddRow(string label, Control control, Control? extra = null)
+    protected void AddRow(string label, Control control, Control? extra = null) =>
+        AddRow(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, control, extra);
+
+    /// <summary>Ligne dont le libellé peut changer (case à cocher qui modifie le texte).</summary>
+    protected void AddRow(Label label, Control control, Control? extra = null)
     {
-        Grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, _row);
+        Grid.Controls.Add(label, 0, _row);
         Grid.Controls.Add(control, 1, _row);
         if (extra is not null) Grid.Controls.Add(extra, 2, _row);
         _row++;
