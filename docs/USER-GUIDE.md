@@ -245,8 +245,9 @@ department's manager and members, and their own role.
   pole, changes their managers and members; they touch neither other poles nor departments without a pole. The
   folders of an attached department are recoverable by its manager and by the pole manager (no longer by the
   departments manager); the agents re-wrap them by themselves. A department without a pole stays recoverable by the
-  departments manager. To build a pole before you have its future manager's key, appoint yourself
-  (no fingerprint to read) with a provisional key reserved for the pole, then "Change manager…" when the time comes
+  departments manager. To build a pole before you have its future manager's key, click "Create a provisional
+  key and assign later…" (pole or department): you become its manager with a "… - provisoire" key, shown as
+  "(provisional)" in the lists, then "Change manager…" when the time comes
   and destroy that key once the folders are re-wrapped. The list fingerprint does not change. Agents older than 0.15.0 refuse a list that contains a
   pole: update the PCs first.
 - **Department manager**: manages their department's members ("Members…"). Being a member gives access to no

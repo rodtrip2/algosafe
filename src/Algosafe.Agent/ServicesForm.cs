@@ -36,6 +36,22 @@ internal sealed class ServicesForm : SectionForm
         Reload();
     }
 
+    /// <summary>Fin du nom d'une clé de récupération provisoire (rôle à attribuer plus tard) ; le nom fait partie de la liste signée.</summary>
+    internal const string ProvisionalSuffix = " - provisoire";
+    internal static bool IsProvisional(RecoveryPublicKey k) => k.Label.EndsWith("provisoire", StringComparison.OrdinalIgnoreCase);
+    private static string Tag(RecoveryPublicKey k) => IsProvisional(k) ? T(" (provisoire)", " (provisional)") : "";
+
+    /// <summary>Rappel après une désignation provisoire.</summary>
+    private void RemindProvisional(ServiceManagerDialog dlg, string what)
+    {
+        if (!dlg.Provisional) return;
+        MessageBox.Show(this, T($"Vous êtes responsable de {what} à titre provisoire, avec la clé « {dlg.Recovery!.Label} ».\n\n" +
+                "Le moment venu : sélectionnez-le, « Changer de responsable… », puis, une fois les dossiers ré-emballés (une bulle le signale), détruisez cette clé (fichier .prive.json et code papier).",
+                $"You are the manager of {what} provisionally, with the key \"{dlg.Recovery!.Label}\".\n\n" +
+                "When the time comes: select it, \"Change manager…\", then, once the folders are re-wrapped (a notification says so), destroy this key (.prive.json file and paper code)."),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
     private ServiceListRecord? Listing => _services?.Current;
     private bool IsPole => Listing?.PoleSid == _mySid;
     private PoleEntry? SelectedPole => _poles.SelectedIndex >= 0 && Listing is { } c ? c.PoleList.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ElementAt(_poles.SelectedIndex) : null;
@@ -78,7 +94,10 @@ internal sealed class ServicesForm : SectionForm
             Text = FleetFingerprintDialog.Format(Convert.ToHexString(_services!.Versions[0].Hash())) };
         var cards = new List<Control>
         {
-            Theme.Card(T("Votre rôle", "Your role"), width + S(28), Theme.Label(myRoles.Count == 0 ? T("Aucun rôle dans la liste des services.", "No role in the department list.") : Capitalize(string.Join(", ", myRoles)) + ".", maxWidth: width)),
+            Theme.Card(T("Votre rôle", "Your role"), width + S(28), Theme.Label(myRoles.Count == 0 ? T("Aucun rôle dans la liste des services.", "No role in the department list.") : Capitalize(string.Join(", ", myRoles)) + ".", maxWidth: width),
+                Theme.Label(ToAssign(l) is { Count: > 0 } todo
+                    ? T($"À attribuer plus tard (clé provisoire) : {string.Join(", ", todo)}. « Changer de responsable… » le moment venu.", $"To assign later (provisional key): {string.Join(", ", todo)}. \"Change manager…\" when the time comes.")
+                    : "", Theme.Warning, maxWidth: width)),
             Theme.Card(T("Responsable des services", "Departments manager"), width + S(28),
                 Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : ""), font: Theme.Bold, maxWidth: width),
                 Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
@@ -107,7 +126,7 @@ internal sealed class ServicesForm : SectionForm
 
         _poles.Items.Clear();
         foreach (var po in l.PoleList.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
-            _poles.Items.Add(T($"{po.Name} — responsable : {People.Name(po.CadreSid)} — {l.Services.Count(s => s.Pole == po.Name)} service(s)", $"{po.Name} — manager: {People.Name(po.CadreSid)} — {l.Services.Count(s => s.Pole == po.Name)} department(s)"));
+            _poles.Items.Add(T($"{po.Name} — responsable : {People.Name(po.CadreSid)}{Tag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} service(s)", $"{po.Name} — manager: {People.Name(po.CadreSid)}{Tag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} department(s)"));
         AddSection(new Section("poles", Theme.Icon.Folder, T("Pôles", "Poles"), T("Pôles", "Poles"), () => _poles)
         {
             Fill = true, Badge = l.PoleList.Count.ToString(),
@@ -121,8 +140,8 @@ internal sealed class ServicesForm : SectionForm
         _list.Items.Clear();
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
             _list.Items.Add(s.Pole is null
-                ? T($"{s.Name} — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)")
-                : T($"{s.Name} (pôle {s.Pole}) — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} ({s.Pole} pole) — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)"));
+                ? T($"{s.Name} — responsable : {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} member(s)")
+                : T($"{s.Name} (pôle {s.Pole}) — responsable : {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} ({s.Pole} pole) — manager: {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} member(s)"));
         AddSection(new Section("services", Theme.Icon.People, T("Services", "Departments"), T("Services", "Departments"), () => _list)
         {
             Fill = true, Badge = l.Services.Count.ToString(),
@@ -139,6 +158,16 @@ internal sealed class ServicesForm : SectionForm
         if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
         NavFooter = T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
         Select(keep);
+    }
+
+    /// <summary>Rôles que je tiens avec une clé provisoire.</summary>
+    private List<string> ToAssign(ServiceListRecord l)
+    {
+        var todo = new List<string>();
+        if (l.PoleSid == _mySid && IsProvisional(l.PoleRecovery)) todo.Add(T("responsable des services", "departments manager"));
+        todo.AddRange(l.PoleList.Where(x => x.CadreSid == _mySid && IsProvisional(x.CadreRecovery)).Select(x => T($"pôle « {x.Name} »", $"\"{x.Name}\" pole")));
+        todo.AddRange(l.Services.Where(x => x.CadreSid == _mySid && IsProvisional(x.CadreRecovery)).Select(x => T($"service « {x.Name} »", $"\"{x.Name}\" department")));
+        return todo;
     }
 
     private ServiceListRecord? SafeProposal()
@@ -209,6 +238,7 @@ internal sealed class ServicesForm : SectionForm
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"Service « {dlg.ServiceName} » ajouté. Les dossiers de ce service seront récupérables par {People.Name(dlg.Sid!)}.", $"Department \"{dlg.ServiceName}\" added. Its folders will be recoverable by {People.Name(dlg.Sid!)}."),
             l => ServiceRules.AddService(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!, dlg.Pole), "services");
+        if (Listing?.Service(dlg.ServiceName) is not null) RemindProvisional(dlg, T($"du service « {dlg.ServiceName} »", $"the \"{dlg.ServiceName}\" department"));
     }
 
     private void ChangeCadre()
@@ -219,6 +249,7 @@ internal sealed class ServicesForm : SectionForm
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"{People.Name(dlg.Sid!)} est responsable du service « {s.Name} ». Les agents des administrateurs de dossiers appliqueront sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{s.Name}\" department. The folder administrators' agents will apply their recovery key."),
             l => ServiceRules.ChangeCadre(l, s.Name, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
+        if (Listing?.Service(s.Name)?.CadreRecovery.Label == dlg.Recovery!.Label) RemindProvisional(dlg, T($"du service « {s.Name} »", $"the \"{s.Name}\" department"));
     }
 
     /// <summary>
@@ -241,6 +272,7 @@ internal sealed class ServicesForm : SectionForm
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"Pôle « {dlg.ServiceName} » ajouté, responsable : {People.Name(dlg.Sid!)}. Rattachez-y des services (« Services » > « Pôle… »).", $"Pole \"{dlg.ServiceName}\" added, manager: {People.Name(dlg.Sid!)}. Attach departments to it (\"Departments\" > \"Pole…\")."),
             l => ServiceRules.AddPole(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "poles");
+        if (Listing?.PoleNamed(dlg.ServiceName) is not null) RemindProvisional(dlg, T($"du pôle « {dlg.ServiceName} »", $"the \"{dlg.ServiceName}\" pole"));
     }
 
     private void ChangePoleManager()
@@ -250,6 +282,7 @@ internal sealed class ServicesForm : SectionForm
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"{People.Name(dlg.Sid!)} est responsable du pôle « {p.Name} ». Les dossiers de ses services seront ré-emballés avec sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{p.Name}\" pole. The folders of its departments will be re-wrapped with their recovery key."),
             l => ServiceRules.ChangePoleManager(l, p.Name, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "poles");
+        if (Listing?.PoleNamed(p.Name)?.CadreRecovery.Label == dlg.Recovery!.Label) RemindProvisional(dlg, T($"du pôle « {p.Name} »", $"the \"{p.Name}\" pole"));
     }
 
     private void RemovePole()
@@ -459,6 +492,16 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         }
         AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : poleEntry ? T("Responsable du pôle (cadre de pôle) :", "Pole manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
         AddFull(_who);
+        if (!pole)
+        {
+            // Responsable pas encore connu (ou sans clé) : soi-même, avec une clé réservée, marquée provisoire, à attribuer plus tard.
+            var later = new Button { AutoSize = true, Text = T("Créer une clé provisoire et attribuer plus tard…", "Create a provisional key and assign later…") };
+            later.Click += (_, _) => AssignLater();
+            AddFull(Theme.Row(later));
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+                "Vous en serez responsable en attendant, avec une clé réservée à ce rôle. Le moment venu : « Changer de responsable… », puis détruisez la clé provisoire.",
+                "You will be its manager meanwhile, with a key reserved for this role. When the time comes: \"Change manager…\", then destroy the provisional key.") });
+        }
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint, new Label { AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, Text = T("(inutile si c'est vous)", "(not needed if it is you)") });
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
         mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
@@ -478,7 +521,19 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     }
 
     private readonly bool _allowNoPole;
+    /// <summary>Responsable provisoire : soi-même, avec une clé créée pour l'occasion (« … - provisoire »).</summary>
+    public bool Provisional { get; private set; }
     public string ServiceName => _existing ?? _name.Text.Trim();
+
+    private void AssignLater()
+    {
+        Status.Text = "";
+        if (_existing is null && ServiceName.Length == 0) { Status.Text = _poleEntry ? T("Donnez d'abord un nom au pôle.", "Give the pole a name first.") : T("Donnez d'abord un nom au service.", "Give the department a name first."); return; }
+        if (RecoveryKeyDialog.Run(this, ServiceName + ServicesForm.ProvisionalSuffix) is not { } path) return;
+        _recovery.Text = path;
+        Provisional = true;
+        (AcceptButton as Button)?.PerformClick();
+    }
     /// <summary>Pôle choisi pour un nouveau service, ou null.</summary>
     public string? Pole => _poleChoice is null || (_allowNoPole && _poleChoice.SelectedIndex == 0) ? null : (string)_poleChoice.SelectedItem!;
     public string? Sid { get; private set; }
@@ -500,7 +555,8 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     protected override bool Accept()
     {
         if (_existing is null && !_pole && ServiceName.Length == 0) throw new ArgumentException(_poleEntry ? T("Donnez un nom au pôle.", "Give the pole a name.") : T("Donnez un nom au service.", "Give the department a name."));
-        Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
+        Sid = Provisional ? PcIdentity.For(_store).CurrentUserSid
+            : _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         SigningKey = OwnKey(Sid) ?? ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
         if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
         Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
