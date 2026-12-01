@@ -22,13 +22,19 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     }
 
     /// <summary>
-    /// L'empreinte lue à voix haute par la personne (8 caractères au moins) correspond-elle à la clé trouvée dans l'annuaire ?
+    /// Caractères hexadécimaux à lire au moins : 16, soit 64 bits. Avec 8 (32 bits), une clé dont l'empreinte commence
+    /// pareil se fabriquait en quelques heures de calcul.
+    /// </summary>
+    public const int MinSpokenLength = 16;
+
+    /// <summary>
+    /// L'empreinte lue à voix haute par la personne (<see cref="MinSpokenLength"/> caractères au moins) correspond-elle à la clé trouvée dans l'annuaire ?
     /// Sans cette vérification, quelqu'un qui peut écrire dans l'annuaire pourrait y substituer sa propre clé.
     /// </summary>
     public static bool FingerprintMatches(byte[] publicKey, string spoken)
     {
         var given = new string(spoken.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
-        return given.Length >= 8 && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
+        return given.Length >= MinSpokenLength && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -54,6 +60,7 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.", "This person has no Algosafe signing key yet: they must first run the agent or the tool once."));
         if (!FingerprintMatches(publicKey, spokenFingerprint))
             throw new UnauthorizedAccessException(T("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.", "The fingerprint does not match this person's key in the directory. Do not add them, and tell the department manager."));
+        if (Current.Member(sid) is not null) return SetRole(sid, role); // déjà membre : changement de rôle
         return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key, expires));
     }
 
@@ -75,7 +82,12 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     }
 
     public FolderKeyRecord SetRole(string sid, Role role) =>
-        Change((journal, _, key) => FolderKeys.SetRole(journal.Current, sid, role, protector, key));
+        Change((journal, ring, key) =>
+        {
+            var (record, newRing) = FolderKeys.ChangeRole(journal.Current, ring, sid, role, protector, key);
+            newRing?.Dispose();
+            return record;
+        });
 
     /// <summary>Retrait : nouvelle version de clé (la personne garde l'accès aux versions qu'elle a pu lire).</summary>
     public FolderKeyRecord Remove(string sid) =>

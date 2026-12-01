@@ -139,6 +139,18 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public static readonly TimeSpan OfflineLimit = TimeSpan.FromDays(7);
     public SyncState State => state;
 
+    // Ouverture d'un fichier : une version que ce poste connaît reste lisible même si son auteur a perdu l'accès depuis
+    // (voir SecureFolder.CheckAuthorStillAllowed). L'agent peut avoir fixé la sienne avant.
+    private readonly bool _knownVersionsWired = WireKnownVersions(folder, state);
+
+    private static bool WireKnownVersions(SecureFolder folder, SyncState state)
+    {
+        folder.IsKnownVersion ??= (id, tag) =>
+            (state.Items.TryGetValue(id, out var item) && (item.BaseTag == tag || item.ContentTag == tag))
+            || (state.Directories.TryGetValue(id, out var dir) && dir.BaseTag == tag);
+        return true;
+    }
+
     /// <summary>
     /// Garde-fou : des éléments qui disparaissent du partage sans passer par la corbeille d'Algosafe (suppression directe
     /// dans l'Explorateur du serveur, droits NTFS modifiés, rançongiciel) ne sont pas effacés du poste s'ils sont nombreux.

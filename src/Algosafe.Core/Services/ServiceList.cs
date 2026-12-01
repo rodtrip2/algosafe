@@ -93,7 +93,7 @@ public static class ServiceRules
     }
 
     /// <summary>
-    /// Clé de signature d'une personne, lue dans l'annuaire : l'empreinte vérifiée de vive voix (8 caractères au moins)
+    /// Clé de signature d'une personne, lue dans l'annuaire : l'empreinte vérifiée de vive voix (16 caractères au moins)
     /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
     /// </summary>
     public static byte[] VerifiedKey(IdentityStore store, string sid, string spokenFingerprint)
@@ -264,8 +264,11 @@ public sealed class ServiceDirectory
     {
         var first = Load(path);
         var pinned = pins.GetNamed(PinName(path));
-        if (pinned is null) { pins.SetNamed(PinName(path), first.Versions[0].Hash()); return first; }
-        return Load(path, pinned);
+        if (pinned is null) pins.SetNamed(PinName(path), first.Versions[0].Hash());
+        else first = Load(path, pinned);
+        // Liste raccourcie sur le partage (dernières versions supprimées) : une clé de cadre retirée reviendrait.
+        pins.CheckLatest(PinName(path), first.Versions.Select(v => v.Hash()).ToList());
+        return first;
     }
 
     /// <summary>

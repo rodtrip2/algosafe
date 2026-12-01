@@ -122,7 +122,7 @@ switch ($Etape) {
         $e = Empreinte
         Write-Host ""
         Write-Host "  VOTRE EMPREINTE : $e" -ForegroundColor Yellow
-        Write-Host "  Lisez-la (au moins les 8 premiers caracteres) au compte 1, qui la tapera a l'etape 3."
+        Write-Host "  Lisez-la (au moins les 16 premiers caracteres) au compte 1, qui la tapera a l'etape 3."
         Check "empreinte affichee" ($e -ne "")
     }
     3 {
@@ -130,7 +130,7 @@ switch ($Etape) {
         Check "identite du compte 2 trouvee" ($id2 -like "K-*")
         $null = Run @("dossier", "ajouter", $dossier, "--sid", $id2, "--role", "redacteur", "--empreinte", "0000 0000")
         Check "empreinte fausse refusee" ($script:rc -ne 0)
-        $lue = Read-Host "Empreinte lue par le compte 2 (8 caracteres au moins)"
+        $lue = Read-Host "Empreinte lue par le compte 2 (16 caracteres au moins)"
         $null = Run @("dossier", "ajouter", $dossier, "--sid", $id2, "--role", "redacteur", "--empreinte", $lue)
         Check "compte 2 ajoute comme redacteur" ($script:rc -eq 0)
         $aff = Run @("dossier", "afficher", $dossier)

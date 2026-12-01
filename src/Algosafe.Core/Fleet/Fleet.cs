@@ -179,7 +179,7 @@ public static class FleetRules
 
     /// <summary>
     /// Installateur trouvé dans l'annuaire, après vérification de l'empreinte lue de vive voix par la personne
-    /// (8 caractères au moins), comme pour l'ajout d'un membre à un dossier.
+    /// (16 caractères au moins), comme pour l'ajout d'un membre à un dossier.
     /// </summary>
     public static FleetInstaller InstallerFromStore(IdentityStore store, string sid, string name, string spokenFingerprint)
     {
@@ -330,6 +330,8 @@ public sealed class FleetDirectory
         var d = Load(path);
         if (!d.Versions[0].Hash().AsSpan().SequenceEqual(pinned))
             throw new InvalidDataException(T("Les réglages du parc ne correspondent pas à ceux épinglés sur ce poste.", "The fleet settings do not match the ones pinned on this PC."));
+        // Réglages raccourcis sur le partage (dernières versions supprimées) : un installateur retiré reviendrait.
+        pins.CheckLatest(PinName(path), d.Versions.Select(v => v.Hash()).ToList());
         return d;
     }
 

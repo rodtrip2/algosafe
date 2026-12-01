@@ -64,7 +64,7 @@ public class FleetTests
         var store = new IdentityStore(TestData.TempDir());
         var record = store.Create(second.Protector);
         using var secondKey = store.OpenOwn(second.Protector);
-        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..8];
+        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..16];
 
         Assert.Throws<InvalidDataException>(() => FleetRules.InstallerFromStore(store, second.Sid, "Second", "00000000"));
         fleet.Append(FleetRules.AddInstaller(fleet.Current, FleetRules.InstallerFromStore(store, second.Sid, "Second", spoken), inst.Key, inst.Sid));

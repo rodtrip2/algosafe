@@ -28,7 +28,7 @@ public class ServiceWindowSupportTests
         using var cadre = new User("S-1-5-21-4-4-4-1003");
         var store = new IdentityStore(TestData.TempDir());
         var record = store.Create(cadre.Protector);
-        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..8].ToLowerInvariant();
+        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..16].ToLowerInvariant();
         Assert.Equal(record.PublicKey, ServiceRules.VerifiedKey(store, cadre.Sid, spoken));
         Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, "00000000"));
         Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, spoken[..6])); // trop court

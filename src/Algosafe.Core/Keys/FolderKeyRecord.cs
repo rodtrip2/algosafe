@@ -164,6 +164,22 @@ public static class FolderKeys
         return Next(current, author, protector, members, current.Recovery, current.History, current.KeyVersion);
     }
 
+    /// <summary>
+    /// Change le rôle d'un membre ; s'il perd le droit d'écrire (rédacteur ou administrateur devenu lecteur), une nouvelle
+    /// version de clé est créée : avec la clé de son époque, il ne peut plus déposer de fichier accepté
+    /// (voir <see cref="Sync.SecureFolder.CheckAuthorStillAllowed"/>), et ses anciens fichiers sont rechiffrés.
+    /// </summary>
+    public static (FolderKeyRecord Record, FolderKeyRing? Ring) ChangeRole(FolderKeyRecord current, FolderKeyRing ring, string sid, Role role,
+        IMemberKeyProtector protector, SigningKey author)
+    {
+        var target = current.Member(sid) ?? throw new ArgumentException(T($"{sid} n'est pas membre du dossier.", $"{sid} is not a member of the folder."));
+        if (!target.Role.CanWrite() || role.CanWrite()) return (SetRole(current, sid, role, protector, author), null);
+        SetRole(current, sid, role, protector, author); // mêmes contrôles (propriétaire, accès temporaire)
+        var members = current.Members.Select(m => m.Sid == sid ? m with { Role = role } : m).ToList();
+        var (record, newRing) = Rotate(current, ring, members, protector, author);
+        return (record, newRing);
+    }
+
     /// <summary>Fixe, change ou retire (null) la date de fin d'accès d'un membre (hors administrateurs).</summary>
     public static FolderKeyRecord SetExpiry(FolderKeyRecord current, string sid, DateTimeOffset? expires, IMemberKeyProtector protector, SigningKey author)
     {

@@ -346,7 +346,7 @@ rattaché n'accepte plus de version.
   de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
   il est vérifié dès que la liste est disponible.
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout : la fenêtre
-  « Partager » exige l'empreinte lue par la personne (8 caractères au moins) ; en ligne de commande,
+  « Partager » exige l'empreinte lue par la personne (16 caractères au moins) ; en ligne de commande,
   `--empreinte` est conseillé.
 - L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans
   l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte

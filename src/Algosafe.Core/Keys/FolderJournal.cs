@@ -27,7 +27,7 @@ public sealed class FolderJournal
 
     /// <summary>
     /// Version de clé en dessous de laquelle des fichiers restent lisibles par quelqu'un qui n'a plus accès : membre
-    /// retiré, ou clé de récupération remplacée (changement de cadre). 0 : aucun accès retiré. Les fichiers chiffrés
+    /// retiré ou devenu lecteur, ou clé de récupération remplacée (changement de cadre). 0 : aucun accès retiré. Les fichiers chiffrés
     /// avec une version inférieure sont à rechiffrer (<see cref="Sync.SecureFolder.ReencryptOldFiles"/>).
     /// </summary>
     public uint RevokedBelow()
@@ -38,7 +38,8 @@ public sealed class FolderJournal
             var prev = _entries[i - 1];
             var next = _entries[i];
             if (next.KeyVersion <= prev.KeyVersion) continue;
-            bool memberLost = prev.Members.Any(m => next.Member(m.Sid) is null);
+            // Membre retiré, ou qui a perdu le droit d'écrire (sa clé d'alors ne doit plus servir à signer des fichiers acceptés).
+            bool memberLost = prev.Members.Any(m => next.Member(m.Sid) is not { } n || (m.Role.CanWrite() && !n.Role.CanWrite()));
             bool recoveryLost = prev.Recovery.Any(r => !next.Recovery.Any(x => x.PublicKey.AsSpan().SequenceEqual(r.PublicKey)));
             if (memberLost || recoveryLost) below = next.KeyVersion;
         }
@@ -145,6 +146,57 @@ public sealed class PinStore(string directory)
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, name + ".pin"), Convert.ToHexString(hash));
     }
+
+    /// <summary>
+    /// Marque de la dernière entrée vérifiée d'une chaîne signée (journal de clés, liste des services, réglages du parc) :
+    /// seule la première entrée est épinglée, donc un journal raccourci par la suppression de ses dernières entrées reste
+    /// une chaîne valide. La marque refuse ce retour en arrière (un membre retiré redeviendrait membre, un installateur
+    /// retiré pourrait de nouveau signer des mises à jour…), puis avance avec la chaîne.
+    /// </summary>
+    /// <param name="name">Nom de la chaîne (identifiant du dossier, nom d'épingle de la liste ou du parc).</param>
+    /// <param name="hashes">Empreintes des entrées vérifiées, dans l'ordre.</param>
+    /// <exception cref="InvalidDataException">La chaîne est plus courte que la dernière vue sur ce poste, ou en diverge.</exception>
+    public void CheckLatest(string name, IReadOnlyList<byte[]> hashes)
+    {
+        var p = Path.Combine(directory, name + ".derniere");
+        if (File.Exists(p))
+        {
+            var parts = File.ReadAllText(p).Trim().Split(' ');
+            if (parts.Length == 2 && long.TryParse(parts[0], out var seq) && seq >= 1)
+            {
+                var known = Convert.FromHexString(parts[1]);
+                if (hashes.Count < seq)
+                    throw new InvalidDataException(Text.Lang.T(
+                        $"{hashes.Count} entrée(s) présente(s) alors que ce poste en a déjà vérifié {seq} : des entrées ont été supprimées sur le partage (retour en arrière refusé).",
+                        $"{hashes.Count} entr(y/ies) present while this PC has already verified {seq}: entries were deleted on the share (rollback refused).") + RestoredHint(p));
+                if (!hashes[(int)seq - 1].AsSpan().SequenceEqual(known))
+                    throw new InvalidDataException(Text.Lang.T(
+                        $"L'entrée {seq} ne correspond plus à celle vérifiée par ce poste : la chaîne a été remplacée sur le partage.",
+                        $"Entry {seq} no longer matches the one verified by this PC: the chain was replaced on the share.") + RestoredHint(p));
+                if (hashes.Count == seq) return;
+            }
+        }
+        if (hashes.Count == 0) return;
+        Directory.CreateDirectory(directory);
+        var tmp = p + ".tmp";
+        File.WriteAllText(tmp, $"{hashes.Count} {Convert.ToHexString(hashes[^1])}");
+        File.Move(tmp, p, overwrite: true);
+    }
+
+    /// <summary>Petit fichier texte gardé avec les épingles (copie de sa propre fiche d'identité…).</summary>
+    public void SaveText(string fileName, string content)
+    {
+        Directory.CreateDirectory(directory);
+        var p = PathOf(fileName);
+        File.WriteAllText(p + ".tmp", content);
+        File.Move(p + ".tmp", p, overwrite: true);
+    }
+
+    public string PathOf(string fileName) => Path.Combine(directory, fileName);
+
+    private static string RestoredHint(string markFile) => Text.Lang.T(
+        $" Si le partage a été restauré depuis une sauvegarde, vérifiez la liste d'accès puis supprimez {markFile} sur ce poste.",
+        $" If the share was restored from a backup, check the access list, then delete {markFile} on this PC.");
 
     public static PinStore Default() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "epingles"));

@@ -639,8 +639,9 @@ internal sealed class FolderAgent : IDisposable
         lock (_mirrorLock)
         {
             if (_mirrorEngine is not null) return _mirrorEngine;
-            var journal = SecureFolder.LoadJournal(MirrorPath, PinStore.Default());
-            _mirrorFolder = new SecureFolder(MirrorPath, journal, FolderKeys.Unlock(journal.Current, _protector), null, _protector.CurrentUserSid);
+            var journal = SecureFolder.LoadJournal(MirrorPath, PinStore.Default(), trackLatest: false);
+            _mirrorFolder = new SecureFolder(MirrorPath, journal, FolderKeys.Unlock(journal.Current, _protector), null, _protector.CurrentUserSid)
+                { IsKnownVersion = KnownVersion };
             _mirrorEngine = new SyncEngine(_mirrorFolder, _view, _state, Environment.UserName);
             return _mirrorEngine;
         }
@@ -666,12 +667,24 @@ internal sealed class FolderAgent : IDisposable
         _log("Ouverture du dossier chiffré : " + _link.SharePath);
         LoadServices();
         _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), ServiceVersion);
+        _folder.IsKnownVersion = KnownVersion;
         if (_link.FolderId is { } known && known != _folder.Journal.Current.FolderId)
         {
             _folder.Dispose();
             _folder = null;
             throw new InvalidDataException(T("Ce n'est plus le même dossier Algosafe à cet emplacement : retirez-le puis ajoutez-le de nouveau.", "This is no longer the same Algosafe folder at this location: remove it, then add it again."));
         }
+    }
+
+    /// <summary>
+    /// Version déjà vue par ce poste (état de synchronisation) : elle reste lisible même si son auteur a perdu l'accès
+    /// depuis, alors qu'une version apparue ensuite, chiffrée avec une ancienne clé, est refusée.
+    /// </summary>
+    private bool KnownVersion(Guid id, string tag)
+    {
+        var state = _state;
+        return (state.Items.TryGetValue(id, out var item) && (item.BaseTag == tag || item.ContentTag == tag))
+            || (state.Directories.TryGetValue(id, out var dir) && dir.BaseTag == tag);
     }
 
     /// <summary>Version de la liste des services, lue dans la liste la plus récente chargée (elle est relue à chaque passage).</summary>
