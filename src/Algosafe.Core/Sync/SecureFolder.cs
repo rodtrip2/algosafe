@@ -123,6 +123,36 @@ public sealed class SecureFolder : IDisposable
     public string Path { get; }
     public FolderJournal Journal { get; }
     public string MySid { get; }
+
+    /// <summary>
+    /// Versions déjà connues de ce poste (identifiant, étiquette de version), d'après son état de synchronisation : une
+    /// version vue avant un retrait reste lisible même si son auteur n'a plus accès (voir <see cref="CheckAuthorStillAllowed"/>).
+    /// Null : aucune version connue (outil en ligne de commande, première synchronisation).
+    /// </summary>
+    public Func<Guid, string, bool>? IsKnownVersion { get; set; }
+
+    /// <summary>
+    /// Un ancien membre garde les anciennes versions de la clé de dossier, et un rédacteur devenu lecteur la clé de son
+    /// époque : avec elles, il pourrait encore déposer des fichiers que sa signature d'alors ferait accepter. Une version
+    /// chiffrée avec une clé plus ancienne que la clé actuelle n'est donc déchiffrée que si son auteur a toujours le droit
+    /// d'écrire, ou si ce poste la connaissait déjà. Les autres sont rechiffrées par l'agent d'un administrateur qui les
+    /// connaissait (<see cref="ReencryptOldFiles"/>) ; jusque-là elles sont refusées à l'ouverture. Le moteur de
+    /// synchronisation fait le même tri pour la liste (SyncEngine.StaleWriter) ; ici, ce sont l'ouverture d'un fichier
+    /// (qui lit ce qui est sur le partage à cet instant), le rechiffrement, le renommage et la restauration.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Version écrite avec une ancienne clé par quelqu'un qui n'a plus le droit d'écrire.</exception>
+    public void CheckAuthorStillAllowed(FileInfoSec info, string tag)
+    {
+        if (info.FolderKeyVersion >= Journal.Current.KeyVersion) return;
+        var author = Journal.Current.Members.FirstOrDefault(m => m.Fingerprint.AsSpan().SequenceEqual(info.AuthorFingerprint));
+        if (author is not null && author.Role.CanWrite()) return;
+        bool known;
+        try { known = IsKnownVersion?.Invoke(info.FileId, tag) == true; }
+        catch (InvalidOperationException) { known = false; } // état modifié pendant la lecture : on refuse, un prochain passage tranchera
+        if (known) return;
+        throw new InvalidDataException(T("écrit avec une ancienne clé par une personne qui n'a plus le droit d'écrire dans ce dossier : refusé",
+                                         "written with an old key by someone who is no longer allowed to write in this folder: refused"));
+    }
     public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true;
 
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
@@ -237,13 +267,19 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>Charge le journal en épinglant sa première entrée à la première ouverture.</summary>
-    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null)
+    /// <param name="trackLatest">
+    /// Refuse un journal plus court que le dernier vérifié sur ce poste (entrées supprimées sur le partage), puis retient
+    /// la dernière entrée. Faux pour la copie chiffrée hors ligne, qui est sur le poste et peut être en retard sur le partage.
+    /// </param>
+    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null, bool trackLatest = true)
     {
         if (pins is null) return FolderJournal.Load(path, null, services);
         var first = FolderJournal.Load(path, null, services);
         var pinned = pins.Get(first.Current.FolderId);
-        if (pinned is null) { pins.Set(first.Current.FolderId, first.Entries[0].Hash()); return first; }
-        return FolderJournal.Load(path, pinned, services);
+        if (pinned is null) pins.Set(first.Current.FolderId, first.Entries[0].Hash());
+        else first = FolderJournal.Load(path, pinned, services);
+        if (trackLatest) pins.CheckLatest(first.Current.FolderId.ToString(), first.Entries.Select(e => e.Hash()).ToList());
+        return first;
     }
 
     // ---------- Lecture ----------
@@ -328,6 +364,9 @@ public sealed class SecureFolder : IDisposable
         using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
         var tag = EncryptedFile.VersionTag(input);
         var keyVersion = KeyVersionOf(input);
+        input.Position = 0;
+        // Refus avant le moindre octet en clair livré (voir CheckAuthorStillAllowed).
+        CheckAuthorStillAllowed(EncryptedFile.ReadInfo(input, _ring.ForVersion), tag);
         input.Position = 0;
         var info = EncryptedFile.Decrypt(input, output, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
         return ToEntry(info, tag, sec, rel, parent);
@@ -1035,7 +1074,14 @@ public sealed class SecureFolder : IDisposable
                 string tag = TagOf(f);
                 Guid id;
                 using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    id = EncryptedFile.ReadInfo(s, _ring.ForVersion).FileId;
+                {
+                    var head = EncryptedFile.ReadInfo(s, _ring.ForVersion);
+                    // Un fichier qu'un ancien membre aurait déposé avec son ancienne clé ne doit pas être blanchi par la
+                    // signature de l'administrateur : seules les versions connues de ce poste, ou d'un auteur qui écrit
+                    // toujours, sont rechiffrées.
+                    CheckAuthorStillAllowed(head, tag);
+                    id = head.FileId;
+                }
                 var tmp = Reencrypt(f, id, m => m with { ReencryptedFrom = m.ReencryptedFrom ?? tag });
                 try
                 {
@@ -1138,6 +1184,8 @@ public sealed class SecureFolder : IDisposable
             FileInfoSec head0;
             using (var head = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read))
                 head0 = EncryptedFile.ReadInfo(head, _ring.ForVersion);
+            // Renommage, déplacement, restauration : jamais de quoi blanchir une version refusée sous une nouvelle signature.
+            CheckAuthorStillAllowed(head0, TagOf(sec));
             var meta = head0.Metadata;
             var pipe = new System.IO.Pipelines.Pipe();
             var producer = Task.Run(() =>

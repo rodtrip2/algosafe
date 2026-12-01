@@ -278,8 +278,8 @@ public class OffDomainIdentityTests
 
         Assert.Equal(["Alice", "Bob"], access.OffDomainCandidates().Select(r => r.Name));
         var spoken = FolderAccess.Fingerprint(aliceRec.PublicKey);
-        Assert.Throws<UnauthorizedAccessException>(() => access.Add(aliceRec.Sid, Role.Reader, FolderAccess.Fingerprint(bobRec.PublicKey)[..9]));
-        access.Add(aliceRec.Sid, Role.Reader, spoken[..9]);
+        Assert.Throws<UnauthorizedAccessException>(() => access.Add(aliceRec.Sid, Role.Reader, FolderAccess.Fingerprint(bobRec.PublicKey)[..19]));
+        access.Add(aliceRec.Sid, Role.Reader, spoken[..19]);
         Assert.Equal(["Bob"], access.OffDomainCandidates().Select(r => r.Name));
 
         using var alice = OffDomainIdentity.Open(aliceLocal, _pc1);

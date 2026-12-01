@@ -38,6 +38,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Fiche d'identité du compte : clé mémorisée sur le poste, fiche fabriquée ou remplacée dans l'annuaire refusée.
+        IdentityStore.Guard = new OwnIdentityGuard(PinStore.Default(), IdentityFileAcl.OwnerOf, IdentityFileAcl.Harden);
         // Redémarrage après une mise à jour : attendre la fin de l'ancien agent (il tient le verrou de session).
         if (args.Length == 2 && args[0] == "--attendre" && int.TryParse(args[1], out var pid))
         {
@@ -1243,6 +1245,9 @@ internal sealed partial class TrayApp : IDisposable
                 record = store.Create(protector);
                 _log("Clé de signature créée dans " + store.Directory);
             }
+            // Compte du domaine : la clé affichée est celle que ce poste sait ouvrir et a mémorisée, pas seulement celle de
+            // l'annuaire (une fiche fabriquée afficherait sinon l'empreinte de son auteur, et la vérification de vive voix passerait).
+            if (!OffDomainIdentity.IsKeyId(record.Sid)) { using var mine = store.OpenOwn(protector); }
             var who = record.Name is { } n ? $"{n} ({record.Sid})\n\n" : "";
             MessageBox.Show(T($"{who}Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
                             "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.",

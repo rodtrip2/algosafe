@@ -28,6 +28,16 @@ public sealed class IdentityStore(string directory)
 {
     public string Directory { get; } = directory;
 
+    /// <summary>
+    /// Garde de la fiche du compte courant (null : aucune, dans les essais). L'agent et l'outil la fixent au démarrage :
+    /// n'importe quel compte du domaine peut chiffrer par DPAPI-NG pour le SID d'un autre, donc fabriquer une fiche que
+    /// l'agent de la victime ouvrirait sans erreur (voir <see cref="OwnIdentityGuard"/>).
+    /// </summary>
+    public static OwnIdentityGuard? Guard { get; set; }
+
+    /// <summary>Garde utilisée par cet annuaire (celle fixée au démarrage, par défaut).</summary>
+    public OwnIdentityGuard? OwnGuard { get; init; } = Guard;
+
     private string PathFor(string sid)
     {
         if (sid.Length is 0 or > 200 || sid.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')))
@@ -98,7 +108,9 @@ public sealed class IdentityStore(string directory)
         var record = new IdentityRecord(sid, key.PublicKey, protector.Protect(sid, pkcs8));
         Array.Clear(pkcs8);
         System.IO.Directory.CreateDirectory(Directory);
-        File.WriteAllText(PathFor(sid), JsonSerializer.Serialize(record, Json.Options));
+        var json = JsonSerializer.Serialize(record, Json.Options);
+        File.WriteAllText(PathFor(sid), json);
+        OwnGuard?.Created(sid, PathFor(sid), record, json);
         return record;
     }
 
@@ -114,6 +126,7 @@ public sealed class IdentityStore(string directory)
         }
         var record = Find(protector.CurrentUserSid)
             ?? throw new InvalidOperationException(T("Aucune clé de signature pour ce compte : créez-la d'abord.", "No signing key for this account: create it first."));
+        OwnGuard?.Check(protector.CurrentUserSid, PathFor(protector.CurrentUserSid), record);
         var pkcs8 = protector.TryUnprotect(record.ProtectedPrivateKey)
             ?? throw new UnauthorizedAccessException(T("Impossible d'ouvrir la clé de signature de ce compte.", "Cannot open this account's signing key."));
         try
@@ -126,3 +139,61 @@ public sealed class IdentityStore(string directory)
         finally { Array.Clear(pkcs8); }
     }
 }
+
+/// <summary>
+/// Protège la fiche d'identité du compte courant contre une fiche fabriquée ou remplacée dans l'annuaire du partage.
+/// La clé publique de sa fiche est mémorisée sur le poste (avec une copie de la fiche) à sa création ou à sa première
+/// ouverture ; ensuite, une fiche différente est refusée. À la première ouverture sur un poste, une fiche dont le
+/// propriétaire NTFS est un autre compte est refusée aussi (fiche déposée par quelqu'un d'autre avant la première utilisation).
+/// </summary>
+/// <param name="pins">Mémoire du poste (dossier des épingles).</param>
+/// <param name="ownerOf">SID du propriétaire d'un fichier (null : inconnu, pas de contrôle).</param>
+/// <param name="harden">Retire aux autres comptes le droit de modifier la fiche qui vient d'être créée (au mieux).</param>
+public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? ownerOf = null, Action<string>? harden = null)
+{
+    /// <summary>Mémoire propre au compte et à l'annuaire (deux partages ont chacun leur annuaire et leurs fiches).</summary>
+    private static string PinName(string sid, string path) => "identite-" + sid + "-" + Convert.ToHexString(Crypto.Primitives.Sha256(
+        System.Text.Encoding.UTF8.GetBytes((System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? "").TrimEnd('\\', '/').ToUpperInvariant())))[..16];
+
+    /// <summary>Fiche créée par ce poste : sa clé est mémorisée, et la fiche protégée sur le partage.</summary>
+    public void Created(string sid, string path, IdentityRecord record, string json)
+    {
+        pins.SetNamed(PinName(sid, path), SigningPublicKey.FingerprintOf(record.PublicKey));
+        pins.SaveText(PinName(sid, path) + ".json", json);
+        try { harden?.Invoke(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
+    }
+
+    /// <summary>Vérifie la fiche du compte courant avant d'en ouvrir la clé.</summary>
+    /// <exception cref="IdentityTamperedException">Fiche remplacée, ou déposée par un autre compte.</exception>
+    public void Check(string sid, string path, IdentityRecord record)
+    {
+        if (OffDomainIdentity.IsKeyId(sid)) return; // identifiant lié à la clé, clé privée gardée sur le poste
+        var fingerprint = SigningPublicKey.FingerprintOf(record.PublicKey);
+        var known = pins.GetNamed(PinName(sid, path));
+        if (known is not null)
+        {
+            if (known.AsSpan().SequenceEqual(fingerprint)) return;
+            throw new IdentityTamperedException(T(
+                $"Votre fiche d'identité dans l'annuaire ({path}) ne correspond plus à la clé mémorisée par ce poste : quelqu'un a pu la remplacer. " +
+                $"Algosafe ne signe plus rien avec elle. Prévenez le responsable de service ; une copie de votre fiche d'origine est gardée dans {pins.PathOf(PinName(sid, path) + ".json")}.",
+                $"Your identity record in the directory ({path}) no longer matches the key remembered by this PC: someone may have replaced it. " +
+                $"Algosafe no longer signs anything with it. Tell the department manager; a copy of your original record is kept in {pins.PathOf(PinName(sid, path) + ".json")}."));
+        }
+        string? owner = null;
+        try { owner = ownerOf?.Invoke(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
+        // Propriétaire inconnu, ou groupe des administrateurs (fichiers copiés par le service informatique) : pas de contrôle.
+        if (owner is not null && owner != sid && owner != "S-1-5-32-544")
+            throw new IdentityTamperedException(T(
+                $"Une fiche d'identité à votre nom existe dans l'annuaire ({path}), mais elle a été déposée par un autre compte ({owner}). " +
+                "Algosafe ne l'utilise pas : elle a pu être fabriquée pour signer à votre place. Prévenez le responsable de service, qui la supprimera ; votre clé sera alors créée.",
+                $"An identity record in your name exists in the directory ({path}), but it was placed there by another account ({owner}). " +
+                "Algosafe does not use it: it may have been forged to sign in your name. Tell the department manager, who will delete it; your key will then be created."));
+        pins.SetNamed(PinName(sid, path), fingerprint);
+        try { pins.SaveText(PinName(sid, path) + ".json", JsonSerializer.Serialize(record, Json.Options)); } catch (IOException) { }
+    }
+}
+
+/// <summary>La fiche d'identité du compte courant a été remplacée, ou déposée par un autre compte.</summary>
+public sealed class IdentityTamperedException(string message) : UnauthorizedAccessException(message);

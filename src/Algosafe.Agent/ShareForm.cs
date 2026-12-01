@@ -247,9 +247,9 @@ internal sealed class AddMemberDialog : Form
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
             Text = T("Demandez à la personne d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
-                   "ou en face à face, au moins les 8 premiers caractères. Ne la recopiez pas d'un courriel.",
+                   "ou en face à face, au moins les 16 premiers caractères (4 groupes). Ne la recopiez pas d'un courriel.",
                    "Ask the person to open the Algosafe icon menu > \"My fingerprint\" and to read you, aloud " +
-                   "or face to face, at least the first 8 characters. Do not copy it from an email."),
+                   "or face to face, at least the first 16 characters (4 groups). Do not copy it from an email."),
         };
         layout.Controls.Add(help, 0, 5);
         layout.SetColumnSpan(help, 2);
@@ -280,7 +280,7 @@ internal sealed class AddMemberDialog : Form
         }
         if (_access.Current.Member(Sid) is not null) { _status.Text = T("Cette personne est déjà membre du dossier.", "This person is already a member of the folder."); return; }
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord installer Algosafe et ouvrir « Mon empreinte ».", "This person has no Algosafe key yet: they must first install Algosafe and open \"My fingerprint\"."); return; }
-        if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < 8) { _status.Text = T("Saisissez au moins 8 caractères de l'empreinte.", "Enter at least 8 characters of the fingerprint."); return; }
+        if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = T("Un co-administrateur ne peut pas avoir d'accès temporaire.", "A co-administrator cannot have temporary access."); return; }
         DialogResult = DialogResult.OK;
     }

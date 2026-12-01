@@ -34,7 +34,9 @@ public class FolderAccessTests
         var owner = e.As(e.Owner);
         Assert.Throws<UnauthorizedAccessException>(() => owner.Add(e.Colleague.Sid, Role.Writer, "0000 0000"));
         Assert.Throws<UnauthorizedAccessException>(() => owner.Add(e.Colleague.Sid, Role.Writer, e.ColleagueFingerprint[..4]));
-        owner.Add(e.Colleague.Sid, Role.Writer, e.ColleagueFingerprint[..9].ToLowerInvariant());
+        // 8 caractères (32 bits) ne suffisent plus : une clé dont l'empreinte commence pareil se fabrique en quelques heures.
+        Assert.Throws<UnauthorizedAccessException>(() => owner.Add(e.Colleague.Sid, Role.Writer, e.ColleagueFingerprint[..9]));
+        owner.Add(e.Colleague.Sid, Role.Writer, e.ColleagueFingerprint[..19].ToLowerInvariant());
         Assert.Equal(Role.Writer, owner.Current.Member(e.Colleague.Sid)!.Role);
     }
 
@@ -55,6 +57,23 @@ public class FolderAccessTests
         var version = owner.Current.KeyVersion;
         e.As(e.Colleague).Remove(e.Owner.Sid);
         Assert.Null(owner.Current.Member(e.Owner.Sid));
+        Assert.Equal(version + 1, owner.Current.KeyVersion);
+    }
+
+    [Fact]
+    public void AWriterBecomingReaderGetsANewKeyVersion()
+    {
+        using var e = new Env();
+        var owner = e.As(e.Owner);
+        owner.Add(e.Colleague.Sid, Role.Writer, e.ColleagueFingerprint);
+        var version = owner.Current.KeyVersion;
+        owner.SetRole(e.Colleague.Sid, Role.Reader);
+        Assert.Equal(version + 1, owner.Current.KeyVersion);
+        Assert.Equal(Role.Reader, owner.Current.Member(e.Colleague.Sid)!.Role);
+        // Ses anciens fichiers sont à rechiffrer, comme après un retrait.
+        Assert.Equal(version + 1, FolderJournal.Load(Path.Combine(e.Dir, "dossier")).RevokedBelow());
+        // Redevenir rédacteur ne demande pas de nouvelle clé.
+        owner.SetRole(e.Colleague.Sid, Role.Writer);
         Assert.Equal(version + 1, owner.Current.KeyVersion);
     }
 }

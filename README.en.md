@@ -349,7 +349,7 @@ fleet no longer accepts versions.
   of recovery keys is accepted if it is signed by an administrator and cites a version of the list;
   it is checked as soon as the list is available.
 - A member's public key is read from the share's directory when they are added: the
-  "Share" window requires the fingerprint read by the person (at least 8 characters); from the command line,
+  "Share" window requires the fingerprint read by the person (at least 16 characters); from the command line,
   `--empreinte` is recommended.
 - The recovery notice is a transparency measure: the official tool never decrypts without
   having left it (or queued it on the PC), but a modified tool could skip it, and an account

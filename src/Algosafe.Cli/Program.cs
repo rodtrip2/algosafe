@@ -215,6 +215,9 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        // Fiche d'identité du compte mémorisée sur le poste (fiche fabriquée ou remplacée dans l'annuaire refusée).
+        // Pas en simulation : les essais y créent plusieurs identités factices pour le même compte.
+        if (!args.Contains("--simulation")) IdentityStore.Guard = new OwnIdentityGuard(PinStore.Default());
         try
         {
             var a = new Args(args);
@@ -941,7 +944,7 @@ public static class Program
         JsonSerializer.Deserialize<RecoveryPublicKey>(File.ReadAllText(path), JsonOptions) ?? throw new InvalidDataException(T("Clé publique illisible : ", "Unreadable public key: ") + path);
 
     /// <summary>
-    /// Clé de signature d'un cadre, lue dans l'annuaire : l'empreinte vérifiée de vive voix (--empreinte, 8 caractères au moins)
+    /// Clé de signature d'un cadre, lue dans l'annuaire : l'empreinte vérifiée de vive voix (--empreinte, 16 caractères au moins)
     /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
     /// </summary>
     private static byte[] VerifiedKey(Args a, string sid) => ServiceRules.VerifiedKey(ServiceIdentities(a), sid, a.Require("empreinte"));

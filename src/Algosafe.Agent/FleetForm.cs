@@ -438,9 +438,9 @@ internal sealed class FleetInstallerDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = T("Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 8 premiers caractères. " +
+            Text = T("Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 16 premiers caractères (4 groupes). " +
                    "Un installateur peut faire installer un programme sur tous les postes : choisissez quelqu'un de confiance.",
-                   "Ask the person to open \"My fingerprint\" in their agent and to read you, aloud, at least the first 8 characters. " +
+                   "Ask the person to open \"My fingerprint\" in their agent and to read you, aloud, at least the first 16 characters (4 groups). " +
                    "An installer can have a program installed on every PC: choose someone you trust."),
         });
     }
