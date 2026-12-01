@@ -1,7 +1,7 @@
 <Project>
   <!-- Numéro de version de l'outil et de l'agent : à augmenter avant chaque « algosafe publier ». -->
   <PropertyGroup>
-    <Version>0.15.5</Version>
+    <Version>0.15.6</Version>
     <Product>Algosafe</Product>
     <Copyright>Copyright les auteurs d'Algosafe, licence EUPL 1.2</Copyright>
     <PackageLicenseExpression>EUPL-1.2</PackageLicenseExpression>

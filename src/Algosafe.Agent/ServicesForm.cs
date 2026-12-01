@@ -459,7 +459,7 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         }
         AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : poleEntry ? T("Responsable du pôle (cadre de pôle) :", "Pole manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
         AddFull(_who);
-        AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
+        AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint, new Label { AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, Text = T("(inutile si c'est vous)", "(not needed if it is you)") });
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
         mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
         AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, CreateServicesDialog.Pair(ServicesForm.BrowsePublic(_recovery), mine));
@@ -485,11 +485,23 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     public byte[]? SigningKey { get; private set; }
     public RecoveryPublicKey? Recovery { get; private set; }
 
+    /// <summary>
+    /// Se désigner soi-même : la clé de signature vient de sa propre identité, ouverte sur ce poste, et non de l'annuaire du
+    /// partage ; aucune empreinte à lire. Null pour une autre personne.
+    /// </summary>
+    private byte[]? OwnKey(string sid)
+    {
+        var protector = PcIdentity.For(_store);
+        if (sid != protector.CurrentUserSid) return null;
+        using var key = _store.OpenOwn(protector);
+        return key.PublicKey;
+    }
+
     protected override bool Accept()
     {
         if (_existing is null && !_pole && ServiceName.Length == 0) throw new ArgumentException(_poleEntry ? T("Donnez un nom au pôle.", "Give the pole a name.") : T("Donnez un nom au service.", "Give the department a name."));
         Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
-        SigningKey = ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
+        SigningKey = OwnKey(Sid) ?? ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
         if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
         Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
         return true;

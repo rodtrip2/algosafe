@@ -156,6 +156,8 @@ public static class ServiceRules
     {
         var record = store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.", "This person has no Algosafe key yet: they must first open \"My fingerprint\" in their agent."));
         if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
+        if (string.IsNullOrWhiteSpace(spokenFingerprint))
+            throw new ArgumentException(T("Saisissez l'empreinte que la personne vous lit (« Mon empreinte » dans son agent).", "Enter the fingerprint the person reads to you (\"My fingerprint\" in their agent)."));
         if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint))
             throw new UnauthorizedAccessException(T("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire. Ne continuez pas : une clé a pu être substituée.", "The fingerprint read does not match this person's key in the directory. Do not continue: a key may have been substituted."));
         return record.PublicKey;

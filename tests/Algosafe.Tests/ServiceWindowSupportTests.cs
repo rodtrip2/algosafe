@@ -32,6 +32,7 @@ public class ServiceWindowSupportTests
         Assert.Equal(record.PublicKey, ServiceRules.VerifiedKey(store, cadre.Sid, spoken));
         Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, "00000000"));
         Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, spoken[..6])); // trop court
+        Assert.Throws<ArgumentException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, "  ")); // rien de saisi : pas d'alerte de substitution
         Assert.Throws<InvalidOperationException>(() => ServiceRules.VerifiedKey(store, "S-1-5-21-4-4-4-1999", spoken));
     }
 

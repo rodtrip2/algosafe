@@ -250,7 +250,9 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   pôle** ajoute des services à son pôle, change leurs responsables et leurs membres ; il ne touche ni aux autres pôles,
   ni aux services sans pôle. Les dossiers d'un service rattaché sont récupérables par son responsable et par le
   responsable du pôle (et non plus par le responsable des services) ; les agents les ré-emballent d'eux-mêmes. Un
-  service sans pôle reste récupérable par le responsable des services. L'empreinte de la liste ne change pas. Les
+  service sans pôle reste récupérable par le responsable des services. Pour construire un pôle avant d'avoir la clé
+  de son futur cadre de pôle, désignez-vous vous-même (aucune empreinte à lire) avec une clé provisoire réservée au
+  pôle, puis « Changer de responsable… » le moment venu et détruisez cette clé une fois les dossiers ré-emballés. L'empreinte de la liste ne change pas. Les
   agents antérieurs à 0.15.0 refusent une liste qui contient un pôle : mettez d'abord les postes à jour.
 - **Responsable de service** : gère les membres de son service (« Membres… »). Être membre ne donne accès à aucun
   dossier : cela choisit seulement le service proposé quand la personne crée un dossier.
