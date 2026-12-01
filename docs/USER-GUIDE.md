@@ -242,6 +242,10 @@ department's manager and members, and their own role.
   they need that person's fingerprint, read aloud, and the `.pub.json` file of their recovery key.
 - **Department manager**: manages their department's members ("Members…"). Being a member gives access to no
   folder: it only sets the department suggested when the person creates a folder.
+  When adding one, you state whether the member is **a person** or **a shared account of the department** (common
+  session on a ward PC…); "It is a shared account" / "It is a person" changes this type later. A shared account is
+  shown as such everywhere (Share, activity, "opened by"…), cannot have a personal folder, administer a folder or be
+  a manager. Agents older than 0.14.0 refuse a department list that contains a shared account: update the PCs first.
 - **Create my recovery key…** (bottom left of the window): each manager creates their key on their own PC,
   preferably on a USB drive. The paper code is shown only once; only the `.pub.json` file is given to the
   departments manager.

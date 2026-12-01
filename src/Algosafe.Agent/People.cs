@@ -13,12 +13,16 @@ namespace Algosafe.Agent;
 internal static class People
 {
     private static readonly ConcurrentDictionary<string, string> Names = new();
-    private static volatile HashSet<string> _shared = [];
+    private static readonly ConcurrentDictionary<string, HashSet<string>> Shared = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Comptes marqués « compte partagé » par les réglages du parc suivis.</summary>
-    public static void SetShared(IEnumerable<string> sids) => _shared = sids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Comptes marqués « identifiant partagé » par une source : les réglages du parc suivis (installateur) ou une liste des
+    /// services (responsable de service, choisi à l'ajout du membre). Chaque source remplace sa propre liste.
+    /// </summary>
+    public static void SetShared(string source, IEnumerable<string> sids) => Shared[source] = sids.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    public static bool IsShared(string sid) => _shared.Contains(sid);
+    /// <summary>Identifiant partagé (session commune d'un poste…) : il ne désigne pas une personne précise.</summary>
+    public static bool IsShared(string sid) => Shared.Values.Any(s => s.Contains(sid));
 
     /// <summary>Apprend les noms des personnes sans domaine d'un annuaire (fiches falsifiées ignorées).</summary>
     public static void Learn(IdentityStore store)
@@ -34,7 +38,7 @@ internal static class People
     }
 
     public static string Name(string sid) =>
-        IsShared(sid) ? BaseName(sid) + T(" (compte partagé)", " (shared account)") : BaseName(sid);
+        IsShared(sid) ? BaseName(sid) + T(" (identifiant partagé)", " (shared account)") : BaseName(sid);
 
     private static string BaseName(string sid)
     {

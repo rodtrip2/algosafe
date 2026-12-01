@@ -58,6 +58,48 @@ public class ServiceListTests
     }
 
     [Fact]
+    public void SharedAccountIsChosenWhenAddingAMemberAndSigned()
+    {
+        using var w = new World();
+        using var station = new User("S-1-5-21-9-9-9-700");
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, true));
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", station.Sid, true, shared: true));
+        var card = w.Dir.Current.Service("Cardiologie")!;
+        Assert.True(card.IsShared(station.Sid));
+        Assert.False(card.IsShared(w.Nurse.Sid));
+        Assert.Equal([station.Sid], w.Dir.Current.SharedAccounts().ToArray());
+
+        // Relu depuis le partage : le type fait partie de la version signée.
+        var loaded = ServiceDirectory.Load(w.Dir.Path, w.Dir.Versions[0].Hash());
+        Assert.True(loaded.Current.IsSharedAccount(station.Sid));
+
+        // Changer le type, puis retirer le membre : le champ disparaît du JSON quand il est vide.
+        w.Sign(w.A, ServiceRules.SetShared(w.Dir.Current, "Cardiologie", station.Sid, false));
+        Assert.False(w.Dir.Current.IsSharedAccount(station.Sid));
+        Assert.DoesNotContain("sharedMembers", System.Text.Encoding.UTF8.GetString(w.Dir.Current.ToJson()));
+        w.Sign(w.A, ServiceRules.SetShared(w.Dir.Current, "Cardiologie", station.Sid, true));
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", station.Sid, false));
+        Assert.Null(w.Dir.Current.Service("Cardiologie")!.SharedMembers);
+    }
+
+    [Fact]
+    public void SharedAccountRulesAreEnforced()
+    {
+        using var w = new World();
+        // Un responsable désigne une personne.
+        Assert.Throws<InvalidOperationException>(() => ServiceRules.SetMember(w.Dir.Current, "Pneumologie", w.A.Sid, true, shared: true));
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, true, shared: true));
+        Assert.Throws<InvalidDataException>(() => ServiceRules.ChangeCadre(w.Dir.Current, "Pneumologie", w.Nurse.Sid, w.Nurse.Key.PublicKey, CadreB));
+        // Un autre responsable de service ne change pas le type d'un membre de Cardiologie.
+        Assert.Throws<InvalidDataException>(() => w.Sign(w.B, ServiceRules.SetShared(w.Dir.Current, "Cardiologie", w.Nurse.Sid, false)));
+        // Version falsifiée : identifiant partagé qui n'est pas membre.
+        Assert.Throws<InvalidDataException>(() => ServiceRules.Next(w.Dir.Current, "falsifié", c => c with
+        {
+            Services = c.Services.Select(s => s.Name == "Pneumologie" ? s with { SharedMembers = ["S-1-5-21-9-9-9-999"] } : s).ToList(),
+        }));
+    }
+
+    [Fact]
     public void TwoCadresCanReplaceALostPoleKeyButNotOne()
     {
         using var w = new World();

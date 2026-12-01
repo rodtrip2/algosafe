@@ -263,7 +263,14 @@ internal sealed class CreateFolderDialog : SimpleDialog
                 return;
             }
             foreach (var s in _services.Current.Services.OrderBy(s => s.Name)) _service.Items.Add(s.Name);
-            var mine = FolderCreation.DefaultService(_services.Current, PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid);
+            var me = PcIdentity.Own()?.Id ?? DpapiNgProtector.Create().CurrentUserSid;
+            if (_services.Current.IsSharedAccount(me) && _personalKind.Enabled)
+            {
+                _personalKind.Enabled = false;
+                if (_personalKind.Checked) _serviceKind.Checked = true;
+                Status.Text = T("Ce compte est un identifiant partagé du service : il ne peut pas avoir de dossier personnel.", "This account is a shared account of the department: it cannot have a personal folder.");
+            }
+            var mine = FolderCreation.DefaultService(_services.Current, me);
             _service.SelectedItem = mine ?? (_service.Items.Count > 0 ? _service.Items[0] : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Status.Text = T("Liste des services illisible : ", "Service list unreadable: ") + ex.Message; }
@@ -290,6 +297,8 @@ internal sealed class CreateFolderDialog : SimpleDialog
             Program.Log("Clé de signature créée dans " + identities.Directory);
         }
         bool personal = _personalKind.Checked;
+        if (personal && _services?.Current.IsSharedAccount(protector.CurrentUserSid) == true)
+            throw new InvalidOperationException(T("Ce compte est un identifiant partagé du service : il ne peut pas avoir de dossier personnel.", "This account is a shared account of the department: it cannot have a personal folder."));
         if (personal && !Core.Fleet.FleetCache.Read().PersonalFolderAllowed) throw new InvalidOperationException(T("Les dossiers personnels sont interdits sur ce poste par l'installateur.", "Personal folders are forbidden on this PC by the installer."));
         if (!personal && _service.SelectedItem is null) throw new ArgumentException(T("Choisissez le service du dossier.", "Choose the folder's service."));
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,

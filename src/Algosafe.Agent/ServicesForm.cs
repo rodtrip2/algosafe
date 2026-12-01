@@ -42,6 +42,7 @@ internal sealed class ServicesForm : SectionForm
     private void Reload(string? keep = null)
     {
         _services = ServiceDirectory.Exists(_path) ? ServiceDirectory.LoadPinned(_path, PinStore.Default()) : null;
+        if (_services is not null) People.SetShared("services:" + _path, _services.Current.SharedAccounts());
         ClearSections(bottomToo: true);
         int width = S(520);
         if (Listing is not { } l)
@@ -211,15 +212,31 @@ internal sealed class ServicesForm : SectionForm
     {
         if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
         bool canEdit = IsPole || s.CadreSid == _mySid;
-        using var dlg = new ServiceMembersDialog(s, _store, canEdit, (sid, member) =>
+        using var dlg = new ServiceMembersDialog(s, _store, canEdit, change =>
         {
-            Sign(member ? T($"{People.Name(sid)} ajouté(e) au service « {s.Name} ».", $"{People.Name(sid)} added to the \"{s.Name}\" department.")
-                        : T($"{People.Name(sid)} retiré(e) du service « {s.Name} ».", $"{People.Name(sid)} removed from the \"{s.Name}\" department."),
-                l => ServiceRules.SetMember(l, s.Name, sid, member), "services");
+            var (sid, member, shared, retype) = change;
+            string name = People.Name(sid);
+            if (shared && Listing is { } current && !current.SharedAccounts().Any() && !ConfirmSharedForOldAgents()) return null;
+            Sign(retype ? (shared ? T($"{name} est maintenant un identifiant partagé du service « {s.Name} ».", $"{name} is now a shared account of the \"{s.Name}\" department.")
+                                  : T($"{name} est maintenant une personne du service « {s.Name} ».", $"{name} is now a person in the \"{s.Name}\" department."))
+                 : member ? T($"{name} ajouté(e) au service « {s.Name} »{(shared ? " comme identifiant partagé" : "")}.", $"{name} added to the \"{s.Name}\" department{(shared ? " as a shared account" : "")}.")
+                          : T($"{name} retiré(e) du service « {s.Name} ».", $"{name} removed from the \"{s.Name}\" department."),
+                l => retype ? ServiceRules.SetShared(l, s.Name, sid, shared) : ServiceRules.SetMember(l, s.Name, sid, member, shared), "services");
             return Listing?.Service(s.Name);
         });
         dlg.ShowDialog(this);
     }
+
+    /// <summary>
+    /// Le premier identifiant partagé ajoute un champ que les agents antérieurs à 0.14.0 ne connaissent pas : ils
+    /// refuseraient cette version de la liste des services (signature recalculée sans ce champ).
+    /// </summary>
+    private bool ConfirmSharedForOldAgents() => MessageBox.Show(this,
+        T("C'est le premier identifiant partagé de la liste des services.\n\nLes agents antérieurs à la version 0.14.0 refuseront la liste des services à partir de cette modification. " +
+          "Vérifiez d'abord que tous les postes sont à jour (la fenêtre « Gérer le parc » de l'installateur affiche leurs versions).\n\nContinuer ?",
+          "This is the first shared account in the department list.\n\nAgents older than version 0.14.0 will refuse the department list from this change on. " +
+          "First check that every PC is up to date (the installer's \"Manage the fleet\" window shows their versions).\n\nContinue?"),
+        "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
     private void HandOver()
     {
@@ -396,19 +413,28 @@ internal sealed class LastResortDialog : SimpleDialog
     }
 }
 
-/// <summary>Membres d'un service (sans accès aux dossiers) : liste, ajout et retrait, chacun une version signée.</summary>
+/// <summary>Changement demandé dans la fenêtre des membres : ajout, retrait, ou changement de type (<c>Retype</c>).</summary>
+internal readonly record struct MemberChange(string Sid, bool Member, bool Shared, bool Retype);
+
+/// <summary>
+/// Membres d'un service (sans accès aux dossiers) : liste, ajout et retrait, chacun une version signée. À l'ajout, on
+/// précise si le membre est une personne ou un identifiant partagé du service (session commune d'un poste de soins…).
+/// </summary>
 internal sealed class ServiceMembersDialog : Form
 {
     private readonly ListBox _list = new() { Width = 460, Height = 220, IntegralHeight = false };
     private readonly IdentityStore _store;
-    private readonly Func<string, bool, ServiceEntry?> _change;
+    private readonly Func<MemberChange, ServiceEntry?> _change;
+    private readonly Button _retype = new() { AutoSize = true };
+    private readonly bool _canEdit;
     private ServiceEntry _service;
 
-    public ServiceMembersDialog(ServiceEntry service, IdentityStore store, bool canEdit, Func<string, bool, ServiceEntry?> change)
+    public ServiceMembersDialog(ServiceEntry service, IdentityStore store, bool canEdit, Func<MemberChange, ServiceEntry?> change)
     {
         _service = service;
         _store = store;
         _change = change;
+        _canEdit = canEdit;
         Text = T($"Membres du service « {service.Name} »", $"Members of the \"{service.Name}\" department");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         Icon = AppIcons.Main;
@@ -424,38 +450,57 @@ internal sealed class ServiceMembersDialog : Form
         var add = new Button { Text = T("Ajouter…", "Add…"), AutoSize = true, Enabled = canEdit };
         var remove = new Button { Text = T("Retirer", "Remove"), AutoSize = true, Enabled = canEdit };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([add, remove, close]);
+        buttons.Controls.AddRange([add, remove, _retype, close]);
         layout.Controls.Add(buttons);
         if (!canEdit) layout.Controls.Add(new Label { AutoSize = true, ForeColor = Theme.Muted, Text = T("Seuls le responsable de ce service et le responsable des services modifient les membres.", "Only this department's manager and the departments manager change the members.") });
         Controls.Add(layout);
         CancelButton = close;
         add.Click += (_, _) => Add();
         remove.Click += (_, _) => Remove();
+        _retype.Click += (_, _) => Retype();
+        _list.SelectedIndexChanged += (_, _) => UpdateRetype();
         Fill();
     }
+
+    private string? SelectedSid => _list.SelectedIndex >= 0 && _list.SelectedIndex < _service.Members.Count ? _service.Members[_list.SelectedIndex] : null;
 
     private void Fill()
     {
         _list.Items.Clear();
-        foreach (var m in _service.Members) _list.Items.Add(People.Name(m));
+        foreach (var m in _service.Members)
+            _list.Items.Add(_service.IsShared(m) ? People.Name(m) : People.Name(m) + T(" — personne", " — person"));
+        UpdateRetype();
+    }
+
+    private void UpdateRetype()
+    {
+        bool shared = SelectedSid is { } sid && _service.IsShared(sid);
+        _retype.Text = shared ? T("C'est une personne", "It is a person") : T("C'est un identifiant partagé", "It is a shared account");
+        _retype.Enabled = _canEdit && SelectedSid is not null;
     }
 
     private void Add()
     {
-        using var dlg = new PickPersonDialog(_store, T("Ajouter un membre", "Add a member"), sid => _service.Members.Contains(sid) || sid == _service.CadreSid);
+        using var dlg = new PickPersonDialog(_store, T("Ajouter un membre", "Add a member"), sid => _service.Members.Contains(sid) || sid == _service.CadreSid, askKind: true);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Apply(dlg.Sid!, true);
+        Apply(new MemberChange(dlg.Sid!, true, dlg.Shared, false));
     }
 
     private void Remove()
     {
-        if (_list.SelectedIndex < 0) return;
-        Apply(_service.Members[_list.SelectedIndex], false);
+        if (SelectedSid is not { } sid) return;
+        Apply(new MemberChange(sid, false, false, false));
     }
 
-    private void Apply(string sid, bool member)
+    private void Retype()
     {
-        if (_change(sid, member) is { } updated) _service = updated;
+        if (SelectedSid is not { } sid) return;
+        Apply(new MemberChange(sid, true, !_service.IsShared(sid), true));
+    }
+
+    private void Apply(MemberChange change)
+    {
+        if (_change(change) is { } updated) _service = updated;
         Fill();
     }
 }
@@ -465,13 +510,30 @@ internal sealed class PickPersonDialog : SimpleDialog
 {
     private readonly PersonPicker _who;
 
-    public PickPersonDialog(IdentityStore store, string title, Func<string, bool>? exclude = null) : base(title, T("Ajouter", "Add"))
+    private readonly RadioButton? _shared;
+
+    /// <param name="askKind">Demander tout de suite s'il s'agit d'une personne ou d'un identifiant partagé du service.</param>
+    public PickPersonDialog(IdentityStore store, string title, Func<string, bool>? exclude = null, bool askKind = false) : base(title, T("Ajouter", "Add"))
     {
         _who = new PersonPicker(store, exclude, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
         AddFull(_who);
+        if (!askKind) return;
+        var person = new RadioButton { AutoSize = true, Checked = true, Text = T("Une personne (compte individuel)", "A person (individual account)") };
+        var shared = new RadioButton { AutoSize = true, Text = T("Un identifiant partagé du service (session commune d'un poste de soins…)", "A shared account of the department (common session on a ward PC…)") };
+        var kind = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        kind.Controls.Add(new Label { AutoSize = true, Text = T("Ce membre est :", "This member is:") });
+        kind.Controls.AddRange([person, shared]);
+        _shared = shared;
+        kind.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(500, 0), ForeColor = Theme.Muted, Text = T(
+            "Un identifiant partagé est affiché comme tel partout. Il ne peut pas avoir de dossier personnel, ni administrer un dossier, ni être responsable.",
+            "A shared account is shown as such everywhere. It cannot have a personal folder, administer a folder, or be a manager.") });
+        AddFull(kind);
     }
 
     public string? Sid { get; private set; }
+
+    /// <summary>Le membre ajouté est un identifiant partagé du service (seulement si <c>askKind</c>).</summary>
+    public bool Shared => _shared?.Checked == true;
 
     protected override bool Accept()
     {

@@ -98,7 +98,7 @@ internal static class FleetService
                 c.Save();
             }
             PublishPresence(c, fleet, log);
-            People.SetShared(fleet?.Current.SharedAccounts() ?? []);
+            People.SetShared("parc", fleet?.Current.SharedAccounts() ?? []);
             var now = fleet?.Current.For(CurrentSid(c)) ?? FleetSettings.None;
             if (now != before)
             {

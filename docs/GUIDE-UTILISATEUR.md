@@ -247,6 +247,11 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   `.pub.json` de sa clé de récupération.
 - **Responsable de service** : gère les membres de son service (« Membres… »). Être membre ne donne accès à aucun
   dossier : cela choisit seulement le service proposé quand la personne crée un dossier.
+  À l'ajout, on précise si le membre est **une personne** ou **un identifiant partagé du service** (session commune
+  d'un poste de soins…) ; « C'est un identifiant partagé » / « C'est une personne » change ce type ensuite. Un
+  identifiant partagé est affiché comme tel partout (Partager, activité, « ouvert par »…), ne peut pas avoir de
+  dossier personnel, ni administrer un dossier, ni être responsable. Les agents antérieurs à 0.14.0 refusent une
+  liste des services qui contient un identifiant partagé : mettez d'abord les postes à jour.
 - **Créer ma clé de récupération…** (en bas à gauche de la fenêtre) : chaque responsable crée sa clé sur son propre
   poste, de préférence sur une clé USB. Le code papier s'affiche une seule fois ; seul le fichier `.pub.json` se
   donne au responsable des services.
