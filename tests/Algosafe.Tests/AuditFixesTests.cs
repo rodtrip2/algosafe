@@ -31,7 +31,7 @@ public partial class SyncEngineTests
         File.Delete(Path.Combine(FolderJournal.JournalDirectory(_dir), "000003.json"));
         Assert.Equal(2, FolderJournal.Load(_dir).Entries.Count);
         // … mais ce poste se souvient de l'entrée 3.
-        var ex = Assert.Throws<ChainRollbackException>(() => SecureFolder.LoadJournal(_dir, pins));
+        var ex = Assert.Throws<InvalidDataException>(() => SecureFolder.LoadJournal(_dir, pins));
         Assert.Contains("supprimées", ex.Message);
         // La copie chiffrée hors ligne (sur le poste, éventuellement en retard) n'est pas concernée.
         Assert.Equal(2, SecureFolder.LoadJournal(_dir, pins, trackLatest: false).Entries.Count);

@@ -155,7 +155,7 @@ public sealed class PinStore(string directory)
     /// </summary>
     /// <param name="name">Nom de la chaîne (identifiant du dossier, nom d'épingle de la liste ou du parc).</param>
     /// <param name="hashes">Empreintes des entrées vérifiées, dans l'ordre.</param>
-    /// <exception cref="ChainRollbackException">La chaîne est plus courte que la dernière vue sur ce poste, ou en diverge.</exception>
+    /// <exception cref="InvalidDataException">La chaîne est plus courte que la dernière vue sur ce poste, ou en diverge.</exception>
     public void CheckLatest(string name, IReadOnlyList<byte[]> hashes)
     {
         var p = Path.Combine(directory, name + ".derniere");
@@ -166,11 +166,11 @@ public sealed class PinStore(string directory)
             {
                 var known = Convert.FromHexString(parts[1]);
                 if (hashes.Count < seq)
-                    throw new ChainRollbackException(Text.Lang.T(
+                    throw new InvalidDataException(Text.Lang.T(
                         $"{hashes.Count} entrée(s) présente(s) alors que ce poste en a déjà vérifié {seq} : des entrées ont été supprimées sur le partage (retour en arrière refusé).",
                         $"{hashes.Count} entr(y/ies) present while this PC has already verified {seq}: entries were deleted on the share (rollback refused).") + RestoredHint(p));
                 if (!hashes[(int)seq - 1].AsSpan().SequenceEqual(known))
-                    throw new ChainRollbackException(Text.Lang.T(
+                    throw new InvalidDataException(Text.Lang.T(
                         $"L'entrée {seq} ne correspond plus à celle vérifiée par ce poste : la chaîne a été remplacée sur le partage.",
                         $"Entry {seq} no longer matches the one verified by this PC: the chain was replaced on the share.") + RestoredHint(p));
                 if (hashes.Count == seq) return;
@@ -201,6 +201,3 @@ public sealed class PinStore(string directory)
     public static PinStore Default() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "epingles"));
 }
-
-/// <summary>Une chaîne signée est plus courte que la dernière vérifiée sur ce poste, ou en diverge (entrées supprimées).</summary>
-public sealed class ChainRollbackException(string message) : InvalidDataException(message);
