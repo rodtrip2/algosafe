@@ -193,15 +193,30 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
             Assert.Equal(["Notes/Janvier.txt", "Notes/Note.txt"], f.List().Select(e => e.Name).Order());
         }
 
-        // Disponible hors ligne : tout est déchiffré sur le poste et y reste.
+        // Disponible hors ligne sur un disque sans BitLocker : mode parano imposé, rien de déchiffré d'avance.
         _agent.SyncNow(); // efface les copies en clair (délai 0)
         Assert.All(view.Enumerate(), x => Assert.False(x.IsHydrated));
-        _agent.KeepOffline = true;
-        _agent.SyncNow();
-        Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated, x.Name + " devrait être disponible hors ligne"));
-        _agent.SyncNow();
-        Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated));
-        _agent.KeepOffline = false;
+        try
+        {
+            DiskEncryption.TestOverride = _ => false;
+            _agent.KeepOffline = true;
+            Assert.True(_agent.ParanoidForced);
+            Assert.True(_agent.Paranoid);
+            _agent.SyncNow();
+            Assert.All(view.Enumerate(), x => Assert.False(x.IsHydrated, x.Name + " ne devrait pas être en clair (disque sans BitLocker)"));
+            _agent.KeepOffline = false;
+
+            // Avec BitLocker : tout est déchiffré sur le poste et y reste.
+            DiskEncryption.TestOverride = _ => true;
+            _agent.KeepOffline = true;
+            Assert.False(_agent.Paranoid);
+            _agent.SyncNow();
+            Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated, x.Name + " devrait être disponible hors ligne"));
+            _agent.SyncNow();
+            Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated));
+            _agent.KeepOffline = false;
+        }
+        finally { DiskEncryption.TestOverride = null; }
 
         // Suppression d'un dossier : il part dans la corbeille avec son contenu.
         Directory.Delete(Path.Combine(root, "Notes"), recursive: true);

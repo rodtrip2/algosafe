@@ -17,9 +17,13 @@ public static class DiskEncryption
     private static readonly Dictionary<string, bool> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>Essais seulement : réponse imposée à la place de l'état réel du disque.</summary>
+    internal static Func<string, bool>? TestOverride { get; set; }
+
     /// <summary>Le disque de <paramref name="path"/> est-il protégé par BitLocker ? (en cas de doute : non)</summary>
     public static bool IsProtected(string path, Action<string>? log = null)
     {
+        if (TestOverride is { } forced) return forced(path);
         string root;
         try { root = Path.GetPathRoot(Path.GetFullPath(path)) ?? ""; }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
