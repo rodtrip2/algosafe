@@ -183,6 +183,26 @@ public sealed class PinStore(string directory)
         File.Move(tmp, p, overwrite: true);
     }
 
+    /// <summary>Nombre d'entrées de la chaîne <paramref name="name"/> déjà vérifiées sur ce poste (null si aucune marque).</summary>
+    public long? LatestSeen(string name)
+    {
+        var p = Path.Combine(directory, name + ".derniere");
+        if (!File.Exists(p)) return null;
+        var parts = File.ReadAllText(p).Trim().Split(' ');
+        return parts.Length == 2 && long.TryParse(parts[0], out var seq) && seq >= 1 ? seq : null;
+    }
+
+    /// <summary>
+    /// Oublie la dernière entrée vérifiée de la chaîne (et ses copies) : la prochaine ouverture accepte la chaîne trouvée
+    /// sur le partage. Seulement sur décision d'un administrateur, après une restauration (voir <see cref="ChainCopies"/>).
+    /// </summary>
+    public void ForgetLatest(string name)
+    {
+        File.Delete(Path.Combine(directory, name + ".derniere"));
+        var copies = ChainCopies.CopiesDirectory(this, name);
+        if (Directory.Exists(copies)) Directory.Delete(copies, recursive: true);
+    }
+
     /// <summary>Petit fichier texte gardé avec les épingles (copie de sa propre fiche d'identité…).</summary>
     public void SaveText(string fileName, string content)
     {

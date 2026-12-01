@@ -11,6 +11,12 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
 {
     public FolderKeyRecord Current => loadJournal().Current;
 
+    /// <summary>
+    /// Appelé juste avant d'écrire une entrée qui crée une nouvelle version de clé (retrait, passage en lecteur…) : l'agent
+    /// retient alors les versions de fichiers présentes, pour pouvoir les rechiffrer ensuite (Sync.KnownVersions).
+    /// </summary>
+    public Action? BeforeNewKeyVersion { get; init; }
+
     /// <summary>Annuaire des clés de signature utilisé pour les ajouts (personnes proposées dans la fenêtre « Partager »).</summary>
     public IdentityStore Identities => identities;
 
@@ -109,6 +115,7 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
         var next = edit(journal, ring, key);
+        if (next.KeyVersion > journal.Current.KeyVersion) BeforeNewKeyVersion?.Invoke();
         try { journal.Append(next); }
         catch (IOException) { throw new IOException(T("Un autre administrateur vient de modifier la liste d'accès : recommencez.", "Another administrator has just changed the access list: try again.")); }
         return next;

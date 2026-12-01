@@ -205,6 +205,10 @@ The person who creates a folder is its owner. They can designate co-administrato
 - **Removing someone**: "Share…", "Remove". The files are then re-encrypted automatically, little by
   little (a few minutes to a few hours depending on the size of the folder): the removed person can no longer
   open them, even with an old copy from the server.
+- **Share restored from a backup**: if the restore lost changes to the access list, the first up-to-date PC that
+  connects puts them back on its own. If someone changed the list in the meantime, the folder menu offers an
+  administrator "Repair the key journal…": put back their PC's journal (recommended; changes made since the restore
+  must be redone) or keep the share's.
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.

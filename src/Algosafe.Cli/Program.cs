@@ -719,7 +719,10 @@ public static class Program
         var path = a.RequirePositional(2, T("dossier", "folder"));
         var protector = Protector(a, path);
         var journal = LoadJournal(path);
-        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), Identities(a, path).OpenOwn(protector), protector.CurrentUserSid);
+        // Versions déjà vues valides par l'agent de ce poste : les anciennes versions et la corbeille d'une personne retirée
+        // ne sont rechiffrées que si ce poste les connaissait.
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector), Identities(a, path).OpenOwn(protector), protector.CurrentUserSid)
+            { IsKnownVersion = KnownVersions.For(journal.Current.FolderId).Contains };
         var below = journal.RevokedBelow();
         if (below == 0) { Console.WriteLine(T("Aucun accès retiré : rien à rechiffrer.", "No access removed: nothing to re-encrypt.")); return 0; }
         var r = folder.ReencryptOldFiles(below);

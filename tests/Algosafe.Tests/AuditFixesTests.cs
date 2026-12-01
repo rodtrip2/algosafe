@@ -20,21 +20,29 @@ public partial class SyncEngineTests
     }
 
     [Fact]
-    public void DeletingTheLastJournalEntriesIsRefusedOnThisPc()
+    public void DeletedJournalEntriesArePutBackFromThisPc()
     {
         var pins = new PinStore(TestData.TempDir());
         Assert.Equal(2, SecureFolder.LoadJournal(_dir, pins).Entries.Count);
         RemoveMarc();
         Assert.Equal(3, SecureFolder.LoadJournal(_dir, pins).Entries.Count);
 
-        // Marc, qui garde l'écriture sur le partage, supprime l'entrée de son retrait : la chaîne seule reste valide…
-        File.Delete(Path.Combine(FolderJournal.JournalDirectory(_dir), "000003.json"));
+        // Marc, qui garde l'écriture sur le partage (ou une restauration d'une sauvegarde plus ancienne), supprime
+        // l'entrée de son retrait : la chaîne seule reste valide…
+        var third = Path.Combine(FolderJournal.JournalDirectory(_dir), "000003.json");
+        File.Delete(third);
         Assert.Equal(2, FolderJournal.Load(_dir).Entries.Count);
-        // … mais ce poste se souvient de l'entrée 3.
-        var ex = Assert.Throws<InvalidDataException>(() => SecureFolder.LoadJournal(_dir, pins));
-        Assert.Contains("supprimées", ex.Message);
         // La copie chiffrée hors ligne (sur le poste, éventuellement en retard) n'est pas concernée.
         Assert.Equal(2, SecureFolder.LoadJournal(_dir, pins, trackLatest: false).Entries.Count);
+        // … mais ce poste se souvient de l'entrée 3 et la remet sur le partage.
+        int repaired = 0;
+        var j = SecureFolder.LoadJournal(_dir, pins, repaired: n => repaired = n);
+        Assert.Equal(1, repaired);
+        Assert.Equal(3, j.Entries.Count);
+        Assert.True(File.Exists(third));
+        Assert.Null(j.Current.Member(_marc.Sid));
+        // Les autres postes retrouvent la chaîne complète.
+        Assert.Null(FolderJournal.Load(_dir).Current.Member(_marc.Sid));
     }
 
     [Fact]

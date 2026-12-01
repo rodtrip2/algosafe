@@ -207,6 +207,10 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
 - **Retirer quelqu'un** : « Partager… », « Retirer ». Les fichiers sont ensuite rechiffrés automatiquement, petit à
   petit (quelques minutes à quelques heures selon la taille du dossier) : la personne retirée ne peut plus les
   ouvrir, même avec une ancienne copie du serveur.
+- **Partage restauré depuis une sauvegarde** : si la restauration a fait perdre des modifications de la liste
+  d'accès, le premier poste à jour qui se connecte les remet tout seul. Si quelqu'un a modifié la liste entre-temps,
+  le menu du dossier propose à un administrateur « Réparer le journal de clés… » : remettre le journal de son poste
+  (recommandé, les modifications faites depuis la restauration sont à refaire) ou garder celui du partage.
 - **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
   retirer la propriétaire.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
