@@ -171,8 +171,12 @@ folder. There can be several.
    have a program installed on the PCs, so they are never adopted on first opening.
    **The simplest way**: in "Manage the fleet…", **"Create the installation program for the PCs…"** directly opens the choice
    of location (a folder on the share or a USB drive) and saves there the agent of your version and `installer-algosafe.cmd`,
-   which already contains the location and fingerprint of the fleet (and of the department list if your PC follows
-   one; a network drive is replaced by its `\\server\share` path). On each PC, double-clicking this script installs
+   which already contains the location and fingerprint of the fleet (a network drive is replaced by its
+   `\\server\share` path). The **"Include the department list"** box (ticked when a list is found next to the fleet
+   settings or your folders) also adds the department list and its fingerprint, like `--services … --empreinte …`:
+   each PC pins it without asking. The fingerprint comes from **your** PC: shown if the list is already checked there,
+   otherwise entered (given by the departments manager) and compared with the list before being included; the PCs
+   never read it from the share. On each PC, double-clicking this script installs
    Algosafe without administrator rights; details are shown only if it fails (also in
    `%TEMP%\algosafe-installation.txt`). Once per person: later versions arrive through approved updates. It
    holds no secret, but on the share **only installers must be able to modify the folder** (anyone who can write there
