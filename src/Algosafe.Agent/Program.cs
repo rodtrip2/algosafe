@@ -810,6 +810,13 @@ internal sealed partial class TrayApp : IDisposable
                     $"Algosafe — {a.Name}", MessageBoxButtons.OK, MessageBoxIcon.Information));
             folder.DropDownItems.Add(T("Corbeille du dossier…", "Folder recycle bin…"), null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
             folder.DropDownItems.Add(T("Versions précédentes d'un fichier…", "Previous versions of a file…"), null, (_, _) => ShowVersions(a));
+            if (a.JournalRepairNeeded)
+            {
+                if (a.CanRepairJournal)
+                    folder.DropDownItems.Add(T("Réparer le journal de clés…", "Repair the key journal…"), null, (_, _) => RepairJournal(a));
+                else
+                    folder.DropDownItems.Add(new ToolStripMenuItem(T("Journal de clés à réparer par un administrateur", "Key journal to be repaired by an administrator")) { Enabled = false });
+            }
             if (a.HeldDeletions > 0)
                 folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
             if (a.PlainFiles.Count > 0)
@@ -970,6 +977,51 @@ internal sealed partial class TrayApp : IDisposable
     }
 
     /// <summary>Garde-fou : des éléments ont disparu du partage sans passer par la corbeille d'Algosafe.</summary>
+    /// <summary>
+    /// Journal du partage différent de celui vérifié par ce poste (partage restauré, puis modifié avant qu'un poste à jour
+    /// ne le complète). L'administrateur choisit : remettre le journal de ce poste (recommandé : un retrait perdu dans la
+    /// restauration reste valable) ou garder celui du partage.
+    /// </summary>
+    private void RepairJournal(FolderAgent a)
+    {
+        IReadOnlyList<FolderKeyRecord> divergent;
+        try { divergent = a.DivergentJournalEntries(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        var lines = string.Join("\n", divergent.Select(e => T(
+            $"  • entrée {e.Sequence}, {e.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, par {People.Name(e.AuthorSid)}, membres : {string.Join(", ", e.Members.Select(m => $"{People.Name(m.Sid)} ({m.Role.ToDisplay()})"))}",
+            $"  • entry {e.Sequence}, {e.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, by {People.Name(e.AuthorSid)}, members: {string.Join(", ", e.Members.Select(m => $"{People.Name(m.Sid)} ({m.Role.ToDisplay()})"))}")));
+        var text = T($"Le journal de clés de « {a.Name} » sur le partage n'est plus celui que ce poste a vérifié. Cela arrive quand le partage est restauré "
+            + "depuis une sauvegarde puis modifié. Modifications du partage que ce poste ne connaît pas :\n\n" + lines + "\n\n"
+            + "Oui : remettre le journal de ce poste (recommandé). Les modifications ci-dessus sont mises de côté et sont à refaire ; "
+            + "un retrait perdu dans la restauration reste valable.\n"
+            + "Non : garder le journal du partage sur ce poste. Les modifications que seul ce poste connaissait (un retrait, par exemple) sont perdues "
+            + "et sont à refaire ; les autres postes à jour devront faire le même choix.",
+            $"The key journal of \"{a.Name}\" on the share is no longer the one this PC verified. This happens when the share is restored "
+            + "from a backup and then changed. Changes on the share that this PC does not know:\n\n" + lines + "\n\n"
+            + "Yes: put back this PC's journal (recommended). The changes above are set aside and must be redone; "
+            + "a removal lost in the restore stays in force.\n"
+            + "No: keep the share's journal on this PC. Changes only this PC knew (a removal, for example) are lost "
+            + "and must be redone; the other up-to-date PCs will have to make the same choice.");
+        var choice = MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+        if (choice == DialogResult.Cancel) return;
+        Task.Run(() =>
+        {
+            try
+            {
+                if (choice == DialogResult.Yes) a.RestoreJournal(); else a.KeepShareJournal();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+            {
+                _log($"[{a.Name}] Réparation du journal : {ex}");
+                MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        });
+    }
+
     private void ConfirmHeld(FolderAgent a)
     {
         var text = T($"{a.HeldDeletions} élément(s) de « {a.Name} » ont disparu du partage sans passer par la corbeille d'Algosafe.\n\n"

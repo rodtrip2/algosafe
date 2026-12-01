@@ -158,9 +158,9 @@ public sealed class SecureFolder : IDisposable
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
     /// <param name="services">Versions de la liste des services, pour vérifier les changements de clés de récupération.</param>
     public static SecureFolder Open(string path, IMemberKeyProtector protector, IdentityStore identities, PinStore? pins = null,
-        Func<long, Services.ServiceListRecord?>? services = null)
+        Func<long, Services.ServiceListRecord?>? services = null, Action<int>? journalRepaired = null)
     {
-        var journal = LoadJournal(path, pins, services);
+        var journal = LoadJournal(path, pins, services, repaired: journalRepaired);
         var ring = FolderKeys.Unlock(journal.Current, protector);
         var me = identities.OpenOwn(protector);
         return new SecureFolder(path, journal, ring, me, protector.CurrentUserSid);
@@ -270,16 +270,37 @@ public sealed class SecureFolder : IDisposable
     /// <param name="trackLatest">
     /// Refuse un journal plus court que le dernier vérifié sur ce poste (entrées supprimées sur le partage), puis retient
     /// la dernière entrée. Faux pour la copie chiffrée hors ligne, qui est sur le poste et peut être en retard sur le partage.
+    /// Un journal raccourci (partage restauré depuis une sauvegarde plus ancienne) est d'abord complété avec les copies
+    /// des entrées vérifiées gardées sur le poste (<see cref="ChainCopies"/>).
     /// </param>
-    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null, bool trackLatest = true)
+    /// <param name="repaired">Appelé avec le nombre d'entrées remises sur le partage depuis les copies du poste.</param>
+    public static FolderJournal LoadJournal(string path, PinStore? pins, Func<long, Services.ServiceListRecord?>? services = null, bool trackLatest = true,
+        Action<int>? repaired = null)
     {
         if (pins is null) return FolderJournal.Load(path, null, services);
         var first = FolderJournal.Load(path, null, services);
         var pinned = pins.Get(first.Current.FolderId);
-        if (pinned is null) pins.Set(first.Current.FolderId, first.Entries[0].Hash());
+        if (pinned is null) { pinned = first.Entries[0].Hash(); pins.Set(first.Current.FolderId, pinned); }
         else first = FolderJournal.Load(path, pinned, services);
-        if (trackLatest) pins.CheckLatest(first.Current.FolderId.ToString(), first.Entries.Select(e => e.Hash()).ToList());
-        return first;
+        if (!trackLatest) return first;
+        return ChainCopies.LoadRepairing(pins, first.Current.FolderId.ToString(), FolderJournal.JournalDirectory(path), first,
+            () => FolderJournal.Load(path, pinned, services), j => j.Entries.Select(e => e.Hash()).ToList(), repaired);
+    }
+
+    /// <summary>
+    /// Décision d'un administrateur après une restauration du partage : remet le journal vérifié par ce poste, en mettant
+    /// de côté dans <c>.algosafe\journal-ecarte\&lt;date&gt;</c> les entrées du partage qui en diffèrent. Renvoie ces entrées.
+    /// </summary>
+    public static IReadOnlyList<FolderKeyRecord> RestoreJournalFromThisPc(string path, Guid folderId, PinStore pins, Func<long, Services.ServiceListRecord?>? services = null)
+    {
+        var aside = System.IO.Path.Combine(path, FolderJournal.MetaDirectory, "journal-ecarte", DateTime.UtcNow.ToString("yyyyMMddHHmmss"));
+        var pinned = pins.Get(folderId) ?? throw new InvalidOperationException(T("Ce dossier n'est pas épinglé sur ce poste.", "This folder is not pinned on this PC."));
+        var moved = ChainCopies.RestoreDiverged(pins, folderId.ToString(), FolderJournal.JournalDirectory(path), aside, () =>
+        {
+            var j = FolderJournal.Load(path, pinned, services);
+            pins.CheckLatest(folderId.ToString(), j.Entries.Select(e => e.Hash()).ToList());
+        });
+        return moved.Select(f => FolderKeyRecord.FromJson(File.ReadAllBytes(f))).ToList();
     }
 
     // ---------- Lecture ----------
@@ -1050,12 +1071,8 @@ public sealed class SecureFolder : IDisposable
         var errors = new List<string>();
         if (below == 0) return new(0, 0, errors);
         var candidates = new List<string>();
-        var meta = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory);
-        foreach (var f in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+        foreach (var f in EncryptedItems())
         {
-            var name = System.IO.Path.GetFileName(f);
-            if (!name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) && !name.Equals(DirectoryMetaFile, StringComparison.OrdinalIgnoreCase)) continue;
-            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(Path))) continue;
             try
             {
                 using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -1124,6 +1141,43 @@ public sealed class SecureFolder : IDisposable
                 }
             }
         return new(done, filesLeft + activityLeft, errors);
+    }
+
+    /// <summary>Fichiers chiffrés du dossier : fichiers, en-têtes des sous-dossiers, versions précédentes et corbeille.</summary>
+    private IEnumerable<string> EncryptedItems()
+    {
+        var meta = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory);
+        foreach (var f in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+        {
+            var name = System.IO.Path.GetFileName(f);
+            if (!name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) && !name.Equals(DirectoryMetaFile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(Path))) continue;
+            yield return f;
+        }
+    }
+
+    /// <summary>
+    /// Versions présentes sur le partage (fichiers, sous-dossiers, versions précédentes, corbeille) que ce poste accepte :
+    /// à retenir sur le poste (<see cref="KnownVersions"/>) juste avant de retirer l'accès de quelqu'un, pour pouvoir
+    /// ensuite les rechiffrer. Seul l'en-tête est lu ; la signature est vérifiée au rechiffrement.
+    /// </summary>
+    public List<(Guid Id, string Tag)> AcceptedVersions()
+    {
+        var list = new List<(Guid Id, string Tag)>();
+        foreach (var f in EncryptedItems())
+        {
+            try
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var tag = EncryptedFile.VersionTag(s);
+                s.Position = 0;
+                var info = EncryptedFile.ReadInfo(s, _ring.ForVersion);
+                CheckAuthorStillAllowed(info, tag);
+                list.Add((info.FileId, tag));
+            }
+            catch (Exception ex) when (IsReadError(ex) || ex is IOException) { }
+        }
+        return list;
     }
 
     private static bool IsUnder(string file, string dir) =>

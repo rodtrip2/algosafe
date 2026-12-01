@@ -267,8 +267,9 @@ public sealed class ServiceDirectory
         if (pinned is null) pins.SetNamed(PinName(path), first.Versions[0].Hash());
         else first = Load(path, pinned);
         // Liste raccourcie sur le partage (dernières versions supprimées) : une clé de cadre retirée reviendrait.
-        pins.CheckLatest(PinName(path), first.Versions.Select(v => v.Hash()).ToList());
-        return first;
+        // Complétée d'abord avec les copies du poste si le partage a été restauré depuis une sauvegarde plus ancienne.
+        var pin = pins.GetNamed(PinName(path));
+        return ChainCopies.LoadRepairing(pins, PinName(path), path, first, () => Load(path, pin), d => d.Versions.Select(v => v.Hash()).ToList());
     }
 
     /// <summary>

@@ -95,6 +95,8 @@ internal sealed class FolderAgent : IDisposable
     private readonly SyncState _state;
     private readonly SyncRoot _root;
     private readonly string _statePath;
+    /// <summary>Versions de fichiers déjà vues valides par ce poste (pour rechiffrer après un retrait).</summary>
+    private readonly KnownVersions? _known;
     private readonly Action<string> _log;
     private readonly System.Threading.Timer _timer;
     private readonly System.Threading.Timer _debounce;
@@ -127,7 +129,99 @@ internal sealed class FolderAgent : IDisposable
 
     /// <summary>Modifications de la liste d'accès (fenêtre « Partager »), toujours sur le journal relu du partage.</summary>
     public FolderAccess Access() => new(() => SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion),
-        _protector, _identities);
+        _protector, _identities) { BeforeNewKeyVersion = RememberBeforeNewKey };
+
+    /// <summary>
+    /// Juste avant un retrait (ou un passage en lecteur) fait depuis ce poste : tout ce qui est sur le partage et que ce
+    /// poste accepte est retenu, versions précédentes et corbeille comprises, pour être rechiffré ensuite.
+    /// </summary>
+    private void RememberBeforeNewKey()
+    {
+        try
+        {
+            var folder = _folder;
+            if (folder is null || _known is null) return;
+            int n = _known.Add(folder.AcceptedVersions());
+            if (n > 0) _log($"Avant le changement de clé : {n} version(s) de fichiers retenue(s) pour le rechiffrement.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            _log("Versions à rechiffrer non retenues : " + ex.Message);
+        }
+    }
+
+    /// <summary>Retient les versions actuelles de l'état de synchronisation (elles deviendront des versions précédentes).</summary>
+    private void RememberCurrentVersions()
+    {
+        if (_known is null) return;
+        var versions = new List<(Guid, string)>();
+        foreach (var (id, item) in _state.Items)
+        {
+            if (item.BaseTag is { Length: > 0 } b) versions.Add((id, b));
+            if (item.ContentTag is { Length: > 0 } c) versions.Add((id, c));
+        }
+        foreach (var (id, dir) in _state.Directories)
+            if (dir.BaseTag is { Length: > 0 } b) versions.Add((id, b));
+        _known.Add(versions);
+    }
+
+    /// <summary>
+    /// Le journal du partage diffère de celui que ce poste a vérifié, et ne peut pas être complété tout seul : une entrée
+    /// différente a été ajoutée après une restauration. Un administrateur choisit (<see cref="RestoreJournal"/>, <see cref="KeepShareJournal"/>).
+    /// </summary>
+    public bool JournalRepairNeeded { get; private set; }
+
+    /// <summary>Ce poste peut-il proposer la réparation ? (son utilisateur est administrateur dans le journal qu'il a vérifié)</summary>
+    public bool CanRepairJournal
+    {
+        get
+        {
+            if (_link.FolderId is not { } id) return false;
+            var pins = PinStore.Default();
+            if (!ChainCopies.CanRestore(pins, id.ToString())) return false;
+            try
+            {
+                var last = ChainCopies.Copy(pins, id.ToString(), pins.LatestSeen(id.ToString())!.Value);
+                return last is not null && FolderKeyRecord.FromJson(last).Member(MySid)?.Role.IsAdmin() == true;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException) { return false; }
+        }
+    }
+
+    /// <summary>Entrées du journal du partage qui diffèrent de celles vérifiées par ce poste (pour les montrer avant de choisir).</summary>
+    public IReadOnlyList<FolderKeyRecord> DivergentJournalEntries()
+    {
+        if (_link.FolderId is not { } id) return [];
+        return ChainCopies.DivergentEntries(PinStore.Default(), id.ToString(), FolderJournal.JournalDirectory(_link.SharePath))
+            .Select(f => FolderKeyRecord.FromJson(File.ReadAllBytes(f))).ToList();
+    }
+
+    /// <summary>Remet sur le partage le journal vérifié par ce poste ; les entrées divergentes sont mises de côté et renvoyées.</summary>
+    public IReadOnlyList<FolderKeyRecord> RestoreJournal()
+    {
+        if (!CanRepairJournal) throw new UnauthorizedAccessException(T("Seul un administrateur du dossier peut réparer le journal.", "Only a folder administrator can repair the journal."));
+        lock (_syncLock)
+        {
+            var aside = SecureFolder.RestoreJournalFromThisPc(_link.SharePath, _link.FolderId!.Value, PinStore.Default(), ServiceVersion);
+            _log($"Journal remis depuis ce poste : {aside.Count} entrée(s) du partage mise(s) de côté dans .algosafe\\journal-ecarte.");
+            JournalRepairNeeded = false;
+            Run();
+            return aside;
+        }
+    }
+
+    /// <summary>Accepte sur ce poste le journal du partage tel qu'il est (les entrées vérifiées en plus sont oubliées).</summary>
+    public void KeepShareJournal()
+    {
+        if (!CanRepairJournal) throw new UnauthorizedAccessException(T("Seul un administrateur du dossier peut réparer le journal.", "Only a folder administrator can repair the journal."));
+        lock (_syncLock)
+        {
+            PinStore.Default().ForgetLatest(_link.FolderId!.Value.ToString());
+            _log("Journal du partage accepté tel quel sur ce poste (décision d'un administrateur).");
+            JournalRepairNeeded = false;
+            Run();
+        }
+    }
 
     public string MySid => _protector.CurrentUserSid;
 
@@ -447,9 +541,16 @@ internal sealed class FolderAgent : IDisposable
         {
             _log("Partage injoignable au démarrage : fichiers disponibles hors ligne seulement (" + ex.Message + ")");
         }
+        catch (InvalidDataException ex) when (link.FolderId is not null)
+        {
+            // Journal refusé (par exemple partage restauré depuis une sauvegarde) : l'agent démarre quand même, pour que
+            // le menu propose la réparation ; le passage suivant affiche le problème.
+            _log("Journal du dossier refusé au démarrage : " + ex.Message);
+        }
         var folderId = _folder?.Journal.Current.FolderId ?? link.FolderId!.Value;
         link.FolderId = folderId;
         _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
+        _known = KnownVersions.For(folderId);
         _state = SyncState.Load(_statePath);
         if (_folder is not null) CreateEngine();
 
@@ -666,7 +767,8 @@ internal sealed class FolderAgent : IDisposable
     {
         _log("Ouverture du dossier chiffré : " + _link.SharePath);
         LoadServices();
-        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), ServiceVersion);
+        _folder = SecureFolder.Open(_link.SharePath, _protector, _identities, PinStore.Default(), ServiceVersion,
+            n => _log($"Journal du partage plus court que celui vérifié par ce poste (restauration d'une sauvegarde ?) : {n} entrée(s) remise(s) depuis ce poste."));
         _folder.IsKnownVersion = KnownVersion;
         if (_link.FolderId is { } known && known != _folder.Journal.Current.FolderId)
         {
@@ -684,7 +786,8 @@ internal sealed class FolderAgent : IDisposable
     {
         var state = _state;
         return (state.Items.TryGetValue(id, out var item) && (item.BaseTag == tag || item.ContentTag == tag))
-            || (state.Directories.TryGetValue(id, out var dir) && dir.BaseTag == tag);
+            || (state.Directories.TryGetValue(id, out var dir) && dir.BaseTag == tag)
+            || _known?.Contains(id, tag) == true;
     }
 
     /// <summary>Version de la liste des services, lue dans la liste la plus récente chargée (elle est relue à chaque passage).</summary>
@@ -898,6 +1001,8 @@ internal sealed class FolderAgent : IDisposable
             ApplyAcl();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
+            RememberCurrentVersions();
+            JournalRepairNeeded = false;
             UpdateMirror();
             ReencryptAfterRemoval();
             WarnOpenedTogether();
@@ -946,6 +1051,14 @@ internal sealed class FolderAgent : IDisposable
             _log("Synchronisation impossible : " + ex);
             ApplyParanoidOffline();
             ApplyOfflineLimit();
+        }
+        catch (InvalidDataException ex) when (_link.FolderId is { } id && ChainCopies.CanRestore(PinStore.Default(), id.ToString())
+            && ChainCopies.DivergentEntries(PinStore.Default(), id.ToString(), FolderJournal.JournalDirectory(_link.SharePath)).Count > 0)
+        {
+            HasProblem = true;
+            JournalRepairNeeded = true;
+            LastStatus = T("journal de clés différent de celui vérifié par ce poste : un administrateur doit choisir", "key journal differs from the one verified by this PC: an administrator must choose");
+            _log("Synchronisation impossible : " + ex.Message);
         }
         catch (Exception ex)
         {

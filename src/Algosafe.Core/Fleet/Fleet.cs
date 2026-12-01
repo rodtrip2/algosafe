@@ -331,8 +331,13 @@ public sealed class FleetDirectory
         if (!d.Versions[0].Hash().AsSpan().SequenceEqual(pinned))
             throw new InvalidDataException(T("Les réglages du parc ne correspondent pas à ceux épinglés sur ce poste.", "The fleet settings do not match the ones pinned on this PC."));
         // Réglages raccourcis sur le partage (dernières versions supprimées) : un installateur retiré reviendrait.
-        pins.CheckLatest(PinName(path), d.Versions.Select(v => v.Hash()).ToList());
-        return d;
+        // Complétés d'abord avec les copies du poste si le partage a été restauré depuis une sauvegarde plus ancienne.
+        return ChainCopies.LoadRepairing(pins, PinName(path), path, d, () =>
+        {
+            var again = Load(path);
+            if (!again.Versions[0].Hash().AsSpan().SequenceEqual(pinned)) throw new InvalidDataException(T("Les réglages du parc ne correspondent pas à ceux épinglés sur ce poste.", "The fleet settings do not match the ones pinned on this PC."));
+            return again;
+        }, x => x.Versions.Select(v => v.Hash()).ToList());
     }
 
     /// <summary>Épingle les réglages avec l'empreinte donnée par l'installateur (16 caractères au moins).</summary>
