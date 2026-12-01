@@ -234,7 +234,7 @@ The person who creates a folder is its owner. They can designate co-administrato
 
 ### Departments and managers
 
-Icon menu (or dashboard), "Departments and managers…": everyone sees who the departments manager is, each
+Icon menu, dashboard, or "Settings…" > "Organisation", "Departments and managers…": everyone sees who the departments manager is, each
 department's manager and members, and their own role.
 
 - **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),

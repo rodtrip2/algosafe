@@ -12,6 +12,8 @@ internal sealed class SettingsActions
     public Action ShareRedirect { get; init; } = () => { };
     public Action Fleet { get; init; } = () => { };
     public Action BackupNow { get; init; } = () => { };
+    /// <summary>Ouvre « Services et responsables… » (création de la liste des services, rôles, membres).</summary>
+    public Action Services { get; init; } = () => { };
     /// <summary>Dossiers reliés : chemin local et dossier du partage.</summary>
     public Func<IReadOnlyList<(string Local, string Share)>> Folders { get; init; } = () => [];
     /// <summary>Identité de ce poste (sauvegardes des dossiers personnels), null si aucun dossier n'est relié.</summary>
@@ -326,6 +328,9 @@ internal sealed class SettingsForm : SectionForm
         {
             card.Controls.Add(Note(T("Aucune liste des services sur ce partage : chaque dossier y est personnel, ou ses clés de récupération sont données à sa création.",
                                      "No department list on this share: each folder there is personal, or its recovery keys are given when it is created.")));
+            card.Controls.Add(Theme.Label(T("Premier utilisateur de l'organisation ? Créez la liste : vous deviendrez responsable des services, puis vous ajouterez les services et leurs responsables.",
+                                            "First user in your organisation? Create the list: you will become the departments manager, then add the departments and their managers."), maxWidth: TextWidth));
+            card.Controls.Add(Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), OpenServices, primary: true)));
             return card;
         }
         var fingerprint = Convert.ToHexString(list.Versions[0].Hash());
@@ -345,7 +350,15 @@ internal sealed class SettingsForm : SectionForm
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or IOException) { SetStatus(ex.Message, error: true); }
         });
         card.Controls.Add(Theme.Row(typed, check));
+        card.Controls.Add(Theme.Row(Theme.Button(T("Services et responsables…", "Departments and managers…"), OpenServices)));
         return card;
+    }
+
+    /// <summary>Ouvre « Services et responsables… » puis relit la carte (liste créée ou modifiée).</summary>
+    private void OpenServices()
+    {
+        _actions.Services();
+        Render();
     }
 
     private Control FleetCard()
