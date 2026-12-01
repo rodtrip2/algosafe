@@ -1,0 +1,217 @@
+// Page de signature des versions Algosafe (WebAuthn). Aucun script tiers, aucune donnée envoyée ailleurs qu'à GitHub.
+// Format vérifié par l'agent : src/Algosafe.Core/Updates/EditorSignature.cs.
+"use strict";
+
+const REPO = "rodtrip2/algosafe";
+const API = "https://api.github.com/repos/" + REPO;
+const KEYS_URL = "https://raw.githubusercontent.com/" + REPO + "/main/src/Algosafe.Agent/editeur-webauthn.json";
+const WORKFLOW = "signature-editeur.yml";
+const DOMAIN = new TextEncoder().encode("ALGS-mise-a-jour-webauthn-v1\0");
+const MARKER = /<!-- algosafe-manifeste: ([A-Za-z0-9+/=]+) -->/;
+
+const $ = (id) => document.getElementById(id);
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64u = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return fromB64(s); };
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+
+function store(kind) { try { return kind === "local" ? localStorage : sessionStorage; } catch (e) { return null; } }
+function get(key) { for (const k of ["session", "local"]) { try { const v = store(k)?.getItem(key); if (v) return v; } catch (e) {} } return null; }
+function set(key, value, remember) {
+  for (const k of ["session", "local"]) { try { store(k)?.removeItem(key); } catch (e) {} }
+  if (value) try { store(remember ? "local" : "session")?.setItem(key, value); } catch (e) {}
+}
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+
+let pinned = [];        // clés épinglées dans l'agent (dépôt, branche main)
+let current = null;     // { tag, raw (octets du manifeste), manifest }
+let signature = null;   // contenu de signature-editeur.json
+
+// ---------- Clés ----------
+
+function localKeys() { try { return JSON.parse(get("algosafe-cles") || "[]"); } catch (e) { return []; } }
+
+async function loadPinned() {
+  const box = $("pinned");
+  try {
+    const r = await fetch(KEYS_URL, { cache: "no-store" });
+    const data = await r.json();
+    if (data.rpId !== location.hostname) box.prepend(el("p", "Attention : cette page n'est pas celle épinglée dans l'agent (" + data.rpId + "). Les signatures faites ici seront refusées.", "warn"));
+    pinned = data.keys || [];
+    box.querySelectorAll("p.muted").forEach((p) => p.remove());
+    if (!pinned.length) box.append(el("p", "Aucune clé épinglée pour l'instant : enregistrez vos deux clés ci-dessus, puis envoyez les blocs à Claude.", "muted"));
+    for (const k of pinned) {
+      const fp = hex(await sha256(fromB64(k.publicKey)));
+      box.append(el("p", k.name + " — " + fp.match(/.{4}/g).slice(0, 8).join(" ") + "…"));
+    }
+  } catch (e) {
+    box.textContent = "Impossible de lire les clés épinglées : " + e.message;
+  }
+}
+
+async function register() {
+  if (!window.PublicKeyCredential) return alertBox("Ce navigateur ne gère pas les clés de sécurité (WebAuthn).");
+  const name = $("reg-name").value.trim() || "Clé de sécurité";
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { id: location.hostname, name: "Signature Algosafe" },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "editeur-algosafe", displayName: "Éditeur Algosafe" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], // ES256 (P-256) uniquement
+      authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: "required" },
+      attestation: "none",
+      timeout: 120000,
+      excludeCredentials: pinned.concat(localKeys()).map((k) => ({ type: "public-key", id: fromB64u(k.credentialId) })),
+    } });
+    if (typeof cred.response.getPublicKey !== "function" || cred.response.getPublicKeyAlgorithm() !== -7)
+      return alertBox("Clé publique non lisible dans ce navigateur : essayez Chrome, Edge, Brave, Firefox ou Safari récents.");
+    const spki = cred.response.getPublicKey();
+    const entry = { name, credentialId: b64u(cred.rawId), publicKey: b64(spki) };
+    const keys = localKeys().filter((k) => k.credentialId !== entry.credentialId);
+    keys.push(entry);
+    set("algosafe-cles", JSON.stringify(keys), true);
+    $("reg-fp").textContent = hex(await sha256(spki)).match(/.{4}/g).join(" ");
+    $("reg-json").value = JSON.stringify(entry, null, 2);
+    $("reg-result").hidden = false;
+  } catch (e) {
+    alertBox("Enregistrement annulé ou refusé : " + e.message);
+  }
+}
+
+// ---------- Versions ----------
+
+async function loadReleases() {
+  const box = $("releases");
+  try {
+    const r = await fetch(API + "/releases?per_page=8", { headers: { Accept: "application/vnd.github+json" } });
+    if (!r.ok) throw new Error("GitHub a répondu " + r.status);
+    const list = await r.json();
+    box.textContent = "";
+    for (const rel of list) {
+      const signed = (rel.assets || []).some((a) => a.name === "signature-editeur.json");
+      const marker = MARKER.exec(rel.body || "");
+      const b = el("button", rel.tag_name + (signed ? " — signée" : marker ? " — à signer" : " — manifeste absent"), "release" + (signed ? " done" : ""));
+      b.disabled = !marker;
+      b.onclick = () => select(rel.tag_name, marker[1], signed);
+      box.append(b);
+    }
+    if (!list.length) box.append(el("p", "Aucune version publiée.", "muted"));
+  } catch (e) {
+    box.textContent = "Impossible de lire les versions : " + e.message;
+  }
+}
+
+function select(tag, base64, signed) {
+  const raw = fromB64(base64);
+  let manifest;
+  try { manifest = JSON.parse(new TextDecoder().decode(raw)); } catch (e) { return alertBox("Manifeste illisible dans les notes de " + tag + "."); }
+  if ("v" + manifest.version !== tag || manifest.product !== "algosafe" || manifest.format !== 1)
+    return alertBox("Le manifeste ne correspond pas à " + tag + " : ne signez pas.");
+  current = { tag, raw, manifest };
+  signature = null;
+  $("result").hidden = true;
+  $("d-title").textContent = "Algosafe " + manifest.version;
+  $("d-state").textContent = (signed ? "Déjà signée (une nouvelle signature remplacera l'ancienne). " : "") + "Produite par la CI le " + new Date(manifest.timestamp).toLocaleString("fr-FR") + ".";
+  const body = $("d-files");
+  body.textContent = "";
+  for (const f of manifest.files) {
+    const tr = el("tr");
+    let sha;
+    try { sha = hex(fromB64(f.sha256)).slice(0, 16) + "…"; } catch (e) { sha = "illisible"; }
+    tr.append(el("td", f.name), el("td", (f.size / 1048576).toFixed(1) + " Mo"), el("td", sha, "mono"));
+    body.append(tr);
+  }
+  $("detail").hidden = false;
+  $("detail").scrollIntoView({ behavior: "smooth" });
+}
+
+async function sign() {
+  if (!current) return;
+  const allow = pinned.concat(localKeys());
+  if (!allow.length) return alertBox("Aucune clé enregistrée : enregistrez d'abord votre clé de sécurité.");
+  const data = new Uint8Array(DOMAIN.length + current.raw.length);
+  data.set(DOMAIN); data.set(current.raw, DOMAIN.length);
+  try {
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: await sha256(data),
+      rpId: location.hostname,
+      allowCredentials: allow.map((k) => ({ type: "public-key", id: fromB64u(k.credentialId) })),
+      userVerification: "required",
+      timeout: 120000,
+    } });
+    const id = b64u(cred.rawId);
+    signature = JSON.stringify({
+      format: 1,
+      version: current.manifest.version,
+      credentialId: id,
+      authenticatorData: b64u(cred.response.authenticatorData),
+      clientDataJSON: b64u(cred.response.clientDataJSON),
+      signature: b64u(cred.response.signature),
+    }, null, 2);
+    const key = allow.find((k) => k.credentialId === id);
+    const isPinned = pinned.some((k) => k.credentialId === id);
+    $("r-msg").textContent = "Version " + current.manifest.version + " signée avec « " + (key ? key.name : "clé inconnue") + " »."
+      + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée dans l'agent, la signature sera refusée.");
+    $("btn-send").disabled = !get("algosafe-jeton");
+    $("result").hidden = false;
+  } catch (e) {
+    alertBox("Signature annulée ou refusée : " + e.message);
+  }
+}
+
+async function send() {
+  const token = get("algosafe-jeton");
+  if (!token || !signature) return;
+  $("btn-send").disabled = true;
+  try {
+    const r = await fetch(API + "/actions/workflows/" + WORKFLOW + "/dispatches", {
+      method: "POST",
+      headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" },
+      body: JSON.stringify({ ref: "main", inputs: { tag: current.tag, signature } }),
+    });
+    if (r.status !== 204) throw new Error("GitHub a répondu " + r.status + " " + (await r.text()).slice(0, 200));
+    $("r-msg").textContent = "Envoyée. GitHub vérifie la signature et la joint à " + current.tag + " (environ une minute).";
+    const a = el("a", "Suivre la vérification sur GitHub");
+    a.href = "https://github.com/" + REPO + "/actions/workflows/" + WORKFLOW;
+    a.rel = "noreferrer";
+    $("r-msg").append(" ", a);
+  } catch (e) {
+    $("btn-send").disabled = false;
+    alertBox("Envoi impossible : " + e.message);
+  }
+}
+
+function download() {
+  if (!signature) return;
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([signature], { type: "application/json" }));
+  a.download = "signature-editeur.json";
+  a.click();
+}
+
+// ---------- Jeton ----------
+
+function showToken() {
+  const t = get("algosafe-jeton");
+  $("token-state").textContent = t ? "Jeton enregistré" + (store("local")?.getItem("algosafe-jeton") ? " sur cet appareil." : " pour cet onglet.") : "Aucun jeton : la signature sera à joindre à la main.";
+}
+
+function alertBox(msg) {
+  const p = el("p", msg, "warn");
+  document.querySelector("main").prepend(p);
+  p.scrollIntoView({ behavior: "smooth" });
+  setTimeout(() => p.remove(), 15000);
+}
+
+$("btn-register").onclick = register;
+$("btn-sign").onclick = sign;
+$("btn-send").onclick = send;
+$("btn-download").onclick = download;
+$("btn-copy").onclick = () => navigator.clipboard.writeText($("reg-json").value);
+$("btn-token").onclick = () => { set("algosafe-jeton", $("token").value.trim(), $("remember").checked); $("token").value = ""; showToken(); };
+$("btn-forget").onclick = () => { set("algosafe-jeton", null); showToken(); };
+showToken();
+loadPinned();
+loadReleases();

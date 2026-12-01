@@ -40,7 +40,6 @@ jobs:
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
           Copy-Item essais/essai-sans-domaine.ps1 publish/
-          Copy-Item outils/signer-mise-a-jour.cmd publish/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: algosafe-win-x64
@@ -49,7 +48,6 @@ jobs:
             publish/algosafe-agent.exe
             publish/essai-global.ps1
             publish/essai-sans-domaine.ps1
-            publish/signer-mise-a-jour.cmd
           if-no-files-found: error
 
   # Seule cette étape, lancée uniquement sur un tag v*, peut écrire (publier la version).
@@ -80,8 +78,9 @@ jobs:
             echo "Le tag $TAG ne correspond pas à la version $version de Directory.Build.props." >&2; exit 1
           fi
           # Manifeste non signé : tailles et empreintes SHA-256 des exécutables. La CI n'a jamais la clé de l'éditeur :
-          # il le signe ensuite sur son poste (algosafe publication signer) et le remplace sur la page de la version.
-          # L'agent d'un installateur vérifie cette signature, puis ajoute la sienne s'il valide la version (voir ReleaseRelay).
+          # il signe ce manifeste, octet pour octet, avec sa YubiKey sur la page de signature, qui joint ensuite
+          # signature-editeur.json à la version (workflow « Joindre la signature de l'éditeur »). L'agent d'un
+          # installateur vérifie cette signature, puis ajoute la sienne s'il valide la version (voir ReleaseRelay).
           files=$(for f in algosafe.exe algosafe-agent.exe; do
             jq -n --arg name "$f" --argjson size "$(stat -c %s "publish/$f")" \
                   --arg sha "$(openssl dgst -sha256 -binary "publish/$f" | base64 -w0)" \
@@ -92,9 +91,15 @@ jobs:
             > publish/manifeste.json
           # La version a pu être créée depuis la page Releases de GitHub : on y ajoute alors les fichiers.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/signer-mise-a-jour.cmd --clobber
+            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe --clobber
           else
-            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/signer-mise-a-jour.cmd --title "Algosafe $version" --generate-notes
+            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe --title "Algosafe $version" --generate-notes
           fi
           # Le manifeste en dernier : les agents ne voient la version qu'une fois tous ses fichiers joints.
           gh release upload "$TAG" publish/manifeste.json --clobber
+          # Copie du manifeste dans les notes de la version (commentaire invisible) : la page de signature ne peut pas
+          # lire les fichiers joints (pas de CORS), mais lit les notes par l'API. Elle vérifie ces octets avant de signer ;
+          # les agents, eux, vérifient la signature sur le manifeste.json joint.
+          body=$(gh release view "$TAG" --json body --jq .body | sed '/<!-- algosafe-manifeste:/d')
+          printf '%s\n\n<!-- algosafe-manifeste: %s -->\n' "$body" "$(base64 -w0 publish/manifeste.json)" > notes.md
+          gh release edit "$TAG" --notes-file notes.md

@@ -288,35 +288,27 @@ Deux sources, toutes deux signées avant d'arriver aux agents :
   `api.github.com/repos/rodtrip2/algosafe/releases/latest`, annonce la nouvelle version, et, si l'installateur la
   valide, la télécharge, vérifie les empreintes, signe le manifeste avec sa propre clé de signature et le dépose dans
   `algosafe\mises-a-jour`. Sans réglages du parc, chacun valide pour son poste seulement.
-- **Versions signées par l'éditeur**, avec une clé de publication créée sur son poste (jamais dans la CI) :
 
-```
-algosafe publication cle --nom "Éditeur" --sortie D:\cle-publication     phrase secrète demandée (12 caractères au moins)
-algosafe publier \\serveur\partage\algosafe\mises-a-jour --version 0.3.0 --cle D:\cle-publication\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
-```
+**Signature de l'éditeur avec sa clé de sécurité (YubiKey).** Les clés de sécurité de l'éditeur (une principale, une de
+secours) sont épinglées dans l'agent à la compilation (`src/Algosafe.Agent/editeur-webauthn.json`). Dès qu'une clé y
+figure, une version GitHub n'est annoncée que si elle porte `signature-editeur.json`, et les agents du partage
+n'installent une version validée par un installateur que si le manifeste de la CI (`manifeste-ci.json`) et cette
+signature sont déposés à côté. Un compte GitHub volé ou une action de la CI compromise ne suffit donc plus.
 
-La clé publique (`publication.pub.json`) peut être ajoutée au dépôt dans `src/Algosafe.Agent/` : elle est alors
-intégrée à l'agent à la compilation (ou `PublisherKey` en base64 dans `agent.json`).
+Après chaque version, une fois la CI terminée, l'éditeur ouvre la page de signature
+(`https://signature.ricart-hamon.com`, code dans `outils/page-signature/`) depuis son téléphone ou n'importe quel
+ordinateur, choisit la version, touche sa YubiKey (NFC ou USB) et saisit son code PIN. La signature WebAuthn porte sur
+l'empreinte du `manifeste.json` de la CI, octet pour octet ; la page la fait joindre à la version par le workflow
+« Joindre la signature de l'éditeur », qui la vérifie d'abord contre les clés épinglées. L'agent vérifie l'origine de
+la page, le site, le toucher, le code PIN et la signature ECDSA P-256. La clé privée ne quitte jamais la YubiKey.
 
-**Double signature des versions GitHub.** Dès que la clé de l'éditeur est intégrée, une version GitHub n'est annoncée
-que si son `manifeste.json` est signé par l'éditeur, et les agents du partage n'installent une version validée par un
-installateur que si le manifeste de l'éditeur (`manifeste-editeur.json`) est déposé à côté. Un compte GitHub volé ou
-une action de la CI compromise ne suffit donc plus. Après chaque version, une fois la CI terminée, une seule commande
-sur le poste de l'éditeur :
-
-```
-algosafe publication signer v0.13.0 --cle D:\cle-publication\publication.prive.json
-```
-
-Elle télécharge la version depuis GitHub, vérifie chaque exécutable contre le manifeste, demande la phrase secrète,
-signe le manifeste et le remet sur la page de la version : avec `gh` s'il est installé et connecté (`gh auth login`),
-sinon avec un jeton GitHub dans `GH_TOKEN`. Sans l'un ni l'autre, elle indique le fichier signé à joindre à la main.
-Plus simple encore : `signer-mise-a-jour.cmd` (joint à chaque version, à placer à côté de `algosafe.exe`) se lance
-d'un double-clic, retient le chemin de la clé (jamais la phrase secrète) et signe par défaut la dernière version. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
+Clé perdue : la clé restante signe une version dont `editeur-webauthn.json` retire la clé perdue (et en ajoute une
+nouvelle). Les deux perdues : les agents ne peuvent plus être mis à jour automatiquement, il faut réinstaller une
+version épinglant de nouvelles clés. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
 
 Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
-`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient de la clé de l'éditeur
-ou d'un installateur des réglages du parc épinglés, refuse toute version inférieure ou égale à la version
+`algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient d'un installateur des
+réglages du parc épinglés (et celle de l'éditeur si ses clés sont épinglées), refuse toute version inférieure ou égale à la version
 installée, copie les fichiers sur le poste en vérifiant leurs empreintes, les installe à côté de lui (l'ancien
 exécutable devient `.ancien`) et redémarre. L'agent installé hors du profil utilisateur n'est pas mis à jour
 automatiquement. Le numéro de version est dans `Directory.Build.props`, à augmenter avant chaque publication.

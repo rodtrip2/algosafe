@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Signature Algosafe</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Signature des versions Algosafe</h1>
+  <p class="muted">Page de l'éditeur. La clé de sécurité signe le manifeste de la version ; sa clé privée ne la quitte jamais.</p>
+
+  <section id="signer">
+    <h2>Signer une version</h2>
+    <div id="releases" class="list"><p class="muted">Chargement des versions…</p></div>
+    <div id="detail" hidden>
+      <h3 id="d-title"></h3>
+      <p id="d-state" class="muted"></p>
+      <table><thead><tr><th>Fichier</th><th>Taille</th><th>SHA-256</th></tr></thead><tbody id="d-files"></tbody></table>
+      <p class="muted small">Comparez le début des empreintes avec la page de la version sur GitHub si vous avez un doute.</p>
+      <button id="btn-sign" class="primary">Signer avec ma clé de sécurité</button>
+    </div>
+    <div id="result" hidden>
+      <p id="r-msg"></p>
+      <button id="btn-send" class="primary">Joindre la signature à la version</button>
+      <button id="btn-download">Télécharger signature-editeur.json</button>
+      <p class="muted small">Sans jeton : téléchargez le fichier puis joignez-le à la version depuis la page Releases de GitHub (Modifier, puis glisser le fichier).</p>
+    </div>
+  </section>
+
+  <section id="enregistrer">
+    <h2>Enregistrer une clé de sécurité</h2>
+    <p>À faire une fois par clé (principale, puis secours). La clé doit avoir un code PIN FIDO2 (application Yubico Authenticator).</p>
+    <label>Nom de la clé <input id="reg-name" value="YubiKey principale" maxlength="60"></label>
+    <button id="btn-register">Enregistrer cette clé</button>
+    <div id="reg-result" hidden>
+      <p>Empreinte : <code id="reg-fp"></code></p>
+      <p>Envoyez ce bloc à Claude pour l'épingler dans l'agent (il ne contient que la clé publique) :</p>
+      <textarea id="reg-json" rows="7" readonly></textarea>
+      <button id="btn-copy">Copier</button>
+    </div>
+  </section>
+
+  <section id="clefs">
+    <h2>Clés épinglées dans l'agent</h2>
+    <div id="pinned" class="list"><p class="muted">Chargement…</p></div>
+  </section>
+
+  <section id="jeton">
+    <h2>Jeton GitHub (facultatif)</h2>
+    <p>Pour joindre la signature en un geste : un jeton « fine-grained » limité au dépôt <code>rodtrip2/algosafe</code>,
+      permission <strong>Actions : Read and write</strong> uniquement. Il ne peut que lancer le workflow qui vérifie et joint la signature.</p>
+    <label>Jeton <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+    <label class="inline"><input id="remember" type="checkbox"> Mémoriser sur cet appareil</label>
+    <button id="btn-token">Enregistrer</button> <button id="btn-forget">Oublier</button>
+    <p id="token-state" class="muted small"></p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

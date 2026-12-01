@@ -909,11 +909,12 @@ internal sealed partial class TrayApp : IDisposable
     {
         if (ShowInstallInProgress()) return; // une installation est déjà en cours : on ne la relance pas
         var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
-        // Sans clé de publication intégrée, rien ne prouve que la version vient de l'éditeur : on le dit.
-        // La signature n'est vérifiée (ReleaseRelay.CheckAsync) que si la clé de l'éditeur est intégrée à l'agent.
-        bool signedByPublisher = UpdateService.PinnedKey(_config) is not null;
+        // Sans clés de l'éditeur épinglées, rien ne prouve que la version vient de l'éditeur : on le dit.
+        // Sa signature n'est vérifiée (ReleaseRelay.CheckAsync) que si ses clés de sécurité sont épinglées dans l'agent.
+        var editor = UpdateService.Editor;
+        bool signedByPublisher = editor is not null;
         notes += signedByPublisher
-            ? T("\n\nManifeste signé par l'éditeur.", "\n\nManifest signed by the publisher.")
+            ? T("\n\nSignée par l'éditeur avec sa clé de sécurité.", "\n\nSigned by the publisher with their security key.")
             : T("\n\nManifeste non signé par l'éditeur : vérifiez sur la page GitHub que cette version est attendue.", "\n\nManifest not signed by the publisher: check on the GitHub page that this version is expected.");
         var target = role == ReleaseWatcher.Role.Installer
             ? T("Oui : la valider et la déployer à tous les agents du parc (signée de votre clé d'installateur).", "Yes: approve it and deploy it to every agent in the fleet (signed with your installer key).")
@@ -954,8 +955,9 @@ internal sealed partial class TrayApp : IDisposable
                 using var key = a.Identities.OpenOwn(protector);
                 var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
                 var trusted = _updates.Trusted();
-                // Le manifeste signé par l'éditeur (s'il l'est) est déposé à côté : les agents vérifient les deux signatures.
-                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, signedByPublisher ? manifest : null);
+                // Le manifeste de la CI et la signature de l'éditeur sont déposés à côté : les agents vérifient les deux signatures.
+                var proof = editor is null ? null : await Algosafe.Core.Updates.ReleaseRelay.DownloadEditorProof(release, _releases.Download);
+                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, editor, proof);
                 _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
                 // Ce poste aussi : s'il n'installe pas la version (refus, erreur), l'installateur doit le savoir.
                 Ui(f => f.Step(T("Installation sur ce poste…", "Installing on this PC…"), marquee: true));

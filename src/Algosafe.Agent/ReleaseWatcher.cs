@@ -71,8 +71,14 @@ internal sealed class ReleaseWatcher : IDisposable
                 return T($"Page GitHub : la version {release.Tag} est publiée, mais ses fichiers n'y sont pas joints (publication en cours ou échouée). Réessayez plus tard.",
                          $"GitHub page: version {release.Tag} is published, but its files are not attached (publication running or failed). Try again later.");
             }
-            // Clé de publication intégrée : le manifeste de la version doit être signé par l'éditeur.
-            var manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download, UpdateService.PinnedKey(_config));
+            // Clés de l'éditeur épinglées : la version doit porter sa signature (YubiKey, page de signature).
+            UpdateManifest? manifest;
+            try { manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download, UpdateService.Editor); }
+            catch (ReleaseRelay.AwaitingEditorSignatureException wait)
+            {
+                _log(wait.Message);
+                return T("Page GitHub : ", "GitHub page: ") + wait.Message;
+            }
             if (manifest is null)
             {
                 if (manual) _log("Aucune version plus récente sur la page GitHub.");

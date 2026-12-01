@@ -284,35 +284,27 @@ Two sources, both signed before they reach the agents:
   `api.github.com/repos/rodtrip2/algosafe/releases/latest` once a day, announces the new version, and, if the installer
   approves it, downloads it, checks the hashes, signs the manifest with their own signing key and puts it in
   `algosafe\mises-a-jour`. Without fleet settings, each person approves for their own PC only.
-- **Versions signed by the publisher**, with a publishing key created on their PC (never in the CI):
 
-```
-algosafe publication cle --nom "Publisher" --sortie D:\publishing-key     passphrase requested (at least 12 characters)
-algosafe publier \\server\share\algosafe\mises-a-jour --version 0.3.0 --cle D:\publishing-key\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
-```
+**Publisher signature with their security key (YubiKey).** The publisher's security keys (a main one and a backup)
+are pinned in the agent at compile time (`src/Algosafe.Agent/editeur-webauthn.json`). As soon as a key is listed
+there, a GitHub version is announced only if it carries `signature-editeur.json`, and the agents on the share install
+a version approved by an installer only if the CI manifest (`manifeste-ci.json`) and that signature are next to it. A
+stolen GitHub account or a compromised CI action is therefore no longer enough.
 
-The public key (`publication.pub.json`) can be added to the repository in `src/Algosafe.Agent/`: it is then
-built into the agent at compile time (or `PublisherKey` in base64 in `agent.json`).
+After each release, once the CI has finished, the publisher opens the signing page
+(`https://signature.ricart-hamon.com`, code in `outils/page-signature/`) from their phone or any computer, picks the
+version, touches their YubiKey (NFC or USB) and enters its PIN. The WebAuthn signature covers the hash of the CI's
+`manifeste.json`, byte for byte; the page has it attached to the version by the "Joindre la signature de l'éditeur"
+workflow, which first checks it against the pinned keys. The agent checks the page origin, the site, the touch, the PIN
+and the ECDSA P-256 signature. The private key never leaves the YubiKey.
 
-**Double signature of GitHub versions.** Once the publisher's key is built in, a GitHub version is announced only if
-its `manifeste.json` is signed by the publisher, and the agents on the share install a version approved by an
-installer only if the publisher's manifest (`manifeste-editeur.json`) is next to it. A stolen GitHub account or a
-compromised CI action is therefore no longer enough. After each release, once the CI has finished, one command on
-the publisher's PC:
-
-```
-algosafe publication signer v0.13.0 --cle D:\publishing-key\publication.prive.json
-```
-
-It downloads the version from GitHub, checks each executable against the manifest, asks for the passphrase, signs
-the manifest and puts it back on the version's page: with `gh` if it is installed and signed in (`gh auth login`),
-otherwise with a GitHub token in `GH_TOKEN`. Without either, it shows the signed file to attach by hand.
-Even simpler: `signer-mise-a-jour.cmd` (attached to each version, to put next to `algosafe.exe`) runs with a
-double-click, remembers the key's path (never the passphrase) and signs the latest version by default. The CI actions are pinned by commit hash and kept up to date by Dependabot.
+Lost key: the remaining key signs a version whose `editeur-webauthn.json` removes the lost key (and adds a new one).
+Both lost: agents can no longer update automatically; a version pinning new keys must be reinstalled. The CI actions
+are pinned by commit hash and kept up to date by Dependabot.
 
 Every hour (and from the menu "Check for updates"), the agent reads `derniere.json` in
-`algosafe\mises-a-jour` next to the folders (`Updates` setting), checks that the signature comes from the publisher's key
-or from an installer of the pinned fleet settings, refuses any version lower than or equal to the installed
+`algosafe\mises-a-jour` next to the folders (`Updates` setting), checks that the signature comes from an installer of the
+pinned fleet settings (and the publisher's, if their keys are pinned), refuses any version lower than or equal to the installed
 version, copies the files to the PC while checking their hashes, installs them next to itself (the old
 executable becomes `.ancien`) and restarts. An agent installed outside the user profile is not updated
 automatically. The version number is in `Directory.Build.props`, to be increased before each release.

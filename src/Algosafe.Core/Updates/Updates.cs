@@ -1,27 +1,18 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Files;
-using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
-using Konscious.Security.Cryptography;
 using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Updates;
 
-/// <summary>Clé publique de publication, épinglée dans l'agent (fichier publication.pub.json à côté du projet, ou agent.json).</summary>
-public sealed record PublisherPublicKey(string Name, byte[] PublicKey)
-{
-    [System.Text.Json.Serialization.JsonIgnore] public byte[] Fingerprint => SigningPublicKey.FingerprintOf(PublicKey);
-}
-
-/// <summary>Clé privée de publication, chiffrée par une phrase secrète (Argon2id puis AES-256-GCM). Elle ne quitte pas le poste de l'éditeur.</summary>
-public sealed record PublisherPrivateFile(string Name, byte[] PublicKey, byte[] Salt, Argon2Parameters Argon2, byte[] EncryptedPrivateKey);
-
 public sealed record UpdateFile(string Name, long Size, byte[] Sha256);
 
-/// <summary>Manifeste d'une version publiée : fichiers et empreintes, signé par la clé de publication.</summary>
+/// <summary>
+/// Manifeste d'une version publiée : fichiers et empreintes. Produit par la CI sans signature, puis signé par
+/// l'installateur qui la valide (sa clé de signature). La signature de l'éditeur est à part (<see cref="EditorSignature"/>).
+/// </summary>
 public sealed record UpdateManifest(
     int Format,
     string Product,
@@ -40,8 +31,8 @@ public sealed record UpdateManifest(
 }
 
 /// <summary>
-/// Publication des versions (sur le poste de l'éditeur, avec sa clé) : <c>algosafe publier</c>.
-/// Arborescence du dossier des mises à jour : <c>&lt;version&gt;\fichiers + manifeste.json</c> et <c>derniere.json</c>.
+/// Dépôt d'une version dans un dossier des mises à jour, signée par une clé de signature donnée (essais). Arborescence :
+/// <c>&lt;version&gt;\fichiers + manifeste.json</c> et <c>derniere.json</c>, comme <see cref="ReleaseRelay.Deploy"/>.
 /// </summary>
 public static class Publisher
 {
@@ -49,34 +40,6 @@ public static class Publisher
     public const string Product = "algosafe";
     public const string LatestFile = "derniere.json";
     public const string ManifestFile = "manifeste.json";
-    public const int MinPassphrase = 12;
-
-    public static (PublisherPublicKey Public, PublisherPrivateFile Private) Generate(string name, string passphrase, Argon2Parameters? argon2 = null)
-    {
-        if (passphrase.Length < MinPassphrase) throw new ArgumentException(T($"La phrase secrète doit comporter au moins {MinPassphrase} caractères.", $"The passphrase must have at least {MinPassphrase} characters."));
-        argon2 ??= Argon2Parameters.Default;
-        using var key = SigningKey.Generate();
-        var salt = RandomNumberGenerator.GetBytes(16);
-        var pkcs8 = key.ExportPrivate();
-        var kek = Derive(passphrase, salt, argon2);
-        try
-        {
-            return (new PublisherPublicKey(name, key.PublicKey),
-                new PublisherPrivateFile(name, key.PublicKey, salt, argon2, Primitives.Seal(kek, pkcs8, Aad(name, key.PublicKey))));
-        }
-        finally { CryptographicOperations.ZeroMemory(pkcs8); CryptographicOperations.ZeroMemory(kek); }
-    }
-
-    public static SigningKey Open(PublisherPrivateFile file, string passphrase)
-    {
-        var kek = Derive(passphrase, file.Salt, file.Argon2);
-        byte[] pkcs8;
-        try { pkcs8 = Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Name, file.PublicKey)); }
-        catch (CryptographicException) { throw new UnauthorizedAccessException(T("Phrase secrète incorrecte.", "Incorrect passphrase.")); }
-        finally { CryptographicOperations.ZeroMemory(kek); }
-        try { return SigningKey.ImportPrivate(pkcs8); }
-        finally { CryptographicOperations.ZeroMemory(pkcs8); }
-    }
 
     /// <summary>Copie les fichiers dans &lt;dossier&gt;\&lt;version&gt;, écrit le manifeste signé, puis désigne cette version comme la dernière.</summary>
     public static UpdateManifest Publish(string updatesDir, string version, IReadOnlyList<string> files, string notes, SigningKey key)
@@ -119,21 +82,6 @@ public static class Publisher
         using var s = File.OpenRead(path);
         return SHA256.HashData(s);
     }
-
-    private static byte[] Derive(string passphrase, byte[] salt, Argon2Parameters p)
-    {
-        Files.ShareLimits.Check(p);
-        var bytes = Encoding.UTF8.GetBytes(passphrase);
-        try
-        {
-            using var argon = new Argon2id(bytes) { Salt = salt, MemorySize = p.MemoryKiB, Iterations = p.Iterations, DegreeOfParallelism = p.Parallelism };
-            return argon.GetBytes(Primitives.KeySize);
-        }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
-    }
-
-    private static byte[] Aad(string name, byte[] publicKey) =>
-        Primitives.Concat("ALGS-publication-v1"u8.ToArray(), Encoding.UTF8.GetBytes(name), publicKey);
 }
 
 /// <summary>
@@ -147,15 +95,16 @@ public static class Updater
         Check(updatesDir, k => k.AsSpan().SequenceEqual(pinnedPublisherKey), installed, log);
 
     /// <summary>
-    /// Idem, avec plusieurs signataires admis : la clé de publication épinglée, ou la clé d'un responsable de la liste des
-    /// services épinglée (version publiée sur GitHub puis validée par ce responsable).
+    /// Idem, avec plusieurs signataires admis : les installateurs des réglages du parc épinglés, qui valident les versions
+    /// publiées sur GitHub.
     /// </summary>
-    /// <param name="requirePublisher">
-    /// Clé de publication intégrée à l'agent : une version signée par quelqu'un d'autre (installateur) n'est admise que si
-    /// le manifeste de l'éditeur pour les mêmes fichiers est déposé à côté (<see cref="ReleaseRelay.PublisherManifestFile"/>).
+    /// <param name="editor">
+    /// Clés de sécurité de l'éditeur épinglées dans l'agent : la version validée par l'installateur n'est admise que si le
+    /// manifeste de la CI et sa signature par l'éditeur, pour les mêmes fichiers, sont déposés à côté
+    /// (<see cref="EditorSignature.CiManifestFile"/>, <see cref="EditorSignature.FileName"/>).
     /// </param>
     public static UpdateManifest? Check(string updatesDir, Func<byte[], bool> trusted, Version installed, Action<string>? log = null,
-        byte[]? requirePublisher = null)
+        EditorKeys? editor = null)
     {
         var latest = Path.Combine(updatesDir, Publisher.LatestFile);
         if (!File.Exists(latest)) return null;
@@ -167,14 +116,20 @@ public static class Updater
         var own = Path.Combine(updatesDir, manifest.Version, Publisher.ManifestFile);
         if (!File.Exists(own) || !File.ReadAllBytes(own).AsSpan().SequenceEqual(File.ReadAllBytes(latest)))
         { log?.Invoke("Mise à jour refusée : manifeste incohérent."); return null; }
-        if (requirePublisher is not null && !manifest.PublisherKey.AsSpan().SequenceEqual(requirePublisher))
+        if (editor is not null)
         {
-            var editor = Path.Combine(updatesDir, manifest.Version, ReleaseRelay.PublisherManifestFile);
-            UpdateManifest? signed = null;
-            try { if (File.Exists(editor)) signed = UpdateManifest.FromJson(File.ReadAllBytes(editor)); }
-            catch (System.Text.Json.JsonException) { }
-            if (signed is null || Problem(signed, requirePublisher) is not null || !SameContent(manifest, signed))
-            { log?.Invoke("Mise à jour refusée : version non signée par l'éditeur (manifeste de l'éditeur absent ou invalide)."); return null; }
+            var dir = Path.Combine(updatesDir, manifest.Version);
+            string? problem2;
+            try
+            {
+                var raw = Path.Combine(dir, EditorSignature.CiManifestFile);
+                var sig = Path.Combine(dir, EditorSignature.FileName);
+                problem2 = !File.Exists(raw) || !File.Exists(sig)
+                    ? T("version non signée par l'éditeur (signature absente)", "version not signed by the publisher (signature missing)")
+                    : new EditorProof(File.ReadAllBytes(raw), File.ReadAllBytes(sig)).Problem(editor, manifest);
+            }
+            catch (System.Text.Json.JsonException) { problem2 = T("manifeste de la CI illisible", "unreadable CI manifest"); }
+            if (problem2 is not null) { log?.Invoke("Mise à jour refusée : " + problem2 + "."); return null; }
         }
         return manifest;
     }
@@ -189,7 +144,7 @@ public static class Updater
     public static string? Problem(UpdateManifest m, Func<byte[], bool> trusted)
     {
         if (ContentProblem(m) is { } p) return p;
-        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return T("signataire inconnu (ni l'éditeur, ni un installateur des réglages du parc épinglés)", "unknown signer (neither the publisher nor an installer of the pinned fleet settings)");
+        if (m.PublisherKey is not { Length: > 0 } || !trusted(m.PublisherKey)) return T("signataire inconnu (pas un installateur des réglages du parc épinglés)", "unknown signer (not an installer of the pinned fleet settings)");
         if (m.Signature is null || !SigningPublicKey.Verify(m.PublisherKey, m.SignedBytes(), m.Signature)) return T("signature invalide", "invalid signature");
         return null;
     }
@@ -241,7 +196,8 @@ public static class Updater
     {
         if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(['/', '\\', ':']) >= 0 || name is "." or ".."
             || name.Equals(Publisher.ManifestFile, StringComparison.OrdinalIgnoreCase)
-            || name.Equals(ReleaseRelay.PublisherManifestFile, StringComparison.OrdinalIgnoreCase))
+            || name.Equals(EditorSignature.CiManifestFile, StringComparison.OrdinalIgnoreCase)
+            || name.Equals(EditorSignature.FileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(T($"Nom de fichier interdit dans une mise à jour : {name}", $"File name not allowed in an update: {name}"));
     }
 }
