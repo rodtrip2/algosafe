@@ -71,4 +71,51 @@ public class ReleaseRelayTests
         await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(Release("v0.4.0"), new Version(0, 2, 0), Download));
         Assert.Null(await ReleaseRelay.CheckAsync(Release("brouillon"), new Version(0, 2, 0), Download));
     }
+
+    private static string DownloadedRelease(bool tampered = false)
+    {
+        var dir = TestData.TempDir();
+        foreach (var (url, bytes) in Server) File.WriteAllBytes(Path.Combine(dir, url[(url.LastIndexOf('/') + 1)..]), bytes);
+        if (tampered) File.WriteAllText(Path.Combine(dir, "algosafe-agent.exe"), "BB\n");
+        return dir;
+    }
+
+    [Fact]
+    public async Task WithThePublisherKeyPinnedBothSignaturesAreRequired()
+    {
+        using var editor = SigningKey.Generate();
+        using var installer = SigningKey.Generate();
+        var release = Release();
+        // Manifeste de la CI non signé : refusé dès que la clé de l'éditeur est intégrée à l'agent.
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), Download, editor.PublicKey));
+
+        // L'éditeur ne signe pas une version dont un fichier ne correspond pas au manifeste.
+        Assert.Throws<InvalidDataException>(() => ReleaseRelay.SignPublished(DownloadedRelease(tampered: true), editor));
+        // Il télécharge la version, vérifie et signe le manifeste, puis le remet sur la page GitHub.
+        var dir = DownloadedRelease();
+        ReleaseRelay.SignPublished(dir, editor);
+        var signedServer = new Dictionary<string, byte[]>(Server) { ["https://example.invalid/manifeste.json"] = File.ReadAllBytes(Path.Combine(dir, "manifeste.json")) };
+        Task<byte[]> SignedDownload(Uri u) => Task.FromResult(signedServer[u.ToString()]);
+        var manifest = await ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), SignedDownload, editor.PublicKey);
+        Assert.NotNull(manifest);
+        // Une autre clé que celle de l'éditeur ne suffit pas.
+        using var other = SigningKey.Generate();
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), SignedDownload, other.PublicKey));
+
+        // L'installateur valide : sa signature s'ajoute, le manifeste de l'éditeur est déposé à côté.
+        var staged = await ReleaseRelay.DownloadAsync(release, manifest!, TestData.TempDir(), SignedDownload);
+        Func<byte[], bool> trusted = k => k.AsSpan().SequenceEqual(installer.PublicKey) || k.AsSpan().SequenceEqual(editor.PublicKey);
+        var endorsed = ReleaseRelay.Endorse(manifest!, installer, "Installateur fictif");
+
+        var withoutEditor = TestData.TempDir();
+        ReleaseRelay.Deploy(staged, endorsed, trusted, withoutEditor);
+        Assert.Null(Updater.Check(withoutEditor, trusted, new Version(0, 2, 0), requirePublisher: editor.PublicKey));
+        Assert.NotNull(Updater.Check(withoutEditor, trusted, new Version(0, 2, 0))); // agent sans clé de l'éditeur : comme avant
+
+        var withEditor = TestData.TempDir();
+        ReleaseRelay.Deploy(staged, endorsed, trusted, withEditor, manifest);
+        var m = Updater.Check(withEditor, trusted, new Version(0, 2, 0), requirePublisher: editor.PublicKey);
+        Assert.NotNull(m);
+        Assert.Contains("Installateur fictif", m!.Notes);
+    }
 }

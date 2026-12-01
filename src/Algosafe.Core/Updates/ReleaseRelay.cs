@@ -14,10 +14,44 @@ public sealed record PublishedRelease(string Tag, string Notes, IReadOnlyDiction
 /// fichiers, vérifie chaque empreinte, signe le manifeste avec la clé du responsable et le dépose dans le dossier des
 /// mises à jour du partage. Les agents n'installent qu'une version signée par l'éditeur ou par un responsable de la liste
 /// des services épinglée. Sans liste des services, chaque personne valide pour son seul poste.
+/// <para>
+/// Double signature (audit du 30/11, E3) : un compte GitHub volé ou une action de la CI compromise pourrait publier une
+/// version piégée avec un manifeste cohérent, que l'installateur validerait sans pouvoir la vérifier. Dès que la clé de
+/// publication de l'éditeur est intégrée à l'agent, le manifeste joint à la version doit être signé par elle
+/// (<see cref="SignPublished"/>, sur le poste de l'éditeur) ; l'installateur ajoute sa signature, et le manifeste de
+/// l'éditeur est déposé à côté (<see cref="PublisherManifestFile"/>) pour que chaque agent vérifie les deux.
+/// </para>
 /// </summary>
 public static class ReleaseRelay
 {
     public static readonly Uri LatestRelease = new("https://api.github.com/repos/rodtrip2/algosafe/releases/latest");
+
+    /// <summary>Manifeste signé par l'éditeur, déposé à côté du manifeste de l'installateur dans le dossier de la version.</summary>
+    public const string PublisherManifestFile = "manifeste-editeur.json";
+
+    /// <summary>
+    /// Sur le poste de l'éditeur, avec sa clé de publication : vérifie les fichiers téléchargés de la version (dossier
+    /// <paramref name="dir"/>, avec le manifeste.json de la CI) contre le manifeste, puis signe ce manifeste et le réécrit.
+    /// Il remplace ensuite celui joint à la version sur GitHub.
+    /// </summary>
+    public static UpdateManifest SignPublished(string dir, SigningKey key)
+    {
+        var path = Path.Combine(dir, Publisher.ManifestFile);
+        var manifest = UpdateManifest.FromJson(File.ReadAllBytes(path));
+        if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException(T("Manifeste refusé : ", "Manifest refused: ") + problem);
+        foreach (var f in manifest.Files)
+        {
+            var file = Path.Combine(dir, f.Name);
+            if (!File.Exists(file)) throw new FileNotFoundException(T($"{f.Name} absent du dossier : téléchargez tous les fichiers de la version.", $"{f.Name} missing from the folder: download every file of the version."), file);
+            if (new FileInfo(file).Length != f.Size || !Publisher.Hash(file).AsSpan().SequenceEqual(f.Sha256))
+                throw new InvalidDataException(T($"{f.Name} ne correspond pas au manifeste : ne signez pas cette version.", $"{f.Name} does not match the manifest: do not sign this version."));
+        }
+        var signed = manifest with { PublisherKey = key.PublicKey, Signature = null, Timestamp = DateTimeOffset.UtcNow };
+        signed = signed with { Signature = key.Sign(signed.SignedBytes()) };
+        File.WriteAllBytes(path + ".tmp", signed.ToJson());
+        File.Move(path + ".tmp", path, overwrite: true);
+        return signed;
+    }
 
     /// <summary>Lit la réponse JSON de l'API GitHub « releases/latest ».</summary>
     public static PublishedRelease Parse(string json)
@@ -37,11 +71,15 @@ public static class ReleaseRelay
     /// Manifeste de la version publiée s'il est cohérent (produit, numéro identique à l'étiquette, noms de fichiers) et plus
     /// récent que <paramref name="installed"/> ; null sinon (pas de manifeste joint, version déjà installée).
     /// </summary>
-    public static async Task<UpdateManifest?> CheckAsync(PublishedRelease release, Version installed, Func<Uri, Task<byte[]>> download)
+    /// <param name="publisherKey">Clé de publication intégrée à l'agent : si elle existe, le manifeste doit être signé par elle.</param>
+    public static async Task<UpdateManifest?> CheckAsync(PublishedRelease release, Version installed, Func<Uri, Task<byte[]>> download,
+        byte[]? publisherKey = null)
     {
         if (!release.Tag.StartsWith('v') || !release.Assets.TryGetValue(Publisher.ManifestFile, out var url)) return null;
         var manifest = UpdateManifest.FromJson(await download(url));
         if (Updater.ContentProblem(manifest) is { } problem) throw new InvalidDataException(T($"Version {release.Tag} refusée : {problem}.", $"Version {release.Tag} refused: {problem}."));
+        if (publisherKey is not null && Updater.Problem(manifest, publisherKey) is { } unsigned)
+            throw new InvalidDataException(T($"Version {release.Tag} refusée : manifeste non signé par l'éditeur ({unsigned}).", $"Version {release.Tag} refused: manifest not signed by the publisher ({unsigned})."));
         if (manifest.ParsedVersion != Version.Parse(release.Tag[1..])) throw new InvalidDataException(T($"Version {release.Tag} refusée : le manifeste annonce {manifest.Version}.", $"Version {release.Tag} refused: the manifest announces {manifest.Version}."));
         return manifest.ParsedVersion > installed ? manifest : null;
     }
@@ -85,9 +123,13 @@ public static class ReleaseRelay
     /// Dépose une version validée (manifeste signé par un responsable) dans le dossier des mises à jour du partage,
     /// même arborescence que « algosafe publier ».
     /// </summary>
-    public static void Deploy(string stagedDir, UpdateManifest manifest, Func<byte[], bool> trusted, string updatesDir)
+    /// <param name="publisherSigned">Manifeste de la version GitHub signé par l'éditeur, déposé à côté (<see cref="PublisherManifestFile"/>).</param>
+    public static void Deploy(string stagedDir, UpdateManifest manifest, Func<byte[], bool> trusted, string updatesDir,
+        UpdateManifest? publisherSigned = null)
     {
         if (Updater.Problem(manifest, trusted) is { } problem) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + problem);
+        if (publisherSigned is not null && !Updater.SameContent(manifest, publisherSigned))
+            throw new InvalidDataException(T("Version refusée : le manifeste de l'éditeur ne porte pas les mêmes fichiers.", "Version refused: the publisher's manifest does not list the same files."));
         if (Publisher.TryReadLatest(updatesDir) is { } latest && latest.ParsedVersion >= manifest.ParsedVersion)
             throw new InvalidOperationException(T($"La version {latest.Version} est déjà déployée sur ce partage.", $"Version {latest.Version} is already deployed on this share."));
         var target = Path.Combine(updatesDir, manifest.Version);
@@ -101,6 +143,7 @@ public static class ReleaseRelay
             if (!Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256)) throw new InvalidDataException(T($"{f.Name} altéré pendant la copie.", $"{f.Name} altered during the copy."));
         }
         File.WriteAllBytes(Path.Combine(staging, Publisher.ManifestFile), manifest.ToJson());
+        if (publisherSigned is not null) File.WriteAllBytes(Path.Combine(staging, PublisherManifestFile), publisherSigned.ToJson());
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
         Directory.Move(staging, target);
         var tmp = Path.Combine(updatesDir, Publisher.LatestFile + ".tmp");

@@ -108,6 +108,9 @@ public static class Program
                                                          Crée la clé de publication (phrase secrète demandée)
           algosafe publier <dossier des mises à jour> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <texte>] <fichiers...>    Publie une version signée pour les agents
+          algosafe publication signer <dossier> --cle <publication.prive.json>
+                                                         Signe le manifeste d'une version GitHub (fichiers téléchargés
+                                                         dans le dossier, vérifiés avant), à remettre sur la page GitHub
 
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
@@ -206,6 +209,9 @@ public static class Program
                                                          Creates the publishing key (passphrase requested)
           algosafe publier <updates folder> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <text>] <files...>        Publishes a signed version for the agents
+          algosafe publication signer <folder> --cle <publication.prive.json>
+                                                         Signs the manifest of a GitHub version (files downloaded
+                                                         into the folder, checked first), to put back on the GitHub page
 
         Common options:
           --annuaire <folder>    Directory of signing keys (default: <parent folder>\.algosafe-annuaire)
@@ -309,6 +315,7 @@ public static class Program
                 case ("sauvegarde", "lister"): return ListBackups(a);
                 case ("sauvegarde", "restaurer"): return RestoreBackups(a);
                 case ("publication", "cle"): return CreatePublisherKey(a);
+                case ("publication", "signer"): return SignRelease(a);
                 case ("publier", _): return Publish(a);
                 case ("chiffrer", _): return EncryptFiles(a);
                 case ("lister", _): return ListFiles(a);
@@ -1155,6 +1162,22 @@ public static class Program
         Console.WriteLine(T($"Clé de publication créée. Empreinte : {Fingerprint(pub.PublicKey)}", $"Publishing key created. Fingerprint: {Fingerprint(pub.PublicKey)}"));
         Console.WriteLine(T($"  publique : {baseName}.pub.json -> à copier dans src/Algosafe.Agent/publication.pub.json (épinglée dans l'agent)", $"  public:  {baseName}.pub.json -> copy it to src/Algosafe.Agent/publication.pub.json (pinned in the agent)"));
         Console.WriteLine(T($"  privée   : {baseName}.prive.json -> à garder sur votre poste ou votre clé USB, jamais sur le partage ni dans le dépôt", $"  private: {baseName}.prive.json -> keep it on your PC or USB key, never on the share or in the repository"));
+        return 0;
+    }
+
+    /// <summary>
+    /// Signature par l'éditeur d'une version publiée sur GitHub : manifeste.json et exécutables téléchargés dans un dossier,
+    /// empreintes vérifiées, manifeste signé et réécrit. Il remplace ensuite celui joint à la version sur la page GitHub.
+    /// </summary>
+    private static int SignRelease(Args a)
+    {
+        var dir = a.RequirePositional(2, T("dossier", "folder"));
+        var priv = JsonSerializer.Deserialize<PublisherPrivateFile>(File.ReadAllText(a.Require("cle")), JsonOptions)
+            ?? throw new InvalidDataException(T("Clé de publication illisible.", "Unreadable publishing key."));
+        using var key = Publisher.Open(priv, Passphrase(T($"Phrase secrète de « {priv.Name} » : ", $"Passphrase for \"{priv.Name}\": ")));
+        var m = ReleaseRelay.SignPublished(dir, key);
+        Console.WriteLine(T($"Manifeste de la version {m.Version} vérifié ({m.Files.Count} fichier(s)) et signé : {Path.Combine(dir, Publisher.ManifestFile)}", $"Manifest of version {m.Version} checked ({m.Files.Count} file(s)) and signed: {Path.Combine(dir, Publisher.ManifestFile)}"));
+        Console.WriteLine(T("Remplacez manifeste.json sur la page GitHub de la version (modifier la version, supprimer l'ancien, joindre celui-ci).", "Replace manifeste.json on the version's GitHub page (edit the release, delete the old one, attach this one)."));
         return 0;
     }
 

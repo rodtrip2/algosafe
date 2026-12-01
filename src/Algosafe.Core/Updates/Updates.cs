@@ -148,7 +148,12 @@ public static class Updater
     /// Idem, avec plusieurs signataires admis : la clé de publication épinglée, ou la clé d'un responsable de la liste des
     /// services épinglée (version publiée sur GitHub puis validée par ce responsable).
     /// </summary>
-    public static UpdateManifest? Check(string updatesDir, Func<byte[], bool> trusted, Version installed, Action<string>? log = null)
+    /// <param name="requirePublisher">
+    /// Clé de publication intégrée à l'agent : une version signée par quelqu'un d'autre (installateur) n'est admise que si
+    /// le manifeste de l'éditeur pour les mêmes fichiers est déposé à côté (<see cref="ReleaseRelay.PublisherManifestFile"/>).
+    /// </param>
+    public static UpdateManifest? Check(string updatesDir, Func<byte[], bool> trusted, Version installed, Action<string>? log = null,
+        byte[]? requirePublisher = null)
     {
         var latest = Path.Combine(updatesDir, Publisher.LatestFile);
         if (!File.Exists(latest)) return null;
@@ -160,8 +165,22 @@ public static class Updater
         var own = Path.Combine(updatesDir, manifest.Version, Publisher.ManifestFile);
         if (!File.Exists(own) || !File.ReadAllBytes(own).AsSpan().SequenceEqual(File.ReadAllBytes(latest)))
         { log?.Invoke("Mise à jour refusée : manifeste incohérent."); return null; }
+        if (requirePublisher is not null && !manifest.PublisherKey.AsSpan().SequenceEqual(requirePublisher))
+        {
+            var editor = Path.Combine(updatesDir, manifest.Version, ReleaseRelay.PublisherManifestFile);
+            UpdateManifest? signed = null;
+            try { if (File.Exists(editor)) signed = UpdateManifest.FromJson(File.ReadAllBytes(editor)); }
+            catch (System.Text.Json.JsonException) { }
+            if (signed is null || Problem(signed, requirePublisher) is not null || !SameContent(manifest, signed))
+            { log?.Invoke("Mise à jour refusée : version non signée par l'éditeur (manifeste de l'éditeur absent ou invalide)."); return null; }
+        }
         return manifest;
     }
+
+    /// <summary>Même produit, même numéro et mêmes fichiers (noms, tailles, empreintes) : seules les signatures et les notes diffèrent.</summary>
+    public static bool SameContent(UpdateManifest a, UpdateManifest b) =>
+        a.Product == b.Product && a.Format == b.Format && a.ParsedVersion == b.ParsedVersion && a.Files.Count == b.Files.Count
+        && a.Files.All(f => b.Files.Any(g => string.Equals(f.Name, g.Name, StringComparison.OrdinalIgnoreCase) && f.Size == g.Size && f.Sha256.AsSpan().SequenceEqual(g.Sha256)));
 
     public static string? Problem(UpdateManifest m, byte[] pinnedPublisherKey) => Problem(m, k => k.AsSpan().SequenceEqual(pinnedPublisherKey));
 
@@ -221,7 +240,8 @@ public static class Updater
     internal static void CheckName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(['/', '\\', ':']) >= 0 || name is "." or ".."
-            || name.Equals(Publisher.ManifestFile, StringComparison.OrdinalIgnoreCase))
+            || name.Equals(Publisher.ManifestFile, StringComparison.OrdinalIgnoreCase)
+            || name.Equals(ReleaseRelay.PublisherManifestFile, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(T($"Nom de fichier interdit dans une mise à jour : {name}", $"File name not allowed in an update: {name}"));
     }
 }

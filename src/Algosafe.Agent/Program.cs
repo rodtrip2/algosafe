@@ -884,6 +884,12 @@ internal sealed partial class TrayApp : IDisposable
     private void AnnounceRelease(Algosafe.Core.Updates.PublishedRelease release, Algosafe.Core.Updates.UpdateManifest manifest, ReleaseWatcher.Role role)
     {
         var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
+        // Sans clé de publication intégrée, rien ne prouve que la version vient de l'éditeur : on le dit.
+        // La signature n'est vérifiée (ReleaseRelay.CheckAsync) que si la clé de l'éditeur est intégrée à l'agent.
+        bool signedByPublisher = UpdateService.PinnedKey(_config) is not null;
+        notes += signedByPublisher
+            ? T("\n\nManifeste signé par l'éditeur.", "\n\nManifest signed by the publisher.")
+            : T("\n\nManifeste non signé par l'éditeur : vérifiez sur la page GitHub que cette version est attendue.", "\n\nManifest not signed by the publisher: check on the GitHub page that this version is expected.");
         var target = role == ReleaseWatcher.Role.Installer
             ? T("Oui : la valider et la déployer à tous les agents du parc (signée de votre clé d'installateur).", "Yes: approve it and deploy it to every agent in the fleet (signed with your installer key).")
             : T("Oui : l'installer sur ce PC.", "Yes: install it on this PC.");
@@ -903,7 +909,8 @@ internal sealed partial class TrayApp : IDisposable
                 using var key = a.Identities.OpenOwn(protector);
                 var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
                 var trusted = _updates.Trusted();
-                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir);
+                // Le manifeste signé par l'éditeur (s'il l'est) est déposé à côté : les agents vérifient les deux signatures.
+                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, signedByPublisher ? manifest : null);
                 _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
                 _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", T($"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", $"Version {manifest.Version} deployed: the agents on the share will install it within the hour."), ToolTipIcon.Info), null);
                 _updates.CheckNow(); // ce poste aussi
