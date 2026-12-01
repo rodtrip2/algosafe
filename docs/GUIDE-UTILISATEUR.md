@@ -253,6 +253,12 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
 - Si le partage n'a pas encore de liste des services, la fenêtre propose de la créer : la personne qui la crée
   devient responsable des services. L'empreinte de la liste s'affiche ensuite dans « Général », pour l'installation
   des postes.
+- **À titre provisoire** : un responsable de service peut créer la liste pour démarrer avec ses propres services,
+  puis transmettre le rôle plus tard (« Transmettre mon rôle… ») à la personne prévue. Cochez « À titre provisoire »
+  et créez une clé de récupération réservée à ce rôle, distincte de celle de vos services. L'empreinte de la liste
+  ne change pas avec la passation. Après la passation, les agents ré-emballent les dossiers ; détruisez alors la clé
+  provisoire (`.prive.json` et code papier), qui ouvrirait encore les fichiers écrits avant. La clé de dernier
+  recours peut être ajoutée ensuite par le nouveau responsable des services.
 
 ## 3. Cadres : utiliser une clé de récupération
 
