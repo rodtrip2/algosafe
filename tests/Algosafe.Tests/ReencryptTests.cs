@@ -134,7 +134,7 @@ public partial class SyncEngineTests
         var tmp = e.SecPath + ".faux";
         using (var o = File.Create(tmp))
             EncryptedFile.Encrypt(new MemoryStream("changé en douce"u8.ToArray()), o,
-                new FileMetadata("note.txt", 15, e.Modified, Guid.Empty, e.VersionTag), ring.Current, ring.CurrentVersion, _marc.Key, e.FileId);
+                new FileMetadata("note.txt", 15, e.Modified, Guid.Empty, e.VersionTag, (e.Revision ?? 0) + 1), ring.Current, ring.CurrentVersion, _marc.Key, e.FileId);
         File.Move(tmp, e.SecPath, overwrite: true);
 
         var actions = claireAgent.Reconcile();

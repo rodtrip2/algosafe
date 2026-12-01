@@ -36,7 +36,7 @@ Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont 
 | Identité sans domaine | clé de signature ECDSA P-256 + clé d'échange ECDH P-256 signée ; identifiant `K-` + empreinte de la clé de signature ; clés privées sur le poste (compte Windows, puce TPM ou clé de sécurité) ; copie de secours dans l'annuaire, chiffrée par un code papier de 48 chiffres (Argon2id) |
 | Versions de clé | retirer un membre crée une nouvelle version ; chaque version chiffre la précédente (chaîne), seule la dernière porte les enveloppes |
 | Rôles | propriétaire, co-administrateur, rédacteur, lecteur. Un co-administrateur ne peut pas retirer le propriétaire ; le propriétaire peut transmettre la propriété |
-| Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
+| Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256) et porte un numéro de version signé, augmenté à chaque enregistrement : un poste refuse une version plus ancienne que la dernière qu'il a reçue (ancienne version remise sur le partage) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
 | Clé de signature | sur le partage, protégée par DPAPI-NG pour le seul compte de l'utilisateur (suit l'utilisateur d'un poste à l'autre) |
 | Récupération | enveloppes RSA-OAEP 3072 ; clé privée chiffrée par un code papier de 48 chiffres (Argon2id) |
 
@@ -355,6 +355,11 @@ rattaché n'accepte plus de version.
 `algosafe-agent desinstaller`. Identité, clés et partage sont conservés.
 
 ## Limites connues du prototype
+
+- Rejeu d'une ancienne version : le numéro de version signé n'est vérifié que par les postes qui ont déjà reçu une
+  version plus récente du fichier (un poste qui découvre le dossier accepte ce qu'il trouve). Les fichiers écrits
+  avant cette protection n'ont pas de numéro : ils en prennent un à leur prochaine modification. Les sous-dossiers
+  (nom et emplacement) n'en ont pas.
 
 - Un membre retiré (ou un cadre dont la clé de récupération est remplacée) garde la clé des anciennes versions.
   L'agent d'un administrateur rechiffre donc ensuite, peu à peu (256 Mo par passage), tout ce qui est chiffré avec

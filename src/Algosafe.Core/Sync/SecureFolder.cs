@@ -9,7 +9,8 @@ namespace Algosafe.Core.Sync;
 /// <param name="Name">Chemin réel relatif au dossier, séparé par « / » (« Comptes rendus/janvier.docx »).</param>
 /// <param name="ParentId">Sous-dossier qui le contient (null : à la racine du dossier).</param>
 public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTimeOffset Modified,
-    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null, string? ReencryptedFrom = null)
+    uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null, string? ReencryptedFrom = null,
+    long? Revision = null)
 {
     public string Leaf => FolderPaths.Leaf(Name);
 }
@@ -130,6 +131,41 @@ public sealed class SecureFolder : IDisposable
     /// Null : aucune version connue (outil en ligne de commande, première synchronisation).
     /// </summary>
     public Func<Guid, string, bool>? IsKnownVersion { get; set; }
+
+    /// <summary>
+    /// Dernier numéro de version accepté par ce poste pour un fichier (null : inconnu). Une version plus ancienne remise
+    /// sur le partage (copiée depuis <c>.algosafe\versions</c> ou une sauvegarde) est refusée à l'ouverture : elle est
+    /// valide et signée, mais la remettre ferait revenir un ancien contenu sans que personne le voie (audit, M5).
+    /// </summary>
+    public Func<Guid, long?>? KnownRevision { get; set; }
+
+    /// <summary>Numéro de la prochaine version d'un fichier : au-delà de celle du partage et de celle connue du poste.</summary>
+    private long NextRevision(Guid fileId, string? existingSec)
+    {
+        long current = 0;
+        if (existingSec is not null)
+            try
+            {
+                using var s = new FileStream(existingSec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                current = EncryptedFile.ReadInfo(s, _ring.ForVersion).Metadata.Revision ?? 0;
+            }
+            catch (Exception ex) when (IsReadError(ex)) { } // illisible : la vérification du remplacement tranchera
+        return Math.Max(current, Known(fileId) ?? 0) + 1;
+    }
+
+    private long? Known(Guid fileId)
+    {
+        try { return KnownRevision?.Invoke(fileId); }
+        catch (InvalidOperationException) { return null; } // état modifié pendant la lecture
+    }
+
+    /// <exception cref="InvalidDataException">Version plus ancienne que la dernière acceptée par ce poste.</exception>
+    public void CheckNotReplayed(FileInfoSec info)
+    {
+        if (Known(info.FileId) is { } known && (info.Metadata.Revision ?? 0) < known)
+            throw new InvalidDataException(T($"version plus ancienne que celle déjà reçue par ce poste (n° {info.Metadata.Revision ?? 0} au lieu de {known} ou plus) : remise sur le partage hors d'Algosafe, refusée",
+                $"older version than the one this PC already received (no. {info.Metadata.Revision ?? 0} instead of {known} or more): put back on the share outside Algosafe, refused"));
+    }
 
     /// <summary>
     /// Un ancien membre garde les anciennes versions de la clé de dossier, et un rédacteur devenu lecteur la clé de son
@@ -397,7 +433,9 @@ public sealed class SecureFolder : IDisposable
         var keyVersion = KeyVersionOf(input);
         input.Position = 0;
         // Refus avant le moindre octet en clair livré (voir CheckAuthorStillAllowed).
-        CheckAuthorStillAllowed(EncryptedFile.ReadInfo(input, _ring.ForVersion), tag);
+        var head = EncryptedFile.ReadInfo(input, _ring.ForVersion);
+        CheckAuthorStillAllowed(head, tag);
+        CheckNotReplayed(head);
         input.Position = 0;
         var info = EncryptedFile.Decrypt(input, output, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
         return ToEntry(info, tag, sec, rel, parent);
@@ -439,7 +477,8 @@ public sealed class SecureFolder : IDisposable
                     content.CopyTo(buffer);
                     buffer.Position = 0; content = buffer; length = buffer.Length;
                 }
-                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty), _ring.Current, _ring.CurrentVersion, _me!, id);
+                var revision = NextRevision(id, fileId is null ? null : Locate(id));
+                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty, Revision: revision), _ring.Current, _ring.CurrentVersion, _me!, id);
             }
             return Commit(tmp, path, parentId, id, fileId is not null, expectedTag);
         }
@@ -465,7 +504,8 @@ public sealed class SecureFolder : IDisposable
         var leaf = FolderPaths.Leaf(path);
         FolderPaths.CheckLeaf(leaf);
         var parentId = ResolveDirectory(FolderPaths.Parent(path));
-        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty));
+        var revision = NextRevision(fileId, Locate(fileId));
+        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty, Revision: revision));
         try { return Commit(tmp, path, parentId, fileId, replace: true, expectedTag, renamedFrom); }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
@@ -1369,7 +1409,8 @@ public sealed class SecureFolder : IDisposable
         if (Journal.WriterKey(info.AuthorFingerprint, info.FolderKeyVersion) is null)
             throw new InvalidDataException(T("auteur sans droit d'écriture dans ce dossier : refusé", "author not allowed to write in this folder: refused"));
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
-            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom);
+            info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom,
+            info.Metadata.Revision);
     }
 
     /// <summary>

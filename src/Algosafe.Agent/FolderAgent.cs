@@ -269,6 +269,21 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    /// <summary>Fichiers dont le partage présente une version plus ancienne que celle déjà reçue (dernier passage).</summary>
+    public int ReplayedFiles => _engine?.ReplayedFiles.Count ?? 0;
+    private int _replayedNotified;
+
+    /// <summary>L'utilisateur accepte les versions plus anciennes du partage (serveur restauré depuis une sauvegarde).</summary>
+    public void AcceptOlderVersions()
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            _log($"Versions plus anciennes du partage acceptées par l'utilisateur ({_engine.AcceptOlderVersions()}).");
+            Run();
+        }
+    }
+
     /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
     public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
     public bool CanWrite => _folder?.CanWrite == true;
@@ -1055,6 +1070,14 @@ internal sealed class FolderAgent : IDisposable
                     + "(direct deletion on the server, rights changed, or ransomware). They stay on this PC. "
                     + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
             _heldNotified = _engine.HeldDeletions;
+            int replayed = _engine.ReplayedFiles.Count;
+            if (replayed > 0 && replayed != _replayedNotified)
+                Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),
+                    T($"{replayed} fichier(s) de « {Name} » ont été remplacés sur le partage par une version plus ancienne que celle déjà reçue par ce poste : "
+                    + "elle est refusée. Menu Algosafe > ce dossier > « Versions plus anciennes refusées » pour décider.",
+                    $"{replayed} file(s) of \"{Name}\" were replaced on the share by an older version than the one this PC already received: "
+                    + "it is refused. Algosafe menu > this folder > \"Older versions refused\" to decide."));
+            _replayedNotified = replayed;
             int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
             int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
             HasProblem = errors > 0;

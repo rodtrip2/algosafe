@@ -813,6 +813,8 @@ internal sealed partial class TrayApp : IDisposable
             }
             if (a.HeldDeletions > 0)
                 folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+            if (a.ReplayedFiles > 0)
+                folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
             folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
@@ -1020,6 +1022,24 @@ internal sealed partial class TrayApp : IDisposable
                 _log($"[{a.Name}] Réparation du journal : {ex}");
                 MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        });
+    }
+
+    private void ConfirmOlder(FolderAgent a)
+    {
+        var text = T($"{a.ReplayedFiles} fichier(s) de « {a.Name} » ont été remplacés sur le partage par une version plus ancienne que celle déjà reçue par ce poste.\n\n"
+            + "Causes possibles : serveur restauré depuis une sauvegarde, ou quelqu'un qui a remis une ancienne version hors d'Algosafe pour faire revenir un ancien contenu.\n"
+            + "Tant que vous ne confirmez pas, ces versions sont refusées (un rédacteur qui a la dernière version sur son poste la renvoie automatiquement).\n\n"
+            + "Accepter ces versions plus anciennes ?\n\nOui : seulement si le serveur a été restauré.\nNon : les refuser et prévenir un administrateur du dossier.",
+            $"{a.ReplayedFiles} file(s) of \"{a.Name}\" were replaced on the share by an older version than the one this PC already received.\n\n"
+            + "Possible causes: server restored from a backup, or someone who put an old version back outside Algosafe to bring back old content.\n"
+            + "Until you confirm, these versions are refused (an editor who has the latest version on their PC sends it back automatically).\n\n"
+            + "Accept these older versions?\n\nYes: only if the server was restored.\nNo: refuse them and tell an administrator of the folder.");
+        if (MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        Task.Run(() =>
+        {
+            try { a.AcceptOlderVersions(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"[{a.Name}] Versions plus anciennes : {ex}"); }
         });
     }
 
