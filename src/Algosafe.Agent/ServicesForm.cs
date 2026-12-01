@@ -39,6 +39,15 @@ internal sealed class ServicesForm : SectionForm
     /// <summary>Fin du nom d'une clé de récupération provisoire (rôle à attribuer plus tard) ; le nom fait partie de la liste signée.</summary>
     internal const string ProvisionalSuffix = " - provisoire";
     internal static bool IsProvisional(RecoveryPublicKey k) => k.Label.EndsWith("provisoire", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Ajoute ou retire la mention « - provisoire » au nom de la clé (même clé publique).</summary>
+    internal static RecoveryPublicKey WithProvisional(RecoveryPublicKey k, bool provisional)
+    {
+        if (provisional == IsProvisional(k)) return k;
+        if (provisional) return k with { Label = k.Label.TrimEnd() + ProvisionalSuffix };
+        var label = k.Label.TrimEnd();
+        label = label[..^"provisoire".Length].TrimEnd(' ', '-', '(', '–');
+        return k with { Label = label.Length == 0 ? k.Label : label };
+    }
     private static string Tag(RecoveryPublicKey k) => IsProvisional(k) ? T(" (provisoire)", " (provisional)") : "";
 
     /// <summary>Rappel après une désignation provisoire.</summary>
@@ -99,18 +108,18 @@ internal sealed class ServicesForm : SectionForm
                     ? T($"À attribuer plus tard (clé provisoire) : {string.Join(", ", todo)}. « Changer de responsable… » le moment venu.", $"To assign later (provisional key): {string.Join(", ", todo)}. \"Change manager…\" when the time comes.")
                     : "", Theme.Warning, maxWidth: width)),
             Theme.Card(T("Responsable des services", "Departments manager"), width + S(28),
-                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : ""), font: Theme.Bold, maxWidth: width),
+                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : "") + Tag(l.PoleRecovery), font: Theme.Bold, maxWidth: width),
                 Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
                 Theme.Label(T($"Clé de récupération : « {l.PoleRecovery.Label} »", $"Recovery key: \"{l.PoleRecovery.Label}\""), Theme.Muted, maxWidth: width),
                 Theme.Label(T("Crée les pôles et désigne leurs responsables, ajoute des services, et récupère les dossiers des services qui ne dépendent d'aucun pôle.", "Creates the poles and appoints their managers, adds departments, and recovers the folders of the departments that belong to no pole."), maxWidth: width)),
-            Theme.Card(T("Clé de dernier recours", "Last-resort key"), width + S(28),
-                Theme.Label(l.LastResort is null ? T("Aucune.", "None.") : $"« {l.LastResort.Label} »", maxWidth: width),
-                Theme.Label(T("Ouvre aussi les dossiers personnels, sur demande de la direction (procédure écrite).", "Also opens personal folders, at management's request (written procedure)."), Theme.Muted, maxWidth: width)),
+            LastResortCard(l, width),
             Theme.Card(T("Empreinte de la liste", "List fingerprint"), width + S(28),
                 Theme.Label(T("À saisir à l'installation de chaque poste (« Organisation » de l'assistant, ou --empreinte).", "To enter when installing each PC (setup wizard \"Organisation\", or --empreinte)."), Theme.Muted, maxWidth: width),
                 fp, Theme.Row(Theme.Link(T("Copier", "Copy"), () => { Clipboard.SetText(fp.Text); SetStatus(T("Empreinte copiée.", "Fingerprint copied.")); }))),
             Theme.Card(T("Version", "Version"), width + S(28), Theme.Label(T($"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm})", $"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm})"), maxWidth: width)),
         };
+        if (IsPole) // carte « Responsable des services » : la passation se fait depuis elle
+            cards[1].Controls.Add(Theme.Row(Theme.Button(T("Transmettre le rôle de responsable des services…", "Hand over the departments manager role…"), HandOver)));
         if (SafeProposal() is { } p)
             cards.Insert(1, Theme.Card(T("En attente d'une seconde signature", "Waiting for a second signature"), width + S(28),
                 Theme.Label(T($"{p.Change}, signée par {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Un autre responsable de service la contresigne avec « algosafe services pole ».",
@@ -119,9 +128,6 @@ internal sealed class ServicesForm : SectionForm
         AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => general)
         {
             Subtitle = T("Liste signée par le responsable des services ; chaque poste la vérifie.", "List signed by the departments manager; every PC verifies it."),
-            Actions = () => IsPole
-                ? [Theme.Button(T("Transmettre mon rôle…", "Hand over my role…"), HandOver), Theme.Button(T("Clé de dernier recours…", "Last-resort key…"), LastResort)]
-                : [],
         });
 
         _poles.Items.Clear();
@@ -160,6 +166,51 @@ internal sealed class ServicesForm : SectionForm
         Select(keep);
     }
 
+    /// <summary>
+    /// Carte « Clé de dernier recours » : ses boutons suivent l'état. Sans clé, le responsable des services la crée (ou ajoute
+    /// celle que la direction a créée) ; avec une clé, il la remplace ou la retire, et la personne qui la détient l'utilise
+    /// pour récupérer des fichiers.
+    /// </summary>
+    private FlowLayoutPanel LastResortCard(ServiceListRecord l, int width)
+    {
+        var content = new List<Control>();
+        var buttons = new List<Control>();
+        if (l.LastResort is null)
+        {
+            content.Add(Theme.Label(T("Pas encore créée.", "Not created yet."), font: Theme.Bold, maxWidth: width));
+            content.Add(Theme.Label(T("Détenue par la direction, elle ouvre aussi les dossiers personnels, sur demande de la direction (procédure écrite). Facultative.",
+                                      "Held by management, it also opens personal folders, at management's request (written procedure). Optional."), Theme.Muted, maxWidth: width));
+            if (IsPole)
+            {
+                content.Add(Theme.Label(T("Créez-la ici en présence de la personne qui la détiendra (sur sa clé USB, code papier remis à elle seule), ou ajoutez le fichier .pub.json qu'elle a créé sur son poste.",
+                                          "Create it here with the person who will hold it (on their USB drive, paper code handed to them only), or add the .pub.json file they created on their PC."), maxWidth: width));
+                buttons.Add(Theme.Button(T("Créer la clé de dernier recours…", "Create the last-resort key…"), CreateLastResort, primary: true));
+                buttons.Add(Theme.Button(T("Ajouter une clé déjà créée…", "Add an existing key…"), LastResort));
+            }
+            else
+                content.Add(Theme.Label(T("Le responsable des services peut la créer.", "The departments manager can create it."), Theme.Muted, maxWidth: width));
+        }
+        else
+        {
+            content.Add(Theme.Label($"« {l.LastResort.Label} »", font: Theme.Bold, maxWidth: width));
+            content.Add(Theme.Label(T("Ouvre aussi les dossiers personnels, sur demande de la direction (procédure écrite). Chaque usage est signalé à la personne concernée.",
+                                      "Also opens personal folders, at management's request (written procedure). Each use is reported to the person concerned."), Theme.Muted, maxWidth: width));
+            if (_recover is { } recover)
+            {
+                content.Add(Theme.Label(T("Pour l'utiliser : la personne qui la détient branche sa clé USB (fichier .prive.json) et saisit son code papier.",
+                                          "To use it: the person who holds it plugs in their USB drive (.prive.json file) and enters their paper code."), maxWidth: width));
+                buttons.Add(Theme.Button(T("Utiliser la clé de dernier recours…", "Use the last-resort key…"), () => recover(this)));
+            }
+            if (IsPole)
+            {
+                buttons.Add(Theme.Button(T("Remplacer…", "Replace…"), LastResort));
+                buttons.Add(Theme.Button(T("Retirer…", "Remove…"), RemoveLastResort, danger: true));
+            }
+        }
+        if (buttons.Count > 0) content.Add(Theme.Row([.. buttons]));
+        return Theme.Card(T("Clé de dernier recours", "Last-resort key"), width + S(28), [.. content]);
+    }
+
     /// <summary>Rôles que je tiens avec une clé provisoire.</summary>
     private List<string> ToAssign(ServiceListRecord l)
     {
@@ -190,8 +241,8 @@ internal sealed class ServicesForm : SectionForm
         using var dlg = new CreateServicesDialog(People.Name(_mySid));
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         Guarded(dlg.Provisional
-            ? T("Liste des services créée : vous êtes responsable des services à titre provisoire. Ajoutez vos services avec une autre clé de récupération, puis « Transmettre mon rôle… » le moment venu.",
-                "Department list created: you are the departments manager provisionally. Add your departments with another recovery key, then \"Hand over my role…\" when the time comes.")
+            ? T("Liste des services créée : vous êtes responsable des services à titre provisoire. Ajoutez vos services avec une autre clé de récupération, puis « Transmettre le rôle de responsable des services… » le moment venu.",
+                "Department list created: you are the departments manager provisionally. Add your departments with another recovery key, then \"Hand over the departments manager role…\" when the time comes.")
             : T("Liste des services créée : vous êtes responsable des services.", "Department list created: you are the departments manager."), () =>
         {
             var protector = PcIdentity.For(_store);
@@ -339,8 +390,8 @@ internal sealed class ServicesForm : SectionForm
     {
         using var dlg = new ServiceManagerDialog(_store, null, pole: true);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
-                $"Hand over the departments manager role to {People.Name(dlg.Sid!)}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
+        if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)}{(IsProvisional(dlg.Recovery!) ? " à titre provisoire" : "")} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
+                $"Hand over the departments manager role to {People.Name(dlg.Sid!)}{(IsProvisional(dlg.Recovery!) ? " provisionally" : "")}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         var oldKey = Listing?.PoleRecovery;
         Sign(T($"{People.Name(dlg.Sid!)} est maintenant responsable des services.", $"{People.Name(dlg.Sid!)} is now the departments manager."),
@@ -361,12 +412,38 @@ internal sealed class ServicesForm : SectionForm
             "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
+    /// <summary>Ajoute (ou remplace) la clé de dernier recours à partir d'un fichier .pub.json déjà créé.</summary>
     private void LastResort()
     {
         using var dlg = new LastResortDialog(Listing?.LastResort);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Sign(dlg.Key is null ? T("Clé de dernier recours retirée.", "Last-resort key removed.") : T($"Clé de dernier recours « {dlg.Key.Label} » enregistrée.", $"Last-resort key \"{dlg.Key.Label}\" saved."),
-            l => ServiceRules.SetLastResort(l, dlg.Key), "general");
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Key is null) return;
+        SetLastResort(dlg.Key);
+    }
+
+    /// <summary>Crée la clé de dernier recours sur ce poste (clé USB de la personne qui la détiendra), puis l'enregistre.</summary>
+    private void CreateLastResort()
+    {
+        if (RecoveryKeyDialog.Run(this, T("dernier recours", "last resort"), lastResort: true) is not { } path) return;
+        RecoveryPublicKey key;
+        try { key = RecoveryKeyFiles.ReadPublic(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or FormatException)
+        {
+            MessageBox.Show(this, ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        SetLastResort(key);
+    }
+
+    private void SetLastResort(RecoveryPublicKey key) =>
+        Sign(T($"Clé de dernier recours « {key.Label} » enregistrée.", $"Last-resort key \"{key.Label}\" saved."), l => ServiceRules.SetLastResort(l, key), "general");
+
+    private void RemoveLastResort()
+    {
+        if (Listing?.LastResort is not { } current) return;
+        if (MessageBox.Show(this, T($"Retirer la clé de dernier recours « {current.Label} » ?\n\nLes dossiers seront ré-emballés sans elle ; elle ouvrira encore les fichiers écrits avant le retrait : détruisez-la ensuite (fichier .prive.json et code papier).",
+                $"Remove the last-resort key \"{current.Label}\"?\n\nFolders will be re-wrapped without it; it will still open the files written before the removal: destroy it afterwards (.prive.json file and paper code)."),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        Sign(T("Clé de dernier recours retirée.", "Last-resort key removed."), l => ServiceRules.SetLastResort(l, null), "general");
     }
 
     /// <summary>Bouton « Parcourir… » qui choisit un fichier .pub.json.</summary>
@@ -465,6 +542,9 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     private readonly TextBox _recovery = new() { Width = 360 };
     private readonly ComboBox? _poleChoice;
     private readonly bool _poleEntry;
+    private readonly CheckBox _temporary = new() { AutoSize = true, MaximumSize = new Size(560, 0),
+        Text = T("À titre provisoire : ce rôle sera transmis plus tard à la personne prévue",
+                 "Provisionally: this role will be handed over later to the intended person") };
 
     /// <param name="pole">Passation du rôle de responsable des services.</param>
     /// <param name="poles">Ajout d'un service : pôles proposés ; <paramref name="allowNoPole"/> ajoute « aucun pôle ».</param>
@@ -506,6 +586,17 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
         mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
         AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, CreateServicesDialog.Pair(ServicesForm.BrowsePublic(_recovery), mine));
+        // Provisoire ou définitif : simple mention « - provisoire » au nom de la clé dans la liste signée (aucun changement
+        // de format ; la clé est toujours reconnue par sa clé publique). La case suit le nom du fichier choisi, modifiable.
+        AddFull(_temporary);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "Un rôle provisoire est signalé à son détenteur (« À attribuer plus tard ») et dans les listes. Le moment venu, il le transmet, puis détruit la clé utilisée.",
+            "A provisional role is shown to its holder (\"To assign later\") and in the lists. When the time comes, they hand it over, then destroy the key used.") });
+        _recovery.TextChanged += (_, _) =>
+        {
+            try { if (File.Exists(_recovery.Text.Trim())) _temporary.Checked = ServicesForm.IsProvisional(RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim())); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or FormatException) { }
+        };
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
@@ -532,6 +623,7 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         if (RecoveryKeyDialog.Run(this, ServiceName + ServicesForm.ProvisionalSuffix) is not { } path) return;
         _recovery.Text = path;
         Provisional = true;
+        _temporary.Checked = true;
         (AcceptButton as Button)?.PerformClick();
     }
     /// <summary>Pôle choisi pour un nouveau service, ou null.</summary>
@@ -559,7 +651,7 @@ internal sealed class ServiceManagerDialog : SimpleDialog
             : _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         SigningKey = OwnKey(Sid) ?? ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
         if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
-        Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
+        Recovery = ServicesForm.WithProvisional(RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim()), _temporary.Checked);
         return true;
     }
 }
@@ -586,27 +678,27 @@ internal sealed class PoleChoiceDialog : SimpleDialog
     protected override bool Accept() => true;
 }
 
-/// <summary>Clé de dernier recours : nouvelle clé publique, ou aucune.</summary>
+/// <summary>Clé de dernier recours déjà créée : son fichier .pub.json (ajout ou remplacement).</summary>
 internal sealed class LastResortDialog : SimpleDialog
 {
     private readonly TextBox _file = new() { Width = 360 };
-    private readonly CheckBox _none = new() { Text = T("Aucune clé de dernier recours", "No last-resort key"), AutoSize = true };
-
-    public LastResortDialog(RecoveryPublicKey? current) : base(T("Clé de dernier recours", "Last-resort key"), T("Enregistrer", "Save"))
+    public LastResortDialog(RecoveryPublicKey? current)
+        : base(current is null ? T("Ajouter une clé de dernier recours déjà créée", "Add an existing last-resort key") : T("Remplacer la clé de dernier recours", "Replace the last-resort key"),
+               current is null ? T("Ajouter", "Add") : T("Remplacer", "Replace"))
     {
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = (current is null ? T("Aucune clé actuellement.", "No key currently.") : T($"Clé actuelle : « {current.Label} ».", $"Current key: \"{current.Label}\".")) + " " +
             T("Elle est détenue par la direction et ouvre aussi les dossiers personnels ; son usage est signalé à la personne concernée.", "It is held by management and also opens personal folders; its use is reported to the person concerned.") });
         AddRow(T("Nouvelle clé (.pub.json) :", "New key (.pub.json):"), _file, ServicesForm.BrowsePublic(_file));
-        AddFull(_none);
-        _none.CheckedChanged += (_, _) => _file.Enabled = !_none.Checked;
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "La personne de la direction crée cette clé sur son poste (« Créer ma clé de récupération… ») et vous donne seulement le fichier .pub.json.",
+            "The management person creates this key on their PC (\"Create my recovery key…\") and gives you only the .pub.json file.") });
     }
 
     public RecoveryPublicKey? Key { get; private set; }
 
     protected override bool Accept()
     {
-        if (_none.Checked) { Key = null; return true; }
-        if (_file.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json, ou cochez « Aucune ».", "Choose the .pub.json file, or tick \"None\"."));
+        if (_file.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json.", "Choose the .pub.json file."));
         Key = RecoveryKeyFiles.ReadPublic(_file.Text.Trim());
         return true;
     }
