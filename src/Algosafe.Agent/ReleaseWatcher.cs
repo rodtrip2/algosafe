@@ -54,7 +54,8 @@ internal sealed class ReleaseWatcher : IDisposable
             if (role == Role.None) return; // les autres agents reçoivent les versions validées par le partage
             var release = ReleaseRelay.Parse(await _http.GetStringAsync(ReleaseRelay.LatestRelease));
             Save(state with { LastCheck = DateTimeOffset.UtcNow });
-            var manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download);
+            // Clé de publication intégrée : le manifeste de la version doit être signé par l'éditeur.
+            var manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download, UpdateService.PinnedKey(_config));
             if (manifest is null) { if (manual) _log("Aucune version plus récente sur la page GitHub."); return; }
             if (!manual && state.Ignored == manifest.Version) return;
             _log($"Version {manifest.Version} publiée sur GitHub : annoncée ({(role == Role.Installer ? "installateur" : "ce poste seulement")}).");

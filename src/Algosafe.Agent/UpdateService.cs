@@ -89,7 +89,7 @@ internal sealed class UpdateService : IDisposable
         {
             if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) return; // désactivé par l'installateur pour ce poste
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
-            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, _log);
+            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, _log, _publisherKey);
             if (manifest is null) return;
             if (!IsUserWritable(installDir))
             {

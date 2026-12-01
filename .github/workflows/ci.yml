@@ -14,10 +14,10 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - name: Tests (noyau et Cloud Files)
@@ -25,7 +25,7 @@ jobs:
         env:
           ALGOSAFE_CAPTURES: ${{ runner.temp }}/captures
       # Captures des fenêtres de l'agent faites par les tests (aperçu sans Windows).
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: captures-fenetres
@@ -37,7 +37,7 @@ jobs:
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
           Copy-Item essais/essai-sans-domaine.ps1 publish/
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: algosafe-win-x64
           path: |
@@ -54,12 +54,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           sparse-checkout: Directory.Build.props
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: algosafe-win-x64
           path: publish
@@ -73,8 +73,9 @@ jobs:
           if [ "v$version" != "$TAG" ]; then
             echo "Le tag $TAG ne correspond pas à la version $version de Directory.Build.props." >&2; exit 1
           fi
-          # Manifeste (non signé) : tailles et empreintes SHA-256 des exécutables. L'agent d'un responsable le lit,
-          # vérifie chaque fichier téléchargé, puis le signe de sa clé s'il valide la version (voir ReleaseRelay).
+          # Manifeste non signé : tailles et empreintes SHA-256 des exécutables. La CI n'a jamais la clé de l'éditeur :
+          # il le signe ensuite sur son poste (algosafe publication signer) et le remplace sur la page de la version.
+          # L'agent d'un installateur vérifie cette signature, puis ajoute la sienne s'il valide la version (voir ReleaseRelay).
           files=$(for f in algosafe.exe algosafe-agent.exe; do
             jq -n --arg name "$f" --argjson size "$(stat -c %s "publish/$f")" \
                   --arg sha "$(openssl dgst -sha256 -binary "publish/$f" | base64 -w0)" \
