@@ -251,7 +251,7 @@ department's manager and members, and their own role.
 
 A recovery key is for when nobody can open a folder any more: a member away for a long time, an account
 deleted, a PC replaced. Every use is **reported to the folder's administrators** by a signed notice
-that nobody can delete or forge.
+that nobody can forge.
 
 Procedure:
 
@@ -263,6 +263,10 @@ Procedure:
 4. Hand the file to the authorized person, then delete the decrypted copy.
 5. If the folder must go on being used, ask an administrator to add the new person rather than
    repeating the recovery.
+
+The notice is dropped on the share, or in the copy itself for a backup on a USB drive. **Limit**: a recovery made on
+another copy of the folder, offline (copy of the server, old backup), cannot tell anyone. A copy of the folder is
+therefore as sensitive as the recovery key: keep the written record of step 1 in every case.
 
 Never give out your paper code, not even to IT. If you think it has been seen, tell the departments
 manager: they replace your key, and the old one does not open files written afterwards.

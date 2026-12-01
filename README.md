@@ -376,7 +376,20 @@ rattaché n'accepte plus de version.
 - L'avis de récupération est une mesure de transparence : l'outil officiel ne déchiffre jamais sans
   l'avoir déposé (ou mis en attente sur le poste), mais un outil modifié pourrait s'en passer, et un compte
   qui a le droit d'écrire sur le partage pourrait effacer un avis avant que l'agent d'un administrateur
-  l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même.
+  l'ait vu. Pour une copie de sauvegarde (disque USB), l'avis est déposé dans la copie elle-même. Une récupération
+  faite hors ligne sur une autre copie du dossier (copie du serveur, ancienne sauvegarde) ne prévient personne : une
+  copie du dossier est aussi sensible que la clé de récupération, et la procédure écrite des cadres (motif noté
+  avant toute récupération) reste la garantie.
+- Administrateurs du domaine : DPAPI-NG s'appuie sur la clé racine KDS du domaine. Un administrateur du domaine (ou un
+  attaquant qui en a pris le compte) peut dériver les enveloppes de tous les comptes du domaine et ouvrir tous les
+  dossiers partagés, sans avis de récupération. Risque accepté : ce compte peut déjà installer un logiciel sur les
+  postes ou lire la session des utilisateurs. À limiter par la protection des comptes d'administration du domaine. Les
+  personnes sans domaine (enveloppe ECDH, clé protégée par leur compte Windows local, le TPM ou une clé de sécurité)
+  ne sont pas concernées.
+- Métadonnées en clair sur le partage : les noms et le contenu sont chiffrés, mais restent lisibles par qui lit le
+  partage les SID et rôles des membres, le service du dossier, les libellés des clés de récupération (souvent le nom
+  des cadres), les marques « ouvert par » (identifiant du fichier, SID et heure, jamais le nom), le nombre, la taille
+  et les dates des fichiers et des versions. Le journal d'activité, lui, est chiffré.
 - Emplacement signé : chaque fichier et chaque sous-dossier porte, chiffré et signé avec son nom, l'identifiant du
   sous-dossier qui le contient. Un élément déplacé à la main sur le partage (hors d'Algosafe) est refusé : il n'apparaît
   pas ailleurs et n'est pas pris pour une suppression (la copie du poste est gardée). Un déplacement fait par Algosafe

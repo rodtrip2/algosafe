@@ -9,7 +9,9 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
 
 - Postes Windows 10 (1709 ou plus) ou Windows 11.
 - **Avec un domaine** Active Directory : clé racine KDS (utilisée par DPAPI-NG) ; contrôleurs de domaine Windows Server
-  2012 ou plus. Les comptes du domaine sont reconnus directement.
+  2012 ou plus. Les comptes du domaine sont reconnus directement. À savoir : la clé racine KDS permet à un
+  administrateur du domaine d'ouvrir les enveloppes DPAPI-NG de tous les comptes, donc tous les dossiers, sans avis
+  de récupération (voir les limites dans le README) ; protégez ces comptes en conséquence.
 - **Sans domaine** : rien à prévoir ; chaque personne crée son identité Algosafe au premier lancement de l'agent
   (section 5 bis). Domaine et sans domaine peuvent se mélanger dans un même dossier.
 - Un partage réseau où les utilisateurs peuvent lire et écrire. Les droits NTFS restent utiles, mais une
@@ -30,6 +32,24 @@ administrateur n'est nécessaire sur les postes : tout se fait dans la session d
   Comptabilite\               un dossier chiffré par service ou par équipe
   Personnel - Dupont\        dossiers personnels
 ```
+
+### Droits NTFS conseillés
+
+Les signatures protègent le contenu même si les droits du partage sont trop larges. Ces droits réduisent en plus ce
+qu'un compte malveillant peut **effacer, remplacer ou bloquer**. Ils sont facultatifs : à poser par l'administrateur
+du serveur, s'il le peut.
+
+| Emplacement | Droits conseillés | Pourquoi |
+|---|---|---|
+| `.algosafe-annuaire\` | Utilisateurs : lire, et **créer des fichiers** sur ce dossier seulement ; CREATOR OWNER : contrôle total sur les fichiers | Chacun dépose sa fiche sans pouvoir réécrire celle d'un collègue. L'agent retire déjà aux autres le droit de modifier la fiche qu'il crée, mais seulement s'il a le droit de changer les autorisations. |
+| `.algosafe-services\` | Écriture : responsable des services et responsables de service (proposition de remplacement) ; lecture pour les autres | Une liste remplacée par quelqu'un d'autre est refusée par les postes, mais elle bloquerait les changements de clés de récupération. |
+| `.algosafe-parc\` | Écriture : installateurs seulement ; lecture pour les autres | Même raison, pour les réglages et les mises à jour. |
+| `algosafe\mises-a-jour\` | Écriture : les personnes qui valident les mises à jour (installateur, sinon responsables) ; lecture pour les autres | Une version déposée par quelqu'un d'autre est refusée (signature), mais le dossier pourrait être vidé. |
+| `<dossier>\.algosafe\journal\` | Membres : lire, **créer des fichiers** ; refuser « Supprimer » et « Écrire des données » sur les fichiers existants | Une entrée du journal ne se modifie ni ne s'efface jamais. Les postes remettent déjà une entrée supprimée, mais le refus évite d'avoir à le faire. La réparation « Réparer le journal de clés… » (journal divergent) déplace des entrées : elle demande alors que l'administrateur du serveur lève ce refus le temps de la réparation. |
+
+Le reste d'un dossier (`.sec`, sous-dossiers, `.algosafe\versions`, `corbeille`, `ouverts`, `activite`, `tmp`) doit
+rester en lecture et écriture pour les membres qui modifient des fichiers. Pour les lecteurs, l'agent d'un
+administrateur pose de lui-même un refus d'écriture quand il le peut.
 
 ## 3. Clés de récupération (une fois, hors ligne)
 
