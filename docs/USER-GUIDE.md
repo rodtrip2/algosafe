@@ -247,6 +247,12 @@ department's manager and members, and their own role.
   departments manager.
 - If the share has no department list yet, the window offers to create it: the person who creates it becomes
   the departments manager. The list fingerprint is then shown under "General", for installing the PCs.
+- **Provisionally**: a department manager can create the list to start with their own departments, then hand the
+  role over later ("Hand over my role…") to the intended person. Tick "Provisionally" and create a recovery key
+  reserved for this role, separate from your departments' key. The list fingerprint does not change with the
+  handover. After the handover, the agents re-wrap the folders; then destroy the provisional key (`.prive.json` and
+  paper code), which would still open the files written before. The new departments manager can add the
+  last-resort key afterwards.
 
 ## 3. Managers: using a recovery key
 

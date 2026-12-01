@@ -53,6 +53,8 @@ internal sealed class ServicesForm : SectionForm
                               "Without it, each folder creator gives the recovery keys themselves, and only personal folders are simple to create."), Theme.Muted, maxWidth: width),
                 Theme.Label(T("La personne qui la crée devient responsable des services. Il lui faut d'abord sa clé de récupération (bouton en bas à gauche).",
                               "The person who creates it becomes the departments manager. They first need their recovery key (button at the bottom left)."), maxWidth: width),
+                Theme.Label(T("Vous pouvez aussi la créer à titre provisoire, pour démarrer avec vos propres services, puis transmettre ce rôle plus tard à la personne prévue : l'empreinte de la liste ne changera pas.",
+                              "You can also create it provisionally, to start with your own departments, then hand this role over later to the intended person: the list fingerprint will not change."), Theme.Muted, maxWidth: width),
                 Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
             AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
             AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
@@ -133,7 +135,10 @@ internal sealed class ServicesForm : SectionForm
     {
         using var dlg = new CreateServicesDialog(People.Name(_mySid));
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Guarded(T("Liste des services créée : vous êtes responsable des services.", "Department list created: you are the departments manager."), () =>
+        Guarded(dlg.Provisional
+            ? T("Liste des services créée : vous êtes responsable des services à titre provisoire. Ajoutez vos services avec une autre clé de récupération, puis « Transmettre mon rôle… » le moment venu.",
+                "Department list created: you are the departments manager provisionally. Add your departments with another recovery key, then \"Hand over my role…\" when the time comes.")
+            : T("Liste des services créée : vous êtes responsable des services.", "Department list created: you are the departments manager."), () =>
         {
             var protector = PcIdentity.For(_store);
             using var key = _store.OpenOwn(protector);
@@ -174,7 +179,7 @@ internal sealed class ServicesForm : SectionForm
     private void AddService()
     {
         using var dlg = new ServiceManagerDialog(_store, null);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"Service « {dlg.ServiceName} » ajouté. Les dossiers de ce service seront récupérables par {People.Name(dlg.Sid!)}.", $"Department \"{dlg.ServiceName}\" added. Its folders will be recoverable by {People.Name(dlg.Sid!)}."),
             l => ServiceRules.AddService(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
     }
@@ -183,9 +188,23 @@ internal sealed class ServicesForm : SectionForm
     {
         if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
         using var dlg = new ServiceManagerDialog(_store, s.Name);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"{People.Name(dlg.Sid!)} est responsable du service « {s.Name} ». Les agents des administrateurs de dossiers appliqueront sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{s.Name}\" department. The folder administrators' agents will apply their recovery key."),
             l => ServiceRules.ChangeCadre(l, s.Name, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
+    }
+
+    /// <summary>
+    /// Clé de récupération d'un service identique à celle du responsable des services : à éviter, surtout si ce rôle est provisoire,
+    /// car la clé du responsable sortant doit pouvoir être détruite après la passation sans que le service perde la sienne.
+    /// </summary>
+    private bool DistinctFromPole(RecoveryPublicKey recovery)
+    {
+        if (Listing is not { } l || !l.PoleRecovery.PublicKey.AsSpan().SequenceEqual(recovery.PublicKey)) return true;
+        return MessageBox.Show(this, T($"Cette clé de récupération est déjà celle du responsable des services (« {l.PoleRecovery.Label} »).\n\n" +
+                "Si ce rôle est provisoire, créez plutôt une clé distincte pour le service : la clé du responsable des services devra être détruite après la passation.\n\nUtiliser quand même cette clé ?",
+                $"This recovery key is already the departments manager's (\"{l.PoleRecovery.Label}\").\n\n" +
+                "If that role is provisional, create a separate key for the department instead: the departments manager's key will have to be destroyed after the handover.\n\nUse this key anyway?"),
+            "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
     private void Members()
@@ -209,8 +228,20 @@ internal sealed class ServicesForm : SectionForm
         if (MessageBox.Show(this, T($"Transmettre le rôle de responsable des services à {People.Name(dlg.Sid!)} ?\n\nVous ne pourrez plus modifier la liste des services ; seul le nouveau responsable pourra vous rendre ce rôle.",
                 $"Hand over the departments manager role to {People.Name(dlg.Sid!)}?\n\nYou will no longer be able to change the department list; only the new manager can give this role back to you."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        var oldKey = Listing?.PoleRecovery;
         Sign(T($"{People.Name(dlg.Sid!)} est maintenant responsable des services.", $"{People.Name(dlg.Sid!)} is now the departments manager."),
             l => ServiceRules.ChangePole(l, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "general");
+        if (oldKey is null || Listing?.PoleSid != dlg.Sid || oldKey.PublicKey.AsSpan().SequenceEqual(dlg.Recovery!.PublicKey)) return;
+        bool stillUsed = Listing!.Services.Any(s => s.CadreRecovery.PublicKey.AsSpan().SequenceEqual(oldKey.PublicKey));
+        MessageBox.Show(this, T($"Les agents des administrateurs de dossiers vont ré-emballer chaque dossier avec la clé de récupération de {People.Name(dlg.Sid!)} (une bulle le signale).\n\n" +
+                (stillUsed
+                    ? $"L'ancienne clé « {oldKey.Label} » reste celle d'un service : gardez-la."
+                    : $"Ensuite, si l'ancienne clé « {oldKey.Label} » était provisoire, détruisez-la (fichier .prive.json et code papier) : elle ouvrirait encore les fichiers écrits avant la passation."),
+                $"The folder administrators' agents will re-wrap each folder with {People.Name(dlg.Sid!)}'s recovery key (a notification says so).\n\n" +
+                (stillUsed
+                    ? $"The former key \"{oldKey.Label}\" is still a department's key: keep it."
+                    : $"Then, if the former key \"{oldKey.Label}\" was provisional, destroy it (.prive.json file and paper code): it would still open the files written before the handover.")),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void LastResort()
@@ -239,6 +270,9 @@ internal sealed class CreateServicesDialog : SimpleDialog
 {
     private readonly TextBox _pole = new() { Width = 360 };
     private readonly TextBox _lastResort = new() { Width = 360 };
+    private readonly CheckBox _provisional = new() { AutoSize = true, MaximumSize = new Size(560, 0),
+        Text = T("À titre provisoire : je transmettrai ce rôle plus tard à la personne prévue",
+                 "Provisionally: I will hand this role over later to the intended person") };
     private readonly string _me;
 
     public CreateServicesDialog(string me) : base(T("Créer la liste des services", "Create the department list"), T("Créer", "Create"))
@@ -248,7 +282,11 @@ internal sealed class CreateServicesDialog : SimpleDialog
             "si vous n'en avez pas, créez-la ici : le code papier s'affichera une seule fois.",
             $"You ({me}) will become the departments manager. Choose your recovery public key (.pub.json file); if you have none, create it here: the paper code will be shown only once.") });
         var create = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
-        create.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, me) is { } path) _pole.Text = path; };
+        create.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, _provisional.Checked ? T($"{Short(me)} - pôle provisoire", $"{Short(me)} - provisional departments manager") : me) is { } path) _pole.Text = path; };
+        AddFull(_provisional);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "Dans ce cas, créez ici une clé réservée à ce rôle (« Créer ma clé… »), distincte de celle de vos services : après la passation, vous la détruirez.",
+            "In that case, create a key reserved for this role here (\"Create my key…\"), separate from your departments' key: after the handover, you will destroy it.") });
         AddRow(T("Ma clé de récupération :", "My recovery key:"), _pole, Pair(ServicesForm.BrowsePublic(_pole), create));
         AddRow(T("Clé de dernier recours (facultatif) :", "Last-resort key (optional):"), _lastResort, ServicesForm.BrowsePublic(_lastResort));
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T("La clé de dernier recours (direction) ouvre aussi les dossiers personnels. Elle peut être ajoutée plus tard.",
@@ -257,6 +295,9 @@ internal sealed class CreateServicesDialog : SimpleDialog
 
     public RecoveryPublicKey? PoleRecovery { get; private set; }
     public RecoveryPublicKey? LastResortKey { get; private set; }
+    public bool Provisional => _provisional.Checked;
+
+    private static string Short(string name) => name.Contains('\\') ? name[(name.LastIndexOf('\\') + 1)..] : name;
 
     internal static FlowLayoutPanel Pair(params Control[] c)
     {
