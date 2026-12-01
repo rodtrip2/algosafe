@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Algosafe.Core.Updates;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent;
 
@@ -43,31 +44,59 @@ internal sealed class ReleaseWatcher : IDisposable
         return fleet.Current.Installer(FleetService.CurrentSid(_config)) is not null ? Role.Installer : Role.None;
     }
 
-    public async Task CheckAsync(bool manual)
+    /// <summary>
+    /// Regarde la dernière version publiée sur GitHub. Renvoie le résultat à montrer à la personne (recherche lancée à la
+    /// main) : null quand une version est annoncée (la fenêtre d'annonce suffit) ; sinon une phrase lisible (à jour,
+    /// version publiée sans ses fichiers, erreur…).
+    /// </summary>
+    public async Task<string?> CheckAsync(bool manual)
     {
-        if (Interlocked.Exchange(ref _running, 1) == 1) return;
+        if (Interlocked.Exchange(ref _running, 1) == 1) return T("Une vérification de la page GitHub est déjà en cours.", "A check of the GitHub page is already running.");
         try
         {
             var state = Load();
-            if (!manual && state.LastCheck is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromHours(20)) return;
+            if (!manual && state.LastCheck is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromHours(20)) return null;
             var role = CurrentRole();
-            if (role == Role.None) return; // les autres agents reçoivent les versions validées par le partage
+            // Les autres agents reçoivent les versions validées par l'installateur, par le partage.
+            if (role == Role.None) return T("Page GitHub : les nouvelles versions de ce poste sont validées par l'installateur du parc, puis déposées sur le partage.", "GitHub page: new versions for this PC are approved by the fleet installer, then put on the share.");
             var release = ReleaseRelay.Parse(await _http.GetStringAsync(ReleaseRelay.LatestRelease));
             Save(state with { LastCheck = DateTimeOffset.UtcNow });
+            if (!release.Assets.ContainsKey(Publisher.ManifestFile))
+            {
+                // Version publiée sans ses fichiers : la CI n'a pas fini, ou elle a échoué (tag sans changement du numéro de version).
+                _log($"Version {release.Tag} publiée sans {Publisher.ManifestFile} : fichiers pas encore joints, ou publication échouée.");
+                return T($"Page GitHub : la version {release.Tag} est publiée, mais ses fichiers n'y sont pas joints (publication en cours ou échouée). Réessayez plus tard.",
+                         $"GitHub page: version {release.Tag} is published, but its files are not attached (publication running or failed). Try again later.");
+            }
             // Clé de publication intégrée : le manifeste de la version doit être signé par l'éditeur.
             var manifest = await ReleaseRelay.CheckAsync(release, UpdateService.Installed, Download, UpdateService.PinnedKey(_config));
-            if (manifest is null) { if (manual) _log("Aucune version plus récente sur la page GitHub."); return; }
-            if (!manual && state.Ignored == manifest.Version) return;
+            if (manifest is null)
+            {
+                if (manual) _log("Aucune version plus récente sur la page GitHub.");
+                return T($"Page GitHub : aucune version plus récente (dernière publiée : {release.Tag}).", $"GitHub page: no newer version (latest published: {release.Tag}).");
+            }
+            if (!manual && state.Ignored == manifest.Version) return null;
             _log($"Version {manifest.Version} publiée sur GitHub : annoncée ({(role == Role.Installer ? "installateur" : "ce poste seulement")}).");
             _announce(release, manifest, role);
+            return null;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException
                                        or JsonException or UnauthorizedAccessException or InvalidOperationException or FormatException)
         {
             _log("Vérification impossible : " + ex.Message);
+            return T("Page GitHub : vérification impossible : ", "GitHub page: check failed: ") + Readable(ex);
         }
         finally { Interlocked.Exchange(ref _running, 0); }
     }
+
+    /// <summary>Cause lisible d'un échec (réseau, délai, réponse refusée).</summary>
+    private static string Readable(Exception ex) => ex switch
+    {
+        TaskCanceledException => T("pas de réponse de GitHub (délai dépassé).", "no answer from GitHub (timeout)."),
+        HttpRequestException { StatusCode: { } code } => T($"GitHub a répondu {(int)code} ({code}).", $"GitHub answered {(int)code} ({code})."),
+        HttpRequestException h => T("GitHub injoignable (réseau, proxy ou pare-feu) : ", "GitHub unreachable (network, proxy or firewall): ") + h.Message,
+        _ => ex.Message,
+    };
 
     public Task<byte[]> Download(Uri url) => _http.GetByteArrayAsync(url);
 

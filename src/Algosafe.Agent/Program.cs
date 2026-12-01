@@ -856,7 +856,7 @@ internal sealed partial class TrayApp : IDisposable
                         "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     Task.Run(() => _backup.RunNow(force: true));
             });
-        menu.Items.Add(T("Rechercher une mise à jour", "Check for updates"), null, (_, _) => Task.Run(async () => { _updates.CheckNow(); await _releases.CheckAsync(manual: true); }));
+        menu.Items.Add(T("Rechercher une mise à jour", "Check for updates"), null, (_, _) => CheckForUpdates());
         menu.Items.Add(T("Ouvrir le journal", "Open the log"), null, (_, _) => Program.OpenLog());
         menu.Items.Add(T("Créer un rapport de diagnostic", "Create a diagnostic report"), null, (_, _) => CreateReport());
         menu.Items.Add(T("Désinstaller Algosafe…", "Uninstall Algosafe…"), null, (_, _) =>
@@ -871,6 +871,32 @@ internal sealed partial class TrayApp : IDisposable
         var tip = $"Algosafe {Program.ShortVersion} — {status}";
         _icon.Text = tip[..Math.Min(127, tip.Length)];
         RefreshDashboard();
+    }
+
+    /// <summary>
+    /// « Rechercher une mise à jour » : regarde le partage puis la page GitHub, et dit toujours ce qu'il en est (à jour,
+    /// version trouvée, cause d'un échec). Une version annoncée a sa propre fenêtre ; une version installée redémarre l'agent.
+    /// </summary>
+    internal void CheckForUpdates()
+    {
+        _icon.ShowBalloonTip(4000, "Algosafe", T("Recherche d'une mise à jour…", "Checking for updates…"), ToolTipIcon.Info);
+        Task.Run(async () =>
+        {
+            var lines = new List<string>();
+            try
+            {
+                lines.Add(_updates.CheckNow());
+                if (await _releases.CheckAsync(manual: true) is not { } github) return; // version annoncée : fenêtre d'annonce
+                lines.Add(github);
+            }
+            catch (Exception ex)
+            {
+                _log("[Mises à jour] Recherche impossible : " + ex);
+                lines.Add(T("Recherche impossible : ", "Check failed: ") + ex.Message);
+            }
+            var text = T($"Version installée : {UpdateService.Installed}.", $"Installed version: {UpdateService.Installed}.") + "\n\n" + string.Join("\n\n", lines);
+            _ui.Post(_ => MessageBox.Show(text, T("Algosafe — mises à jour", "Algosafe — updates"), MessageBoxButtons.OK, MessageBoxIcon.Information), null);
+        });
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
