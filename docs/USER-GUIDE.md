@@ -147,6 +147,7 @@ copy them to the share (or ask IT to), then link them with "Add a folder…".
 | "Suspicious deletions" | Many files disappeared from the server without going through Algosafe. The agent kept them on your PC. Do not confirm the deletion: tell a folder administrator. |
 | "Unencrypted files on the share" | Someone dropped a file directly on the server. An editor can encrypt it from this menu. |
 | "unsigned location" or "version refused" | A file was modified or moved on the server outside Algosafe. Your copy is kept. Tell a folder administrator. |
+| "Older versions refused" | A file was replaced on the server by an older version than the one your PC already received. If you have the latest version and may write, Algosafe sends it back by itself. Otherwise, accept these versions (folder menu) only if the server was restored from a backup; if in doubt, tell a folder administrator. |
 | "Recovery notices" (administrators) | A recovery key was used to open a file in the folder. Check with the manager that it was planned. |
 
 After an incident on the server, folder menu, "Check folder integrity": every signature

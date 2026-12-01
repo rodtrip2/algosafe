@@ -149,6 +149,7 @@ puis reliez-les avec « Ajouter un dossier… ».
 | « Suppressions suspectes » | Beaucoup de fichiers ont disparu du serveur sans passer par Algosafe. L'agent les a gardés sur votre poste. Ne confirmez pas la suppression : prévenez un administrateur du dossier. |
 | « Fichiers en clair sur le partage » | Quelqu'un a déposé un fichier directement sur le serveur. Un rédacteur peut le chiffrer par ce menu. |
 | « emplacement non signé » ou « version refusée » | Un fichier a été modifié ou déplacé sur le serveur hors d'Algosafe. Votre copie est gardée. Prévenez un administrateur du dossier. |
+| « Versions plus anciennes refusées » | Un fichier a été remplacé sur le serveur par une version plus ancienne que celle que votre poste a déjà reçue. Si vous avez la dernière version et le droit d'écrire, Algosafe la renvoie tout seul. Sinon, n'acceptez ces versions (menu du dossier) que si le serveur a été restauré depuis une sauvegarde ; dans le doute, prévenez un administrateur du dossier. |
 | « Avis de récupération » (administrateurs) | Une clé de récupération a servi à ouvrir un fichier du dossier. Vérifiez auprès du cadre que c'était prévu. |
 
 Après un incident sur le serveur, menu du dossier, « Vérifier l'intégrité du dossier » : toutes les signatures

@@ -67,6 +67,14 @@ public sealed class SyncItem
     public DateTimeOffset? LastSeenInUse { get; set; }
     /// <summary>Version adoptée par rechiffrement : étiquette du dernier enregistrement réel de ce contenu.</summary>
     public string? ContentTag { get; set; }
+    /// <summary>Plus grand numéro de version accepté (null : fichier sans numéro) ; une version plus ancienne est refusée.</summary>
+    public long? Revision { get; set; }
+
+    /// <summary>Retient le numéro d'une version acceptée (jamais en baisse).</summary>
+    public void Saw(RemoteEntry e)
+    {
+        if (e.Revision is { } r && r > (Revision ?? 0)) Revision = r;
+    }
 }
 
 /// <summary>Ce que le moteur sait d'un sous-dossier synchronisé.</summary>
@@ -193,6 +201,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// <param name="logOpened">Faux quand l'agent lit lui-même le fichier (remise hors ligne) : pas une ouverture à noter.</param>
     public RemoteEntry Hydrate(Guid fileId, Stream output, bool logOpened = true)
     {
+        Hook();
         using var hashing = new HashingStream(output);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
@@ -215,6 +224,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (item.BaseTag == h.Entry.VersionTag || item.BaseTag == "")
             {
                 item.BaseTag = h.Entry.VersionTag;
+                item.Saw(h.Entry);
                 item.LocalHash = h.Hash;
                 item.HydratedAt = h.At;
             }
@@ -226,6 +236,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         lock (_gate)
         {
+            Hook();
+            _replayed.Clear();
             ApplyHydrated();
             var actions = new List<SyncAction>();
             var errors = new List<string>();
@@ -265,6 +277,16 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     remote.Remove(item.FileId);
                     continue;
                 }
+                if (r is not null && r.VersionTag != item.BaseTag && Replayed(item, r) is { } old)
+                {
+                    remote.Remove(item.FileId);
+                    try { if (PutBack(item, lf, r, actions)) continue; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+                    { actions.Add(new(SyncActionKind.Error, item.Name, ex.Message)); }
+                    _replayed.Add(item.FileId);
+                    actions.Add(new(SyncActionKind.Error, item.Name, old));
+                    continue;
+                }
                 try { ReconcileKnown(item, lf, r, actions, now); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
                 {
@@ -288,7 +310,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                         local.Remove(clash.Name);
                     }
                     local.CreatePlaceholder(r);
-                    state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag };
+                    state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag, Revision = r.Revision };
                     actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name));
                     if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
                 }
@@ -312,6 +334,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     state.Items[entry.FileId] = new SyncItem
                     {
                         FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now,
+                        Revision = entry.Revision,
                     };
                     actions.Add(new(SyncActionKind.Uploaded, lf.Name, "nouveau"));
                 }
@@ -559,6 +582,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             item.ContentTag = from;
             item.BaseTag = r.VersionTag;
+            item.Saw(r);
         }
         if (lf is { InUse: true })
         {
@@ -601,7 +625,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
                     state.Items.Remove(item.FileId);
                     local.MarkInSync(lf.Name, entry);
-                    state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now };
+                    state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now, Revision = entry.Revision };
                 }
                 actions.Add(new(SyncActionKind.Uploaded, lf.Name, "supprimé ailleurs mais modifié ici : conservé"));
                 return;
@@ -660,6 +684,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             }
             item.Name = moved.Name;
             item.BaseTag = moved.VersionTag;
+            item.Saw(moved);
             local.MarkInSync(lf.Name, moved);
             actions.Add(new(SyncActionKind.Uploaded, lf.Name, $"renommé (ancien nom : {r.Name})"));
             return;
@@ -678,6 +703,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 using var s = local.OpenRead(lf.Name);
                 var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
                 item.BaseTag = entry.VersionTag;
+                item.Saw(entry);
                 item.ContentTag = null;
                 item.LocalHash = hash;
                 item.Name = entry.Name;
@@ -807,6 +833,56 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         return $"refusé : écrit avec une ancienne clé (v{r.KeyVersion}) par {r.AuthorSid ?? "un auteur inconnu"}, qui n'a plus le droit d'écrire";
     }
 
+    // ---------- Rejeu d'une ancienne version (audit du 30/11, M5) ----------
+
+    private readonly HashSet<Guid> _replayed = [];
+
+    /// <summary>Fichiers dont le partage présente une version plus ancienne que celle déjà acceptée (dernier passage).</summary>
+    public IReadOnlyCollection<Guid> ReplayedFiles { get { lock (_gate) return _replayed.ToList(); } }
+
+    /// <summary>Le dossier consulte l'état du poste pour refuser une version plus ancienne à l'ouverture.</summary>
+    private void Hook() => folder.KnownRevision ??= id => state.Items.TryGetValue(id, out var i) ? i.Revision : null;
+
+    private static string? Replayed(SyncItem item, RemoteEntry r) =>
+        item.Revision is { } known && (r.Revision ?? 0) < known
+            ? $"version plus ancienne remise sur le partage hors d'Algosafe (n° {r.Revision ?? 0}, ce poste a déjà reçu le n° {known}) : refusée, la version de ce poste est conservée"
+            : null;
+
+    /// <summary>
+    /// Une ancienne version a été remise sur le partage, et ce poste a la dernière (ou une modification faite dessus) :
+    /// il la renvoie, ce qui annule le rejeu pour tout le monde. Rien n'est fait pour un lecteur ou sans copie locale.
+    /// </summary>
+    private bool PutBack(SyncItem item, LocalFile? lf, RemoteEntry r, List<SyncAction> actions)
+    {
+        if (!folder.CanWrite || lf is not { IsHydrated: true, InUse: false } || lf.FileId != item.FileId) return false;
+        if (item.LocalHash is null) return false; // copie dont le poste ne connaît pas la provenance
+        using var s = local.OpenRead(lf.Name);
+        var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, r.VersionTag);
+        item.BaseTag = entry.VersionTag;
+        item.Saw(entry);
+        item.ContentTag = null;
+        item.LocalHash = hash;
+        local.MarkInSync(lf.Name, entry);
+        actions.Add(new(SyncActionKind.Uploaded, entry.Name, "version plus ancienne remise sur le partage hors d'Algosafe : la version de ce poste est renvoyée"));
+        return true;
+    }
+
+    /// <summary>
+    /// Décision de l'utilisateur (serveur restauré depuis une sauvegarde, par exemple) : accepter les versions plus
+    /// anciennes refusées au dernier passage. Elles seront reprises au passage suivant.
+    /// </summary>
+    public int AcceptOlderVersions()
+    {
+        lock (_gate)
+        {
+            int n = 0;
+            foreach (var id in _replayed)
+                if (state.Items.TryGetValue(id, out var item)) { item.Revision = null; n++; }
+            _replayed.Clear();
+            return n;
+        }
+    }
+
     private bool LocallyModified(SyncItem item, LocalFile lf)
     {
         if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
@@ -858,6 +934,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         item.Name = r.Name;
         item.BaseTag = r.VersionTag;
+        item.Saw(r);
         item.ContentTag = null;
         item.LocalHash = null;
         item.HydratedAt = null;
