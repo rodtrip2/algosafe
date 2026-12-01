@@ -245,6 +245,13 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   (« Changer de responsable… »), transmet son propre rôle (« Transmettre mon rôle… ») et règle la clé de dernier
   recours. Pour désigner un responsable de service, il lui faut son empreinte, lue de vive voix, et le fichier
   `.pub.json` de sa clé de récupération.
+- **Pôles** (section « Pôles », 0.15.0) : le responsable des services crée des pôles (« Ajouter un pôle… ») avec leur
+  responsable (cadre de pôle), et rattache chaque service à un pôle (« Services » > « Pôle… »). Le **responsable de
+  pôle** ajoute des services à son pôle, change leurs responsables et leurs membres ; il ne touche ni aux autres pôles,
+  ni aux services sans pôle. Les dossiers d'un service rattaché sont récupérables par son responsable et par le
+  responsable du pôle (et non plus par le responsable des services) ; les agents les ré-emballent d'eux-mêmes. Un
+  service sans pôle reste récupérable par le responsable des services. L'empreinte de la liste ne change pas. Les
+  agents antérieurs à 0.15.0 refusent une liste qui contient un pôle : mettez d'abord les postes à jour.
 - **Responsable de service** : gère les membres de son service (« Membres… »). Être membre ne donne accès à aucun
   dossier : cela choisit seulement le service proposé quand la personne crée un dossier.
   À l'ajout, on précise si le membre est **une personne** ou **un identifiant partagé du service** (session commune

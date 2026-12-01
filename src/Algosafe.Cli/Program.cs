@@ -69,7 +69,11 @@ public static class Program
         Liste des services (signée par le responsable des services) :
           algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
           algosafe services afficher
-          algosafe services ajouter --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services ajouter --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json> [--pole <pôle>]
+          algosafe services pole-ajouter --nom <pôle> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services pole-responsable --nom <pôle> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services pole-retirer --nom <pôle>
+          algosafe services rattacher --nom <service> [--pole <pôle>]   (sans --pole : le service ne dépend d'aucun pôle)
           algosafe services cadre --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services membre --nom <service> --sid <SID> [--retirer oui] [--partage oui]
                                                          (--partage oui : identifiant partagé du service, pas une personne)
@@ -171,7 +175,11 @@ public static class Program
         Department list (signed by the departments manager):
           algosafe services creer --pole-recuperation <x.pub.json> [--dernier-recours <x.pub.json>]
           algosafe services afficher
-          algosafe services ajouter --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services ajouter --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json> [--pole <pole>]
+          algosafe services pole-ajouter --nom <pole> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services pole-responsable --nom <pole> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
+          algosafe services pole-retirer --nom <pole>
+          algosafe services rattacher --nom <department> [--pole <pole>]   (without --pole: the department belongs to no pole)
           algosafe services cadre --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services membre --nom <department> --sid <SID> [--retirer oui] [--partage oui]
                                                          (--partage oui: shared account of the department, not a person)
@@ -260,7 +268,13 @@ public static class Program
                 case ("services", "creer"): return CreateServices(a);
                 case ("services", "afficher"): return ShowServices(a);
                 case ("services", "ajouter"): return EditServices(a, (l, me) => ServiceRules.AddService(l, a.Require("nom"), a.Require("cadre"),
+                    VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation")), a.Option("pole")));
+                case ("services", "pole-ajouter"): return EditServices(a, (l, me) => ServiceRules.AddPole(l, a.Require("nom"), a.Require("cadre"),
                     VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+                case ("services", "pole-responsable"): return EditServices(a, (l, me) => ServiceRules.ChangePoleManager(l, a.Require("nom"), a.Require("cadre"),
+                    VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+                case ("services", "pole-retirer"): return EditServices(a, (l, me) => ServiceRules.RemovePole(l, a.Require("nom")));
+                case ("services", "rattacher"): return EditServices(a, (l, me) => ServiceRules.SetServicePole(l, a.Require("nom"), a.Option("pole")));
                 case ("services", "cadre"): return EditServices(a, (l, me) => ServiceRules.ChangeCadre(l, a.Require("nom"), a.Require("cadre"),
                     VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
                 case ("services", "membre"): return EditServices(a, (l, me) => ServiceRules.SetMember(l, a.Require("nom"), a.Require("sid"),
@@ -985,9 +999,11 @@ public static class Program
         Console.WriteLine(T($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}", $"Department list, version {l.Sequence} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}): {l.Change}"));
         Console.WriteLine(T($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »", $"Departments manager: {l.PoleSid}  fingerprint {Fingerprint(l.PoleSigningKey)}  recovery \"{l.PoleRecovery.Label}\""));
         Console.WriteLine(l.LastResort is null ? T("Clé de dernier recours : aucune", "Last-resort key: none") : T($"Clé de dernier recours : « {l.LastResort.Label} »", $"Last-resort key: \"{l.LastResort.Label}\""));
+        foreach (var p in l.PoleList.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+            Console.WriteLine(T($"Pôle {p.Name} : responsable {p.CadreSid}  empreinte {Fingerprint(p.CadreSigningKey)}  récupération « {p.CadreRecovery.Label} »", $"Pole {p.Name}: manager {p.CadreSid}  fingerprint {Fingerprint(p.CadreSigningKey)}  recovery \"{p.CadreRecovery.Label}\""));
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
-            Console.WriteLine(T($"Service {s.Name}", $"Department {s.Name}"));
+            Console.WriteLine(s.Pole is null ? T($"Service {s.Name}", $"Department {s.Name}") : T($"Service {s.Name} (pôle {s.Pole})", $"Department {s.Name} (pole {s.Pole})"));
             Console.WriteLine(T($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »", $"  department manager: {s.CadreSid}  fingerprint {Fingerprint(s.CadreSigningKey)}  recovery \"{s.CadreRecovery.Label}\""));
             foreach (var m in s.Members) Console.WriteLine(s.IsShared(m) ? T($"  membre : {m} (identifiant partagé)", $"  member: {m} (shared account)") : T($"  membre : {m}", $"  member: {m}"));
         }

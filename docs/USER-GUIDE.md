@@ -240,6 +240,13 @@ department's manager and members, and their own role.
 - **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),
   hands over their own role ("Hand over my role…") and sets the last-resort key. To appoint a department manager,
   they need that person's fingerprint, read aloud, and the `.pub.json` file of their recovery key.
+- **Poles** ("Poles" section, 0.15.0): the departments manager creates poles ("Add a pole…") with their manager,
+  and attaches each department to a pole ("Departments" > "Pole…"). The **pole manager** adds departments to their
+  pole, changes their managers and members; they touch neither other poles nor departments without a pole. The
+  folders of an attached department are recoverable by its manager and by the pole manager (no longer by the
+  departments manager); the agents re-wrap them by themselves. A department without a pole stays recoverable by the
+  departments manager. The list fingerprint does not change. Agents older than 0.15.0 refuse a list that contains a
+  pole: update the PCs first.
 - **Department manager**: manages their department's members ("Members…"). Being a member gives access to no
   folder: it only sets the department suggested when the person creates a folder.
   When adding one, you state whether the member is **a person** or **a shared account of the department** (common
