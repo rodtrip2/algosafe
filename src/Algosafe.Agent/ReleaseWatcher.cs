@@ -20,6 +20,7 @@ internal sealed class ReleaseWatcher : IDisposable
     private readonly Action<PublishedRelease, UpdateManifest, Role> _announce;
     private readonly System.Threading.Timer _timer;
     private readonly HttpClient _http;
+    private readonly HttpClient _download;
     private int _running;
 
     private static string StatePath => Path.Combine(AgentConfig.AppData, "versions-annoncees.json");
@@ -33,6 +34,8 @@ internal sealed class ReleaseWatcher : IDisposable
         _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         // Nom générique : aucune donnée du poste ni de l'utilisateur n'est envoyée.
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Algosafe-agent", Program.Version));
+        _download = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        _download.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Algosafe-agent", Program.Version));
         _timer = new System.Threading.Timer(_ => _ = CheckAsync(manual: false), null, TimeSpan.FromMinutes(5), TimeSpan.FromHours(6));
     }
 
@@ -106,6 +109,32 @@ internal sealed class ReleaseWatcher : IDisposable
 
     public Task<byte[]> Download(Uri url) => _http.GetByteArrayAsync(url);
 
+    /// <summary>
+    /// Téléchargement d'un fichier de la version, en signalant les octets reçus (fenêtre d'avancement). Pas de délai
+    /// global : un exécutable de 120 Mo sur une connexion lente dépasse les 5 minutes du client ; seule une coupure
+    /// de plus de 2 minutes sans aucun octet reçu arrête le téléchargement.
+    /// </summary>
+    public async Task<byte[]> Download(Uri url, Action<long> received)
+    {
+        using var headers = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var response = await _download.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headers.Token);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var buffer = new MemoryStream(response.Content.Headers.ContentLength is { } n and < int.MaxValue ? (int)n : 0);
+        var chunk = new byte[81920];
+        long done = 0;
+        while (true)
+        {
+            using var stall = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            int read = await stream.ReadAsync(chunk, stall.Token);
+            if (read == 0) break;
+            buffer.Write(chunk, 0, read);
+            done += read;
+            received(done);
+        }
+        return buffer.ToArray();
+    }
+
     public static void Ignore(string version) => Save(Load() with { Ignored = version });
 
     private static State Load()
@@ -125,5 +154,6 @@ internal sealed class ReleaseWatcher : IDisposable
     {
         _timer.Dispose();
         _http.Dispose();
+        _download.Dispose();
     }
 }
