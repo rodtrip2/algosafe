@@ -94,8 +94,7 @@ internal sealed class UpdateService : IDisposable
         {
             if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) // désactivé par l'installateur pour ce poste
                 return T("Partage : les mises à jour automatiques de ce poste sont désactivées par l'installateur du parc.", "Share: automatic updates for this PC are turned off by the fleet installer.");
-            if (!Directory.Exists(_updatesDir))
-                return T($"Partage : dossier des mises à jour introuvable ou injoignable ({_updatesDir}).", $"Share: updates folder not found or unreachable ({_updatesDir}).");
+            if (!Directory.Exists(_updatesDir)) return MissingUpdatesDir();
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
             string? refused = null;
             var manifest = Updater.Check(_updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _publisherKey);
@@ -119,6 +118,25 @@ internal sealed class UpdateService : IDisposable
             return T("Partage : vérification impossible : ", "Share: check failed: ") + ex.Message;
         }
         finally { Interlocked.Exchange(ref _running, 0); }
+    }
+
+    /// <summary>
+    /// Dossier des mises à jour absent : il n'est créé qu'au premier dépôt d'une version validée par l'installateur du parc.
+    /// Sans réglages du parc, ce poste prend ses versions sur la page GitHub et n'en a pas besoin.
+    /// </summary>
+    private string MissingUpdatesDir()
+    {
+        var share = Path.GetDirectoryName(Path.GetDirectoryName(_updatesDir.TrimEnd('\\', '/')));
+        if (share is not null && !Directory.Exists(share))
+            return T($"Partage : injoignable ({share}).", $"Share: unreachable ({share}).");
+        bool fleet;
+        try { fleet = FleetService.Load(_config) is not null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { fleet = false; }
+        return fleet
+            ? T($"Partage : pas encore de dossier des mises à jour. Il sera créé quand l'installateur du parc validera une version ({_updatesDir}).",
+                $"Share: no updates folder yet. It will be created when the fleet installer approves a version ({_updatesDir}).")
+            : T("Partage : non utilisé, ce poste n'a pas de réglages du parc. Il prend ses versions sur la page GitHub (ci-dessous).",
+                "Share: not used, this PC has no fleet settings. It gets its versions from the GitHub page (below).");
     }
 
     /// <summary>Installe des fichiers vérifiés à côté de l'agent, note la version (anti-retour arrière) et redémarre.</summary>
