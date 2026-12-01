@@ -719,6 +719,7 @@ internal sealed partial class TrayApp : IDisposable
             ShareRedirect = RefreshShareRedirect,
             Fleet = () => Task.Run(() => ApplyFleet()),
             BackupNow = () => Task.Run(() => _backup.RunNow()),
+            Services = ShowServices,
             Folders = () => Agents().Select(a => (a.LocalPath, a.Link.SharePath)).ToList(),
             Protector = () => Agents().FirstOrDefault()?.Protector,
         }, section);

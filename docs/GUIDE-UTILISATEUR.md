@@ -238,7 +238,7 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
 
 ### Services et responsables
 
-Menu de l'icône (ou tableau de bord), « Services et responsables… » : chacun y voit qui est responsable des
+Menu de l'icône, tableau de bord, ou « Réglages… » > « Organisation », « Services et responsables… » : chacun y voit qui est responsable des
 services, le responsable de chaque service et ses membres, et son propre rôle.
 
 - **Responsable des services** : ajoute un service (« Ajouter un service… »), change son responsable
