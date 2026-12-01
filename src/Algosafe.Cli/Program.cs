@@ -108,9 +108,9 @@ public static class Program
                                                          Crée la clé de publication (phrase secrète demandée)
           algosafe publier <dossier des mises à jour> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <texte>] <fichiers...>    Publie une version signée pour les agents
-          algosafe publication signer <dossier> --cle <publication.prive.json>
-                                                         Signe le manifeste d'une version GitHub (fichiers téléchargés
-                                                         dans le dossier, vérifiés avant), à remettre sur la page GitHub
+          algosafe publication signer <v0.13.0|derniere> --cle <publication.prive.json> [--sans-envoi]
+                                                         Télécharge la version GitHub, vérifie ses fichiers, signe son
+                                                         manifeste et le remet sur la page (gh ou GH_TOKEN)
 
         Options communes :
           --annuaire <dossier>   Annuaire des clés de signature (défaut : <dossier parent>\.algosafe-annuaire)
@@ -209,9 +209,9 @@ public static class Program
                                                          Creates the publishing key (passphrase requested)
           algosafe publier <updates folder> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <text>] <files...>        Publishes a signed version for the agents
-          algosafe publication signer <folder> --cle <publication.prive.json>
-                                                         Signs the manifest of a GitHub version (files downloaded
-                                                         into the folder, checked first), to put back on the GitHub page
+          algosafe publication signer <v0.13.0|derniere> --cle <publication.prive.json> [--sans-envoi]
+                                                         Downloads the GitHub version, checks its files, signs its
+                                                         manifest and puts it back on the page (gh or GH_TOKEN)
 
         Common options:
           --annuaire <folder>    Directory of signing keys (default: <parent folder>\.algosafe-annuaire)
@@ -1166,19 +1166,85 @@ public static class Program
     }
 
     /// <summary>
-    /// Signature par l'éditeur d'une version publiée sur GitHub : manifeste.json et exécutables téléchargés dans un dossier,
-    /// empreintes vérifiées, manifeste signé et réécrit. Il remplace ensuite celui joint à la version sur la page GitHub.
+    /// Signature par l'éditeur d'une version publiée sur GitHub, en une commande : <c>algosafe publication signer v0.13.0
+    /// --cle publication.prive.json</c> télécharge la version, vérifie chaque exécutable contre le manifeste de la CI, signe
+    /// le manifeste et le remet sur la page de la version (avec <c>gh</c> s'il est installé, sinon avec un jeton GitHub
+    /// dans GH_TOKEN ou GITHUB_TOKEN). Sans l'un ni l'autre, le manifeste signé est laissé dans le dossier, à joindre à la main.
+    /// Un dossier déjà téléchargé peut être donné à la place de l'étiquette.
     /// </summary>
     private static int SignRelease(Args a)
     {
-        var dir = a.RequirePositional(2, T("dossier", "folder"));
+        var target = a.RequirePositional(2, T("version (v0.13.0) ou dossier", "version (v0.13.0) or folder"));
         var priv = JsonSerializer.Deserialize<PublisherPrivateFile>(File.ReadAllText(a.Require("cle")), JsonOptions)
             ?? throw new InvalidDataException(T("Clé de publication illisible.", "Unreadable publishing key."));
+        string dir;
+        string? tag = null;
+        if (Directory.Exists(target)) dir = target;
+        else
+        {
+            using var http = GitHubClient();
+            // « derniere » : la dernière version publiée (fichier signer-mise-a-jour.cmd sans numéro).
+            bool latest = target.Equals("derniere", StringComparison.OrdinalIgnoreCase);
+            var release = ReleaseRelay.Parse(http.GetStringAsync(latest ? ReleaseRelay.LatestRelease
+                : ReleaseRelay.ReleaseByTag(target.StartsWith('v') ? target : "v" + target)).GetAwaiter().GetResult());
+            tag = release.Tag;
+            dir = Path.Combine(Path.GetTempPath(), "algosafe-signature", tag);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Console.WriteLine(T($"Téléchargement de la version {tag} depuis GitHub…", $"Downloading version {tag} from GitHub…"));
+            ReleaseRelay.DownloadForSigning(release, dir, u => http.GetByteArrayAsync(u)).GetAwaiter().GetResult();
+        }
         using var key = Publisher.Open(priv, Passphrase(T($"Phrase secrète de « {priv.Name} » : ", $"Passphrase for \"{priv.Name}\": ")));
         var m = ReleaseRelay.SignPublished(dir, key);
-        Console.WriteLine(T($"Manifeste de la version {m.Version} vérifié ({m.Files.Count} fichier(s)) et signé : {Path.Combine(dir, Publisher.ManifestFile)}", $"Manifest of version {m.Version} checked ({m.Files.Count} file(s)) and signed: {Path.Combine(dir, Publisher.ManifestFile)}"));
-        Console.WriteLine(T("Remplacez manifeste.json sur la page GitHub de la version (modifier la version, supprimer l'ancien, joindre celui-ci).", "Replace manifeste.json on the version's GitHub page (edit the release, delete the old one, attach this one)."));
+        var signedPath = Path.Combine(dir, Publisher.ManifestFile);
+        Console.WriteLine(T($"Version {m.Version} : {m.Files.Count} fichier(s) vérifié(s), manifeste signé.", $"Version {m.Version}: {m.Files.Count} file(s) checked, manifest signed."));
+        tag ??= "v" + m.Version;
+        if (a.Flag("sans-envoi") || !UploadManifest(tag, signedPath))
+        {
+            Console.WriteLine(T($"Reste à remplacer manifeste.json sur la page GitHub de la version {tag} par : {signedPath}", $"Now replace manifeste.json on the GitHub page of version {tag} with: {signedPath}"));
+            return 0;
+        }
+        Console.WriteLine(T($"Manifeste signé remis sur la page GitHub de la version {tag} : les installateurs peuvent la valider.", $"Signed manifest put back on the GitHub page of version {tag}: installers can approve it."));
         return 0;
+    }
+
+    private static HttpClient GitHubClient()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        // Nom générique : aucune donnée du poste ni de l'utilisateur n'est envoyée.
+        http.DefaultRequestHeaders.UserAgent.Add(new System.Net.Http.Headers.ProductInfoHeaderValue("Algosafe-cli", "1"));
+        http.DefaultRequestHeaders.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return http;
+    }
+
+    /// <summary>Remplace manifeste.json sur la page de la version : avec gh s'il est installé, sinon avec un jeton GitHub. Faux si aucun des deux.</summary>
+    private static bool UploadManifest(string tag, string path)
+    {
+        try
+        {
+            var gh = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("gh",
+                ["release", "upload", tag, path, "--clobber", "--repo", "rodtrip2/algosafe"]) { UseShellExecute = false });
+            if (gh is not null)
+            {
+                gh.WaitForExit();
+                if (gh.ExitCode == 0) return true;
+                Console.WriteLine(T("gh n'a pas pu envoyer le manifeste (connexion : gh auth login).", "gh could not upload the manifest (sign in: gh auth login)."));
+            }
+        }
+        catch (System.ComponentModel.Win32Exception) { } // gh absent
+        var token = Environment.GetEnvironmentVariable("GH_TOKEN") ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN");
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        using var http = GitHubClient();
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var doc = JsonDocument.Parse(http.GetStringAsync(ReleaseRelay.ReleaseByTag(tag)).GetAwaiter().GetResult());
+        var releaseId = doc.RootElement.GetProperty("id").GetInt64();
+        foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+            if (asset.GetProperty("name").GetString() == Publisher.ManifestFile)
+                http.DeleteAsync($"https://api.github.com/repos/rodtrip2/algosafe/releases/assets/{asset.GetProperty("id").GetInt64()}").GetAwaiter().GetResult().EnsureSuccessStatusCode();
+        using var content = new ByteArrayContent(File.ReadAllBytes(path));
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        http.PostAsync($"https://uploads.github.com/repos/rodtrip2/algosafe/releases/{releaseId}/assets?name={Publisher.ManifestFile}", content)
+            .GetAwaiter().GetResult().EnsureSuccessStatusCode();
+        return true;
     }
 
     private static int Publish(Args a)
@@ -1282,7 +1348,7 @@ internal sealed class Args
     private readonly List<(string Name, string Value)> _options = [];
     private readonly HashSet<string> _flags = [];
     /// <summary>Options sans valeur.</summary>
-    private static readonly HashSet<string> FlagNames = ["personnel"];
+    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi"];
 
     public Args(string[] args)
     {

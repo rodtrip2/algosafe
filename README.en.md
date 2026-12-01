@@ -297,15 +297,18 @@ built into the agent at compile time (or `PublisherKey` in base64 in `agent.json
 **Double signature of GitHub versions.** Once the publisher's key is built in, a GitHub version is announced only if
 its `manifeste.json` is signed by the publisher, and the agents on the share install a version approved by an
 installer only if the publisher's manifest (`manifeste-editeur.json`) is next to it. A stolen GitHub account or a
-compromised CI action is therefore no longer enough. After each release, the publisher downloads the executables and
-`manifeste.json` into a folder, then:
+compromised CI action is therefore no longer enough. After each release, once the CI has finished, one command on
+the publisher's PC:
 
 ```
-algosafe publication signer D:\version-0.13.0 --cle D:\publishing-key\publication.prive.json
+algosafe publication signer v0.13.0 --cle D:\publishing-key\publication.prive.json
 ```
 
-The command checks each file against the manifest before signing it; then replace `manifeste.json` on the version's
-GitHub page. The CI actions are pinned by commit hash and kept up to date by Dependabot.
+It downloads the version from GitHub, checks each executable against the manifest, asks for the passphrase, signs
+the manifest and puts it back on the version's page: with `gh` if it is installed and signed in (`gh auth login`),
+otherwise with a GitHub token in `GH_TOKEN`. Without either, it shows the signed file to attach by hand.
+Even simpler: `signer-mise-a-jour.cmd` (attached to each version, to put next to `algosafe.exe`) runs with a
+double-click, remembers the key's path (never the passphrase) and signs the latest version by default. The CI actions are pinned by commit hash and kept up to date by Dependabot.
 
 Every hour (and from the menu "Check for updates"), the agent reads `derniere.json` in
 `algosafe\mises-a-jour` next to the folders (`Updates` setting), checks that the signature comes from the publisher's key
