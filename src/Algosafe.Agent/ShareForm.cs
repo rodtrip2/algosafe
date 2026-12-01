@@ -137,6 +137,7 @@ internal sealed class ShareForm : Form
         var m = Selected!;
         using var dlg = new RoleDialog(NameOf(m.Sid), m.Role);
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Role == m.Role) return;
+        if (dlg.Role.IsAdmin()) RequirePerson(m.Sid);
         _access.SetRole(m.Sid, dlg.Role);
         Done(T($"{NameOf(m.Sid)} est maintenant {dlg.Role.ToDisplay()}.", $"{NameOf(m.Sid)} is now {dlg.Role.ToDisplay()}."));
     }
@@ -154,9 +155,18 @@ internal sealed class ShareForm : Form
         Done(T($"{NameOf(m.Sid)} a été retiré(e) du dossier.", $"{NameOf(m.Sid)} was removed from the folder."));
     }
 
+    /// <summary>Un identifiant partagé du service ne désigne personne : il ne peut pas administrer un dossier (limite de l'agent).</summary>
+    internal static void RequirePerson(string sid)
+    {
+        if (People.IsShared(sid))
+            throw new InvalidOperationException(T($"{People.Name(sid)} est un identifiant partagé : il ne peut pas administrer le dossier. Choisissez lecteur ou rédacteur.",
+                $"{People.Name(sid)} is a shared account: it cannot administer the folder. Choose reader or editor."));
+    }
+
     private void Transfer()
     {
         var m = Selected!;
+        RequirePerson(m.Sid);
         if (MessageBox.Show(this,
                 T($"Transmettre la propriété du dossier à {NameOf(m.Sid)} ?\n\nVous deviendrez co-administrateur ; seul le nouveau propriétaire pourra vous la rendre.", $"Transfer ownership of the folder to {NameOf(m.Sid)}?\n\nYou will become co-administrator; only the new owner can give it back to you."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -282,6 +292,13 @@ internal sealed class AddMemberDialog : Form
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord installer Algosafe et ouvrir « Mon empreinte ».", "This person has no Algosafe key yet: they must first install Algosafe and open \"My fingerprint\"."); return; }
         if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = T("Un co-administrateur ne peut pas avoir d'accès temporaire.", "A co-administrator cannot have temporary access."); return; }
+        if (People.IsShared(Sid))
+        {
+            if (Role.IsAdmin()) { _status.Text = T("C'est un identifiant partagé du service : il ne peut pas administrer le dossier. Choisissez lecteur ou rédacteur.", "This is a shared account of the department: it cannot administer the folder. Choose reader or editor."); return; }
+            if (MessageBox.Show(this, T($"{People.Name(Sid)} est un identifiant partagé du service.\n\nToutes les personnes qui ouvrent une session avec ce compte verront le dossier, et le journal d'activité ne pourra pas dire laquelle a agi.\n\nAjouter quand même ?",
+                    $"{People.Name(Sid)} is a shared account of the department.\n\nEveryone who signs in with this account will see the folder, and the activity log will not be able to tell which of them acted.\n\nAdd anyway?"),
+                    "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        }
         DialogResult = DialogResult.OK;
     }
 }

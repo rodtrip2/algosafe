@@ -71,7 +71,9 @@ public static class Program
           algosafe services afficher
           algosafe services ajouter --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services cadre --nom <service> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
-          algosafe services membre --nom <service> --sid <SID> [--retirer oui]
+          algosafe services membre --nom <service> --sid <SID> [--retirer oui] [--partage oui]
+                                                         (--partage oui : identifiant partagé du service, pas une personne)
+          algosafe services type --nom <service> --sid <SID> --partage oui|non
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (responsable des services sortant, ou deux responsables de service si sa clé est perdue)
           algosafe services dernier-recours --recuperation <x.pub.json>
@@ -171,7 +173,9 @@ public static class Program
           algosafe services afficher
           algosafe services ajouter --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
           algosafe services cadre --nom <department> --cadre <SID> --empreinte <hex> --recuperation <x.pub.json>
-          algosafe services membre --nom <department> --sid <SID> [--retirer oui]
+          algosafe services membre --nom <department> --sid <SID> [--retirer oui] [--partage oui]
+                                                         (--partage oui: shared account of the department, not a person)
+          algosafe services type --nom <department> --sid <SID> --partage oui|non
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (outgoing departments manager, or two department managers if their key is lost)
           algosafe services dernier-recours --recuperation <x.pub.json>
@@ -260,7 +264,9 @@ public static class Program
                 case ("services", "cadre"): return EditServices(a, (l, me) => ServiceRules.ChangeCadre(l, a.Require("nom"), a.Require("cadre"),
                     VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
                 case ("services", "membre"): return EditServices(a, (l, me) => ServiceRules.SetMember(l, a.Require("nom"), a.Require("sid"),
-                    a.Option("retirer") is not ("oui" or "1")));
+                    a.Option("retirer") is not ("oui" or "1"), shared: a.Option("partage") is "oui" or "1"));
+                case ("services", "type"): return EditServices(a, (l, me) => ServiceRules.SetShared(l, a.Require("nom"), a.Require("sid"),
+                    a.Require("partage") switch { "oui" or "1" => true, "non" or "0" => false, var v => throw new ArgumentException(T($"--partage : oui ou non, pas « {v} ».", $"--partage: oui or non, not \"{v}\".")) }));
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
                 case ("parc", "creer"): return CreateFleet(a);
@@ -983,7 +989,7 @@ public static class Program
         {
             Console.WriteLine(T($"Service {s.Name}", $"Department {s.Name}"));
             Console.WriteLine(T($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »", $"  department manager: {s.CadreSid}  fingerprint {Fingerprint(s.CadreSigningKey)}  recovery \"{s.CadreRecovery.Label}\""));
-            foreach (var m in s.Members) Console.WriteLine(T($"  membre : {m}", $"  member: {m}"));
+            foreach (var m in s.Members) Console.WriteLine(s.IsShared(m) ? T($"  membre : {m} (identifiant partagé)", $"  member: {m} (shared account)") : T($"  membre : {m}", $"  member: {m}"));
         }
         if (services.Proposal is { } p)
             Console.WriteLine(T($"En attente d'une seconde signature : {p.Change} (signée par {string.Join(", ", p.Signatures.Select(x => x.Sid))})", $"Waiting for a second signature: {p.Change} (signed by {string.Join(", ", p.Signatures.Select(x => x.Sid))})"));

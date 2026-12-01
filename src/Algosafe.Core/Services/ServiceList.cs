@@ -12,7 +12,18 @@ namespace Algosafe.Core.Services;
 /// Être membre d'un service ne donne aucun accès : cela sert seulement de service par défaut à la création d'un dossier.
 /// </summary>
 public sealed record ServiceEntry(string Name, string CadreSid, byte[] CadreSigningKey, RecoveryPublicKey CadreRecovery,
-    IReadOnlyList<string> Members);
+    IReadOnlyList<string> Members)
+{
+    /// <summary>
+    /// Membres qui sont un identifiant partagé du service (session commune d'un poste de soins…), et non une personne
+    /// (0.14.0). Sous-ensemble de <see cref="Members"/>, absent du JSON quand il est vide : les versions déjà signées gardent
+    /// exactement les mêmes octets ; un agent plus ancien refuse une version qui l'utilise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? SharedMembers { get; init; }
+
+    public bool IsShared(string sid) => SharedMembers?.Contains(sid) == true;
+}
 
 /// <summary>Signature d'une entrée de la liste des services.</summary>
 public sealed record ServiceSignature(string Sid, byte[] Signature);
@@ -59,6 +70,11 @@ public sealed record ServiceListRecord(
 
     /// <summary>Services dont le compte est cadre ou membre (pour choisir le service par défaut d'un nouveau dossier).</summary>
     public IEnumerable<ServiceEntry> ServicesOf(string sid) => Services.Where(s => s.CadreSid == sid || s.Members.Contains(sid));
+
+    /// <summary>Comptes déclarés « identifiant partagé » par un service.</summary>
+    public IEnumerable<string> SharedAccounts() => Services.SelectMany(s => s.SharedMembers ?? Enumerable.Empty<string>()).Distinct();
+
+    public bool IsSharedAccount(string sid) => Services.Any(s => s.IsShared(sid));
 }
 
 /// <summary>Règles de modification de la liste des services.</summary>
@@ -127,15 +143,44 @@ public static class ServiceRules
         });
     }
 
-    public static ServiceListRecord SetMember(ServiceListRecord current, string service, string sid, bool member)
+    /// <summary>Ajoute ou retire un membre ; <paramref name="shared"/> : c'est un identifiant partagé du service, pas une personne.</summary>
+    public static ServiceListRecord SetMember(ServiceListRecord current, string service, string sid, bool member, bool shared = false)
     {
         var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
+        if (member && shared) RequireCanBeShared(current, sid);
         var members = s.Members.Where(m => m != sid).ToList();
         if (member) members.Add(sid);
-        return Next(current, $"{sid} {(member ? "ajouté au" : "retiré du")} service « {s.Name} »", c => c with
+        var change = member ? $"{sid} ajouté au service « {s.Name} »{(shared ? " (identifiant partagé)" : "")}" : $"{sid} retiré du service « {s.Name} »";
+        return Next(current, change, c => c with
         {
-            Services = c.Services.Select(x => x.Name == s.Name ? x with { Members = members } : x).ToList(),
+            Services = c.Services.Select(x => x.Name == s.Name ? x with { Members = members, SharedMembers = WithShared(x.SharedMembers, sid, member && shared) } : x).ToList(),
         });
+    }
+
+    /// <summary>Change le type d'un membre existant : personne ou identifiant partagé du service.</summary>
+    public static ServiceListRecord SetShared(ServiceListRecord current, string service, string sid, bool shared)
+    {
+        var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
+        if (!s.Members.Contains(sid)) throw new ArgumentException(T("Ce compte n'est pas membre du service.", "This account is not a member of the department."));
+        if (s.IsShared(sid) == shared) throw new InvalidOperationException(T("Ce membre a déjà ce type.", "This member already has this type."));
+        if (shared) RequireCanBeShared(current, sid);
+        return Next(current, $"{sid} : {(shared ? "identifiant partagé" : "personne")} dans le service « {s.Name} »", c => c with
+        {
+            Services = c.Services.Select(x => x.Name == s.Name ? x with { SharedMembers = WithShared(x.SharedMembers, sid, shared) } : x).ToList(),
+        });
+    }
+
+    private static IReadOnlyList<string>? WithShared(IReadOnlyList<string>? current, string sid, bool shared)
+    {
+        var list = (current ?? []).Where(m => m != sid).ToList();
+        if (shared) list.Add(sid);
+        return list.Count == 0 ? null : list; // vide = absent du JSON (mêmes octets qu'avant 0.14.0)
+    }
+
+    private static void RequireCanBeShared(ServiceListRecord r, string sid)
+    {
+        if (sid == r.PoleSid || r.Services.Any(s => s.CadreSid == sid))
+            throw new InvalidOperationException(T("Un responsable ne peut pas être un identifiant partagé : ce rôle doit désigner une personne.", "A manager cannot be a shared account: this role must designate a person."));
     }
 
     /// <summary>Passation du rôle de responsable des services (signée par le responsable des services sortant, ou par deux responsables de service si sa clé est perdue).</summary>
@@ -179,7 +224,7 @@ public static class ServiceRules
             var expected = next.Services.Select(s =>
             {
                 var before = previous.Service(s.Name);
-                return before is not null && before.CadreSid == sid ? s with { Members = before.Members } : s;
+                return before is not null && before.CadreSid == sid ? s with { Members = before.Members, SharedMembers = before.SharedMembers } : s;
             }).ToList();
             if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort)) return;
         }
@@ -200,6 +245,11 @@ public static class ServiceRules
     {
         Require(r.Services.Select(s => s.Name.ToUpperInvariant()).Distinct().Count() == r.Services.Count, "Service en double.");
         Require(r.Services.All(s => s.Members.Distinct().Count() == s.Members.Count), "Membre en double dans un service.");
+        Require(r.Services.All(s => s.SharedMembers is null || (s.SharedMembers.Count > 0 && s.SharedMembers.Distinct().Count() == s.SharedMembers.Count
+            && s.SharedMembers.All(m => s.Members.Contains(m)))), T("Identifiant partagé invalide dans un service.", "Invalid shared account in a department."));
+        var shared = r.SharedAccounts().ToHashSet();
+        Require(!shared.Contains(r.PoleSid) && !r.Services.Any(s => shared.Contains(s.CadreSid)),
+            T("Un responsable ne peut pas être un identifiant partagé.", "A manager cannot be a shared account."));
     }
 
     private static bool SamePole(ServiceListRecord a, ServiceListRecord b) =>

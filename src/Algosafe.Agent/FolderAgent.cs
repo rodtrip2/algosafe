@@ -833,6 +833,7 @@ internal sealed class FolderAgent : IDisposable
     {
         if (!ServiceDirectory.Exists(_servicesPath)) { _services = null; return; }
         _services = ServiceDirectory.LoadPinned(_servicesPath, PinStore.Default());
+        People.SetShared("services:" + _servicesPath, _services.Current.SharedAccounts());
     }
 
     /// <summary>
