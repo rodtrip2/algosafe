@@ -205,8 +205,8 @@ finds everything again.
 The person who creates a folder is its owner. They can designate co-administrators.
 
 - **Adding someone**: folder menu, "Share…", "Add…". Choose the person in the list: those who already
-  have an Algosafe key come first, and once you type 2 letters (name, first name or login) the search
-  also covers the whole domain. You then need their
+  have an Algosafe key come first, then all the accounts of the domain; type a few letters (name, first name or
+  login) to filter. The "Browse the directory…" button also opens the usual Windows picker ("Select Users"). You then need their
   **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
   Never accept it by email or chat: this check is what stops another key being slipped in in its place.
 - **Roles**: reader (read only), editor (read and modify), administrator (manages the list).

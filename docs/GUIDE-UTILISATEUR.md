@@ -208,8 +208,9 @@ retrouve tout.
 La personne qui crée un dossier en est la propriétaire. Elle peut désigner des co-administrateurs.
 
 - **Ajouter quelqu'un** : menu du dossier, « Partager… », « Ajouter… ». Choisissez la personne dans la liste :
-  celles qui ont déjà une clé Algosafe apparaissent d'abord, et dès 2 lettres tapées (nom, prénom ou identifiant),
-  la recherche porte aussi sur tout le domaine. Il faut ensuite son
+  celles qui ont déjà une clé Algosafe apparaissent d'abord, puis tous les comptes du domaine ; tapez quelques lettres
+  (nom, prénom ou identifiant) pour filtrer. Le bouton « Parcourir l'annuaire… » ouvre aussi le sélecteur habituel de
+  Windows (« Sélectionnez des utilisateurs »). Il faut ensuite son
   **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
   Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
 - **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).
