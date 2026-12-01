@@ -180,7 +180,7 @@ internal sealed partial class TrayApp
 
         private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
 
-        private static string Role(FolderAgent a) => a.IsAdmin ? T("vous êtes administrateur", "you are an administrator")
+        private static string Role(FolderAgent a) => !a.IsOpen ? T("dossier non ouvert", "folder not open") : a.IsAdmin ? T("vous êtes administrateur", "you are an administrator")
             : a.CanWrite ? T("vous êtes rédacteur", "you are an editor") : T("vous êtes lecteur", "you are a reader");
 
         // ——— Vue d'ensemble ———
