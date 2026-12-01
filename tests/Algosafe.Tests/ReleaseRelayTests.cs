@@ -62,6 +62,25 @@ public class ReleaseRelayTests
     }
 
     [Fact]
+    public async Task DownloadReportsProgressUpToTheManifestTotal()
+    {
+        var release = Release();
+        var manifest = (await ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), Download))!;
+        var seen = new List<(long Done, long Total)>();
+        var root = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(root, "0.3.0.github"));
+        File.WriteAllText(Path.Combine(root, "0.3.0.github", "reste.txt"), "essai précédent");
+        var staged = await ReleaseRelay.DownloadAsync(release, manifest, root,
+            async (u, received) => { var b = await Download(u); received(b.Length); return b; },
+            (done, total) => seen.Add((done, total)));
+        Assert.Equal((0L, 5L), seen[0]);
+        Assert.Equal((5L, 5L), seen[^1]);
+        Assert.All(seen, p => Assert.InRange(p.Done, 0, 5));
+        Assert.False(File.Exists(Path.Combine(staged, "reste.txt"))); // dossier d'un essai précédent vidé
+        Assert.Equal("bb\n", File.ReadAllText(Path.Combine(staged, "algosafe-agent.exe")));
+    }
+
+    [Fact]
     public async Task ReleaseStillUploadingIsNotComplete()
     {
         // Pendant l'envoi par la CI : le manifeste est joint, l'agent est encore en cours d'envoi (état « starter »).

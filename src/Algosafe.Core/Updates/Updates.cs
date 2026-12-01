@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Algosafe.Core.Crypto;
+using Algosafe.Core.Files;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Signing;
 using Konscious.Security.Cryptography;
@@ -206,16 +207,14 @@ public static class Updater
     /// <summary>Copie les fichiers de la version sur le poste et vérifie leurs empreintes ; renvoie le dossier local.</summary>
     public static string Stage(string updatesDir, UpdateManifest manifest, string stagingRoot)
     {
-        var staging = Path.Combine(stagingRoot, manifest.Version);
-        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-        Directory.CreateDirectory(staging);
+        var staging = ReleaseRelay.FreshDirectory(stagingRoot, manifest.Version);
         foreach (var f in manifest.Files)
         {
             var dest = Path.Combine(staging, f.Name);
-            File.Copy(Path.Combine(updatesDir, manifest.Version, f.Name), dest);
-            if (new FileInfo(dest).Length != f.Size || !Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256))
+            BusyFile.Retry(() => File.Copy(Path.Combine(updatesDir, manifest.Version, f.Name), dest, overwrite: true));
+            if (new FileInfo(dest).Length != f.Size || !BusyFile.Retry(() => Publisher.Hash(dest)).AsSpan().SequenceEqual(f.Sha256))
             {
-                Directory.Delete(staging, recursive: true);
+                try { Directory.Delete(staging, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 throw new InvalidDataException(T($"Mise à jour refusée : {f.Name} ne correspond pas au manifeste signé.", $"Update refused: {f.Name} does not match the signed manifest."));
             }
         }
@@ -232,9 +231,9 @@ public static class Updater
         {
             var dest = Path.Combine(installDir, f.Name);
             var old = dest + ".ancien";
-            if (File.Exists(old)) File.Delete(old);
-            if (File.Exists(dest)) File.Move(dest, old);
-            File.Copy(Path.Combine(stagedDir, f.Name), dest);
+            if (File.Exists(old)) BusyFile.Retry(() => File.Delete(old));
+            if (File.Exists(dest)) BusyFile.Retry(() => File.Move(dest, old));
+            BusyFile.Retry(() => File.Copy(Path.Combine(stagedDir, f.Name), dest));
         }
     }
 

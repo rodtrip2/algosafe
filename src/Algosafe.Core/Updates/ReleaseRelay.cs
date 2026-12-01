@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Algosafe.Core.Files;
 using Algosafe.Core.Signing;
 using static Algosafe.Core.Text.Lang;
 
@@ -135,20 +136,33 @@ public static class ReleaseRelay
     }
 
     /// <summary>Télécharge les fichiers de la version et vérifie chacun contre le manifeste signé ; renvoie le dossier local.</summary>
+    public static Task<string> DownloadAsync(PublishedRelease release, UpdateManifest manifest, string stagingRoot,
+        Func<Uri, Task<byte[]>> download) =>
+        DownloadAsync(release, manifest, stagingRoot, (u, _) => download(u), null);
+
+    /// <summary>
+    /// Idem, avec l'avancement : <paramref name="download"/> signale les octets reçus du fichier en cours, et
+    /// <paramref name="progress"/> reçoit le total reçu et le total attendu (somme des tailles du manifeste).
+    /// </summary>
     public static async Task<string> DownloadAsync(PublishedRelease release, UpdateManifest manifest, string stagingRoot,
-        Func<Uri, Task<byte[]>> download)
+        Func<Uri, Action<long>, Task<byte[]>> download, Action<long, long>? progress)
     {
-        var staging = Path.Combine(stagingRoot, manifest.Version + ".github");
-        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-        Directory.CreateDirectory(staging);
+        long total = manifest.Files.Sum(f => f.Size), before = 0;
+        progress?.Invoke(0, total);
+        var staging = FreshDirectory(stagingRoot, manifest.Version + ".github");
         foreach (var f in manifest.Files)
         {
             if (!release.Assets.TryGetValue(f.Name, out var url)) throw new InvalidDataException(T($"{f.Name} n'est pas joint à la version {release.Tag}.", $"{f.Name} is not attached to version {release.Tag}."));
             var dest = Path.Combine(staging, f.Name);
-            await File.WriteAllBytesAsync(dest, await download(url));
-            if (new FileInfo(dest).Length != f.Size || !Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256))
+            var start = before;
+            var bytes = await download(url, received => progress?.Invoke(start + received, total));
+            before += f.Size;
+            progress?.Invoke(before, total);
+            await BusyFile.RetryAsync(() => File.WriteAllBytesAsync(dest, bytes));
+            // L'antivirus analyse l'exécutable qui vient d'être écrit : la relecture attend qu'il le relâche.
+            if (new FileInfo(dest).Length != f.Size || !BusyFile.Retry(() => Publisher.Hash(dest)).AsSpan().SequenceEqual(f.Sha256))
             {
-                Directory.Delete(staging, recursive: true);
+                TryDelete(staging);
                 throw new InvalidDataException(T($"{f.Name} téléchargé ne correspond pas au manifeste signé : version refusée.", $"Downloaded {f.Name} does not match the signed manifest: version refused."));
             }
         }
@@ -170,20 +184,45 @@ public static class ReleaseRelay
             throw new InvalidOperationException(T($"La version {latest.Version} est déjà déployée sur ce partage.", $"Version {latest.Version} is already deployed on this share."));
         var target = Path.Combine(updatesDir, manifest.Version);
         var staging = target + ".envoi";
-        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        if (Directory.Exists(staging)) BusyFile.Retry(() => Directory.Delete(staging, recursive: true));
         Directory.CreateDirectory(staging);
         foreach (var f in manifest.Files)
         {
             var dest = Path.Combine(staging, f.Name);
-            File.Copy(Path.Combine(stagedDir, f.Name), dest);
-            if (!Publisher.Hash(dest).AsSpan().SequenceEqual(f.Sha256)) throw new InvalidDataException(T($"{f.Name} altéré pendant la copie.", $"{f.Name} altered during the copy."));
+            BusyFile.Retry(() => File.Copy(Path.Combine(stagedDir, f.Name), dest, overwrite: true));
+            if (!BusyFile.Retry(() => Publisher.Hash(dest)).AsSpan().SequenceEqual(f.Sha256)) throw new InvalidDataException(T($"{f.Name} altéré pendant la copie.", $"{f.Name} altered during the copy."));
         }
         File.WriteAllBytes(Path.Combine(staging, Publisher.ManifestFile), manifest.ToJson());
         if (publisherSigned is not null) File.WriteAllBytes(Path.Combine(staging, PublisherManifestFile), publisherSigned.ToJson());
-        if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
-        Directory.Move(staging, target);
+        if (Directory.Exists(target)) BusyFile.Retry(() => Directory.Delete(target, recursive: true));
+        BusyFile.Retry(() => Directory.Move(staging, target));
         var tmp = Path.Combine(updatesDir, Publisher.LatestFile + ".tmp");
         File.WriteAllBytes(tmp, manifest.ToJson());
         File.Move(tmp, Path.Combine(updatesDir, Publisher.LatestFile), overwrite: true);
+    }
+
+    /// <summary>
+    /// Dossier vide <paramref name="name"/> sous <paramref name="root"/>. Si celui d'un essai précédent ne peut pas être
+    /// effacé (fichier encore tenu par l'antivirus), un dossier voisin au nom unique est pris à la place.
+    /// </summary>
+    internal static string FreshDirectory(string root, string name)
+    {
+        var dir = Path.Combine(root, name);
+        if (Directory.Exists(dir))
+        {
+            try { BusyFile.Retry(() => Directory.Delete(dir, recursive: true)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                dir = Path.Combine(root, $"{name}-{Guid.NewGuid():N}"[..(name.Length + 9)]);
+            }
+        }
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void TryDelete(string dir)
+    {
+        try { Directory.Delete(dir, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -879,6 +879,7 @@ internal sealed partial class TrayApp : IDisposable
     /// </summary>
     internal void CheckForUpdates()
     {
+        if (ShowInstallInProgress()) return;
         _icon.ShowBalloonTip(4000, "Algosafe", T("Recherche d'une mise à jour…", "Checking for updates…"), ToolTipIcon.Info);
         Task.Run(async () =>
         {
@@ -906,6 +907,7 @@ internal sealed partial class TrayApp : IDisposable
     /// </summary>
     private void AnnounceRelease(Algosafe.Core.Updates.PublishedRelease release, Algosafe.Core.Updates.UpdateManifest manifest, ReleaseWatcher.Role role)
     {
+        if (ShowInstallInProgress()) return; // une installation est déjà en cours : on ne la relance pas
         var notes = release.Notes.Length > 1200 ? release.Notes[..1200] + "…" : release.Notes;
         // Sans clé de publication intégrée, rien ne prouve que la version vient de l'éditeur : on le dit.
         // La signature n'est vérifiée (ReleaseRelay.CheckAsync) que si la clé de l'éditeur est intégrée à l'agent.
@@ -921,12 +923,32 @@ internal sealed partial class TrayApp : IDisposable
             T("Algosafe — nouvelle version", "Algosafe — new version"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
         if (answer == DialogResult.Cancel) { ReleaseWatcher.Ignore(manifest.Version); return; }
         if (answer != DialogResult.Yes) return;
+        var progress = new UpdateProgressForm(manifest.Version);
+        _installing = progress;
+        progress.Step(T("Téléchargement depuis la page GitHub…", "Downloading from the GitHub page…"));
+        progress.Show();
+        void Ui(Action<UpdateProgressForm> act) => _ui.Post(_ => { if (!progress.IsDisposed) act(progress); }, null);
         Task.Run(async () =>
         {
             try
             {
-                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"), _releases.Download);
-                if (role == ReleaseWatcher.Role.Self) { _updates.InstallStaged(staged, manifest); return; }
+                long shown = -1;
+                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"),
+                    _releases.Download, (done, total) =>
+                    {
+                        // Au plus une mise à jour de la fenêtre par Mo reçu.
+                        if (done != total && done - Interlocked.Read(ref shown) < 1048576) return;
+                        Interlocked.Exchange(ref shown, done);
+                        Ui(f => f.Bytes(done, total));
+                    });
+                if (role == ReleaseWatcher.Role.Self)
+                {
+                    Ui(f => f.Step(T("Installation sur ce poste…", "Installing on this PC…"), marquee: true));
+                    _updates.InstallStaged(staged, manifest);
+                    Ui(f => f.Done(T($"Version {manifest.Version} installée : Algosafe redémarre.", $"Version {manifest.Version} installed: Algosafe restarts."), ok: true));
+                    return;
+                }
+                Ui(f => f.Step(T("Validation et dépôt sur le partage…", "Approving and putting it on the share…"), marquee: true));
                 var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException(T("Aucun dossier ouvert : impossible de signer la validation.", "No folder open: cannot sign the approval."));
                 var protector = PcIdentity.For(a.Identities);
                 using var key = a.Identities.OpenOwn(protector);
@@ -935,15 +957,38 @@ internal sealed partial class TrayApp : IDisposable
                 // Le manifeste signé par l'éditeur (s'il l'est) est déposé à côté : les agents vérifient les deux signatures.
                 Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, signedByPublisher ? manifest : null);
                 _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
-                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", T($"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", $"Version {manifest.Version} deployed: the agents on the share will install it within the hour."), ToolTipIcon.Info), null);
-                _updates.CheckNow(); // ce poste aussi
+                // Ce poste aussi : s'il n'installe pas la version (refus, erreur), l'installateur doit le savoir.
+                Ui(f => f.Step(T("Installation sur ce poste…", "Installing on this PC…"), marquee: true));
+                var here = _updates.CheckNow();
+                _log("[Versions GitHub] Ce poste : " + here);
+                var deployed = T($"Version {manifest.Version} déployée : les agents du partage l'installeront dans l'heure.", $"Version {manifest.Version} deployed: the agents on the share will install it within the hour.");
+                Ui(f => f.Done(UpdateService.Installed >= manifest.ParsedVersion
+                    ? deployed + T(" Ce poste l'a installée : Algosafe redémarre.", " This PC installed it: Algosafe restarts.")
+                    : deployed + T(" Ce poste ne l'a pas encore installée : ", " This PC has not installed it yet: ") + here, ok: UpdateService.Installed >= manifest.ParsedVersion));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException or TaskCanceledException)
+            catch (Exception ex)
             {
-                _log("[Versions GitHub] Déploiement impossible : " + ex);
-                _ui.Post(_ => MessageBox.Show(T("La version n'a pas pu être installée : ", "The version could not be installed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+                // Toute erreur est montrée : une exception non prévue laissait la fenêtre se fermer sans rien installer ni rien dire.
+                _log("[Versions GitHub] Installation impossible : " + ex);
+                Ui(f => f.Done(T("La version n'a pas pu être installée : ", "The version could not be installed: ") + ex.Message, ok: false));
+            }
+            finally
+            {
+                _ui.Post(_ => { if (ReferenceEquals(_installing, progress)) _installing = null; }, null);
             }
         });
+    }
+
+    /// <summary>Installation d'une version GitHub en cours (une seule à la fois) : sa fenêtre d'avancement.</summary>
+    private UpdateProgressForm? _installing;
+
+    /// <summary>Vrai (et la fenêtre d'avancement est remontrée) si une installation est déjà en cours.</summary>
+    private bool ShowInstallInProgress()
+    {
+        if (_installing is not { IsDisposed: false } f) return false;
+        f.Show();
+        f.Activate();
+        return true;
     }
 
     private void Updated(Algosafe.Core.Updates.UpdateManifest m)
