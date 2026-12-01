@@ -57,6 +57,10 @@ PC turning it on is enough for everyone who has Algosafe and access to the folde
   every opening: the agent then adds that one server to the account's intranet sites (a per-user setting, removed on
   uninstall). If the organisation enforces zones by group policy, use the server name instead.
 - Unticking the option removes those two files from the folders linked to this PC.
+- Those two files are on the share: someone who can write there could change them so that the folder leads
+  elsewhere. Each agent checks them on every pass, option ticked or not: a `target.lnk` that does not lead to
+  `…\Algosafe\liens\<id>` is rewritten (or removed), a modified Algosafe `desktop.ini` is put back, and a `desktop.ini`
+  replaced by another one that declares an Explorer handler is reported by a notification.
 
 ### Adding a folder from File Explorer
 
@@ -106,6 +110,11 @@ keep both, keep yours, or keep the share's.
 Folder menu, "Available offline": the files stay on the PC and open without a network. Changes are
 sent when the network comes back. For safety, the copies are erased from the PC after 7 days without
 seeing the share (duration adjustable in the same menu: 14 days, 30 days or no limit).
+
+If the PC is stolen, offline copies are only protected by BitLocker. If the disk is not encrypted by BitLocker (or
+device encryption), the folder stays available offline but in **paranoid mode** (below): Algosafe keeps an encrypted
+copy, and a file is in plaintext only while it is open. The "Paranoid mode" box then says "required: disk without
+BitLocker". Turn BitLocker on then restart the agent to get plaintext copies back.
 
 ### Paranoid mode
 
@@ -202,6 +211,11 @@ The person who creates a folder is its owner. They can designate co-administrato
 - **Roles**: reader (read only), editor (read and modify), administrator (manages the list).
 - **Temporary access**: tick "Temporary access" when adding, or "End date…" later. The person
   is warned 3 days before and removed automatically the day after the date. Only for readers and editors.
+  As soon as the date has passed, the person's own PC refuses to open the files, even offline and even if no
+  administrator is connected yet to remove them.
+- **What the removed person sees**: when their PC learns of the removal (or of the end of their access), it erases
+  its copies of the folder by itself (unmodified plaintext copies, offline encrypted copy, search index) and tells
+  them. A file they had modified and not yet sent stays in their local folder, to be saved elsewhere.
 - **Removing someone**: "Share…", "Remove". The files are then re-encrypted automatically, little by
   little (a few minutes to a few hours depending on the size of the folder): the removed person can no longer
   open them, even with an old copy from the server.

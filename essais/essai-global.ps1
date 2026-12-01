@@ -252,7 +252,7 @@ try { Rename-Item -LiteralPath $dossier -NewName (Split-Path $cache -Leaf) -Erro
 if ($renomme) {
     $texte = ""
     try { $texte = Get-Content -LiteralPath (Join-Path $local "Apres changement.txt") -Raw -ErrorAction Stop } catch { Out-Line ("      lecture : " + $_.Exception.Message) }
-    Check "sans partage : ouvert depuis la copie chiffree" ($texte -match "changement de cadre") ((AgentLogSince "Global $stamp") -split "`n" | Select-String "copie chiffr|Ouvert : Apres" | Select-Object -Last 2 | Out-String)
+    Check "sans partage : ouvert depuis la copie chiffree" ($texte -match "changement de cadre") ((AgentLogSince "Global $stamp") -split "`n" | Select-String "copie chiffr|Ouvert : " | Select-Object -Last 2 | Out-String)
     Rename-Item -LiteralPath $cache -NewName (Split-Path $dossier -Leaf)
 }
 $null = Run $agent @("parano", $nom, "non")

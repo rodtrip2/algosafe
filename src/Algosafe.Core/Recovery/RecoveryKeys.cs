@@ -108,6 +108,7 @@ public static class RecoveryKeys
 
     internal static byte[] DeriveKey(string digits, byte[] salt, Argon2Parameters p)
     {
+        Files.ShareLimits.Check(p); // paramètres lus dans un fichier qui peut venir du partage
         var password = Encoding.ASCII.GetBytes(digits);
         try
         {

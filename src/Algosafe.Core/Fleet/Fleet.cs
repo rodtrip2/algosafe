@@ -315,7 +315,7 @@ public sealed class FleetDirectory
         for (int i = 0; i < files.Count; i++)
         {
             if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Version {i + 1} manquante dans les réglages du parc.", $"Version {i + 1} missing from the fleet settings."));
-            var r = FleetRecord.FromJson(File.ReadAllBytes(files[i]));
+            var r = FleetRecord.FromJson(Files.ShareLimits.ReadAllBytes(files[i], Files.ShareLimits.ChainEntry));
             if (i == 0) FleetRules.VerifyGenesis(r); else FleetRules.VerifySuccessor(versions[^1], r);
             versions.Add(r);
         }
