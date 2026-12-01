@@ -27,4 +27,21 @@ public class InstallKitTests
         Assert.Equal(Path.GetFullPath(local), InstallKitDialog.UncPath(local));
         Assert.Equal(@"\\serveur\partage\x", InstallKitDialog.UncPath(@"\\serveur\partage\x"));
     }
+
+    [Fact]
+    public void ServiceListIsLookedForNextToTheFleetSettings()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "algosafe-kit-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var fleet = Path.Combine(root, ".algosafe-parc");
+            Directory.CreateDirectory(fleet);
+            // Sans dossier relié ni réglage : à côté des réglages du parc.
+            Assert.Equal(Path.Combine(root, ".algosafe-services"), InstallKitDialog.DefaultServicesPath(new AgentConfig(), fleet));
+            // Emplacement réglé sur ce poste : prioritaire.
+            Assert.Equal(@"\\serveur\p\.algosafe-services", InstallKitDialog.DefaultServicesPath(new AgentConfig { Services = @"\\serveur\p\.algosafe-services" }, fleet));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
 }
