@@ -239,11 +239,11 @@ public class ServiceListTests
     public void DepartmentCannotPointToAnUnknownPole()
     {
         using var w = new World();
-        var forged = ServiceRules.Next(w.Dir.Current, "rattachement forgé", c => c with
+        // Refusé dès la préparation, et par toute vérification (même chemin : CheckShape).
+        Assert.Throws<InvalidDataException>(() => ServiceRules.Next(w.Dir.Current, "rattachement forgé", c => c with
         {
             Services = c.Services.Select(s => s.Name == "Cardiologie" ? s with { Pole = "Fantôme" } : s).ToList(),
-        });
-        Assert.Throws<InvalidDataException>(() => w.Sign(w.PoleUser, forged));
+        }));
         Assert.Throws<ArgumentException>(() => ServiceRules.AddService(w.Dir.Current, "Urgences", w.A.Sid, w.A.Key.PublicKey, CadreA, "Fantôme"));
     }
 }

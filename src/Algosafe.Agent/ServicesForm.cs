@@ -71,7 +71,7 @@ internal sealed class ServicesForm : SectionForm
 
         var myRoles = new List<string>();
         if (IsPole) myRoles.Add(T("responsable des services", "departments manager"));
-        foreach (var p in l.PolesManagedBy(_mySid)) myRoles.Add(T($"responsable du pôle « {p.Name} »", $"manager of the \"{p.Name}\" pole"));
+        foreach (var po in l.PolesManagedBy(_mySid)) myRoles.Add(T($"responsable du pôle « {po.Name} »", $"manager of the \"{po.Name}\" pole"));
         foreach (var s in l.Services.Where(s => s.CadreSid == _mySid)) myRoles.Add(T($"responsable du service « {s.Name} »", $"manager of the \"{s.Name}\" department"));
         foreach (var s in l.Services.Where(s => s.Members.Contains(_mySid))) myRoles.Add(T($"membre du service « {s.Name} »", $"member of the \"{s.Name}\" department"));
         var fp = new TextBox { ReadOnly = true, Width = width, Font = new Font(FontFamily.GenericMonospace, 10f), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background,
@@ -106,8 +106,8 @@ internal sealed class ServicesForm : SectionForm
         });
 
         _poles.Items.Clear();
-        foreach (var p in l.PoleList.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
-            _poles.Items.Add(T($"{p.Name} — responsable : {People.Name(p.CadreSid)} — {l.Services.Count(s => s.Pole == p.Name)} service(s)", $"{p.Name} — manager: {People.Name(p.CadreSid)} — {l.Services.Count(s => s.Pole == p.Name)} department(s)"));
+        foreach (var po in l.PoleList.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+            _poles.Items.Add(T($"{po.Name} — responsable : {People.Name(po.CadreSid)} — {l.Services.Count(s => s.Pole == po.Name)} service(s)", $"{po.Name} — manager: {People.Name(po.CadreSid)} — {l.Services.Count(s => s.Pole == po.Name)} department(s)"));
         AddSection(new Section("poles", Theme.Icon.Folder, T("Pôles", "Poles"), T("Pôles", "Poles"), () => _poles)
         {
             Fill = true, Badge = l.PoleList.Count.ToString(),
