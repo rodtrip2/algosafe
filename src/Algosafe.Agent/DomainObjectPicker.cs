@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security.Principal;
+using IDataObject = System.Runtime.InteropServices.ComTypes.IDataObject;
 
 namespace Algosafe.Agent;
 
