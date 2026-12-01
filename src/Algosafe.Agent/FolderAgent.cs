@@ -125,6 +125,9 @@ internal sealed class FolderAgent : IDisposable
     public bool HasProblem { get; private set; }
     /// <summary>Avis d'utilisation des clés de récupération (administrateurs seulement), du plus ancien au plus récent.</summary>
     public IReadOnlyList<NoticeReport> Notices { get; private set; } = [];
+    /// <summary>Le dossier est-il ouvert (journal vérifié) ? Sinon le rôle est inconnu.</summary>
+    public bool IsOpen => _folder is not null;
+
     public bool IsAdmin => _folder?.Journal.Current.Member(_folder.MySid)?.Role.IsAdmin() == true;
     public event Action? StatusChanged;
 

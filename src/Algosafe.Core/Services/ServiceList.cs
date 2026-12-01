@@ -70,6 +70,11 @@ public sealed record ServiceListRecord(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PoleEntry>? Poles { get; init; }
 
+    /// <summary>
+    /// Vue de <see cref="Poles"/> jamais nulle. Exclue du JSON : sinon elle ajoute « poleList » aux octets signés et à
+    /// l'empreinte, et les listes créées avant 0.15.0 ne se vérifient plus (corrigé en 0.15.5).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<PoleEntry> PoleList => Poles ?? [];
 
     public PoleEntry? PoleNamed(string? name) =>

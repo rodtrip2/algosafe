@@ -36,6 +36,36 @@ public class ServiceListTests
         public void Dispose() { PoleUser.Dispose(); A.Dispose(); B.Dispose(); Nurse.Dispose(); }
     }
 
+    /// <summary>
+    /// Régression 0.15.0 à 0.15.4 : la propriété calculée PoleList partait dans le JSON (« poleList »), donc dans les octets
+    /// signés et l'empreinte ; une liste créée avant 0.15.0 était refusée (« La première version doit être signée… »).
+    /// Sans pôle ni identifiant partagé, le JSON doit garder exactement les champs d'avant 0.14.0.
+    /// </summary>
+    [Fact]
+    public void ListWithoutPolesKeepsTheFieldsOfOlderVersions()
+    {
+        using var w = new World();
+        using var doc = System.Text.Json.JsonDocument.Parse(w.Dir.Current.ToJson());
+        Assert.Equal(new[] { "format", "sequence", "poleSid", "poleSigningKey", "poleRecovery", "lastResort", "services", "change", "previousHash", "timestamp", "signatures" },
+            doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "name", "cadreSid", "cadreSigningKey", "cadreRecovery", "members" },
+            doc.RootElement.GetProperty("services")[0].EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    /// <summary>Une propriété calculée (sans accesseur set/init) d'un enregistrement signé ne doit jamais partir dans le JSON.</summary>
+    [Theory]
+    [InlineData(typeof(ServiceListRecord))]
+    [InlineData(typeof(ServiceEntry))]
+    [InlineData(typeof(PoleEntry))]
+    public void ComputedPropertiesAreNotSerialized(Type type)
+    {
+        var leaking = type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.SetMethod is null && p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract")
+            .Where(p => p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), false).Length == 0)
+            .Select(p => p.Name).ToList();
+        Assert.Empty(leaking);
+    }
+
     [Fact]
     public void ListIsVerifiedFromItsFirstVersionAndPinned()
     {
