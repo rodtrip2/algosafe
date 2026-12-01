@@ -264,7 +264,10 @@ department's manager and members, and their own role.
   when adding your department ("Add a department…" > "Create my key…"). The list fingerprint does not change with the
   handover. After the handover, the agents re-wrap the folders; then destroy the provisional key (`.prive.json` and
   paper code), which would still open the files written before. The new departments manager can add the
-  last-resort key afterwards.
+  last-resort key afterwards. The handover can be repeated as often as needed (for example: department manager →
+  pole manager → director of care), always signed by the current manager. If the departments are attached to a
+  pole from the start, the provisional key wraps none of their folders. A key that is still a department's or a
+  pole's key is kept after the handover.
 
 ## 3. Managers: using a recovery key
 
