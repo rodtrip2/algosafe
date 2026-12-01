@@ -108,7 +108,7 @@ public static class Program
                                                          Crée la clé de publication (phrase secrète demandée)
           algosafe publier <dossier des mises à jour> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <texte>] <fichiers...>    Publie une version signée pour les agents
-          algosafe publication signer <v0.13.0> --cle <publication.prive.json> [--sans-envoi]
+          algosafe publication signer <v0.13.0|derniere> --cle <publication.prive.json> [--sans-envoi]
                                                          Télécharge la version GitHub, vérifie ses fichiers, signe son
                                                          manifeste et le remet sur la page (gh ou GH_TOKEN)
 
@@ -209,7 +209,7 @@ public static class Program
                                                          Creates the publishing key (passphrase requested)
           algosafe publier <updates folder> --version <x.y.z> --cle <publication.prive.json>
                       [--notes <text>] <files...>        Publishes a signed version for the agents
-          algosafe publication signer <v0.13.0> --cle <publication.prive.json> [--sans-envoi]
+          algosafe publication signer <v0.13.0|derniere> --cle <publication.prive.json> [--sans-envoi]
                                                          Downloads the GitHub version, checks its files, signs its
                                                          manifest and puts it back on the page (gh or GH_TOKEN)
 
@@ -1182,12 +1182,15 @@ public static class Program
         if (Directory.Exists(target)) dir = target;
         else
         {
-            tag = target.StartsWith('v') ? target : "v" + target;
+            using var http = GitHubClient();
+            // « derniere » : la dernière version publiée (fichier signer-mise-a-jour.cmd sans numéro).
+            bool latest = target.Equals("derniere", StringComparison.OrdinalIgnoreCase);
+            var release = ReleaseRelay.Parse(http.GetStringAsync(latest ? ReleaseRelay.LatestRelease
+                : ReleaseRelay.ReleaseByTag(target.StartsWith('v') ? target : "v" + target)).GetAwaiter().GetResult());
+            tag = release.Tag;
             dir = Path.Combine(Path.GetTempPath(), "algosafe-signature", tag);
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-            using var http = GitHubClient();
             Console.WriteLine(T($"Téléchargement de la version {tag} depuis GitHub…", $"Downloading version {tag} from GitHub…"));
-            var release = ReleaseRelay.Parse(http.GetStringAsync(ReleaseRelay.ReleaseByTag(tag)).GetAwaiter().GetResult());
             ReleaseRelay.DownloadForSigning(release, dir, u => http.GetByteArrayAsync(u)).GetAwaiter().GetResult();
         }
         using var key = Publisher.Open(priv, Passphrase(T($"Phrase secrète de « {priv.Name} » : ", $"Passphrase for \"{priv.Name}\": ")));

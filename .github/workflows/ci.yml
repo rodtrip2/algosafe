@@ -37,6 +37,7 @@ jobs:
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
           Copy-Item essais/essai-sans-domaine.ps1 publish/
+          Copy-Item outils/signer-mise-a-jour.cmd publish/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: algosafe-win-x64
@@ -45,6 +46,7 @@ jobs:
             publish/algosafe-agent.exe
             publish/essai-global.ps1
             publish/essai-sans-domaine.ps1
+            publish/signer-mise-a-jour.cmd
 
   # Seule cette étape, lancée uniquement sur un tag v*, peut écrire (publier la version).
   release:
@@ -86,7 +88,7 @@ jobs:
             > publish/manifeste.json
           # La version a pu être créée depuis la page Releases de GitHub : on y ajoute alors les fichiers.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json --clobber
+            gh release upload "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json publish/signer-mise-a-jour.cmd --clobber
           else
-            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json --title "Algosafe $version" --generate-notes
+            gh release create "$TAG" publish/algosafe.exe publish/algosafe-agent.exe publish/manifeste.json publish/signer-mise-a-jour.cmd --title "Algosafe $version" --generate-notes
           fi

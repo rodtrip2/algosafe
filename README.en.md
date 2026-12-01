@@ -306,7 +306,9 @@ algosafe publication signer v0.13.0 --cle D:\publishing-key\publication.prive.js
 
 It downloads the version from GitHub, checks each executable against the manifest, asks for the passphrase, signs
 the manifest and puts it back on the version's page: with `gh` if it is installed and signed in (`gh auth login`),
-otherwise with a GitHub token in `GH_TOKEN`. Without either, it shows the signed file to attach by hand. The CI actions are pinned by commit hash and kept up to date by Dependabot.
+otherwise with a GitHub token in `GH_TOKEN`. Without either, it shows the signed file to attach by hand.
+Even simpler: `signer-mise-a-jour.cmd` (attached to each version, to put next to `algosafe.exe`) runs with a
+double-click, remembers the key's path (never the passphrase) and signs the latest version by default. The CI actions are pinned by commit hash and kept up to date by Dependabot.
 
 Every hour (and from the menu "Check for updates"), the agent reads `derniere.json` in
 `algosafe\mises-a-jour` next to the folders (`Updates` setting), checks that the signature comes from the publisher's key

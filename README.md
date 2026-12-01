@@ -303,7 +303,9 @@ algosafe publication signer v0.13.0 --cle D:\cle-publication\publication.prive.j
 
 Elle télécharge la version depuis GitHub, vérifie chaque exécutable contre le manifeste, demande la phrase secrète,
 signe le manifeste et le remet sur la page de la version : avec `gh` s'il est installé et connecté (`gh auth login`),
-sinon avec un jeton GitHub dans `GH_TOKEN`. Sans l'un ni l'autre, elle indique le fichier signé à joindre à la main. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
+sinon avec un jeton GitHub dans `GH_TOKEN`. Sans l'un ni l'autre, elle indique le fichier signé à joindre à la main.
+Plus simple encore : `signer-mise-a-jour.cmd` (joint à chaque version, à placer à côté de `algosafe.exe`) se lance
+d'un double-clic, retient le chemin de la clé (jamais la phrase secrète) et signe par défaut la dernière version. Les actions de la CI sont épinglées par empreinte de commit, mises à jour par Dependabot.
 
 Toutes les heures (et par le menu « Rechercher une mise à jour »), l'agent lit `derniere.json` dans
 `algosafe\mises-a-jour` à côté des dossiers (réglage `Updates`), vérifie que la signature vient de la clé de l'éditeur
