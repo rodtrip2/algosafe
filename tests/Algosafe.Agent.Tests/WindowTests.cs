@@ -115,6 +115,8 @@ public class WindowTests
             var path = Path.Combine(dir, Algosafe.Core.Services.ServiceDirectory.DefaultName);
             var services = Algosafe.Core.Services.ServiceDirectory.Create(path, Algosafe.Core.Services.ServiceRules.Create(poleKey, pole.CurrentUserSid, rk, null));
             services.Append(Algosafe.Core.Services.ServiceRules.Sign(Algosafe.Core.Services.ServiceRules.AddService(services.Current, "Cardiologie", cadre.CurrentUserSid, cadreRecord.PublicKey, rk with { Label = "Responsable cardiologie" }), pole.CurrentUserSid, poleKey));
+            services.Append(Algosafe.Core.Services.ServiceRules.Sign(Algosafe.Core.Services.ServiceRules.AddPole(services.Current, "Médecine", cadre.CurrentUserSid, cadreRecord.PublicKey, rk with { Label = "Responsable pôle médecine" }), pole.CurrentUserSid, poleKey));
+            services.Append(Algosafe.Core.Services.ServiceRules.Sign(Algosafe.Core.Services.ServiceRules.SetServicePole(services.Current, "Cardiologie", "Médecine"), pole.CurrentUserSid, poleKey));
 
             using var form = new ServicesForm(path, store, pole.CurrentUserSid);
             form.StartPosition = FormStartPosition.Manual;
@@ -124,7 +126,7 @@ public class WindowTests
             Application.DoEvents();
             var area = Screen.FromControl(form).WorkingArea;
             Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
-            Assert.Equal(2, form.SectionCount);
+            Assert.Equal(3, form.SectionCount); // Général, Pôles, Services
             for (int i = 0; i < form.SectionCount; i++)
             {
                 form.ShowSectionAt(i);

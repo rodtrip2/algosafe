@@ -18,6 +18,7 @@ internal sealed class ServicesForm : SectionForm
     private readonly string _mySid;
     private ServiceDirectory? _services;
     private readonly ListBox _list;
+    private readonly ListBox _poles;
     private readonly Action<IWin32Window>? _recover;
 
     /// <param name="recover">« Récupérer des fichiers… » (clé de récupération d'un responsable) ; absent dans les essais.</param>
@@ -31,11 +32,15 @@ internal sealed class ServicesForm : SectionForm
         People.Learn(store);
         _list = Theme.List(S(30));
         _list.DoubleClick += (_, _) => Members();
+        _poles = Theme.List(S(30));
         Reload();
     }
 
     private ServiceListRecord? Listing => _services?.Current;
     private bool IsPole => Listing?.PoleSid == _mySid;
+    private PoleEntry? SelectedPole => _poles.SelectedIndex >= 0 && Listing is { } c ? c.PoleList.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ElementAt(_poles.SelectedIndex) : null;
+    /// <summary>Pôles que je gère (responsable de pôle).</summary>
+    private List<string> MyPoles => Listing?.PolesManagedBy(_mySid).Select(p => p.Name).ToList() ?? [];
     private ServiceEntry? Selected => _list.SelectedIndex >= 0 && Listing is { } c ? c.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ElementAt(_list.SelectedIndex) : null;
 
     /// <summary>Relit la liste sur le partage et reconstruit les sections.</summary>
@@ -66,6 +71,7 @@ internal sealed class ServicesForm : SectionForm
 
         var myRoles = new List<string>();
         if (IsPole) myRoles.Add(T("responsable des services", "departments manager"));
+        foreach (var p in l.PolesManagedBy(_mySid)) myRoles.Add(T($"responsable du pôle « {p.Name} »", $"manager of the \"{p.Name}\" pole"));
         foreach (var s in l.Services.Where(s => s.CadreSid == _mySid)) myRoles.Add(T($"responsable du service « {s.Name} »", $"manager of the \"{s.Name}\" department"));
         foreach (var s in l.Services.Where(s => s.Members.Contains(_mySid))) myRoles.Add(T($"membre du service « {s.Name} »", $"member of the \"{s.Name}\" department"));
         var fp = new TextBox { ReadOnly = true, Width = width, Font = new Font(FontFamily.GenericMonospace, 10f), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background,
@@ -77,7 +83,7 @@ internal sealed class ServicesForm : SectionForm
                 Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : ""), font: Theme.Bold, maxWidth: width),
                 Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
                 Theme.Label(T($"Clé de récupération : « {l.PoleRecovery.Label} »", $"Recovery key: \"{l.PoleRecovery.Label}\""), Theme.Muted, maxWidth: width),
-                Theme.Label(T("Désigne les responsables de service, ajoute des services, et peut récupérer les dossiers de tous les services.", "Appoints the department managers, adds departments, and can recover the folders of every department."), maxWidth: width)),
+                Theme.Label(T("Crée les pôles et désigne leurs responsables, ajoute des services, et récupère les dossiers des services qui ne dépendent d'aucun pôle.", "Creates the poles and appoints their managers, adds departments, and recovers the folders of the departments that belong to no pole."), maxWidth: width)),
             Theme.Card(T("Clé de dernier recours", "Last-resort key"), width + S(28),
                 Theme.Label(l.LastResort is null ? T("Aucune.", "None.") : $"« {l.LastResort.Label} »", maxWidth: width),
                 Theme.Label(T("Ouvre aussi les dossiers personnels, sur demande de la direction (procédure écrite).", "Also opens personal folders, at management's request (written procedure)."), Theme.Muted, maxWidth: width)),
@@ -99,15 +105,33 @@ internal sealed class ServicesForm : SectionForm
                 : [],
         });
 
+        _poles.Items.Clear();
+        foreach (var p in l.PoleList.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
+            _poles.Items.Add(T($"{p.Name} — responsable : {People.Name(p.CadreSid)} — {l.Services.Count(s => s.Pole == p.Name)} service(s)", $"{p.Name} — manager: {People.Name(p.CadreSid)} — {l.Services.Count(s => s.Pole == p.Name)} department(s)"));
+        AddSection(new Section("poles", Theme.Icon.Folder, T("Pôles", "Poles"), T("Pôles", "Poles"), () => _poles)
+        {
+            Fill = true, Badge = l.PoleList.Count.ToString(),
+            Subtitle = T("Un pôle regroupe des services. Son responsable (cadre de pôle) gère ces services et récupère leurs dossiers, à la place du responsable des services.",
+                         "A pole groups departments. Its manager manages those departments and recovers their folders, instead of the departments manager."),
+            Actions = () => IsPole
+                ? [Theme.Button(T("Ajouter un pôle…", "Add a pole…"), AddPole, primary: true), Theme.Button(T("Changer de responsable…", "Change manager…"), ChangePoleManager), Theme.Button(T("Retirer…", "Remove…"), RemovePole)]
+                : [],
+        });
+
         _list.Items.Clear();
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
-            _list.Items.Add(T($"{s.Name} — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)"));
+            _list.Items.Add(s.Pole is null
+                ? T($"{s.Name} — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)")
+                : T($"{s.Name} (pôle {s.Pole}) — responsable : {People.Name(s.CadreSid)} — {s.Members.Count} membre(s)", $"{s.Name} ({s.Pole} pole) — manager: {People.Name(s.CadreSid)} — {s.Members.Count} member(s)"));
         AddSection(new Section("services", Theme.Icon.People, T("Services", "Departments"), T("Services", "Departments"), () => _list)
         {
             Fill = true, Badge = l.Services.Count.ToString(),
             Subtitle = T("Double-clic : membres du service. Être membre ne donne accès à aucun dossier : cela choisit le service proposé à la création d'un dossier.",
                          "Double-click: department members. Being a member gives access to no folder: it sets the department suggested when creating a folder."),
             Actions = () => IsPole
+                ? [Theme.Button(T("Ajouter un service…", "Add a department…"), AddService, primary: true), Theme.Button(T("Changer de responsable…", "Change manager…"), ChangeCadre),
+                   Theme.Button(T("Pôle…", "Pole…"), MoveService), Theme.Button(T("Membres…", "Members…"), Members)]
+                : MyPoles.Count > 0
                 ? [Theme.Button(T("Ajouter un service…", "Add a department…"), AddService, primary: true), Theme.Button(T("Changer de responsable…", "Change manager…"), ChangeCadre), Theme.Button(T("Membres…", "Members…"), Members)]
                 : [Theme.Button(T("Membres…", "Members…"), Members)],
         });
@@ -179,15 +203,18 @@ internal sealed class ServicesForm : SectionForm
 
     private void AddService()
     {
-        using var dlg = new ServiceManagerDialog(_store, null);
+        // Responsable des services : n'importe quel pôle, ou aucun ; responsable de pôle : un de ses pôles.
+        var choices = IsPole ? Listing?.PoleList.Select(p => p.Name).ToList() ?? [] : MyPoles;
+        using var dlg = new ServiceManagerDialog(_store, null, poles: choices, allowNoPole: IsPole);
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"Service « {dlg.ServiceName} » ajouté. Les dossiers de ce service seront récupérables par {People.Name(dlg.Sid!)}.", $"Department \"{dlg.ServiceName}\" added. Its folders will be recoverable by {People.Name(dlg.Sid!)}."),
-            l => ServiceRules.AddService(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "services");
+            l => ServiceRules.AddService(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!, dlg.Pole), "services");
     }
 
     private void ChangeCadre()
     {
         if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
+        if (Listing?.CanManage(_mySid, s) != true) { SetStatus(T("Ce service ne dépend pas de votre pôle.", "This department is not in your pole."), error: true); return; }
         using var dlg = new ServiceManagerDialog(_store, s.Name);
         if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
         Sign(T($"{People.Name(dlg.Sid!)} est responsable du service « {s.Name} ». Les agents des administrateurs de dossiers appliqueront sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{s.Name}\" department. The folder administrators' agents will apply their recovery key."),
@@ -208,10 +235,47 @@ internal sealed class ServicesForm : SectionForm
             "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
+    private void AddPole()
+    {
+        using var dlg = new ServiceManagerDialog(_store, null, poleEntry: true);
+        if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
+        Sign(T($"Pôle « {dlg.ServiceName} » ajouté, responsable : {People.Name(dlg.Sid!)}. Rattachez-y des services (« Services » > « Pôle… »).", $"Pole \"{dlg.ServiceName}\" added, manager: {People.Name(dlg.Sid!)}. Attach departments to it (\"Departments\" > \"Pole…\")."),
+            l => ServiceRules.AddPole(l, dlg.ServiceName, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "poles");
+    }
+
+    private void ChangePoleManager()
+    {
+        if (SelectedPole is not { } p) { SetStatus(T("Choisissez un pôle dans la liste.", "Choose a pole in the list."), error: true); return; }
+        using var dlg = new ServiceManagerDialog(_store, p.Name, poleEntry: true);
+        if (dlg.ShowDialog(this) != DialogResult.OK || !DistinctFromPole(dlg.Recovery!)) return;
+        Sign(T($"{People.Name(dlg.Sid!)} est responsable du pôle « {p.Name} ». Les dossiers de ses services seront ré-emballés avec sa clé de récupération.", $"{People.Name(dlg.Sid!)} is the manager of the \"{p.Name}\" pole. The folders of its departments will be re-wrapped with their recovery key."),
+            l => ServiceRules.ChangePoleManager(l, p.Name, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "poles");
+    }
+
+    private void RemovePole()
+    {
+        if (SelectedPole is not { } p) { SetStatus(T("Choisissez un pôle dans la liste.", "Choose a pole in the list."), error: true); return; }
+        if (MessageBox.Show(this, T($"Retirer le pôle « {p.Name} » ?", $"Remove the \"{p.Name}\" pole?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Sign(T($"Pôle « {p.Name} » retiré.", $"Pole \"{p.Name}\" removed."), l => ServiceRules.RemovePole(l, p.Name), "poles");
+    }
+
+    /// <summary>Rattache le service choisi à un pôle, ou à aucun (responsable des services seulement).</summary>
+    private void MoveService()
+    {
+        if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
+        if (Listing is not { } l || l.PoleList.Count == 0) { SetStatus(T("Créez d'abord un pôle (section « Pôles »).", "Create a pole first (\"Poles\" section)."), error: true); return; }
+        using var dlg = new PoleChoiceDialog(s.Name, l.PoleList.Select(p => p.Name).ToList(), s.Pole);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Sign(dlg.Pole is null
+                ? T($"Le service « {s.Name} » ne dépend plus d'aucun pôle. Ses dossiers seront ré-emballés.", $"The \"{s.Name}\" department no longer belongs to a pole. Its folders will be re-wrapped.")
+                : T($"Le service « {s.Name} » est rattaché au pôle « {dlg.Pole} ». Ses dossiers seront ré-emballés avec la clé du responsable de pôle.", $"The \"{s.Name}\" department is attached to the \"{dlg.Pole}\" pole. Its folders will be re-wrapped with the pole manager's key."),
+            x => ServiceRules.SetServicePole(x, s.Name, dlg.Pole), "services");
+    }
+
     private void Members()
     {
         if (Selected is not { } s) { SetStatus(T("Choisissez un service dans la liste.", "Choose a department in the list."), error: true); return; }
-        bool canEdit = IsPole || s.CadreSid == _mySid;
+        bool canEdit = IsPole || s.CadreSid == _mySid || Listing?.CanManage(_mySid, s) == true;
         using var dlg = new ServiceMembersDialog(s, _store, canEdit, change =>
         {
             var (sid, member, shared, retype) = change;
@@ -363,17 +427,34 @@ internal sealed class ServiceManagerDialog : SimpleDialog
     private readonly PersonPicker _who;
     private readonly TextBox _fingerprint = new() { Width = 360, CharacterCasing = CharacterCasing.Upper };
     private readonly TextBox _recovery = new() { Width = 360 };
+    private readonly ComboBox? _poleChoice;
+    private readonly bool _poleEntry;
 
-    public ServiceManagerDialog(IdentityStore store, string? existing, bool pole = false)
-        : base(pole ? T("Nouveau responsable des services", "New departments manager") : existing is null ? T("Ajouter un service", "Add a department") : T($"Responsable du service « {existing} »", $"Manager of the \"{existing}\" department"),
+    /// <param name="pole">Passation du rôle de responsable des services.</param>
+    /// <param name="poles">Ajout d'un service : pôles proposés ; <paramref name="allowNoPole"/> ajoute « aucun pôle ».</param>
+    /// <param name="poleEntry">Pôle (ajout si <paramref name="existing"/> est null, sinon changement de responsable).</param>
+    public ServiceManagerDialog(IdentityStore store, string? existing, bool pole = false, IReadOnlyList<string>? poles = null, bool allowNoPole = true, bool poleEntry = false)
+        : base(pole ? T("Nouveau responsable des services", "New departments manager")
+               : poleEntry ? (existing is null ? T("Ajouter un pôle", "Add a pole") : T($"Responsable du pôle « {existing} »", $"Manager of the \"{existing}\" pole"))
+               : existing is null ? T("Ajouter un service", "Add a department") : T($"Responsable du service « {existing} »", $"Manager of the \"{existing}\" department"),
                pole ? T("Transmettre", "Hand over") : existing is null ? T("Ajouter", "Add") : T("Enregistrer", "Save"))
     {
         _store = store;
         _existing = existing;
         _pole = pole;
+        _poleEntry = poleEntry;
         _who = new PersonPicker(store, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
-        if (existing is null && !pole) AddRow(T("Nom du service :", "Department name:"), _name);
-        AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
+        if (existing is null && !pole) AddRow(poleEntry ? T("Nom du pôle :", "Pole name:") : T("Nom du service :", "Department name:"), _name);
+        if (existing is null && !pole && !poleEntry && poles is { Count: > 0 })
+        {
+            _poleChoice = new ComboBox { Width = 360, DropDownStyle = ComboBoxStyle.DropDownList };
+            if (allowNoPole) _poleChoice.Items.Add(T("(aucun pôle)", "(no pole)"));
+            foreach (var name in poles) _poleChoice.Items.Add(name);
+            _poleChoice.SelectedIndex = 0;
+            _allowNoPole = allowNoPole;
+            AddRow(T("Pôle :", "Pole:"), _poleChoice);
+        }
+        AddFull(new Label { Text = pole ? T("Nouveau responsable des services :", "New departments manager:") : poleEntry ? T("Responsable du pôle (cadre de pôle) :", "Pole manager:") : T("Responsable du service :", "Department manager:"), AutoSize = true });
         AddFull(_who);
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint);
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
@@ -393,20 +474,45 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         });
     }
 
+    private readonly bool _allowNoPole;
     public string ServiceName => _existing ?? _name.Text.Trim();
+    /// <summary>Pôle choisi pour un nouveau service, ou null.</summary>
+    public string? Pole => _poleChoice is null || (_allowNoPole && _poleChoice.SelectedIndex == 0) ? null : (string)_poleChoice.SelectedItem!;
     public string? Sid { get; private set; }
     public byte[]? SigningKey { get; private set; }
     public RecoveryPublicKey? Recovery { get; private set; }
 
     protected override bool Accept()
     {
-        if (_existing is null && !_pole && ServiceName.Length == 0) throw new ArgumentException(T("Donnez un nom au service.", "Give the department a name."));
+        if (_existing is null && !_pole && ServiceName.Length == 0) throw new ArgumentException(_poleEntry ? T("Donnez un nom au pôle.", "Give the pole a name.") : T("Donnez un nom au service.", "Give the department a name."));
         Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         SigningKey = ServiceRules.VerifiedKey(_store, Sid, _fingerprint.Text);
         if (_recovery.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier .pub.json de sa clé de récupération.", "Choose the .pub.json file of their recovery key."));
         Recovery = RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim());
         return true;
     }
+}
+
+/// <summary>Pôle d'un service existant : un des pôles, ou aucun.</summary>
+internal sealed class PoleChoiceDialog : SimpleDialog
+{
+    private readonly ComboBox _choice = new() { Width = 360, DropDownStyle = ComboBoxStyle.DropDownList };
+
+    public PoleChoiceDialog(string service, IReadOnlyList<string> poles, string? current)
+        : base(T($"Pôle du service « {service} »", $"Pole of the \"{service}\" department"), T("Enregistrer", "Save"))
+    {
+        _choice.Items.Add(T("(aucun pôle : responsable des services)", "(no pole: departments manager)"));
+        foreach (var p in poles) _choice.Items.Add(p);
+        _choice.SelectedIndex = current is null ? 0 : Math.Max(0, poles.ToList().IndexOf(current) + 1);
+        AddRow(T("Pôle :", "Pole:"), _choice);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "Les dossiers du service seront récupérables par son responsable et par le responsable du pôle choisi (sans pôle : le responsable des services). Les agents ré-emballent les dossiers.",
+            "The department's folders will be recoverable by its manager and by the chosen pole's manager (no pole: the departments manager). The agents re-wrap the folders.") });
+    }
+
+    public string? Pole => _choice.SelectedIndex <= 0 ? null : (string)_choice.SelectedItem!;
+
+    protected override bool Accept() => true;
 }
 
 /// <summary>Clé de dernier recours : nouvelle clé publique, ou aucune.</summary>
