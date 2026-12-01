@@ -242,8 +242,11 @@ Menu de l'icône, tableau de bord, ou « Réglages… » > « Organisation », �
 services, le responsable de chaque service et ses membres, et son propre rôle.
 
 - **Responsable des services** : ajoute un service (« Ajouter un service… »), change son responsable
-  (« Changer de responsable… »), transmet son propre rôle (« Transmettre mon rôle… ») et règle la clé de dernier
-  recours. Pour désigner un responsable de service, il lui faut son empreinte, lue de vive voix, et le fichier
+  (« Changer de responsable… »), transmet son propre rôle (« Transmettre le rôle de responsable des services… », dans la
+  carte « Responsable des services ») et règle la clé de dernier recours depuis sa carte : « Créer la clé de dernier
+  recours… » (en présence de la personne de la direction qui la détiendra) ou « Ajouter une clé déjà créée… » tant
+  qu'il n'y en a pas, puis « Remplacer… » ou « Retirer… ». Une fois la clé enregistrée, la même carte propose
+  « Utiliser la clé de dernier recours… » à la personne qui la détient. Pour désigner un responsable de service, il lui faut son empreinte, lue de vive voix, et le fichier
   `.pub.json` de sa clé de récupération.
 - **Pôles** (section « Pôles », 0.15.0) : le responsable des services crée des pôles (« Ajouter un pôle… ») avec leur
   responsable (cadre de pôle), et rattache chaque service à un pôle (« Services » > « Pôle… »). Le **responsable de
@@ -268,7 +271,7 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   devient responsable des services. L'empreinte de la liste s'affiche ensuite dans « Général », pour l'installation
   des postes.
 - **À titre provisoire** : un responsable de service peut créer la liste pour démarrer avec ses propres services,
-  puis transmettre le rôle plus tard (« Transmettre mon rôle… ») à la personne prévue. Cochez « À titre provisoire »
+  puis transmettre le rôle plus tard (« Transmettre le rôle de responsable des services… ») à la personne prévue. Cochez « À titre provisoire »
   et cliquez sur « Créer la clé provisoire… » : cette clé est réservée à ce rôle. Votre propre clé de responsable de
   service se crée ensuite, à l'ajout de votre service (« Ajouter un service… » > « Créer ma clé… »). L'empreinte de la liste
   ne change pas avec la passation. Après la passation, les agents ré-emballent les dossiers ; détruisez alors la clé

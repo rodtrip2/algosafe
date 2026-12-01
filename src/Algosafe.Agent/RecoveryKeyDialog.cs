@@ -12,7 +12,8 @@ internal sealed class RecoveryKeyDialog : SimpleDialog
     private readonly TextBox _name = new() { Width = 360 };
     private readonly TextBox _folder = new() { Width = 360 };
 
-    private RecoveryKeyDialog(string defaultName) : base(T("Créer ma clé de récupération", "Create my recovery key"), T("Créer", "Create"))
+    private RecoveryKeyDialog(string defaultName, bool lastResort)
+        : base(lastResort ? T("Créer la clé de dernier recours", "Create the last-resort key") : T("Créer ma clé de récupération", "Create my recovery key"), T("Créer", "Create"))
     {
         _name.Text = defaultName.Contains('\\') ? defaultName[(defaultName.LastIndexOf('\\') + 1)..] : defaultName;
         _folder.Text = DriveInfo.GetDrives().FirstOrDefault(d => d.DriveType == DriveType.Removable && d.IsReady)?.RootDirectory.FullName is { } usb
@@ -20,7 +21,12 @@ internal sealed class RecoveryKeyDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
-            Text = T("Votre clé de récupération permet d'ouvrir les dossiers dont vous êtes responsable si leurs membres ne le peuvent plus. " +
+            Text = lastResort
+                ? T("La clé de dernier recours est détenue par la direction et ouvre aussi les dossiers personnels. Créez-la en présence de la personne qui la détiendra : " +
+                    "enregistrez-la sur sa clé USB et laissez-la seule recopier le code papier. Ne gardez aucune copie sur ce poste.",
+                    "The last-resort key is held by management and also opens personal folders. Create it with the person who will hold it: " +
+                    "save it on their USB drive and let them alone write down the paper code. Keep no copy on this PC.")
+                : T("Votre clé de récupération permet d'ouvrir les dossiers dont vous êtes responsable si leurs membres ne le peuvent plus. " +
                      "Deux fichiers sont créés : .pub.json (à donner au responsable des services) et .prive.json (à garder, inutilisable sans le code). " +
                      "Enregistrez-les sur une clé USB que vous rangez sous clé.",
                      "Your recovery key lets you open the folders you are responsible for if their members no longer can. " +
@@ -50,9 +56,9 @@ internal sealed class RecoveryKeyDialog : SimpleDialog
     }
 
     /// <summary>Crée la clé, affiche son code papier ; renvoie le chemin du .pub.json, ou null si annulé.</summary>
-    public static string? Run(IWin32Window owner, string defaultName)
+    public static string? Run(IWin32Window owner, string defaultName, bool lastResort = false)
     {
-        using var dlg = new RecoveryKeyDialog(defaultName);
+        using var dlg = new RecoveryKeyDialog(defaultName, lastResort);
         if (dlg.ShowDialog(owner) != DialogResult.OK || dlg._code is null) return null;
         using (var show = new PaperCodeDialog(dlg._code, dlg.PublicPath!)) show.ShowDialog(owner);
         return dlg.PublicPath;

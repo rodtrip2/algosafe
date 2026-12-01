@@ -238,7 +238,10 @@ Icon menu, dashboard, or "Settings…" > "Organisation", "Departments and manage
 department's manager and members, and their own role.
 
 - **Departments manager**: adds a department ("Add a department…"), changes its manager ("Change manager…"),
-  hands over their own role ("Hand over my role…") and sets the last-resort key. To appoint a department manager,
+  hands over their own role ("Hand over the departments manager role…", in the "Departments manager" card) and
+  sets the last-resort key from its card: "Create the last-resort key…" (with the management person who will hold it)
+  or "Add an existing key…" while there is none, then "Replace…" or "Remove…". Once the key is saved, the same card
+  offers "Use the last-resort key…" to the person who holds it. To appoint a department manager,
   they need that person's fingerprint, read aloud, and the `.pub.json` file of their recovery key.
 - **Poles** ("Poles" section, 0.15.0): the departments manager creates poles ("Add a pole…") with their manager,
   and attaches each department to a pole ("Departments" > "Pole…"). The **pole manager** adds departments to their
@@ -262,7 +265,7 @@ department's manager and members, and their own role.
 - If the share has no department list yet, the window offers to create it: the person who creates it becomes
   the departments manager. The list fingerprint is then shown under "General", for installing the PCs.
 - **Provisionally**: a department manager can create the list to start with their own departments, then hand the
-  role over later ("Hand over my role…") to the intended person. Tick "Provisionally" and create a recovery key
+  role over later ("Hand over the departments manager role…") to the intended person. Tick "Provisionally" and create a recovery key
   reserved for this role ("Create the provisional key…"). Your own department manager key is created afterwards,
   when adding your department ("Add a department…" > "Create my key…"). The list fingerprint does not change with the
   handover. After the handover, the agents re-wrap the folders; then destroy the provisional key (`.prive.json` and
