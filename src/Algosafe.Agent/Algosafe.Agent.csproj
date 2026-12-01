@@ -22,9 +22,9 @@
     <PackageReference Include="System.DirectoryServices" Version="10.0.13" />
   </ItemGroup>
 
-  <!-- Clé publique de publication de l'éditeur, épinglée dans l'agent (fichier ajouté au dépôt par l'éditeur). -->
-  <ItemGroup Condition="Exists('publication.pub.json')">
-    <EmbeddedResource Include="publication.pub.json" LogicalName="publication.pub.json" />
+  <!-- Clés de sécurité de l'éditeur (YubiKey, WebAuthn), épinglées dans l'agent : signature des versions publiées. -->
+  <ItemGroup>
+    <EmbeddedResource Include="editeur-webauthn.json" LogicalName="editeur-webauthn.json" />
   </ItemGroup>
 
   <ItemGroup>

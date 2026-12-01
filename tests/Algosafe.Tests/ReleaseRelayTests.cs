@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Algosafe.Core.Signing;
 using Algosafe.Core.Updates;
@@ -107,52 +108,127 @@ public class ReleaseRelayTests
         Assert.Null(await ReleaseRelay.CheckAsync(Release("brouillon"), new Version(0, 2, 0), Download));
     }
 
-    private static string DownloadedRelease(bool tampered = false)
+    // ---------- Signature de l'éditeur avec sa clé de sécurité (WebAuthn) ----------
+
+    private const string RpId = "signature.example";
+
+    /// <summary>Clé de sécurité simulée : produit une assertion WebAuthn comme le navigateur et la YubiKey.</summary>
+    private sealed class FakeSecurityKey : IDisposable
     {
-        var dir = TestData.TempDir();
-        foreach (var (url, bytes) in Server) File.WriteAllBytes(Path.Combine(dir, url[(url.LastIndexOf('/') + 1)..]), bytes);
-        if (tampered) File.WriteAllText(Path.Combine(dir, "algosafe-agent.exe"), "BB\n");
-        return dir;
+        public readonly ECDsa Key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public readonly byte[] CredentialId = RandomNumberGenerator.GetBytes(64);
+        public EditorKey Pinned(string name) => new(name, CredentialId, Key.ExportSubjectPublicKeyInfo());
+
+        public byte[] Sign(byte[] rawManifest, string version, string origin = "https://" + RpId, string rpId = RpId, byte flags = 0x05,
+            byte[]? challenge = null, string type = "webauthn.get")
+        {
+            var auth = new byte[37];
+            SHA256.HashData(Encoding.UTF8.GetBytes(rpId)).CopyTo(auth, 0);
+            auth[32] = flags;
+            auth[36] = 7; // compteur
+            var clientData = Encoding.UTF8.GetBytes($$"""{"type":"{{type}}","challenge":"{{Base64Url.Encode(challenge ?? EditorSignature.Challenge(rawManifest))}}","origin":"{{origin}}","crossOrigin":false}""");
+            var signed = auth.Concat(SHA256.HashData(clientData)).ToArray();
+            var sig = Key.SignData(signed, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            return new EditorSignature(version, CredentialId, auth, clientData, sig).ToJson();
+        }
+
+        public void Dispose() => Key.Dispose();
+    }
+
+    private static EditorKeys Keys(params EditorKey[] keys) => new(RpId, "https://" + RpId, keys);
+
+    [Fact]
+    public void PinnedKeysFileIsReadAndEmptyMeansNotRequired()
+    {
+        using var yubi = new FakeSecurityKey();
+        Assert.Null(EditorKeys.Parse("""{"rpId":"signature.example","origin":"https://signature.example","keys":[]}"""u8));
+        var json = $$"""{"rpId":"signature.example","origin":"https://signature.example","keys":[{"name":"YubiKey principale","credentialId":"{{Base64Url.Encode(yubi.CredentialId)}}","publicKey":"{{Convert.ToBase64String(yubi.Key.ExportSubjectPublicKeyInfo())}}"}]}""";
+        var keys = EditorKeys.Parse(Encoding.UTF8.GetBytes(json))!;
+        Assert.Equal("YubiKey principale", Assert.Single(keys.Keys).Name);
+        Assert.Throws<InvalidDataException>(() => EditorKeys.Parse("""{"rpId":"signature.example","origin":"https://autre.example","keys":[]}"""u8));
+        // Le fichier épinglé dans l'agent est lisible (sans clé tant que l'éditeur n'a pas enregistré ses YubiKeys).
+        var shipped = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Algosafe.Agent", EditorKeys.FileName);
+        if (File.Exists(shipped)) EditorKeys.Parse(File.ReadAllBytes(shipped));
     }
 
     [Fact]
-    public async Task WithThePublisherKeyPinnedBothSignaturesAreRequired()
+    public void EditorSignatureIsVerifiedFieldByField()
     {
-        using var editor = SigningKey.Generate();
+        using var yubi = new FakeSecurityKey();
+        using var backup = new FakeSecurityKey();
+        using var stranger = new FakeSecurityKey();
+        var keys = Keys(yubi.Pinned("principale"), backup.Pinned("secours"));
+        var raw = Encoding.UTF8.GetBytes(CiManifest);
+        string? Problem(byte[] sig, byte[]? manifest = null) => EditorSignature.Problem(keys, manifest ?? raw, EditorSignature.Parse(sig));
+
+        Assert.Null(Problem(yubi.Sign(raw, "0.3.0")));
+        Assert.Null(Problem(backup.Sign(raw, "0.3.0"))); // clé de secours
+        Assert.NotNull(Problem(stranger.Sign(raw, "0.3.0"))); // clé non épinglée
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.1"))); // autre numéro
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", origin: "https://piege.example"))); // autre page
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", rpId: "piege.example")));
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", flags: 0x01))); // sans code PIN
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", flags: 0x04))); // sans toucher
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", type: "webauthn.create")));
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0", challenge: new byte[32])));
+        // Manifeste modifié après la signature (un octet suffit).
+        var changed = Encoding.UTF8.GetBytes(CiManifest.Replace("Algosafe 0.3.0", "Algosafe 0.3.0 "));
+        Assert.NotNull(Problem(yubi.Sign(raw, "0.3.0"), changed));
+        // Signature altérée.
+        var sig = EditorSignature.Parse(yubi.Sign(raw, "0.3.0"));
+        sig.Signature[^1] ^= 1;
+        Assert.NotNull(EditorSignature.Problem(keys, raw, sig));
+    }
+
+    [Fact]
+    public async Task WithEditorKeysPinnedTheYubiKeySignatureIsRequired()
+    {
+        using var yubi = new FakeSecurityKey();
         using var installer = SigningKey.Generate();
+        var keys = Keys(yubi.Pinned("principale"));
         var release = Release();
-        // Manifeste de la CI non signé : refusé dès que la clé de l'éditeur est intégrée à l'agent.
-        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), Download, editor.PublicKey));
+        // Version publiée par la CI, pas encore signée : pas une erreur, en attente.
+        await Assert.ThrowsAsync<ReleaseRelay.AwaitingEditorSignatureException>(() => ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), Download, keys));
+        Assert.Null(await ReleaseRelay.CheckAsync(release, new Version(0, 3, 0), Download, keys)); // déjà installée : rien à attendre
 
-        // L'éditeur ne signe pas une version dont un fichier ne correspond pas au manifeste.
-        Assert.Throws<InvalidDataException>(() => ReleaseRelay.SignPublished(DownloadedRelease(tampered: true), editor));
-        // Une seule commande sur son poste : téléchargement de la version, vérification, signature (puis envoi sur GitHub).
-        var dir = Path.Combine(TestData.TempDir(), "v0.3.0");
-        await ReleaseRelay.DownloadForSigning(release, dir, Download);
-        ReleaseRelay.SignPublished(dir, editor);
-        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.DownloadForSigning(Release("v0.4.0"), TestData.TempDir(), Download));
-        var signedServer = new Dictionary<string, byte[]>(Server) { ["https://example.invalid/manifeste.json"] = File.ReadAllBytes(Path.Combine(dir, "manifeste.json")) };
+        var signedServer = new Dictionary<string, byte[]>(Server) { ["https://example.invalid/signature-editeur.json"] = yubi.Sign(Server["https://example.invalid/manifeste.json"], "0.3.0") };
         Task<byte[]> SignedDownload(Uri u) => Task.FromResult(signedServer[u.ToString()]);
-        var manifest = await ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), SignedDownload, editor.PublicKey);
+        var signedRelease = ReleaseRelay.Parse("""
+            {"tag_name":"v0.3.0","body":"","assets":[
+              {"name":"manifeste.json","browser_download_url":"https://example.invalid/manifeste.json"},
+              {"name":"signature-editeur.json","browser_download_url":"https://example.invalid/signature-editeur.json"},
+              {"name":"algosafe.exe","browser_download_url":"https://example.invalid/algosafe.exe"},
+              {"name":"algosafe-agent.exe","browser_download_url":"https://example.invalid/algosafe-agent.exe"}]}
+            """);
+        var manifest = await ReleaseRelay.CheckAsync(signedRelease, new Version(0, 2, 0), SignedDownload, keys);
         Assert.NotNull(manifest);
-        // Une autre clé que celle de l'éditeur ne suffit pas.
-        using var other = SigningKey.Generate();
-        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(release, new Version(0, 2, 0), SignedDownload, other.PublicKey));
+        Assert.NotNull(await ReleaseRelay.CheckAsync(signedRelease, new Version(0, 2, 0), SignedDownload)); // agent sans clés de l'éditeur : comme avant
+        // Signée par une clé qui n'est pas épinglée : refusée.
+        using var other = new FakeSecurityKey();
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseRelay.CheckAsync(signedRelease, new Version(0, 2, 0), SignedDownload, Keys(other.Pinned("x"))));
 
-        // L'installateur valide : sa signature s'ajoute, le manifeste de l'éditeur est déposé à côté.
-        var staged = await ReleaseRelay.DownloadAsync(release, manifest!, TestData.TempDir(), SignedDownload);
-        Func<byte[], bool> trusted = k => k.AsSpan().SequenceEqual(installer.PublicKey) || k.AsSpan().SequenceEqual(editor.PublicKey);
+        // L'installateur valide : manifeste de la CI et signature de l'éditeur déposés à côté de son manifeste.
+        var staged = await ReleaseRelay.DownloadAsync(signedRelease, manifest!, TestData.TempDir(), SignedDownload);
+        Func<byte[], bool> trusted = k => k.AsSpan().SequenceEqual(installer.PublicKey);
         var endorsed = ReleaseRelay.Endorse(manifest!, installer, "Installateur fictif");
+        Assert.Throws<InvalidDataException>(() => ReleaseRelay.Deploy(staged, endorsed, trusted, TestData.TempDir(), keys)); // sans preuve
+        var proof = await ReleaseRelay.DownloadEditorProof(signedRelease, SignedDownload);
 
-        var withoutEditor = TestData.TempDir();
-        ReleaseRelay.Deploy(staged, endorsed, trusted, withoutEditor);
-        Assert.Null(Updater.Check(withoutEditor, trusted, new Version(0, 2, 0), requirePublisher: editor.PublicKey));
-        Assert.NotNull(Updater.Check(withoutEditor, trusted, new Version(0, 2, 0))); // agent sans clé de l'éditeur : comme avant
+        var withoutProof = TestData.TempDir();
+        ReleaseRelay.Deploy(staged, endorsed, trusted, withoutProof);
+        Assert.Null(Updater.Check(withoutProof, trusted, new Version(0, 2, 0), editor: keys));
+        Assert.NotNull(Updater.Check(withoutProof, trusted, new Version(0, 2, 0))); // agent sans clés de l'éditeur : comme avant
 
-        var withEditor = TestData.TempDir();
-        ReleaseRelay.Deploy(staged, endorsed, trusted, withEditor, manifest);
-        var m = Updater.Check(withEditor, trusted, new Version(0, 2, 0), requirePublisher: editor.PublicKey);
+        var withProof = TestData.TempDir();
+        ReleaseRelay.Deploy(staged, endorsed, trusted, withProof, keys, proof);
+        var m = Updater.Check(withProof, trusted, new Version(0, 2, 0), editor: keys);
         Assert.NotNull(m);
         Assert.Contains("Installateur fictif", m!.Notes);
+
+        // Signature de l'éditeur d'une autre version déposée à côté : refusée.
+        var otherRaw = Encoding.UTF8.GetBytes(CiManifest.Replace("0.3.0", "0.3.1"));
+        File.WriteAllBytes(Path.Combine(withProof, "0.3.0", EditorSignature.CiManifestFile), otherRaw);
+        File.WriteAllBytes(Path.Combine(withProof, "0.3.0", EditorSignature.FileName), yubi.Sign(otherRaw, "0.3.1"));
+        Assert.Null(Updater.Check(withProof, trusted, new Version(0, 2, 0), editor: keys));
     }
 }

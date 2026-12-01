@@ -7,14 +7,14 @@ namespace Algosafe.Agent;
 
 /// <summary>
 /// Mises à jour automatiques : toutes les heures, l'agent lit le dossier des mises à jour sur le partage
-/// (par défaut « algosafe\mises-a-jour » à côté des dossiers), vérifie la signature (clé de publication épinglée, ou
-/// clé d'un installateur des réglages du parc épinglés, qui a validé une version publiée sur GitHub), refuse tout
-/// retour en arrière, copie et vérifie les fichiers, les installe à côté de lui et redémarre.
+/// (par défaut « algosafe\mises-a-jour » à côté des dossiers), vérifie la signature (clé d'un installateur des réglages
+/// du parc épinglés, qui a validé une version publiée sur GitHub, et signature de l'éditeur par sa clé de sécurité si ses
+/// clés sont épinglées dans l'agent), refuse tout retour en arrière, copie et vérifie les fichiers, les installe à côté de lui et redémarre.
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
     private readonly string _updatesDir;
-    private readonly byte[]? _publisherKey;
+    private readonly EditorKeys? _editor;
     private readonly AgentConfig _config;
     private readonly Action<string> _log;
     private readonly Action<UpdateManifest> _installed;
@@ -29,7 +29,7 @@ internal sealed class UpdateService : IDisposable
         _log = msg => log("[Mises à jour] " + msg);
         _installed = installed;
         _config = config;
-        _publisherKey = PinnedKey(config);
+        _editor = Editor;
         var firstShare = config.Folders.FirstOrDefault()?.SharePath;
         _updatesDir = config.Updates
             ?? (firstShare is null ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(firstShare))!, "algosafe", "mises-a-jour"));
@@ -39,13 +39,12 @@ internal sealed class UpdateService : IDisposable
     public string UpdatesDir => _updatesDir;
 
     /// <summary>
-    /// Clés admises pour signer une version : l'éditeur (si sa clé est intégrée) et les installateurs des réglages du parc
-    /// épinglés sur ce poste, qui valident les versions publiées sur GitHub.
+    /// Clés admises pour signer une version : les installateurs des réglages du parc épinglés sur ce poste, qui valident
+    /// les versions publiées sur GitHub. La signature de l'éditeur s'y ajoute (<see cref="Editor"/>).
     /// </summary>
     public Func<byte[], bool> Trusted()
     {
         var keys = new List<byte[]>();
-        if (_publisherKey is not null) keys.Add(_publisherKey);
         try
         {
             if (FleetService.Load(_config)?.Current is { } fleet) keys.AddRange(fleet.Installers.Select(i => i.SigningKey));
@@ -70,17 +69,20 @@ internal sealed class UpdateService : IDisposable
         }
     }
 
-    /// <summary>Clé intégrée à la compilation (publication.pub.json), sinon PublisherKey dans agent.json (déploiement).</summary>
-    internal static byte[]? PinnedKey(AgentConfig config)
+    /// <summary>
+    /// Clés de sécurité de l'éditeur (YubiKey) épinglées à la compilation (editeur-webauthn.json) ; null tant qu'aucune
+    /// n'y figure. Une version qui change ces clés doit elle-même être signée par une clé encore épinglée.
+    /// </summary>
+    internal static EditorKeys? Editor => _editorKeys.Value;
+
+    private static readonly Lazy<EditorKeys?> _editorKeys = new(() =>
     {
-        using var s = typeof(UpdateService).Assembly.GetManifestResourceStream("publication.pub.json");
-        if (s is not null)
-        {
-            var pub = JsonSerializer.Deserialize<PublisherPublicKey>(s, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            if (pub?.PublicKey is { Length: > 0 } k) return k;
-        }
-        return string.IsNullOrWhiteSpace(config.PublisherKey) ? null : Convert.FromBase64String(config.PublisherKey);
-    }
+        using var s = typeof(UpdateService).Assembly.GetManifestResourceStream(EditorKeys.FileName);
+        if (s is null) return null;
+        using var m = new MemoryStream();
+        s.CopyTo(m);
+        return EditorKeys.Parse(m.ToArray());
+    });
 
     /// <summary>
     /// Regarde le dossier des mises à jour du partage et installe une version plus récente signée. Renvoie une phrase
@@ -97,7 +99,7 @@ internal sealed class UpdateService : IDisposable
             if (!Directory.Exists(_updatesDir)) return MissingUpdatesDir();
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
             string? refused = null;
-            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _publisherKey);
+            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _editor);
             if (manifest is null)
                 return refused is not null
                     ? T("Partage : ", "Share: ") + refused

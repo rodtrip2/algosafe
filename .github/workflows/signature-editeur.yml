@@ -1,0 +1,73 @@
+name: Joindre la signature de l'éditeur
+
+# Lancé par la page de signature (https://signature.ricart-hamon.com) avec un jeton GitHub limité à « Actions » :
+# l'éditeur a signé le manifeste de la version avec sa YubiKey ; ce workflow vérifie la signature contre les clés
+# épinglées (src/Algosafe.Agent/editeur-webauthn.json) puis joint signature-editeur.json à la version.
+# Les agents revérifient tout : ce contrôle évite seulement de joindre une signature inutilisable.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version (vX.Y.Z)"
+        required: true
+      signature:
+        description: "Contenu de signature-editeur.json (produit par la page de signature)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  joindre:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: src/Algosafe.Agent/editeur-webauthn.json
+          sparse-checkout-cone-mode: false
+      - name: Vérifier et joindre
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SIGNATURE: ${{ inputs.signature }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "Étiquette invalide."
+          b64url() { local s; s=$(tr -- '-_' '+/'); while (( ${#s} % 4 )); do s="$s="; done; printf '%s' "$s" | base64 -d; }
+          mkdir v && cd v
+          printf '%s' "$SIGNATURE" > signature-editeur.json
+          jq -e '.format == 1' signature-editeur.json > /dev/null || fail "Signature illisible ou format inconnu."
+          gh release download "$TAG" --pattern manifeste.json
+          version=$(jq -r .version manifeste.json)
+          [ "v$version" = "$TAG" ] || fail "Le manifeste annonce $version, pas $TAG."
+          [ "$(jq -r .version signature-editeur.json)" = "$version" ] || fail "La signature porte un autre numéro de version."
+
+          keys=../src/Algosafe.Agent/editeur-webauthn.json
+          rpid=$(jq -r .rpId "$keys"); origin=$(jq -r .origin "$keys")
+          cred=$(jq -r .credentialId signature-editeur.json)
+          pub=$(jq -r --arg c "$cred" '.keys[] | select(.credentialId == $c) | .publicKey' "$keys")
+          [ -n "$pub" ] || fail "Clé de sécurité non épinglée dans editeur-webauthn.json."
+          { echo "-----BEGIN PUBLIC KEY-----"; printf '%s\n' "$pub" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > cle.pem
+
+          jq -r .clientDataJSON signature-editeur.json | b64url > client.json
+          jq -r .authenticatorData signature-editeur.json | b64url > auth.bin
+          jq -r .signature signature-editeur.json | b64url > sig.der
+          [ "$(jq -r .type client.json)" = "webauthn.get" ] || fail "Type inattendu."
+          [ "$(jq -r .origin client.json)" = "$origin" ] || fail "Signature faite depuis une autre page."
+          [ "$(jq -r '.crossOrigin // false' client.json)" = "false" ] || fail "Signature faite depuis une page intégrée."
+          expected=$( { printf 'ALGS-mise-a-jour-webauthn-v1\0'; cat manifeste.json; } | openssl dgst -sha256 -binary | base64 -w0 | tr '+/' '-_' | tr -d '=')
+          [ "$(jq -r .challenge client.json)" = "$expected" ] || fail "La signature porte sur un autre manifeste."
+          [ "$(head -c 32 auth.bin | od -An -tx1 | tr -d ' \n')" = "$(printf '%s' "$rpid" | openssl dgst -sha256 -binary | od -An -tx1 | tr -d ' \n')" ] || fail "Signature faite pour un autre site."
+          flags=$(( 0x$(dd if=auth.bin bs=1 skip=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n') ))
+          (( flags & 1 )) || fail "Clé non touchée."
+          (( flags & 4 )) || fail "Code PIN de la clé non vérifié."
+          { cat auth.bin; openssl dgst -sha256 -binary client.json; } > signe.bin
+          openssl dgst -sha256 -verify cle.pem -signature sig.der signe.bin || fail "Signature invalide."
+
+          gh release upload "$TAG" signature-editeur.json --clobber
+          echo "Signature de l'éditeur jointe à la version $TAG."

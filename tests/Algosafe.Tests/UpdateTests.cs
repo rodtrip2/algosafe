@@ -1,12 +1,10 @@
+using Algosafe.Core.Signing;
 using Algosafe.Core.Updates;
 
 namespace Algosafe.Tests;
 
 public class UpdateTests
 {
-    private const string Phrase = "phrase secrète d'essai";
-
-    private static (PublisherPublicKey Pub, PublisherPrivateFile Priv) Key() => Publisher.Generate("Éditeur", Phrase, TestData.FastArgon);
 
     private static string[] Files(string dir, string content)
     {
@@ -18,11 +16,10 @@ public class UpdateTests
     [Fact]
     public void PublishedVersionIsVerifiedStagedAndInstalled()
     {
-        var (pub, priv) = Key();
+        using var pub = SigningKey.Generate();
         var updates = TestData.TempDir();
         var src = TestData.TempDir();
-        using (var key = Publisher.Open(priv, Phrase))
-            Publisher.Publish(updates, "0.3.0", Files(src, "nouvel agent"), "Corrections", key);
+        Publisher.Publish(updates, "0.3.0", Files(src, "nouvel agent"), "Corrections", pub);
 
         var m = Updater.Check(updates, pub.PublicKey, new Version(0, 2, 0));
         Assert.NotNull(m);
@@ -37,16 +34,12 @@ public class UpdateTests
     }
 
     [Fact]
-    public void WrongPassphraseOrForeignKeyIsRefused()
+    public void ForeignKeyIsRefused()
     {
-        var (pub, priv) = Key();
-        Assert.Throws<UnauthorizedAccessException>(() => Publisher.Open(priv, "mauvaise phrase secrète"));
-        Assert.Throws<ArgumentException>(() => Publisher.Generate("x", "court"));
-
-        var (otherPub, otherPriv) = Key();
+        using var pub = SigningKey.Generate();
+        using var otherPub = SigningKey.Generate();
         var updates = TestData.TempDir();
-        using (var key = Publisher.Open(otherPriv, Phrase))
-            Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "agent pirate"), "", key);
+        Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "agent pirate"), "", otherPub);
         var log = new List<string>();
         Assert.Null(Updater.Check(updates, pub.PublicKey, new Version(0, 2), log.Add));
         Assert.Contains(log, l => l.Contains("signataire inconnu"));
@@ -56,10 +49,9 @@ public class UpdateTests
     [Fact]
     public void TamperedFileOrManifestIsRefused()
     {
-        var (pub, priv) = Key();
+        using var pub = SigningKey.Generate();
         var updates = TestData.TempDir();
-        using (var key = Publisher.Open(priv, Phrase))
-            Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "agent"), "", key);
+        Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "agent"), "", pub);
 
         // Fichier remplacé sur le partage après publication.
         File.WriteAllText(Path.Combine(updates, "0.3.0", "algosafe-agent.exe"), "agent modifié");
@@ -76,9 +68,8 @@ public class UpdateTests
     [Fact]
     public void OlderOrSameVersionCannotBePublishedAgain()
     {
-        var (_, priv) = Key();
+        using var key = SigningKey.Generate();
         var updates = TestData.TempDir();
-        using var key = Publisher.Open(priv, Phrase);
         Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "a"), "", key);
         Assert.Throws<InvalidOperationException>(() => Publisher.Publish(updates, "0.2.9", Files(TestData.TempDir(), "b"), "", key));
     }

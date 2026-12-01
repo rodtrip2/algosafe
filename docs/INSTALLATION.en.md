@@ -235,20 +235,12 @@ Once a day (and from the menu "Check for updates"), the agent checks this page:
 A version lower than or equal to the installed one is always refused. No data is sent to GitHub: the agent
 only reads the public releases page.
 
-### Versions signed by the publisher (optional)
+### Versions signed by the publisher
 
-On the publisher's PC only (never in the CI):
-
-```
-algosafe publication cle --nom "Publisher" --sortie E:\publishing-key
-```
-
-`publication.pub.json` is added to the repository in `src/Algosafe.Agent/` before compiling; agents compiled
-afterwards also accept versions signed with this key:
-
-```
-algosafe publier \\server\share\algosafe\mises-a-jour --version 0.3.0 --cle E:\publishing-key\publication.prive.json --notes "…" algosafe.exe algosafe-agent.exe
-```
+As soon as the publisher's security keys are pinned in the agent (`src/Algosafe.Agent/editeur-webauthn.json`), a
+version published on GitHub is offered only once the publisher has signed it with their YubiKey on the signing page.
+Until then, the agent says "published but not signed by the publisher yet": nothing to do, it will be offered
+afterwards. The installer who approves it puts the publisher's signature on the share with the version.
 
 Every hour, each agent checks the `algosafe\mises-a-jour` folder, installs the new version in
 `%LOCALAPPDATA%\Algosafe\programme` and restarts.
