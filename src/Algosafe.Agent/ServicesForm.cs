@@ -313,14 +313,17 @@ internal sealed class ServicesForm : SectionForm
         Sign(T($"{People.Name(dlg.Sid!)} est maintenant responsable des services.", $"{People.Name(dlg.Sid!)} is now the departments manager."),
             l => ServiceRules.ChangePole(l, dlg.Sid!, dlg.SigningKey!, dlg.Recovery!), "general");
         if (oldKey is null || Listing?.PoleSid != dlg.Sid || oldKey.PublicKey.AsSpan().SequenceEqual(dlg.Recovery!.PublicKey)) return;
-        bool stillUsed = Listing!.Services.Any(s => s.CadreRecovery.PublicKey.AsSpan().SequenceEqual(oldKey.PublicKey));
+        // Clé encore utilisée par un service ou un pôle (ex. cadre de pôle qui transmet le rôle de responsable des services
+        // mais reste responsable de son pôle) : à garder.
+        bool stillUsed = Listing!.Services.Any(s => s.CadreRecovery.PublicKey.AsSpan().SequenceEqual(oldKey.PublicKey))
+                      || Listing.PoleList.Any(p => p.CadreRecovery.PublicKey.AsSpan().SequenceEqual(oldKey.PublicKey));
         MessageBox.Show(this, T($"Les agents des administrateurs de dossiers vont ré-emballer chaque dossier avec la clé de récupération de {People.Name(dlg.Sid!)} (une bulle le signale).\n\n" +
                 (stillUsed
-                    ? $"L'ancienne clé « {oldKey.Label} » reste celle d'un service : gardez-la."
+                    ? $"L'ancienne clé « {oldKey.Label} » reste celle d'un service ou d'un pôle : gardez-la."
                     : $"Ensuite, si l'ancienne clé « {oldKey.Label} » était provisoire, détruisez-la (fichier .prive.json et code papier) : elle ouvrirait encore les fichiers écrits avant la passation."),
                 $"The folder administrators' agents will re-wrap each folder with {People.Name(dlg.Sid!)}'s recovery key (a notification says so).\n\n" +
                 (stillUsed
-                    ? $"The former key \"{oldKey.Label}\" is still a department's key: keep it."
+                    ? $"The former key \"{oldKey.Label}\" is still a department's or a pole's key: keep it."
                     : $"Then, if the former key \"{oldKey.Label}\" was provisional, destroy it (.prive.json file and paper code): it would still open the files written before the handover.")),
             "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

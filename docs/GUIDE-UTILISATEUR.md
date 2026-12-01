@@ -271,7 +271,10 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   service se crée ensuite, à l'ajout de votre service (« Ajouter un service… » > « Créer ma clé… »). L'empreinte de la liste
   ne change pas avec la passation. Après la passation, les agents ré-emballent les dossiers ; détruisez alors la clé
   provisoire (`.prive.json` et code papier), qui ouvrirait encore les fichiers écrits avant. La clé de dernier
-  recours peut être ajoutée ensuite par le nouveau responsable des services.
+  recours peut être ajoutée ensuite par le nouveau responsable des services. La passation peut se répéter autant de
+  fois que nécessaire (par exemple : cadre de service → cadre de pôle → directeur des soins), toujours signée par le
+  responsable du moment. Si les services sont rattachés à un pôle dès le départ, la clé provisoire n'emballe aucun de
+  leurs dossiers. Une clé qui reste celle d'un service ou d'un pôle se garde après la passation.
 
 ## 3. Cadres : utiliser une clé de récupération
 
