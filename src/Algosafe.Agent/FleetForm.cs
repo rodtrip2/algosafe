@@ -532,17 +532,20 @@ internal sealed class InstallKitDialog : SimpleDialog
 {
     public const string ScriptName = "installer-algosafe.cmd";
     private readonly FleetDirectory _fleet;
-    private readonly Core.Services.ServiceDirectory? _services;
     private readonly TextBox _target = new() { Width = 420 };
+    private readonly CheckBox _includeServices = new() { AutoSize = true, Text = T("Inclure la liste des services : chaque poste l'épinglera sans demander son empreinte", "Include the department list: each PC will pin it without asking for its fingerprint") };
+    private readonly TextBox _servicesPath = new() { Width = 420 };
+    private readonly TextBox _servicesFingerprint = new() { Width = 420, CharacterCasing = CharacterCasing.Upper };
+    private readonly Label _servicesHelp = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+    private bool _servicesPinned;
+    /// <summary>Liste retenue à la création, vérifiée sur ce poste (null : non incluse).</summary>
+    private Core.Services.ServiceDirectory? _services;
     private readonly CheckBox _desktop = new() { AutoSize = true, Text = T("Icône Algosafe sur le Bureau des postes", "Algosafe icon on the PCs' Desktop") };
 
     public InstallKitDialog(AgentConfig config, FleetDirectory fleet, string target)
         : base(T("Programme d'installation des postes", "Installation program for the PCs"), T("Créer", "Create"))
     {
         _fleet = fleet;
-        if (config.Folders.FirstOrDefault()?.SharePath is { } share)
-            try { _services = ShareLayout.Services(config, share); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
@@ -565,13 +568,99 @@ internal sealed class InstallKitDialog : SimpleDialog
         };
         AddRow(T("Dossier :", "Folder:"), _target, browse);
         AddFull(_desktop);
-        AddFull(new Label
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = T("Réglages du parc : ", "Fleet settings: ") + UncPath(fleet.Path) });
+
+        // Liste des services : son empreinte vient de CE poste (liste déjà épinglée, ou empreinte saisie et vérifiée ici),
+        // jamais de ce que les postes trouveront sur le partage.
+        AddFull(_includeServices);
+        var browseServices = new Button { Text = T("Parcourir…", "Browse…"), AutoSize = true };
+        browseServices.Click += (_, _) =>
         {
-            AutoSize = true, MaximumSize = new Size(560, 0),
-            Text = (T("Réglages du parc : ", "Fleet settings: ") + UncPath(fleet.Path)) + "\n" +
-                   (_services is null ? T("Liste des services : aucune (non incluse).", "Department list: none (not included).")
-                                      : T("Liste des services : ", "Department list: ") + UncPath(_services.Path)),
-        });
+            using var f = new FolderBrowserDialog { Description = T("Dossier .algosafe-services de la liste des services", "Department list .algosafe-services folder"), UseDescriptionForTitle = true };
+            if (Directory.Exists(_servicesPath.Text)) f.InitialDirectory = _servicesPath.Text;
+            if (f.ShowDialog() == DialogResult.OK) { _servicesPath.Text = f.SelectedPath; RefreshServices(); }
+        };
+        AddRow(T("Liste :", "List:"), _servicesPath, browseServices);
+        AddRow(T("Empreinte :", "Fingerprint:"), _servicesFingerprint);
+        AddFull(_servicesHelp);
+        _servicesPath.Text = DefaultServicesPath(config, fleet.Path) ?? "";
+        _servicesPath.Leave += (_, _) => RefreshServices();
+        RefreshServices(initial: true);
+        _includeServices.CheckedChanged += (_, _) => UpdateServicesControls();
+    }
+
+    /// <summary>Emplacement proposé : celui réglé sur ce poste, sinon à côté du premier dossier, sinon à côté des réglages du parc.</summary>
+    internal static string? DefaultServicesPath(AgentConfig config, string fleetPath)
+    {
+        if (config.Services is { Length: > 0 } configured) return configured;
+        var candidates = new List<string>();
+        if (config.Folders.FirstOrDefault()?.SharePath is { } share) candidates.Add(ShareLayout.ServicesPath(config, share));
+        if (Path.GetDirectoryName(Path.GetFullPath(fleetPath).TrimEnd('\\', '/')) is { } parent) candidates.Add(Path.Combine(parent, Core.Services.ServiceDirectory.DefaultName));
+        try { return candidates.FirstOrDefault(Core.Services.ServiceDirectory.Exists) ?? candidates.FirstOrDefault(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return candidates.FirstOrDefault(); }
+    }
+
+    /// <summary>Relit l'emplacement : empreinte affichée si la liste est déjà épinglée ici, sinon à saisir.</summary>
+    private void RefreshServices(bool initial = false)
+    {
+        var path = _servicesPath.Text.Trim();
+        _servicesPinned = false;
+        bool exists = false;
+        try
+        {
+            exists = path.Length > 0 && Path.IsPathFullyQualified(path) && Core.Services.ServiceDirectory.Exists(path);
+            if (exists && Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default()))
+            {
+                var d = Core.Services.ServiceDirectory.LoadPinned(path, PinStore.Default());
+                _servicesFingerprint.Text = FleetFingerprintDialog.Format(Convert.ToHexString(d.Versions[0].Hash()));
+                _servicesPinned = true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            Program.Log($"[Programme d'installation] Liste des services illisible : {ex.Message}");
+            _servicesHelp.Text = T("Liste des services illisible ou différente de celle épinglée sur ce poste : ", "Department list unreadable or different from the one pinned on this PC: ") + ex.Message;
+            _servicesHelp.ForeColor = Color.DarkRed;
+            if (initial) _includeServices.Checked = false;
+            UpdateServicesControls(keepHelp: true);
+            return;
+        }
+        if (!_servicesPinned && _servicesFingerprint.ReadOnly) _servicesFingerprint.Text = "";
+        if (initial) _includeServices.Checked = exists;
+        _servicesHelp.ForeColor = SystemColors.ControlText;
+        _servicesHelp.Text = !exists
+            ? T("Aucune liste des services à cet emplacement. Sans elle, les postes ne connaîtront pas les responsables de récupération tant qu'on ne la leur aura pas donnée (« Réglages… »).",
+                "No department list at this location. Without it, the PCs will not know the recovery managers until it is given to them (\"Settings…\").")
+            : _servicesPinned
+                ? T("Empreinte de la liste déjà vérifiée sur ce poste. Vérifiez qu'elle commence comme celle donnée par le responsable des services.",
+                    "Fingerprint of the list already checked on this PC. Check that it starts like the one given by the departments manager.")
+                : T("Cette liste n'est pas encore vérifiée sur ce poste : saisissez l'empreinte donnée par le responsable des services (au moins 16 caractères). Elle est comparée à la liste avant d'être incluse.",
+                    "This list is not yet checked on this PC: enter the fingerprint given by the departments manager (at least 16 characters). It is compared with the list before being included.");
+        UpdateServicesControls(keepHelp: true);
+    }
+
+    private void UpdateServicesControls(bool keepHelp = false)
+    {
+        var on = _includeServices.Checked;
+        _servicesPath.Enabled = on;
+        _servicesFingerprint.Enabled = on;
+        _servicesFingerprint.ReadOnly = _servicesPinned;
+        _servicesHelp.Visible = on;
+        if (!keepHelp && on) RefreshServices();
+    }
+
+    /// <summary>Liste à inclure, vérifiée sur ce poste : déjà épinglée, ou épinglée ici avec l'empreinte saisie.</summary>
+    private Core.Services.ServiceDirectory? VerifiedServices()
+    {
+        if (!_includeServices.Checked) return null;
+        var path = _servicesPath.Text.Trim();
+        if (path.Length == 0 || !Path.IsPathFullyQualified(path) || !Core.Services.ServiceDirectory.Exists(path))
+            throw new ArgumentException(T("Aucune liste des services à cet emplacement : choisissez son dossier .algosafe-services, ou décochez « Inclure la liste des services ».",
+                "No department list at this location: choose its .algosafe-services folder, or untick \"Include the department list\"."));
+        if (Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default())) return Core.Services.ServiceDirectory.LoadPinned(path, PinStore.Default());
+        var d = Core.Services.ServiceDirectory.PinExplicit(path, PinStore.Default(), _servicesFingerprint.Text);
+        Program.Log("Liste des services épinglée sur ce poste (empreinte saisie à la création du programme d'installation).");
+        return d;
     }
 
     /// <summary>Résumé à afficher dans la fenêtre du parc.</summary>
@@ -581,6 +670,7 @@ internal sealed class InstallKitDialog : SimpleDialog
     {
         var target = _target.Text.Trim();
         if (target.Length == 0 || !Path.IsPathFullyQualified(target)) throw new ArgumentException(T("Choisissez un dossier.", "Choose a folder."));
+        _services = VerifiedServices();
         if (File.Exists(Path.Combine(target, ScriptName))
             && MessageBox.Show(this, T("Ce dossier contient déjà un programme d'installation. Le remplacer ?", "This folder already contains an installation program. Replace it?"),
                                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
@@ -591,7 +681,8 @@ internal sealed class InstallKitDialog : SimpleDialog
         if (withCli) File.Copy(cli, Path.Combine(target, Installer.CliExe), overwrite: true);
         else File.Delete(Path.Combine(target, Installer.CliExe)); // une ancienne version ne doit pas rester à côté
         File.WriteAllText(Path.Combine(target, ScriptName), Script(), new System.Text.UTF8Encoding(false));
-        Program.Log($"Programme d'installation des postes créé : {target} (agent {Program.Version}, parc {_fleet.Fingerprint[..16]}…).");
+        Program.Log($"Programme d'installation des postes créé : {target} (agent {Program.Version}, parc {_fleet.Fingerprint[..16]}…, " +
+                    (_services is null ? "sans liste des services)." : $"liste des services {Convert.ToHexString(_services.Versions[0].Hash())[..16]}…)."));
         Done = T($"Programme d'installation créé : {Path.Combine(target, ScriptName)}", $"Installation program created: {Path.Combine(target, ScriptName)}");
         MessageBox.Show(this, T($"Programme d'installation créé dans {target}.\n\nSur chaque poste, double-cliquez sur « {ScriptName} » (une seule fois par personne). " +
                                 "Pour une nouvelle version, inutile de le refaire : les postes suivent les versions que vous validez.",

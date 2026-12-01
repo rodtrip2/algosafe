@@ -165,8 +165,12 @@ dossier. Il peut y en avoir plusieurs.
    faire installer un programme sur les postes, ils ne sont donc jamais adoptés à la première ouverture.
    **Le plus simple** : dans « Gérer le parc… », **« Créer le programme d'installation des postes… »** ouvre directement le choix
    de l'emplacement (dossier du partage ou clé USB) et y enregistre l'agent de votre version et `installer-algosafe.cmd`,
-   qui contient déjà l'emplacement et l'empreinte du parc (et de la liste des services si votre poste en suit une ; un
-   lecteur réseau est remplacé par son chemin `\\serveur\partage`). Sur chaque poste, un double-clic sur ce script
+   qui contient déjà l'emplacement et l'empreinte du parc (un lecteur réseau est remplacé par son chemin
+   `\\serveur\partage`). La case **« Inclure la liste des services »** (cochée si une liste est trouvée à côté des
+   réglages du parc ou de vos dossiers) y ajoute aussi la liste des services et son empreinte, comme
+   `--services … --empreinte …` : chaque poste l'épingle sans rien demander. L'empreinte vient de **votre** poste : déjà
+   affichée si la liste y est vérifiée, sinon à saisir (donnée par le responsable des services) et comparée à la liste
+   avant d'être incluse ; les postes ne la lisent jamais sur le partage. Sur chaque poste, un double-clic sur ce script
    installe Algosafe sans droit administrateur ; le détail ne s'affiche qu'en cas d'échec (aussi dans
    `%TEMP%\algosafe-installation.txt`). Une fois par personne : les versions suivantes arrivent par les mises à jour
    validées. Il ne contient aucun secret, mais sur le partage le dossier ne doit être **modifiable que par les
