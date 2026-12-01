@@ -536,7 +536,7 @@ internal sealed partial class TrayApp : IDisposable
     private void AddFromExplorerCore(string raw)
     {
         var path = InstallKitDialog.UncPath(raw.Trim().Trim('"'));
-        _log($"Clic droit de l'Explorateur : {path}");
+        _log($"Clic droit de l'Explorateur : {FolderAgent.Names.Of(path)}");
         if (SameOrUnder(path, _config.Root) || SameOrUnder(path, AgentConfig.AppData))
         {
             MessageBox.Show(T("Ce dossier fait déjà partie d'Algosafe sur ce poste.", "This folder is already part of Algosafe on this PC."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -779,13 +779,7 @@ internal sealed partial class TrayApp : IDisposable
             folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
             var offline = new ToolStripMenuItem(T($"Disponible hors ligne ({a.Link.OfflineLabel})", $"Available offline ({a.Link.OfflineLabel})") + (_fleet.OfflineAllowed == false ? Imposed : ""))
                 { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
-            offline.Click += (_, _) =>
-            {
-                a.KeepOffline = offline.Checked;
-                SaveConfig();
-                _log($"[{a.Name}] Disponible hors ligne : {(offline.Checked ? "oui" : "non")}");
-                Task.Run(a.SyncNow);
-            };
+            offline.Click += (_, _) => SetKeepOffline(a, offline.Checked);
             var duration = new ToolStripMenuItem(T("Durée sans contact avec le partage", "Time without contact with the share"));
             foreach (var (label, days) in new (string, int?)[] { (T("7 jours (par défaut)", "7 days (default)"), null), (T("14 jours", "14 days"), 14), (T("30 jours", "30 days"), 30), (T("Sans limite…", "No limit…"), 0) })
             {
@@ -796,8 +790,8 @@ internal sealed partial class TrayApp : IDisposable
             }
             folder.DropDownItems.Add(duration);
             folder.DropDownItems.Add(offline);
-            var paranoid = new ToolStripMenuItem(T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + (_fleet.Paranoid is null ? "" : Imposed))
-                { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null };
+            var paranoid = new ToolStripMenuItem(T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + ParanoidSuffix(a))
+                { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null && !a.ParanoidForced };
             paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
             folder.DropDownItems.Add(paranoid);
             folder.DropDownItems.Add(a.IsAdmin ? T("Partager…", "Share…") : T("Membres du dossier…", "Folder members…"), null, (_, _) => ShowShare(a));
@@ -1079,7 +1073,7 @@ internal sealed partial class TrayApp : IDisposable
             foreach (var a in agents)
             {
                 if (s.OfflineAllowed == false && a.KeepOffline) { a.KeepOffline = false; changed = true; }
-                if (s.Paranoid is { } p && a.Paranoid != p)
+                if (s.Paranoid is { } p && a.Link.Paranoid != p)
                 {
                     a.Paranoid = p;
                     changed = true;

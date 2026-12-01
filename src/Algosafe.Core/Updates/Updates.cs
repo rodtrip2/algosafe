@@ -121,6 +121,7 @@ public static class Publisher
 
     private static byte[] Derive(string passphrase, byte[] salt, Argon2Parameters p)
     {
+        Files.ShareLimits.Check(p);
         var bytes = Encoding.UTF8.GetBytes(passphrase);
         try
         {

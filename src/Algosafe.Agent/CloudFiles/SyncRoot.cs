@@ -52,6 +52,15 @@ internal sealed unsafe class SyncRoot : IDisposable
         _closeCompletion = (_, _) => { try { _onClose(); } catch { } };
     }
 
+    /// <summary>Nom masqué pour le journal, d'après le chemin dans le dossier (même étiquette que le moteur).</summary>
+    private string LogName(string normalizedPath)
+    {
+        var root = Path.Length > 2 && Path[1] == ':' ? Path[2..] : Path; // NormalizedPath : sans la lettre du disque
+        var rel = normalizedPath.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
+            ? normalizedPath[(root.TrimEnd('\\').Length + 1)..].Replace('\\', '/') : System.IO.Path.GetFileName(normalizedPath);
+        return FolderAgent.Names.Of(rel);
+    }
+
     /// <summary>Déclare le dossier comme racine de synchronisation (ou met à jour la déclaration).</summary>
     public void Register(Guid folderId, string displayVersion)
     {
@@ -133,7 +142,7 @@ internal sealed unsafe class SyncRoot : IDisposable
                 _hydrate(fileId, transfer, self); // self : lecture par l'agent, pas une ouverture par l'utilisateur
                 transfer.Complete();
             }
-            _log(self ? $"Téléchargé pour le hors ligne : {System.IO.Path.GetFileName(path)}" : $"Ouvert : {System.IO.Path.GetFileName(path)}{by}");
+            _log(self ? $"Téléchargé pour le hors ligne : {LogName(path)}" : $"Ouvert : {LogName(path)}{by}");
         }
         catch (Exception ex)
         {
@@ -142,10 +151,10 @@ internal sealed unsafe class SyncRoot : IDisposable
             {
                 if (ex is IOException { HResult: ErrorRequestCanceled })
                 {
-                    _log($"Ouverture de {System.IO.Path.GetFileName(path)} abandonnée par l'application.");
+                    _log($"Ouverture de {LogName(path)} abandonnée par l'application.");
                     return;
                 }
-                _log($"Échec d'ouverture de {System.IO.Path.GetFileName(path)} : {ex.Message}");
+                _log($"Échec d'ouverture de {LogName(path)} : {ex.Message}");
                 // STATUS_CLOUD_FILE_UNSUCCESSFUL : l'application reçoit une erreur au lieu d'un contenu non vérifié.
                 Transfer(connectionKey, transferKey, requestKey, null,
                     parameters->FetchData.RequiredFileOffset, parameters->FetchData.RequiredLength, new NTSTATUS(unchecked((int)0xC000CF0B)));

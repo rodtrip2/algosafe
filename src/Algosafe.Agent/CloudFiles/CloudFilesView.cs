@@ -243,7 +243,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                log?.Invoke($"Indexation de {Path.GetFileName(path)} non réglée ({ex.Message}) : reprise au démarrage suivant.");
+                log?.Invoke($"Indexation de {FolderAgent.Names.Of(Path.GetRelativePath(root, path).Replace('\\', '/'))} non réglée ({ex.Message}) : reprise au démarrage suivant.");
                 return false;
             }
         }
@@ -295,7 +295,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
             if (hr.Value == ErrorNotACloudFile) return (Kind.Plain, null, 0);
             if (hr.Failed)
             {
-                log?.Invoke($"État de {Path.GetFileName(path)} illisible ({hr}) : repris au passage suivant.");
+                log?.Invoke($"État de {FolderAgent.Names.Of(Path.GetRelativePath(root, path).Replace('\\', '/'))} illisible ({hr}) : repris au passage suivant.");
                 return (Kind.Unknown, null, 0);
             }
             fixed (byte* p = buffer)
@@ -308,7 +308,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
         catch (FileNotFoundException) { return (Kind.Gone, null, 0); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log?.Invoke($"État de {Path.GetFileName(path)} illisible ({ex.Message}) : repris au passage suivant.");
+            log?.Invoke($"État de {FolderAgent.Names.Of(Path.GetRelativePath(root, path).Replace('\\', '/'))} illisible ({ex.Message}) : repris au passage suivant.");
             return (Kind.Unknown, null, 0);
         }
     }

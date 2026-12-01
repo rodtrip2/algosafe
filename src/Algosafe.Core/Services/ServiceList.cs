@@ -250,7 +250,7 @@ public sealed class ServiceDirectory
         for (int i = 0; i < files.Count; i++)
         {
             if (System.IO.Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Version {i + 1} manquante dans la liste des services.", $"Version {i + 1} missing from the department list."));
-            var r = ServiceListRecord.FromJson(File.ReadAllBytes(files[i]));
+            var r = ServiceListRecord.FromJson(Files.ShareLimits.ReadAllBytes(files[i], Files.ShareLimits.ChainEntry));
             if (i == 0) ServiceRules.VerifyGenesis(r); else ServiceRules.VerifySuccessor(versions[^1], r);
             versions.Add(r);
         }
@@ -258,6 +258,9 @@ public sealed class ServiceDirectory
             throw new InvalidDataException(T("La liste des services ne correspond pas à celle épinglée sur ce poste.", "The department list does not match the one pinned on this PC."));
         return new ServiceDirectory(path, versions);
     }
+
+    /// <summary>Une liste est-elle déjà épinglée sur ce poste pour cet emplacement ?</summary>
+    public static bool IsPinned(string path, PinStore pins) => pins.GetNamed(PinName(path)) is not null;
 
     /// <summary>Ouvre la liste en l'épinglant à la première ouverture (comme les dossiers).</summary>
     public static ServiceDirectory LoadPinned(string path, PinStore pins)
@@ -312,7 +315,7 @@ public sealed class ServiceDirectory
         {
             var p = System.IO.Path.Combine(Path, ProposalFile);
             if (!File.Exists(p)) return null;
-            var r = ServiceListRecord.FromJson(File.ReadAllBytes(p));
+            var r = ServiceListRecord.FromJson(Files.ShareLimits.ReadAllBytes(p, Files.ShareLimits.ChainEntry));
             return r.Sequence == Current.Sequence + 1 ? r : null;
         }
     }

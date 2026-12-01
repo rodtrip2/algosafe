@@ -55,6 +55,10 @@ qui ont Algosafe et accès au dossier.
   chaque ouverture : l'agent ajoute alors ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré
   à la désinstallation). Si l'organisation impose les zones par stratégie de groupe, utilisez plutôt le nom du serveur.
 - Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
+- Ces deux fichiers sont sur le partage : quelqu'un qui peut y écrire pourrait les modifier pour que le dossier mène
+  ailleurs. Chaque agent les vérifie à chaque passage, option cochée ou non : un `target.lnk` qui ne mène pas à
+  `…\Algosafe\liens\<identifiant>` est réécrit (ou retiré), un `desktop.ini` d'Algosafe modifié est remis, et un
+  `desktop.ini` remplacé par un autre qui déclare un gestionnaire de l'Explorateur est signalé par une bulle.
 
 ### Ajouter un dossier depuis l'Explorateur
 
@@ -106,6 +110,12 @@ garder les deux, garder la vôtre, ou garder celle du partage.
 Menu du dossier, « Disponible hors ligne » : les fichiers restent sur le poste et s'ouvrent sans réseau. Les
 modifications partent au retour du réseau. Par sécurité, les copies sont effacées du poste après 7 jours sans
 voir le partage (durée réglable dans le même menu : 14 jours, 30 jours ou sans limite).
+
+Les copies hors ligne ne sont protégées, en cas de vol du poste, que par BitLocker. Si le disque n'est pas chiffré par
+BitLocker (ou le chiffrement de l'appareil), le dossier reste disponible hors ligne mais en **mode parano** (ci-dessous) :
+Algosafe garde une copie chiffrée, et un fichier n'est en clair que pendant son ouverture. La case « Mode parano »
+indique alors « imposé : disque sans BitLocker ». Activez BitLocker puis redémarrez l'agent pour retrouver les copies
+en clair.
 
 ### Mode parano
 
@@ -204,6 +214,11 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
 - **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).
 - **Accès temporaire** : cochez « Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ensuite. La personne
   est prévenue 3 jours avant et retirée automatiquement le lendemain de la date. Réservé aux lecteurs et rédacteurs.
+  Dès la date passée, son propre poste refuse d'ouvrir les fichiers, même hors ligne et même si aucun administrateur
+  n'est encore connecté pour la retirer.
+- **Ce que voit la personne retirée** : quand son poste apprend le retrait (ou la fin de son accès), il efface de
+  lui-même ses copies du dossier (copies en clair non modifiées, copie chiffrée hors ligne, index de recherche) et la
+  prévient. Un fichier qu'elle avait modifié et pas encore envoyé reste dans son dossier local, à enregistrer ailleurs.
 - **Retirer quelqu'un** : « Partager… », « Retirer ». Les fichiers sont ensuite rechiffrés automatiquement, petit à
   petit (quelques minutes à quelques heures selon la taille du dossier) : la personne retirée ne peut plus les
   ouvrir, même avec une ancienne copie du serveur.

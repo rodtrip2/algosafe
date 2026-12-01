@@ -75,7 +75,7 @@ public sealed class FolderJournal
         for (int i = 0; i < files.Count; i++)
         {
             if (Path.GetFileName(files[i]) != FileName(i + 1)) throw new InvalidDataException(T($"Entrée {i + 1} manquante dans le journal.", $"Entry {i + 1} missing from the journal."));
-            var record = FolderKeyRecord.FromJson(File.ReadAllBytes(files[i]));
+            var record = FolderKeyRecord.FromJson(Files.ShareLimits.ReadAllBytes(files[i], Files.ShareLimits.ChainEntry));
             if (i == 0) FolderKeys.VerifyGenesis(record);
             else FolderKeys.VerifySuccessor(entries[^1], record, services);
             entries.Add(record);

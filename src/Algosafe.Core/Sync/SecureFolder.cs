@@ -153,7 +153,16 @@ public sealed class SecureFolder : IDisposable
         throw new InvalidDataException(T("écrit avec une ancienne clé par une personne qui n'a plus le droit d'écrire dans ce dossier : refusé",
                                          "written with an old key by someone who is no longer allowed to write in this folder: refused"));
     }
-    public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true;
+    public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true && AccessEnd is null;
+
+    /// <summary>Date de fin de mon accès temporaire si elle est passée (null sinon).</summary>
+    public DateTimeOffset? AccessEnd => Journal.Current.Member(MySid)?.Expires is { } end && end <= DateTimeOffset.UtcNow ? end : null;
+
+    /// <exception cref="AccessEndedException">Mon accès temporaire est terminé : plus rien n'est déchiffré sur ce poste.</exception>
+    public void RequireAccess()
+    {
+        if (AccessEnd is { } end) throw new AccessEndedException(end);
+    }
 
     /// <summary>Ouvre un dossier avec l'identité du compte courant (DPAPI-NG en production).</summary>
     /// <param name="services">Versions de la liste des services, pour vérifier les changements de clés de récupération.</param>
@@ -380,6 +389,7 @@ public sealed class SecureFolder : IDisposable
     /// <summary>Vérifie la signature et déchiffre vers <paramref name="output"/>.</summary>
     public RemoteEntry DecryptTo(Guid fileId, Stream output)
     {
+        RequireAccess();
         var sec = Locate(fileId) ?? throw new FileNotFoundException(T("Fichier absent du partage.", "File missing from the share."));
         var (rel, parent) = DirectoryOf(sec);
         using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -1354,6 +1364,10 @@ public sealed class SecureFolder : IDisposable
     {
         FolderPaths.CheckLeaf(info.Metadata.Name);
         if (checkLocation) CheckLocation(info.Metadata, parentId);
+        // La liste ne lit que l'en-tête (la signature complète est vérifiée à l'ouverture) : on écarte au moins un fichier
+        // dont l'auteur annoncé n'avait pas le droit d'écrire avec cette clé (un lecteur qui fabrique un fichier).
+        if (Journal.WriterKey(info.AuthorFingerprint, info.FolderKeyVersion) is null)
+            throw new InvalidDataException(T("auteur sans droit d'écriture dans ce dossier : refusé", "author not allowed to write in this folder: refused"));
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
             info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom);
     }

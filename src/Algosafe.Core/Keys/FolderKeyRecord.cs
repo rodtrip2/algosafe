@@ -277,6 +277,8 @@ public static class FolderKeys
     {
         var me = record.Member(protector.CurrentUserSid)
             ?? throw new NotAMemberException();
+        // Accès temporaire terminé : ce poste refuse de lui-même, sans attendre que l'agent d'un administrateur retire l'accès.
+        if (me.Expires is { } end && end <= DateTimeOffset.UtcNow) throw new AccessEndedException(end);
         var key = protector.TryUnprotect(me.Envelope)
             ?? throw new UnauthorizedAccessException(T("Votre enveloppe n'a pas pu être ouverte (DPAPI-NG).", "Your envelope could not be opened (DPAPI-NG)."));
         return Unlock(record, key);
@@ -432,4 +434,11 @@ public static class FolderKeys
 }
 
 /// <summary>Le compte courant n'est pas (ou plus) dans la liste d'accès du dossier.</summary>
+/// <summary>L'accès temporaire du compte courant est terminé (date de fin signée dans le journal).</summary>
+public sealed class AccessEndedException(DateTimeOffset end) : UnauthorizedAccessException(Text.Lang.T(
+    $"Votre accès à ce dossier s'est terminé le {end.LocalDateTime:dd/MM/yyyy à HH:mm}.", $"Your access to this folder ended on {end.LocalDateTime:yyyy-MM-dd HH:mm}."))
+{
+    public DateTimeOffset End { get; } = end;
+}
+
 public sealed class NotAMemberException() : UnauthorizedAccessException(Text.Lang.T("Vous n'êtes pas dans la liste d'accès de ce dossier.", "You are not in the access list of this folder."));

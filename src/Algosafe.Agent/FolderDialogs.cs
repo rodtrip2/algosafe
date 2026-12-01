@@ -15,7 +15,13 @@ internal static class ShareLayout
     public static ServiceDirectory? Services(AgentConfig c, string share)
     {
         var p = ServicesPath(c, share);
-        return ServiceDirectory.Exists(p) ? ServiceDirectory.LoadPinned(p, PinStore.Default()) : null;
+        if (!ServiceDirectory.Exists(p)) return null;
+        // Audit du 30/11, M3 : la première liste trouvée n'est plus crue sur parole (n'importe qui peut en déposer une à
+        // côté des dossiers) : depuis les fenêtres de l'agent, son empreinte est demandée avant de l'épingler.
+        if (!ServiceDirectory.IsPinned(p, PinStore.Default()) && !ServicesFingerprintDialog.Ask(p))
+            throw new InvalidDataException(T("Liste des services pas encore vérifiée sur ce poste : saisissez l'empreinte donnée par le responsable des services (ici, ou dans « Réglages… »).",
+                "Department list not yet checked on this PC: enter the fingerprint given by the departments manager (here, or in \"Settings…\")."));
+        return ServiceDirectory.LoadPinned(p, PinStore.Default());
     }
 
     /// <summary>Vérifie que le compte courant ouvre le dossier ; renvoie son identifiant et s'il peut écrire.</summary>
@@ -118,6 +124,39 @@ internal abstract class SimpleDialog : Form
             target.Text = chosen;
         };
         return b;
+    }
+}
+
+/// <summary>Empreinte d'une liste des services trouvée sur le partage et pas encore épinglée sur ce poste.</summary>
+internal sealed class ServicesFingerprintDialog : SimpleDialog
+{
+    private readonly string _path;
+    private readonly TextBox _fingerprint = new() { Width = 360 };
+
+    private ServicesFingerprintDialog(string path) : base(T("Algosafe — liste des services", "Algosafe — department list"), T("Vérifier", "Check"))
+    {
+        _path = path;
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(520, 0), Text = T(
+            $"Une liste des services se trouve sur le partage ({path}). Elle désigne les responsables qui pourront récupérer les dossiers : "
+            + "avant de la suivre, ce poste vérifie qu'il s'agit bien de celle de votre organisation.\n\nSaisissez l'empreinte donnée par le responsable des services (au moins 16 caractères).",
+            $"A department list is on the share ({path}). It names the managers who will be able to recover the folders: "
+            + "before following it, this PC checks that it is really your organisation's list.\n\nEnter the fingerprint given by the departments manager (at least 16 characters).") });
+        AddRow(T("Empreinte :", "Fingerprint:"), _fingerprint);
+    }
+
+    protected override bool Accept()
+    {
+        ServiceDirectory.PinExplicit(_path, PinStore.Default(), _fingerprint.Text);
+        Program.Log("Liste des services épinglée après vérification de son empreinte.");
+        return true;
+    }
+
+    /// <summary>Demande l'empreinte (fil de l'interface seulement) ; vrai si la liste est maintenant épinglée.</summary>
+    public static bool Ask(string path)
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) return false;
+        using var dlg = new ServicesFingerprintDialog(path);
+        return dlg.ShowDialog() == DialogResult.OK;
     }
 }
 

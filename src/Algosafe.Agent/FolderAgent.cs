@@ -1,4 +1,5 @@
-﻿using System.Security.AccessControl;
+﻿using Algosafe.Core.Diagnostics;
+using System.Security.AccessControl;
 using System.Text.Json;
 using Algosafe.Agent.CloudFiles;
 using Algosafe.Core.Keys;
@@ -247,7 +248,7 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             if (keepCopy) Algosafe.Core.Sync.Conflicts.KeepCopy(_folder, pair); else Algosafe.Core.Sync.Conflicts.KeepShared(_folder, pair);
-            _log($"Conflit résolu ({(keepCopy ? "copie gardée" : "version du partage gardée")}) : {pair.Original.Name}");
+            _log($"Conflit résolu ({(keepCopy ? "copie gardée" : "version du partage gardée")}) : {Names.Of(pair.Original.Name)}");
             Run();
         }
     }
@@ -287,7 +288,7 @@ internal sealed class FolderAgent : IDisposable
         PlainFiles = _folder.FindPlainFiles();
         var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
         if (fresh.Count == 0) return;
-        foreach (var p in fresh) _log("Fichier en clair sur le partage : " + p.PhysicalPath);
+        foreach (var p in fresh) _log("Fichier en clair sur le partage : " + Names.Of(p.PhysicalPath));
         Notify?.Invoke(T("Fichier en clair sur le partage", "Unencrypted file on the share"),
             $"{Name}: {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? T($" et {fresh.Count - 3} autre(s)", $" and {fresh.Count - 3} more") : "")}. "
             + (CanWrite ? T("Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", "Algosafe menu > folder > \"Unencrypted files\" to encrypt them.") : T("Prévenez un rédacteur du dossier.", "Tell an editor of the folder.")));
@@ -314,7 +315,7 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             var e = _folder.RestoreVersion(fileId, version);
-            _log($"Version du {version.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm} remise : {e.Name}");
+            _log($"Version du {version.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm} remise : {Names.Of(e.Name)}");
             Run();
         }
     }
@@ -355,7 +356,7 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             var path = _folder.RestoreFromTrash(item);
-            _log($"Restauré depuis la corbeille : {path}");
+            _log($"Restauré depuis la corbeille : {Names.Of(path)}");
             Run();
             return path;
         }
@@ -497,7 +498,7 @@ internal sealed class FolderAgent : IDisposable
             foreach (var p in _folder.FindPlainFiles())
             {
                 _folder.EncryptPlainFile(p);
-                _log("Chiffré et retiré du partage : " + p.PhysicalPath);
+                _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
                 n++;
             }
             _lastPlainCheck = DateTimeOffset.MinValue;
@@ -534,7 +535,7 @@ internal sealed class FolderAgent : IDisposable
         _ = Task.Run(() => People.Learn(_identities));
         _servicesPath = config.Services
             ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
-        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log) { NoContentIndex = () => _link.Paranoid };
+        _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log) { NoContentIndex = () => Paranoid };
 
         try { OpenFolder(); }
         catch (Exception ex) when (ex is IOException && link.FolderId is not null)
@@ -579,21 +580,40 @@ internal sealed class FolderAgent : IDisposable
     public bool KeepOffline
     {
         get => _link.Offline;
-        set { _link.Offline = value; if (_engine is not null) _engine.KeepOffline = value; }
-    }
-
-    /// <summary>Mode parano (réglage enregistré par l'appelant).</summary>
-    public bool Paranoid
-    {
-        get => _link.Paranoid;
         set
         {
-            bool changed = _link.Paranoid != value;
-            _link.Paranoid = value;
-            if (_engine is not null) _engine.Paranoid = value;
-            if (changed) _ = Task.Run(ApplyContentIndexing);
-            if (value) DropIndex();
+            bool before = Paranoid;
+            _link.Offline = value;
+            if (_engine is not null) _engine.KeepOffline = value;
+            ParanoidChanged(before);
         }
+    }
+
+    /// <summary>
+    /// Mode parano en vigueur : choisi (réglage enregistré par l'appelant), ou imposé parce que le dossier est disponible
+    /// hors ligne sur un disque sans BitLocker (<see cref="ParanoidForced"/>).
+    /// </summary>
+    public bool Paranoid
+    {
+        get => _link.Paranoid || ParanoidForced;
+        set
+        {
+            bool before = Paranoid;
+            _link.Paranoid = value;
+            ParanoidChanged(before);
+        }
+    }
+
+    /// <summary>Hors ligne sur un disque sans BitLocker : rien en clair n'est gardé (copie chiffrée à la place).</summary>
+    public bool ParanoidForced => _link.Offline && !_link.Paranoid && !DiskEncryption.IsProtected(LocalPath, _log);
+
+    private void ParanoidChanged(bool before)
+    {
+        bool now = Paranoid;
+        if (_engine is not null) _engine.Paranoid = now;
+        if (now == before) return;
+        _ = Task.Run(ApplyContentIndexing);
+        if (now) { DropIndex(); _ = Task.Run(() => PurgePlainCopiesNow(ParanoidForced ? "disque sans BitLocker" : "activation")); }
     }
 
     // ---------- Recherche dans le contenu ----------
@@ -897,7 +917,7 @@ internal sealed class FolderAgent : IDisposable
         {
             PurgeDelay = TimeSpan.FromMinutes(_config.PurgeMinutes),
             KeepOffline = _link.Offline,
-            Paranoid = _link.Paranoid,
+            Paranoid = Paranoid,
         };
     }
 
@@ -921,8 +941,11 @@ internal sealed class FolderAgent : IDisposable
         path.Contains(Path.DirectorySeparatorChar + Algosafe.Core.Keys.FolderJournal.MetaDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Ligne de journal d'une action (sans tiret ni nom vides).</summary>
+    /// <summary>Noms masqués dans agent.log (étiquette propre au poste, voir <see cref="LogNames"/>).</summary>
+    internal static LogNames Names { get; } = LogNames.Load(Path.Combine(AgentConfig.AppData, "journal-noms.cle"));
+
     private static string Line(SyncAction a) =>
-        $"{a.Kind} : " + string.Join(" — ", new[] { a.Name, a.Detail }.Where(x => !string.IsNullOrEmpty(x)));
+        $"{a.Kind} : " + string.Join(" — ", new[] { Names.Of(a.Name), Names.InDetail(a.Detail) }.Where(x => !string.IsNullOrEmpty(x)));
 
     private long Hydrate(Guid fileId, Stream output, bool byAgent)
     {
@@ -995,10 +1018,13 @@ internal sealed class FolderAgent : IDisposable
                 _log("Partage de nouveau joignable.");
             }
             RefreshIfJournalChanged();
+            _folder!.RequireAccess();
+            _accessLost = false;
             ApplyServiceList();
             RemoveExpiredMembers();
             WarnOwnExpiry();
             ApplyAcl();
+            WatchShareShortcut();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             RememberCurrentVersions();
@@ -1036,13 +1062,13 @@ internal sealed class FolderAgent : IDisposable
                 : ReencryptPending > 0 ? T($"rechiffrement après un retrait : {ReencryptPending} restant(s)", $"re-encrypting after a removal: {ReencryptPending} left")
                 : KeepOffline ? (Paranoid ? T("à jour, hors ligne (copie chiffrée)", "up to date, offline (encrypted copy)") : T("à jour, disponible hors ligne", "up to date, available offline")) : UpToDate;
         }
-        catch (Algosafe.Core.Keys.NotAMemberException ex)
+        catch (UnauthorizedAccessException ex) when (ex is Algosafe.Core.Keys.NotAMemberException or Algosafe.Core.Keys.AccessEndedException)
         {
-            // Retiré du dossier par un administrateur : plus rien n'est synchronisé.
+            // Retiré du dossier par un administrateur, ou accès temporaire terminé : plus rien n'est synchronisé.
             HasProblem = true;
-            LastStatus = T("vous n'êtes plus membre", "you are no longer a member");
+            LastStatus = ex is Algosafe.Core.Keys.AccessEndedException ? T("accès terminé", "access ended") : T("vous n'êtes plus membre", "you are no longer a member");
             _log("Synchronisation impossible : " + ex.Message);
-            DropIndex();
+            ClearAfterAccessLoss(ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1118,6 +1144,46 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    private readonly HashSet<string> _shortcutWarned = [];
+
+    /// <summary>desktop.ini et target.lnk du dossier du partage (dossier transparent) : altérés, remis ou signalés.</summary>
+    private void WatchShareShortcut()
+    {
+        string? found;
+        try { found = ShareRedirect.Watch(_link); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        { found = null; _log("Vérification du dossier transparent impossible : " + ex.Message); }
+        if (found is null) { _shortcutWarned.Clear(); return; }
+        _log("Dossier transparent : " + found);
+        if (_shortcutWarned.Add(found))
+            Notify?.Invoke(T("Dossier du partage modifié", "Share folder changed"), $"{Name} : {found}");
+    }
+
+    private bool _accessLost;
+
+    /// <summary>
+    /// Plus d'accès au dossier (retrait ou fin d'accès temporaire) : ce poste efface de lui-même les copies en clair non
+    /// modifiées, la copie chiffrée hors ligne et l'index de recherche. Les fichiers modifiés et pas encore envoyés restent
+    /// (ils sont à l'utilisateur) : il est prévenu une fois.
+    /// </summary>
+    private void ClearAfterAccessLoss(string why)
+    {
+        DropIndex();
+        CloseMirror();
+        try { if (EncryptedMirror.Delete(MirrorPath)) _log("Copie chiffrée hors ligne effacée (plus d'accès au dossier)."); }
+        catch (IOException ex) { _log("Copie chiffrée non effacée : " + ex.Message); }
+        var actions = SyncEngine.PurgeOfflineCopies(_view, _state, TimeSpan.Zero, DateTimeOffset.UtcNow, "plus d'accès au dossier");
+        foreach (var a in actions) _log(Line(a));
+        if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
+        if (_accessLost) return;
+        _accessLost = true;
+        int kept = _view.Enumerate().Count(f => f.IsHydrated);
+        Notify?.Invoke(T("Accès au dossier terminé", "Folder access ended"), T($"{why} Les copies de « {Name} » sur ce poste ont été effacées."
+            + (kept > 0 ? $" {kept} fichier(s) modifié(s) ou ouvert(s) restent dans le dossier : enregistrez-les ailleurs si besoin, ils ne seront plus synchronisés." : ""),
+            $"{why} The copies of \"{Name}\" on this PC have been erased."
+            + (kept > 0 ? $" {kept} modified or open file(s) remain in the folder: save them elsewhere if needed, they will no longer be synchronised." : "")));
+    }
+
     private DateOnly _expiryWarned;
 
     /// <summary>Mon accès est temporaire et se termine dans moins de 3 jours : prévenir une fois par jour.</summary>
@@ -1128,9 +1194,9 @@ internal sealed class FolderAgent : IDisposable
         if (end - DateTimeOffset.UtcNow > TimeSpan.FromDays(3) || _expiryWarned == today) return;
         _expiryWarned = today;
         Notify?.Invoke(T("Accès temporaire", "Temporary access"), T($"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
-            + "Enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.",
+            + "Ses copies sur ce poste seront alors effacées : enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.",
             $"Your access to \"{Name}\" ends on {end.LocalDateTime:dd/MM} at {end.LocalDateTime:HH:mm}. "
-            + "Save your work; an administrator of the folder can extend the access."));
+            + "Its copies on this PC will then be erased: save your work; an administrator of the folder can extend the access."));
     }
 
     private HashSet<string> _togetherSeen = [];

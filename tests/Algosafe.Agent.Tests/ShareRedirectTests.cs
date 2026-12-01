@@ -72,6 +72,28 @@ public class ShareRedirectTests
     }
 
     [Fact]
+    public void ATargetLnkLeadingElsewhereIsDetected()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var id = Guid.NewGuid();
+        Assert.True(ShareRedirect.IsJunctionPath($@"C:\Users\x\AppData\Local\Algosafe\liens\{id}", id));
+        Assert.False(ShareRedirect.IsJunctionPath($@"\\autre-serveur\recueil\Algosafe\liens\{id}", id));
+        Assert.False(ShareRedirect.IsJunctionPath($@"C:\Users\x\AppData\Local\Algosafe\liens\{Guid.NewGuid()}", id));
+        Assert.False(ShareRedirect.IsJunctionPath(@"C:\Windows\Temp", id));
+
+        var dir = TempDir("algosafe-lnk-altere-");
+        try
+        {
+            var lnk = Path.Combine(dir, "target.lnk");
+            ShareRedirect.WriteLink(lnk, ShareRedirect.TargetReference(id));
+            Assert.True(ShareRedirect.LinkIsSafe(lnk, id));
+            ShareRedirect.WriteLink(lnk, Path.GetTempPath()); // quelqu'un qui écrit sur le partage change la cible
+            Assert.False(ShareRedirect.LinkIsSafe(lnk, id));
+        }
+        finally { Clean(dir); }
+    }
+
+    [Fact]
     public void ShareFolderBecomesAFolderShortcutAndBackWithoutTouchingSomeoneElsesDesktopIni()
     {
         if (!OperatingSystem.IsWindows()) return;

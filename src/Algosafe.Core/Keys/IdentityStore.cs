@@ -71,7 +71,7 @@ public sealed class IdentityStore(string directory)
         {
             try
             {
-                var record = JsonSerializer.Deserialize<IdentityRecord>(File.ReadAllText(file), Json.Options);
+                var record = JsonSerializer.Deserialize<IdentityRecord>(Files.ShareLimits.ReadAllText(file, Files.ShareLimits.IdentityRecord), Json.Options);
                 if (record is null || Path.GetFileNameWithoutExtension(file) != record.Sid) continue;
                 OffDomainIdentity.Verify(record);
                 list.Add(record);
@@ -94,7 +94,7 @@ public sealed class IdentityStore(string directory)
     public IdentityRecord? Find(string sid)
     {
         var path = PathFor(sid);
-        return File.Exists(path) ? JsonSerializer.Deserialize<IdentityRecord>(File.ReadAllText(path), Json.Options) : null;
+        return File.Exists(path) ? JsonSerializer.Deserialize<IdentityRecord>(Files.ShareLimits.ReadAllText(path, Files.ShareLimits.IdentityRecord), Json.Options) : null;
     }
 
     /// <summary>Crée la clé de signature du compte courant (erreur si elle existe déjà).</summary>

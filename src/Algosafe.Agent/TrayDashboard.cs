@@ -40,10 +40,26 @@ internal sealed partial class TrayApp
     {
         a.KeepOffline = on;
         SaveConfig();
-        _log($"[{a.Name}] Disponible hors ligne : {(on ? "oui" : "non")}");
+        _log($"[{a.Name}] Disponible hors ligne : {(on ? "oui" : "non")}{(a.ParanoidForced ? " (mode parano imposé : disque sans BitLocker)" : "")}");
+        if (on && a.ParanoidForced) WarnNoBitLocker(a);
         Task.Run(a.SyncNow);
         Refresh();
     }
+
+    /// <summary>Mode parano imposé par l'absence de BitLocker (dossier hors ligne), ou par l'installateur.</summary>
+    private string ParanoidSuffix(FolderAgent a) =>
+        a.ParanoidForced ? T(" — imposé : disque sans BitLocker", " — required: disk without BitLocker") : _fleet.Paranoid is null ? "" : Imposed;
+
+    private static void WarnNoBitLocker(FolderAgent a) => MessageBox.Show(
+        T($"Le disque de « {a.Name} » n'est pas protégé par BitLocker (ou son état n'a pas pu être lu).\n\n"
+        + "En cas de vol du poste, des fichiers en clair gardés hors ligne seraient lisibles. Ce dossier reste donc disponible hors ligne "
+        + "en mode parano : Algosafe garde une copie chiffrée, et un fichier n'est en clair que pendant son ouverture.\n\n"
+        + "Pour garder des copies en clair, activez BitLocker (ou le chiffrement de l'appareil) puis redémarrez l'agent.",
+        $"The disk of \"{a.Name}\" is not protected by BitLocker (or its state could not be read).\n\n"
+        + "If the PC is stolen, plaintext files kept offline would be readable. This folder therefore stays available offline "
+        + "in paranoid mode: Algosafe keeps an encrypted copy, and a file is in plaintext only while it is open.\n\n"
+        + "To keep plaintext copies, turn on BitLocker (or device encryption) then restart the agent."),
+        "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
     private void ChangeProtection()
     {
@@ -262,8 +278,8 @@ internal sealed partial class TrayApp
             var offline = new CheckBox { Text = T("Disponible hors ligne", "Available offline") + (fleet.OfflineAllowed == false ? Imposed : ""), AutoSize = true,
                 Checked = a.KeepOffline, Enabled = fleet.OfflineAllowed != false, Margin = new Padding(0, S(4), 0, S(4)) };
             offline.CheckedChanged += (_, _) => _app.SetKeepOffline(a, offline.Checked);
-            var paranoid = new CheckBox { Text = T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + (fleet.Paranoid is null ? "" : Imposed), AutoSize = true,
-                Checked = a.Paranoid, Enabled = fleet.Paranoid is null, Margin = new Padding(0, S(4), 0, S(4)), MaximumSize = new Size(half - S(28), 0) };
+            var paranoid = new CheckBox { Text = T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + _app.ParanoidSuffix(a), AutoSize = true,
+                Checked = a.Paranoid, Enabled = fleet.Paranoid is null && !a.ParanoidForced, Margin = new Padding(0, S(4), 0, S(4)), MaximumSize = new Size(half - S(28), 0) };
             paranoid.CheckedChanged += (_, _) =>
             {
                 _app.SetParanoid(a, paranoid.Checked);

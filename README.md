@@ -191,6 +191,8 @@ quelqu'un (nouvelle version de clé) et de transmettre la propriété. Un lecteu
 **accès temporaire** (« Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ; en ligne de commande
 `--jusqu-au AAAA-MM-JJ` et `algosafe dossier fin-acces`) : la date est signée dans la liste d'accès, l'agent d'un
 administrateur retire la personne le lendemain (puis rechiffre les fichiers), et la personne est prévenue 3 jours avant.
+Dès la date passée, le poste de la personne refuse de lui-même de déchiffrer (même hors ligne, même copie chiffrée) ;
+à la fin de l'accès ou au retrait, il efface ses copies non modifiées, sa copie chiffrée hors ligne et son index.
 « Mon empreinte… » affiche
 l'empreinte de votre clé de signature, et la crée si vous n'en avez pas encore.
 
@@ -201,7 +203,9 @@ déploiement par script, copie l'agent dans
 `%LOCALAPPDATA%\Algosafe\programme` (là où les mises à jour signées s'appliquent), le lance à chaque
 ouverture de session (sauf `--demarrage-auto non`), l'ajoute au menu Démarrer et peut épingler la liste des services ; `desinstaller` (ou « Applications installées » de Windows) l'enlève sans toucher à
 l'identité, aux clés ni au partage. `ajouter` inscrit aussi l'agent au démarrage de la session (clé `HKCU\...\Run`, sans droits
-d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log`. Menu « Créer un rapport de diagnostic »
+d'administrateur). Le journal est dans `%LOCALAPPDATA%\Algosafe\agent.log` ; les noms de fichiers et de sous-dossiers
+n'y figurent pas en clair : chacun est remplacé par une étiquette propre au poste (« [nom 3fa2c1b0].docx », HMAC du
+chemin avec une clé du poste, `%LOCALAPPDATA%\Algosafe\journal-noms.cle`). Menu « Créer un rapport de diagnostic »
 (ou `algosafe-agent rapport`) : un zip sur le Bureau avec la version, l'état des dossiers et la fin du
 journal, où noms de fichiers et de dossiers, chemins, serveur, poste, utilisateur, SID et codes sont
 masqués ; aucun contenu ni aucune clé.
@@ -240,6 +244,9 @@ Menu du dossier « Mode parano (aucune copie en clair sur ce poste) », ou `algo
   mêmes vérifications (journal épinglé, signatures, emplacements signés), puis il est effacé une fois fermé.
 - Au verrouillage de la session, à la mise en veille et à l'arrêt de l'agent, les copies en clair fermées sont
   effacées tout de suite.
+- Imposé pour un dossier « Disponible hors ligne » dont le disque n'est pas protégé par BitLocker (propriété
+  `System.Volume.BitLockerProtection` du Shell, lue sans droits d'administrateur ; seuls « activé » et « verrouillé »
+  comptent, un état illisible aussi impose le mode).
 - Limites : un fichier ouvert est en clair sur le disque le temps de son utilisation (BitLocker reste conseillé), et un
   fichier modifié y reste jusqu'à son envoi. La copie chiffrée occupe la taille du dossier ; elle est effacée quand le
   mode ou la disponibilité hors ligne est désactivé, quand le dossier est retiré du poste, et après la durée maximale
@@ -357,8 +364,10 @@ rattaché n'accepte plus de version.
   lui, et entre le retrait et la fin du rechiffrement les anciens fichiers restent lisibles. S'il dépose un fichier chiffré avec une ancienne version
   de clé, les agents le refusent (nouveauté écrite avec une clé dépassée par quelqu'un qui n'a plus le
   droit d'écrire) et le signalent dans le journal.
-- La liste des services est épinglée à la première ouverture sur chaque poste (empreinte affichée par
-  `services creer`, à vérifier au déploiement). Sans liste des services à côté des dossiers, un changement
+- La liste des services est épinglée avec son empreinte (affichée par `services creer`) : à l'installation
+  (`--services … --empreinte …`, ou l'assistant), ou, dans les fenêtres de l'agent, au premier dossier ajouté ou créé
+  à côté d'elle (l'empreinte est alors demandée). Les outils en ligne de commande et les postes déjà installés
+  l'épinglent encore à la première ouverture ; « Réglages… » permet de vérifier l'empreinte après coup. Sans liste des services à côté des dossiers, un changement
   de clés de récupération est accepté s'il est signé par un administrateur et cite une version de la liste ;
   il est vérifié dès que la liste est disponible.
 - La clé publique d'un membre est lue dans l'annuaire du partage au moment de l'ajout : la fenêtre

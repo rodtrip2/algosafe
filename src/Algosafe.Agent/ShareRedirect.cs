@@ -19,7 +19,7 @@ namespace Algosafe.Agent;
 ///
 /// Rien ne change dans le format chiffré : desktop.ini et target.lnk sont ignorés par l'agent.
 /// </summary>
-internal static class ShareRedirect
+internal static partial class ShareRedirect
 {
     public const string LinkFileName = Algosafe.Core.Sync.SecureFolder.FolderShortcutFile;
     /// <summary>Gestionnaire « raccourci de dossier » de l'Explorateur.</summary>
@@ -282,6 +282,75 @@ internal static class ShareRedirect
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { log($"Dossier transparent ({link.SharePath}) : {ex.Message}"); }
     }
+
+    // ---------- Surveillance (audit du 30/11, M1) ----------
+
+    /// <summary>
+    /// desktop.ini et target.lnk sont sur le partage : toute personne qui peut y écrire pourrait les changer pour que le
+    /// dossier, ouvert dans l'Explorateur, mène ailleurs (vers un autre partage qui recueillerait les fichiers enregistrés
+    /// « dans » le dossier). Vérifiés à chaque passage, que l'option soit active ou non sur ce poste :
+    /// <list type="bullet">
+    /// <item>un target.lnk qui ne mène pas à la jonction locale <c>…\Algosafe\liens\&lt;id&gt;</c> est réécrit (option
+    /// active) ou retiré (option coupée) ;</item>
+    /// <item>un desktop.ini d'Algosafe altéré est remis ;</item>
+    /// <item>un desktop.ini qui n'est pas d'Algosafe et déclare un gestionnaire (CLSID) n'est pas touché, mais signalé.</item>
+    /// </list>
+    /// Renvoie ce qui a été trouvé (null : rien d'anormal).
+    /// </summary>
+    public static string? Watch(FolderLink link)
+    {
+        if (link.FolderId is not { } id || !Directory.Exists(link.SharePath)) return null;
+        var ini = Path.Combine(link.SharePath, "desktop.ini");
+        var lnk = Path.Combine(link.SharePath, LinkFileName);
+        var iniText = File.Exists(ini) ? FolderIcon.ReadIni(ini) : null;
+        bool ours = iniText?.StartsWith(FolderIcon.Marker, StringComparison.Ordinal) == true;
+        if (iniText is not null && !ours && HandlerLine().IsMatch(iniText))
+            return Algosafe.Core.Text.Lang.T("le desktop.ini du dossier du partage a été remplacé hors d'Algosafe et déclare un gestionnaire de l'Explorateur : "
+                + "il peut rediriger le dossier ailleurs. Algosafe ne l'a pas modifié ; faites-le vérifier par un administrateur.",
+                "the desktop.ini of the share folder was replaced outside Algosafe and declares an Explorer handler: it may redirect the folder elsewhere. "
+                + "Algosafe did not change it; have an administrator check it.");
+        if (File.Exists(lnk) && !LinkIsSafe(lnk, id))
+        {
+            File.SetAttributes(lnk, FileAttributes.Normal);
+            if (Enabled && (ours || iniText is null))
+            {
+                WriteLink(lnk, TargetReference(id));
+                File.SetAttributes(lnk, FileAttributes.Hidden);
+                return Algosafe.Core.Text.Lang.T("le raccourci target.lnk du dossier du partage menait ailleurs que vers ce dossier : il a été réécrit.",
+                    "the target.lnk shortcut of the share folder led somewhere other than this folder: it was rewritten.");
+            }
+            File.Delete(lnk);
+            return Algosafe.Core.Text.Lang.T("le raccourci target.lnk du dossier du partage menait ailleurs que vers ce dossier : il a été retiré.",
+                "the target.lnk shortcut of the share folder led somewhere other than this folder: it was removed.");
+        }
+        if (ours && IsRedirectIni(iniText!) && iniText != DesktopIni())
+        {
+            if (Enabled) FolderIcon.Apply(link.SharePath, DesktopIni());
+            else RemoveFromShare(link.SharePath);
+            return Algosafe.Core.Text.Lang.T("le desktop.ini du dossier du partage avait été modifié : il a été remis.",
+                "the desktop.ini of the share folder had been changed: it was put back.");
+        }
+        return null;
+    }
+
+    /// <summary>Le raccourci mène-t-il bien à la jonction locale de ce dossier (et à rien d'autre) ?</summary>
+    internal static bool LinkIsSafe(string lnk, Guid folderId)
+    {
+        if (!string.Equals(ReadRawTarget(lnk), TargetReference(folderId), StringComparison.OrdinalIgnoreCase)) return false;
+        string target;
+        try { target = ResolveTarget(lnk, resolve: false); }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException) { return false; }
+        return IsJunctionPath(target, folderId);
+    }
+
+    /// <summary>Chemin local (pas réseau) qui se termine par <c>\Algosafe\liens\&lt;id&gt;</c>.</summary>
+    internal static bool IsJunctionPath(string target, Guid folderId) =>
+        !target.StartsWith(@"\\", StringComparison.Ordinal) && target.Length > 2 && target[1] == ':'
+        && target.TrimEnd('\\').EndsWith(@"\Algosafe\liens\" + folderId, StringComparison.OrdinalIgnoreCase)
+        && !target.Contains(@"\..\", StringComparison.Ordinal);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(CLSID2?|UICLSID|ShellExtension)\s*=", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex HandlerLine();
 
     // ---------- Création d'une jonction (sans droit administrateur) ----------
 
