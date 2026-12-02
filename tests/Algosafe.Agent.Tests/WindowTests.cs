@@ -23,6 +23,7 @@ public class WindowTests
             var fleet = FleetDirectory.Create(Path.Combine(dir, FleetDirectory.DefaultName), FleetRules.Create(key, sid, "Installateur"), new PinStore(Path.Combine(dir, "epingles")));
             fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(MaxOfflineDays: 14, AutoUpdate: true), key, sid));
             fleet.Append(FleetRules.SetException(fleet.Current, "Équipe de nuit", ["S-1-5-21-7-7-7-801", "K-0123"], new FleetSettings(MaxOfflineDays: 30, Paranoid: true), key, sid));
+            fleet.Append(FleetRules.SetPerson(fleet.Current, "S-1-5-21-7-7-7-801", "Alice", new FleetSettings(MaxOfflineDays: 7), key, sid));
 
             using var form = new FleetForm(fleet, new IdentityStore(Path.Combine(dir, "annuaire")), FleetSurvey.Of(fleet.Fingerprint, []), new AgentConfig());
             form.StartPosition = FormStartPosition.Manual;
@@ -32,7 +33,7 @@ public class WindowTests
             Application.DoEvents();
             var area = Screen.FromControl(form).WorkingArea;
             Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
-            Assert.Equal(5, form.SectionCount);
+            Assert.Equal(6, form.SectionCount); // Général, Réglages, Membres (0.17.0), Groupes, Installateurs, Postes et parcs
             for (int i = 0; i < form.SectionCount; i++)
             {
                 form.ShowSectionAt(i);
