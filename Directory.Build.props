@@ -1,4 +1,4 @@
-﻿<Project>
+<Project>
   <!-- Numéro de version de l'outil et de l'agent : à augmenter avant chaque « algosafe publier ». -->
   <PropertyGroup>
     <Version>0.17.0</Version>

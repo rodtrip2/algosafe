@@ -1,4 +1,4 @@
-﻿# <img src="assets/algosafe.svg" width="40" height="40" alt=""> Algosafe
+# <img src="assets/algosafe.svg" width="40" height="40" alt=""> Algosafe
 
 *[Version française](README.md)*
 

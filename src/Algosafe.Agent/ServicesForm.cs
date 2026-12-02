@@ -1,4 +1,4 @@
-﻿using Algosafe.Core.Keys;
+using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
 using static Algosafe.Core.Text.Lang;

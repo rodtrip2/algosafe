@@ -1,4 +1,4 @@
-﻿# Algosafe : guide de l'utilisateur
+# Algosafe : guide de l'utilisateur
 
 *[English version](USER-GUIDE.md)*
 

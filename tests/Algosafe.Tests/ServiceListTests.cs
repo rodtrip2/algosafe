@@ -1,4 +1,4 @@
-﻿using Algosafe.Core.Fleet;
+using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;

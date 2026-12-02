@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
