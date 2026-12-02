@@ -193,8 +193,13 @@ without a domain): the installer has set them for the whole fleet or for you.
 
 **If you are an installer**, the agent announces each new published version, with its notes. "Yes"
 approves it: it is checked, signed with your key and installed by all the PCs. "No" offers it again later,
-"Cancel" ignores this version. "Manage the fleet…" sets the agents of the whole fleet, with per-person
-exceptions. Without an installer (personal use), each person gets the announcement and approves for their own PC.
+"Cancel" ignores this version. "Manage the fleet…" sets the agents of the whole fleet, with groups of people
+(exceptions). Its **Members** page lists each person, their roles, the settings that apply to them and where they come
+from; "Individual settings…" imposes settings on one person only (they take precedence over everything else).
+
+**If you are a department or pole manager**, "Departments and managers…", "Members…", then "Settings…" on a member:
+you can impose offline use, its duration, paranoid mode, the personal folder and automatic start. The fleet installer
+has the last word; if the person is in several departments, the strictest setting applies. Without an installer (personal use), each person gets the announcement and approves for their own PC.
 
 To remove Algosafe: Windows Settings, Installed apps, **Algosafe**, Uninstall (or icon menu,
 "Uninstall Algosafe…"). Your folders stay on the share, and your identity is kept: reinstalling

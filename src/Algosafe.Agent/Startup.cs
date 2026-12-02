@@ -39,7 +39,7 @@ internal static class Startup
     /// <summary>Qui impose le réglage (l'utilisateur ne peut pas le changer), ou null s'il est libre.</summary>
     public static string? AutoStartImposedBy =>
         Policy is not null ? T("votre organisation (stratégie Windows)", "your organization (Windows policy)")
-        : Fleet is not null ? T("l'installateur (réglages du parc)", "the installer (fleet settings)") : null;
+        : Fleet is not null ? T("l'installateur ou votre responsable", "the installer or your manager") : null;
 
     /// <summary>Choix de l'utilisateur (sans effet si la stratégie ou le parc l'impose), appliqué tout de suite.</summary>
     public static void SetAutoStart(bool enabled)

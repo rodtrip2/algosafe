@@ -24,7 +24,10 @@ internal sealed class FleetForm : SectionForm
     private readonly List<(SeenFleet Fleet, FleetDirectory? Loaded)> _otherFleets = [];
     private readonly FleetSurvey _survey;
     private readonly AgentConfig _config;
-    private readonly Section _exceptionsSection, _installersSection;
+    private readonly Section _exceptionsSection, _installersSection, _membersSection;
+    private readonly ListBox _members;
+    private readonly List<string> _memberSids = [];
+    private readonly Label _memberDetail = Theme.Label("");
 
     public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config)
         : base(T("Algosafe — gérer le parc", "Algosafe — manage the fleet"), new Size(860, 560))
@@ -38,6 +41,9 @@ internal sealed class FleetForm : SectionForm
         _installers = Theme.List(S(30));
         _others = Theme.List(S(30));
         _exceptions.DoubleClick += (_, _) => EditException(SelectedException);
+        _members = Theme.List(S(30));
+        _members.DoubleClick += (_, _) => EditMember(other: false);
+        _members.SelectedIndexChanged += (_, _) => ShowMemberDetail();
         int width = S(520);
 
         // Général : version des réglages, empreinte à donner aux postes, programme d'installation.
@@ -62,9 +68,24 @@ internal sealed class FleetForm : SectionForm
             }, primary: true)],
         });
 
-        _exceptionsSection = new Section("exceptions", Theme.Icon.People, T("Exceptions", "Exceptions"), T("Exceptions par personne", "Exceptions per person"), () => _exceptions)
+        // Membres (0.17.0) : chaque personne, ses rôles, ses réglages effectifs et leur origine ; réglages individuels.
+        var members = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, BackColor = Theme.Surface };
+        members.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        members.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _members.Dock = DockStyle.Fill;
+        members.Controls.Add(_members, 0, 0);
+        members.Controls.Add(_memberDetail, 0, 1);
+        members.SizeChanged += (_, _) => _memberDetail.MaximumSize = new Size(Math.Max(S(200), members.Width - S(10)), 0);
+        _membersSection = new Section("members", Theme.Icon.Person, T("Membres", "Members"), T("Membres", "Members"), () => members)
         {
-            Subtitle = T("Remplacent les réglages du parc pour ces personnes.", "Replace the fleet settings for these people."), Fill = true,
+            Subtitle = T("Ordre d'application : responsables de service, parc, groupes, réglages individuels (le plus fort).", "Order of application: department managers, fleet, groups, individual settings (strongest)."), Fill = true,
+            Actions = () => [Theme.Button(T("Réglages individuels…", "Individual settings…"), () => EditMember(other: false), primary: true), Theme.Button(T("Autre personne…", "Another person…"), () => EditMember(other: true))],
+        };
+        AddSection(_membersSection);
+
+        _exceptionsSection = new Section("exceptions", Theme.Icon.People, T("Groupes", "Groups"), T("Groupes de personnes", "Groups of people"), () => _exceptions)
+        {
+            Subtitle = T("Remplacent les réglages du parc pour ces personnes (exceptions).", "Replace the fleet settings for these people (exceptions)."), Fill = true,
             Actions = () => [Theme.Button(T("Ajouter…", "Add…"), () => EditException(null), primary: true), Theme.Button(T("Modifier…", "Edit…"), () => EditException(SelectedException)), Theme.Button(T("Retirer", "Remove"), RemoveException)],
         };
         AddSection(_exceptionsSection);
@@ -133,6 +154,7 @@ internal sealed class FleetForm : SectionForm
         _exceptions.Items.Clear();
         foreach (var e in r.Exceptions) _exceptions.Items.Add(T($"{e.Label} ({e.Sids.Count} pers.) : {e.Settings.Describe()}", $"{e.Label} ({e.Sids.Count} people): {e.Settings.Describe()}"));
         ShowSurvey();
+        ShowMembers(r);
         _installers.Items.Clear();
         foreach (var i in r.Installers) _installers.Items.Add(T($"{People.Name(i.Sid)} — empreinte {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…", $"{People.Name(i.Sid)} — fingerprint {Convert.ToHexString(SigningPublicKey.FingerprintOf(i.SigningKey))[..16]}…"));
     }
@@ -198,10 +220,11 @@ internal sealed class FleetForm : SectionForm
     /// Imposer le démarrage automatique ajoute un champ que les agents antérieurs à 0.4.0 ne connaissent pas : ils refuseraient
     /// cette version des réglages du parc (et donc les mises à jour validées par l'installateur). On prévient s'il en reste.
     /// </summary>
-    private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before)
+    private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before, bool firstIndividual = false)
     {
         // Réglage nouvellement imposé qu'un agent plus ancien ne comprend pas : il refuserait toute la version du parc.
         var needed = new List<(Version Min, string Name)>();
+        if (firstIndividual) needed.Add((new Version(0, 17), T("Réglages individuels", "Individual settings")));
         if (next.AutoStart is not null && before?.AutoStart is null) needed.Add((new Version(0, 4), T("Démarrage à l'ouverture de session", "Start at sign-in")));
         if (next.PersonalFolders is not null && before?.PersonalFolders is null) needed.Add((new Version(0, 5), T("Dossier personnel", "Personal folder")));
         if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));
@@ -256,6 +279,81 @@ internal sealed class FleetForm : SectionForm
         Sign(T($"Exception « {dlg.ExceptionName} » enregistrée.", $"Exception \"{dlg.ExceptionName}\" saved."), (r, k, sid) => FleetRules.SetException(r, dlg.ExceptionName, dlg.Sids, dlg.Settings, k, sid));
     }
 
+    /// <summary>Personne choisie dans « Membres ».</summary>
+    private string? SelectedMember => _members.SelectedIndex >= 0 && _members.SelectedIndex < _memberSids.Count ? _memberSids[_members.SelectedIndex] : null;
+
+    /// <summary>Liste des services déjà vérifiée sur ce poste (pour les services, rôles et réglages des responsables).</summary>
+    private Core.Services.ServiceListRecord? Services()
+    {
+        try
+        {
+            var path = InstallKitDialog.DefaultServicesPath(_config, _fleet.Path);
+            if (path is null || !Core.Services.ServiceDirectory.Exists(path) || !Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default())) return null;
+            return Core.Services.ServiceDirectory.LoadPinned(path, PinStore.Default()).Current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            Program.Log("[Parc] Liste des services illisible : " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>« Membres » : chaque personne connue, ses rôles et les réglages qui s'appliquent à elle, avec leur origine.</summary>
+    private void ShowMembers(FleetRecord r)
+    {
+        var services = Services();
+        List<string> offDomain = [];
+        try { var l = _store.ListOffDomain(); People.Learn(l); offDomain = l.Select(p => p.Sid).ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        _memberSids.Clear();
+        _memberSids.AddRange(MemberSettings.KnownPeople(r, services, offDomain).OrderBy(s => People.Name(s), StringComparer.CurrentCultureIgnoreCase));
+        _members.Items.Clear();
+        foreach (var sid in _memberSids)
+        {
+            var roles = MemberSettings.Roles(r, services, sid);
+            var mark = r.Person(sid) is not null ? " ●" : "";
+            _members.Items.Add($"{People.Name(sid)}{mark}" + (roles.Count > 0 ? " — " + string.Join(", ", roles) : "")
+                + T(" — réglages : ", " — settings: ") + MemberSettings.Effective(r, services, sid).Describe());
+        }
+        _membersSection.Badge = _memberSids.Count.ToString();
+        ShowMemberDetail();
+    }
+
+    private void ShowMemberDetail()
+    {
+        if (SelectedMember is not { } sid)
+        {
+            _memberDetail.Text = T("Choisissez une personne pour voir d'où viennent ses réglages. ● = réglages individuels.", "Choose a person to see where their settings come from. ● = individual settings.");
+            return;
+        }
+        var origins = MemberSettings.Origins(_fleet.Current, Services(), sid);
+        _memberDetail.Text = origins.Count == 0
+            ? T($"{People.Name(sid)} : aucun réglage imposé, la personne choisit elle-même.", $"{People.Name(sid)}: no enforced setting, the person chooses.")
+            : People.Name(sid) + T(" — du plus faible au plus fort :\n", " — from weakest to strongest:\n") + string.Join("\n", origins.Select(o => $"• {o.Label} : {o.Settings.Describe()}"));
+    }
+
+    /// <summary>Réglages individuels d'une personne de la liste, ou d'une autre choisie dans l'annuaire.</summary>
+    private void EditMember(bool other)
+    {
+        string? sid = SelectedMember;
+        if (other || sid is null)
+        {
+            using var pick = new PickPersonDialog(_store, T("Réglages individuels pour…", "Individual settings for…"));
+            if (pick.ShowDialog(this) != DialogResult.OK) return;
+            sid = pick.Sid!;
+        }
+        var current = _fleet.Current.Person(sid)?.Settings ?? FleetSettings.None;
+        using var dlg = new PersonSettingsDialog(T($"Réglages individuels — {People.Name(sid)}", $"Individual settings — {People.Name(sid)}"),
+            T("Ils passent devant les réglages du parc, les groupes et les responsables de service. « Comme le parc » : rien d'individuel pour ce réglage.",
+              "They take precedence over the fleet settings, the groups and the department managers. \"As the fleet\": nothing individual for this setting."),
+            new SettingsEditor(forException: true), current);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Settings == current) return;
+        if (!ConfirmForOldAgents(dlg.Settings, current, firstIndividual: _fleet.Current.People is null && !dlg.Settings.IsEmpty)) return;
+        var name = People.Name(sid);
+        Sign(dlg.Settings.IsEmpty ? T($"Réglages individuels de {name} retirés.", $"Individual settings of {name} removed.") : T($"Réglages individuels de {name} enregistrés.", $"Individual settings of {name} saved."),
+            (r, k, me) => FleetRules.SetPerson(r, sid!, name, dlg.Settings, k, me));
+    }
+
     private void RemoveException()
     {
         if (SelectedException is not { } e) return;
@@ -285,28 +383,41 @@ internal sealed class SettingsEditor : TableLayoutPanel
     private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect;
     private readonly ComboBox? _sharedAccount;
 
-    public SettingsEditor(bool forException)
+    /// <param name="managerOnly">
+    /// Fenêtre d'un responsable de service (0.17.0) : seulement les réglages qu'il peut imposer à ses membres (hors ligne, durée,
+    /// mode parano, dossier personnel, démarrage automatique) ; les autres restent « Libre ».
+    /// </param>
+    public SettingsEditor(bool forException, bool managerOnly = false)
     {
         ColumnCount = 2; AutoSize = true;
-        var free = forException ? T("Comme le parc", "As the fleet") : T("Libre", "Free");
+        var free = managerOnly ? T("Libre", "Free") : forException ? T("Comme le parc", "As the fleet") : T("Libre", "Free");
         _offDomain = Box(free, T("Autorisées", "Allowed"), T("Interdites", "Forbidden"));
         _offline = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
         _days = Box(free, T("7 jours", "7 days"), T("14 jours", "14 days"), T("30 jours", "30 days"));
         _paranoid = Box(free, T("Imposé", "Enforced"), T("Interdit", "Forbidden"));
         _update = Box(free, T("Oui", "Yes"), T("Non", "No"));
         _autoStart = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        _personal = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
+        _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
+        _folderIcon.Width = 320;
+        _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        if (managerOnly)
+        {
+            Row(T("Disponible hors ligne :", "Available offline:"), _offline);
+            Row(T("Durée hors ligne maximale :", "Maximum offline duration:"), _days);
+            Row(T("Mode parano :", "Paranoid mode:"), _paranoid);
+            Row(T("Démarrage à l'ouverture de session :", "Start at sign-in:"), _autoStart);
+            Row(T("Dossier personnel :", "Personal folder:"), _personal);
+            return;
+        }
         Row(T("Personnes sans domaine :", "People without a domain:"), _offDomain);
         Row(T("Disponible hors ligne :", "Available offline:"), _offline);
         Row(T("Durée hors ligne maximale :", "Maximum offline duration:"), _days);
         Row(T("Mode parano :", "Paranoid mode:"), _paranoid);
         Row(T("Mises à jour automatiques :", "Automatic updates:"), _update);
         Row(T("Démarrage à l'ouverture de session :", "Start at sign-in:"), _autoStart);
-        _personal = Box(free, T("Autorisé", "Allowed"), T("Interdit", "Forbidden"));
         Row(T("Dossier personnel :", "Personal folder:"), _personal);
-        _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
-        _folderIcon.Width = 320;
         Row(T("Icône des dossiers :", "Folder icon:"), _folderIcon);
-        _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
         Row(T("Dossier du partage transparent :", "Transparent share folder:"), _shareRedirect);
         if (forException)
         {
@@ -358,6 +469,28 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _shareRedirect.SelectedIndex = Index(value.ShareRedirect);
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
+    }
+}
+
+/// <summary>Réglages imposés à une seule personne : tout « Libre » / « Comme le parc » les retire.</summary>
+internal sealed class PersonSettingsDialog : SimpleDialog
+{
+    private readonly SettingsEditor _editor;
+
+    public PersonSettingsDialog(string title, string help, SettingsEditor editor, FleetSettings current) : base(title, T("Enregistrer", "Save"))
+    {
+        _editor = editor;
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), Text = help });
+        AddFull(_editor);
+        _editor.Value = current;
+    }
+
+    public FleetSettings Settings { get; private set; } = FleetSettings.None;
+
+    protected override bool Accept()
+    {
+        Settings = _editor.Value;
+        return true;
     }
 }
 

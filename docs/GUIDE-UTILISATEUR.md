@@ -196,8 +196,14 @@ sans domaine) : l'installateur les a fixées pour tout le parc ou pour vous.
 
 **Si vous êtes installateur**, l'agent vous annonce chaque nouvelle version publiée, avec ses notes. « Oui » la
 valide : elle est vérifiée, signée avec votre clé et installée par tous les postes. « Non » la repropose plus tard,
-« Annuler » ignore cette version. « Gérer le parc… » règle les agents de tout le parc, avec des exceptions par
-personne. Sans installateur (usage personnel), chacun reçoit l'annonce et valide pour son propre poste.
+« Annuler » ignore cette version. « Gérer le parc… » règle les agents de tout le parc, avec des groupes de personnes
+(exceptions). Sa page **Membres** liste chaque personne, ses rôles, les réglages qui s'appliquent à elle et leur origine ;
+« Réglages individuels… » impose des réglages à une seule personne (ils passent devant tout le reste).
+
+**Si vous êtes responsable de service ou de pôle**, « Services et responsables… », « Membres… », puis « Réglages… »
+sur un membre : vous pouvez lui imposer le hors ligne, sa durée, le mode parano, le dossier personnel et le démarrage
+automatique. L'installateur du parc garde le dernier mot ; si la personne est dans plusieurs services, le réglage le
+plus strict s'applique. Sans installateur (usage personnel), chacun reçoit l'annonce et valide pour son propre poste.
 
 Pour retirer Algosafe : Paramètres Windows, Applications installées, **Algosafe**, Désinstaller (ou menu de l'icône,
 « Désinstaller Algosafe… »). Vos dossiers restent sur le partage, et votre identité est gardée : une réinstallation

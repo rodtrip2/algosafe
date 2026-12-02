@@ -1140,7 +1140,7 @@ internal sealed partial class TrayApp : IDisposable
         });
     }
 
-    private static string Imposed => T(" — réglé par l'installateur", " — set by the installer");
+    private static string Imposed => T(" — imposé par l'installateur ou votre responsable", " — set by the installer or your manager");
 
     /// <summary>
     /// Relit les réglages du parc (au démarrage, puis toutes les heures) et les applique aux dossiers ouverts :

@@ -316,7 +316,11 @@ an installer of the previous version (the first by the first installer). Content
 K- identity, signing key), settings imposed on the whole fleet (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
 `paranoid`, `autoUpdate`, `autoStart`; absent = left free; `personalFolders`, `sharedAccount`; `autoStart` is written only when imposed, and an agent older than 0.4.0 refuses a version that imposes it; likewise for `personalFolders` and `sharedAccount` before 0.5.0) and per-person exceptions. A PC follows them only if they were pinned
 explicitly (fingerprint of the first version, given by the installer): never on first opening, since
-their installers can have a program installed. The agent applies the person's settings (exceptions
+their installers can have a program installed. Since 0.17.0, `people` (absent when empty) holds individual
+settings, and each department of the department list may hold `memberSettings`: settings imposed on its members by
+their managers (offline, duration, paranoid, personal folder, automatic start; the strictest wins between two
+departments). Order of application, weakest to strongest: department managers, fleet, exceptions (groups), individual
+settings, then the PC's Windows group policy. An agent older than 0.17.0 refuses a version that uses these fields. The agent applies the person's settings (exceptions
 included) every hour and keeps them in `%LOCALAPPDATA%\Algosafe\parc.json` (also respected by `algosafe`).
 The installer has no folder key.
 
@@ -325,6 +329,8 @@ algosafe parc creer --annuaire \\server\share\.algosafe-annuaire           finge
 algosafe parc epingler --empreinte <hex> --annuaire …                      on a PC (or installer --parc-empreinte)
 algosafe parc regler --sans-domaine non --hors-ligne-max 14 --annuaire …   libre = stop imposing
 algosafe parc exception "Night shift" --personnes S-1-5-…,K-… --hors-ligne-max 30 --annuaire …
+algosafe parc personne --sid S-1-5-… --parano impose --annuaire …            individual settings (--retirer oui)
+algosafe services reglages --nom Cardiology --sid S-1-5-… --hors-ligne non   settings imposed by a manager
 algosafe parc installateur ajouter --sid <SID or K-…> --empreinte <hex read by the person> --annuaire …
 algosafe parc afficher --annuaire …
 algosafe parc postes --annuaire …                                          PCs and other fleets found

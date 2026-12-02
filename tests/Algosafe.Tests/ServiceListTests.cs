@@ -1,3 +1,4 @@
+using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
@@ -110,6 +111,57 @@ public class ServiceListTests
         w.Sign(w.A, ServiceRules.SetShared(w.Dir.Current, "Cardiologie", station.Sid, true));
         w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", station.Sid, false));
         Assert.Null(w.Dir.Current.Service("Cardiologie")!.SharedMembers);
+    }
+
+    [Fact]
+    public void CadreImposesSettingsOnTheirMembersAndTheStrictestServiceWins()
+    {
+        using var w = new World();
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, true));
+        w.Sign(w.B, ServiceRules.SetMember(w.Dir.Current, "Pneumologie", w.Nurse.Sid, true));
+        Assert.DoesNotContain("memberSettings", System.Text.Encoding.UTF8.GetString(w.Dir.Current.ToJson()));
+
+        w.Sign(w.A, ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.Nurse.Sid, new FleetSettings(MaxOfflineDays: 30, Paranoid: false) { AutoStart = true }));
+        w.Sign(w.B, ServiceRules.SetMemberSettings(w.Dir.Current, "Pneumologie", w.Nurse.Sid, new FleetSettings(MaxOfflineDays: 7, Paranoid: true) { PersonalFolders = false }));
+
+        var loaded = ServiceDirectory.Load(w.Dir.Path, w.Dir.Versions[0].Hash());
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 7, Paranoid: true) { AutoStart = true, PersonalFolders = false }, loaded.Current.SettingsFor(w.Nurse.Sid));
+        Assert.Equal(FleetSettings.None, loaded.Current.SettingsFor(w.A.Sid));
+
+        // L'installateur garde le dernier mot : ses réglages passent devant ceux des responsables.
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 14, Paranoid: true) { AutoStart = true, PersonalFolders = false },
+            loaded.Current.SettingsFor(w.Nurse.Sid).With(new FleetSettings(MaxOfflineDays: 14)));
+
+        // Un responsable ne règle pas les membres d'un autre service, ni ce qui revient à l'installateur.
+        Assert.Throws<InvalidDataException>(() => w.Sign(w.B, ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.Nurse.Sid, new FleetSettings(OfflineAllowed: false))));
+        Assert.Throws<ArgumentException>(() => ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.Nurse.Sid, new FleetSettings(AutoUpdate: false)));
+        Assert.Throws<ArgumentException>(() => ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.A.Sid, new FleetSettings(Paranoid: true)));
+        Assert.Throws<InvalidDataException>(() => ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.Nurse.Sid, new FleetSettings(MaxOfflineDays: 9)));
+        Assert.Throws<InvalidDataException>(() => ServiceRules.Next(w.Dir.Current, "falsifié", c => c with
+        {
+            Services = c.Services.Select(s => s.Name == "Cardiologie" ? s with { MemberSettings = [new FleetPerson(w.Nurse.Sid, new FleetSettings(OffDomain: true))] } : s).ToList(),
+        }));
+
+        // Le responsable des services peut aussi régler ; retirer le membre retire ses réglages.
+        w.Sign(w.PoleUser, ServiceRules.SetMemberSettings(w.Dir.Current, "Pneumologie", w.Nurse.Sid, FleetSettings.None));
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, false));
+        Assert.DoesNotContain("memberSettings", System.Text.Encoding.UTF8.GetString(w.Dir.Current.ToJson()));
+    }
+
+    [Fact]
+    public void MemberViewShowsEachOriginInOrderAndTheInstallerWins()
+    {
+        using var w = new World();
+        w.Sign(w.A, ServiceRules.SetMember(w.Dir.Current, "Cardiologie", w.Nurse.Sid, true));
+        w.Sign(w.A, ServiceRules.SetMemberSettings(w.Dir.Current, "Cardiologie", w.Nurse.Sid, new FleetSettings(MaxOfflineDays: 7, Paranoid: true)));
+        var fleet = FleetRules.Create(w.PoleUser.Key, w.PoleUser.Sid, "Installateur");
+        fleet = FleetRules.SetSettings(fleet, new FleetSettings(AutoUpdate: true), w.PoleUser.Key, w.PoleUser.Sid);
+        fleet = FleetRules.SetPerson(fleet, w.Nurse.Sid, "Infirmière", new FleetSettings(Paranoid: false), w.PoleUser.Key, w.PoleUser.Sid);
+
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 7, Paranoid: false, AutoUpdate: true), MemberSettings.Effective(fleet, w.Dir.Current, w.Nurse.Sid));
+        Assert.Equal(3, MemberSettings.Origins(fleet, w.Dir.Current, w.Nurse.Sid).Count);
+        Assert.Contains(w.Nurse.Sid, MemberSettings.KnownPeople(fleet, w.Dir.Current));
+        Assert.Equal(2, MemberSettings.Roles(fleet, w.Dir.Current, w.PoleUser.Sid).Count); // responsable des services + installateur
     }
 
     [Fact]

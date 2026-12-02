@@ -320,7 +320,12 @@ un installateur de la version précédente (la première par le premier installa
 identité K-, clé de signature), réglages imposés à tout le parc (`offDomain`, `offlineAllowed`, `maxOfflineDays`,
 `paranoid`, `autoUpdate`, `autoStart` ; absent = libre ; `personalFolders`, `sharedAccount` ; `autoStart` n'est écrit que s'il est imposé, et un agent antérieur à 0.4.0 refuse une version qui l'impose ; de même pour `personalFolders` et `sharedAccount` avant 0.5.0) et exceptions par personne. Un poste ne les suit que s'ils ont été épinglés
 explicitement (empreinte de la première version, donnée par l'installateur) : jamais à la première ouverture, puisque
-leurs installateurs peuvent faire installer un programme. L'agent applique les réglages de la personne (exceptions
+leurs installateurs peuvent faire installer un programme. Depuis 0.17.0, `people` (absent quand il est vide) porte des
+réglages individuels, et chaque service de la liste des services peut porter `memberSettings` : réglages imposés à ses
+membres par leurs responsables (hors ligne, durée, parano, dossier personnel, démarrage automatique ; le plus strict
+l'emporte entre deux services). Ordre d'application, du plus faible au plus fort : responsables de service, parc,
+exceptions (groupes), réglages individuels, puis stratégie de groupe Windows du poste. Un agent antérieur à 0.17.0 refuse
+une version qui utilise ces champs. L'agent applique les réglages de la personne (exceptions
 comprises) toutes les heures et les garde dans `%LOCALAPPDATA%\Algosafe\parc.json` (respecté aussi par `algosafe`).
 L'installateur n'a aucune clé de dossier.
 
@@ -329,6 +334,8 @@ algosafe parc creer --annuaire \\serveur\partage\.algosafe-annuaire          emp
 algosafe parc epingler --empreinte <hex> --annuaire …                       sur un poste (ou installer --parc-empreinte)
 algosafe parc regler --sans-domaine non --hors-ligne-max 14 --annuaire …    libre = ne plus imposer
 algosafe parc exception "Équipe de nuit" --personnes S-1-5-…,K-… --hors-ligne-max 30 --annuaire …
+algosafe parc personne --sid S-1-5-… --parano impose --annuaire …            réglages individuels (--retirer oui)
+algosafe services reglages --nom Cardiologie --sid S-1-5-… --hors-ligne non  réglages imposés par un responsable
 algosafe parc installateur ajouter --sid <SID ou K-…> --empreinte <hex lu par la personne> --annuaire …
 algosafe parc afficher --annuaire …
 algosafe parc postes --annuaire …                                           postes et autres parcs repérés

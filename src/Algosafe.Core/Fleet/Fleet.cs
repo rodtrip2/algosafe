@@ -65,6 +65,23 @@ public sealed record FleetSettings(
 
     public bool IsEmpty => this == None;
 
+    /// <summary>
+    /// Le plus strict des deux, réglage par réglage (personne membre de deux services qui ne disent pas la même chose) :
+    /// hors ligne interdit, durée la plus courte, mode parano imposé, dossier personnel interdit, démarrage automatique.
+    /// Pour les autres réglages, le premier qui en impose un.
+    /// </summary>
+    public static FleetSettings Strictest(FleetSettings a, FleetSettings b) => new(
+        a.OffDomain is null || b.OffDomain is null ? a.OffDomain ?? b.OffDomain : a.OffDomain.Value && b.OffDomain.Value,
+        a.OfflineAllowed is null || b.OfflineAllowed is null ? a.OfflineAllowed ?? b.OfflineAllowed : a.OfflineAllowed.Value && b.OfflineAllowed.Value,
+        a.MaxOfflineDays is null || b.MaxOfflineDays is null ? a.MaxOfflineDays ?? b.MaxOfflineDays : Math.Min(a.MaxOfflineDays.Value, b.MaxOfflineDays.Value),
+        a.Paranoid is null || b.Paranoid is null ? a.Paranoid ?? b.Paranoid : a.Paranoid.Value || b.Paranoid.Value,
+        a.AutoUpdate ?? b.AutoUpdate)
+    {
+        AutoStart = a.AutoStart is null || b.AutoStart is null ? a.AutoStart ?? b.AutoStart : a.AutoStart.Value || b.AutoStart.Value,
+        PersonalFolders = a.PersonalFolders is null || b.PersonalFolders is null ? a.PersonalFolders ?? b.PersonalFolders : a.PersonalFolders.Value && b.PersonalFolders.Value,
+        SharedAccount = a.SharedAccount ?? b.SharedAccount, FolderIcon = a.FolderIcon ?? b.FolderIcon, ShareRedirect = a.ShareRedirect ?? b.ShareRedirect,
+    };
+
     /// <summary>Description lisible (journal, fenêtre, outil en ligne de commande).</summary>
     public string Describe() => DescribeIn(Text.Lang.English);
 
@@ -96,6 +113,9 @@ public sealed record FleetInstaller(string Sid, string Name, byte[] SigningKey);
 /// <summary>Exception pour certaines personnes (comptes du domaine ou identités K-) : remplace les réglages du parc.</summary>
 public sealed record FleetException(string Label, IReadOnlyList<string> Sids, FleetSettings Settings);
 
+/// <summary>Réglages imposés à une seule personne (0.17.0) : appliqués après le parc et les groupes (exceptions).</summary>
+public sealed record FleetPerson(string Sid, FleetSettings Settings);
+
 /// <summary>
 /// Une version des réglages du parc, dans <c>.algosafe-parc/NNNNNN.json</c> à côté des dossiers. Signée par un
 /// installateur de la version précédente (la première, par le premier installateur). L'installateur ne reçoit aucun accès
@@ -120,6 +140,19 @@ public sealed record FleetRecord(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public FleetLink? MergedInto { get; init; }
 
+    /// <summary>
+    /// Réglages individuels (0.17.0), absents du JSON quand il n'y en a aucun : les versions déjà signées gardent exactement
+    /// les mêmes octets ; un agent plus ancien refuse une version qui les utilise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<FleetPerson>? People { get; init; }
+
+    /// <summary>Vue de <see cref="People"/> jamais nulle (exclue du JSON signé).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<FleetPerson> PeopleList => People ?? [];
+
+    public FleetPerson? Person(string? sid) => sid is null ? null : PeopleList.FirstOrDefault(p => p.Sid == sid);
+
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json.Options);
     public static FleetRecord FromJson(byte[] json) =>
         JsonSerializer.Deserialize<FleetRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Réglages du parc vides.", "Empty fleet settings."));
@@ -128,13 +161,18 @@ public sealed record FleetRecord(
 
     /// <summary>Comptes marqués « compte partagé » par une exception.</summary>
     public IEnumerable<string> SharedAccounts() =>
-        Exceptions.Where(e => e.Settings.SharedAccount == true).SelectMany(e => e.Sids).Distinct();
+        Exceptions.Where(e => e.Settings.SharedAccount == true).SelectMany(e => e.Sids)
+            .Concat(PeopleList.Where(p => p.Settings.SharedAccount == true).Select(p => p.Sid))
+            .Where(sid => For(sid).SharedAccount == true).Distinct();
 
     public FleetInstaller? Installer(string sid) => Installers.FirstOrDefault(i => i.Sid == sid);
 
-    /// <summary>Réglages qui s'appliquent à cette personne : ceux du parc, puis ses exceptions dans l'ordre.</summary>
-    public FleetSettings For(string? sid) =>
-        Exceptions.Where(e => sid is not null && e.Sids.Contains(sid)).Aggregate(Settings, (s, e) => s.With(e.Settings));
+    /// <summary>Réglages qui s'appliquent à cette personne : ceux du parc, puis ses exceptions dans l'ordre, puis les siens.</summary>
+    public FleetSettings For(string? sid)
+    {
+        var s = Exceptions.Where(e => sid is not null && e.Sids.Contains(sid)).Aggregate(Settings, (s, e) => s.With(e.Settings));
+        return Person(sid) is { } p ? s.With(p.Settings) : s;
+    }
 }
 
 public static class FleetRules
@@ -169,6 +207,16 @@ public static class FleetRules
         if (sids.Count > 0) others.Add(new FleetException(label.Trim(), sids.Distinct().ToList(), settings));
         return Next(current, sids.Count == 0 ? $"Exception « {label} » retirée" : $"Exception « {label} » : {settings.DescribeIn(false)}", key, sid,
             c => c with { Exceptions = others });
+    }
+
+    /// <summary>Réglages individuels d'une personne ; des réglages vides les retirent.</summary>
+    public static FleetRecord SetPerson(FleetRecord current, string person, string name, FleetSettings settings, SigningKey key, string sid)
+    {
+        if (string.IsNullOrWhiteSpace(person)) throw new ArgumentException(T("Personne non indiquée.", "No person given."));
+        var others = current.PeopleList.Where(p => p.Sid != person).ToList();
+        if (!settings.IsEmpty) others.Add(new FleetPerson(person, settings));
+        return Next(current, settings.IsEmpty ? $"Réglages individuels retirés : {name}" : $"Réglages individuels de {name} : {settings.DescribeIn(false)}", key, sid,
+            c => c with { People = others.Count == 0 ? null : others });
     }
 
     public static FleetRecord AddInstaller(FleetRecord current, FleetInstaller installer, SigningKey key, string sid)
@@ -268,7 +316,10 @@ public static class FleetRules
             T("Rattachement : empreinte complète attendue.", "Attachment: full fingerprint expected."));
         Require(r.Installers.Select(i => i.Sid).Distinct().Count() == r.Installers.Count, "Installateur en double.");
         Require(r.Exceptions.Select(e => e.Label.ToUpperInvariant()).Distinct().Count() == r.Exceptions.Count, "Exception en double.");
-        foreach (var s in r.Exceptions.Select(e => e.Settings).Prepend(r.Settings))
+        Require(r.People is null || r.People.Count > 0, T("Liste de réglages individuels vide.", "Empty list of individual settings."));
+        Require(r.PeopleList.Select(p => p.Sid).Distinct().Count() == r.PeopleList.Count, T("Réglages individuels en double.", "Duplicate individual settings."));
+        Require(r.PeopleList.All(p => !string.IsNullOrWhiteSpace(p.Sid) && !p.Settings.IsEmpty), T("Réglages individuels invalides.", "Invalid individual settings."));
+        foreach (var s in r.Exceptions.Select(e => e.Settings).Concat(r.PeopleList.Select(p => p.Settings)).Prepend(r.Settings))
             Require(s.MaxOfflineDays is null || OfflineDayChoices.Contains(s.MaxOfflineDays.Value), T("Durée hors ligne maximale : 7, 14 ou 30 jours.", "Maximum offline duration: 7, 14 or 30 days."));
     }
 
