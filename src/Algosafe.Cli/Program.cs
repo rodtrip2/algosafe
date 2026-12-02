@@ -78,6 +78,8 @@ public static class Program
           algosafe services membre --nom <service> --sid <SID> [--retirer oui] [--partage oui]
                                                          (--partage oui : identifiant partagé du service, pas une personne)
           algosafe services type --nom <service> --sid <SID> --partage oui|non
+          algosafe services reglages --nom <service> --sid <SID> [--hors-ligne …] [--hors-ligne-max …] [--parano …] [--dossier-personnel …] [--demarrage-auto …]
+                                                         (réglages imposés à ce membre par ses responsables ; l'installateur garde le dernier mot)
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (responsable des services sortant, ou deux responsables de service si sa clé est perdue)
           algosafe services dernier-recours --recuperation <x.pub.json>
@@ -92,6 +94,7 @@ public static class Program
                                [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre]
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
           algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
+          algosafe parc personne --sid <SID ou K-...> [mêmes options] | parc personne --sid <…> --retirer oui   (réglages individuels)
           algosafe parc installateur ajouter --sid <SID ou K-...> --empreinte <hex lu par la personne>
           algosafe parc installateur retirer --sid <SID ou K-...>
           algosafe parc postes                           Postes qui suivent ce parc et autres parcs repérés (fiches de présence)
@@ -176,6 +179,8 @@ public static class Program
           algosafe services membre --nom <department> --sid <SID> [--retirer oui] [--partage oui]
                                                          (--partage oui: shared account of the department, not a person)
           algosafe services type --nom <department> --sid <SID> --partage oui|non
+          algosafe services reglages --nom <department> --sid <SID> [--hors-ligne …] [--hors-ligne-max …] [--parano …] [--dossier-personnel …] [--demarrage-auto …]
+                                                         (settings enforced on this member by their managers; the installer has the last word)
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (outgoing departments manager, or two department managers if their key is lost)
           algosafe services dernier-recours --recuperation <x.pub.json>
@@ -191,6 +196,7 @@ public static class Program
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
                                                          (oui = yes, non = no, libre = left to each person)
           algosafe parc exception <name> --personnes <SID or K-...>[,...] [same options] | parc exception <name> --retirer oui
+          algosafe parc personne --sid <SID or K-...> [same options] | parc personne --sid <…> --retirer oui   (individual settings)
           algosafe parc installateur ajouter --sid <SID or K-...> --empreinte <hex read by the person>
           algosafe parc installateur retirer --sid <SID or K-...>
           algosafe parc postes                           PCs that follow this fleet and other fleets found (presence records)
@@ -265,6 +271,13 @@ public static class Program
                     a.Option("retirer") is not ("oui" or "1"), shared: a.Option("partage") is "oui" or "1"));
                 case ("services", "type"): return EditServices(a, (l, me) => ServiceRules.SetShared(l, a.Require("nom"), a.Require("sid"),
                     a.Require("partage") switch { "oui" or "1" => true, "non" or "0" => false, var v => throw new ArgumentException(T($"--partage : oui ou non, pas « {v} ».", $"--partage: oui or non, not \"{v}\".")) }));
+                case ("services", "reglages"):
+                {
+                    var service = a.Require("nom");
+                    var sid = a.Require("sid");
+                    return EditServices(a, (l, me) => ServiceRules.SetMemberSettings(l, service, sid,
+                        FleetOptions(a, l.Service(service)?.SettingsOf(sid) ?? FleetSettings.None)));
+                }
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
                 case ("services", "pole"): return ChangePole(a);
                 case ("parc", "creer"): return CreateFleet(a);
@@ -285,6 +298,13 @@ public static class Program
                     var sids = a.Option("personnes") is { } list ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
                         : existing?.Sids.ToList() ?? throw new ArgumentException(T("Option manquante : --personnes.", "Missing option: --personnes."));
                     return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, sids, FleetOptions(a, existing?.Settings ?? FleetSettings.None), k, me));
+                }
+                case ("parc", "personne"):
+                {
+                    var sid = a.Require("sid");
+                    var current = LoadFleet(a).Current.Person(sid)?.Settings ?? FleetSettings.None;
+                    var settings = a.Option("retirer") is "oui" or "1" ? FleetSettings.None : FleetOptions(a, current);
+                    return EditFleet(a, (r, k, me) => FleetRules.SetPerson(r, sid, sid, settings, k, me));
                 }
                 case ("parc", "installateur") when a.Positional(2) == "ajouter":
                     return EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r,
@@ -858,6 +878,7 @@ public static class Program
         foreach (var i in r.Installers) Console.WriteLine(T($"Installateur : {i.Name} ({i.Sid})  empreinte {Fingerprint(i.SigningKey)}", $"Installer: {i.Name} ({i.Sid})  fingerprint {Fingerprint(i.SigningKey)}"));
         Console.WriteLine(T($"Tout le parc : {r.Settings.Describe()}", $"Whole fleet: {r.Settings.Describe()}"));
         foreach (var e in r.Exceptions) Console.WriteLine(T($"Exception « {e.Label} » ({string.Join(", ", e.Sids)}) : {e.Settings.Describe()}", $"Exception \"{e.Label}\" ({string.Join(", ", e.Sids)}): {e.Settings.Describe()}"));
+        foreach (var p in r.PeopleList) Console.WriteLine(T($"Réglages individuels de {p.Sid} : {p.Settings.Describe()}", $"Individual settings of {p.Sid}: {p.Settings.Describe()}"));
         return 0;
     }
 
@@ -986,7 +1007,11 @@ public static class Program
         {
             Console.WriteLine(s.Pole is null ? T($"Service {s.Name}", $"Department {s.Name}") : T($"Service {s.Name} (pôle {s.Pole})", $"Department {s.Name} (pole {s.Pole})"));
             Console.WriteLine(T($"  responsable de service : {s.CadreSid}  empreinte {Fingerprint(s.CadreSigningKey)}  récupération « {s.CadreRecovery.Label} »", $"  department manager: {s.CadreSid}  fingerprint {Fingerprint(s.CadreSigningKey)}  recovery \"{s.CadreRecovery.Label}\""));
-            foreach (var m in s.Members) Console.WriteLine(s.IsShared(m) ? T($"  membre : {m} (identifiant partagé)", $"  member: {m} (shared account)") : T($"  membre : {m}", $"  member: {m}"));
+            foreach (var m in s.Members)
+            {
+                Console.WriteLine(s.IsShared(m) ? T($"  membre : {m} (identifiant partagé)", $"  member: {m} (shared account)") : T($"  membre : {m}", $"  member: {m}"));
+                if (s.SettingsOf(m) is { IsEmpty: false } ms) Console.WriteLine(T($"    réglages imposés : {ms.Describe()}", $"    enforced settings: {ms.Describe()}"));
+            }
         }
         if (services.Proposal is { } proposal)
             Console.WriteLine(T($"En attente d'une seconde signature : {proposal.Change} (signée par {string.Join(", ", proposal.Signatures.Select(x => x.Sid))})", $"Waiting for a second signature: {proposal.Change} (signed by {string.Join(", ", proposal.Signatures.Select(x => x.Sid))})"));

@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 
 namespace Algosafe.Agent;
@@ -47,7 +47,7 @@ internal static class Theme
     {
         public const string Home = "", Settings = "", People = "", Key = "", Devices = "",
             Folder = "", Add = "", Sync = "", Shield = "", Help = "", Fingerprint = "",
-            Fleet = "", Save = "", Update = "";
+            Fleet = "", Save = "", Update = "", Person = "\uE77B";
     }
 
     /// <summary>Bouton principal (fond bleu) ou ordinaire, à la taille de son texte.</summary>

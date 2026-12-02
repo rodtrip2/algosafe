@@ -1,4 +1,4 @@
-using Algosafe.Core.Keys;
+﻿using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
 using Algosafe.Core.Services;
 using static Algosafe.Core.Text.Lang;
@@ -362,8 +362,17 @@ internal sealed class ServicesForm : SectionForm
         bool canEdit = IsPole || s.CadreSid == _mySid || Listing?.CanManage(_mySid, s) == true;
         using var dlg = new ServiceMembersDialog(s, _store, canEdit, change =>
         {
-            var (sid, member, shared, retype) = change;
+            var (sid, member, shared, retype, settings) = change;
             string name = People.Name(sid);
+            if (settings is not null)
+            {
+                // Premier réglage imposé par un responsable : champ que les agents antérieurs à 0.17.0 ne connaissent pas.
+                if (!settings.IsEmpty && Listing is { } l0 && l0.Services.All(x => x.MemberSettings is null) && !ConfirmMemberSettingsForOldAgents()) return null;
+                Sign(settings.IsEmpty ? T($"Réglages de {name} retirés dans le service « {s.Name} ».", $"Settings of {name} removed in the \"{s.Name}\" department.")
+                                      : T($"Réglages de {name} enregistrés : {settings.Describe()}.", $"Settings of {name} saved: {settings.Describe()}."),
+                    l => ServiceRules.SetMemberSettings(l, s.Name, sid, settings), "services");
+                return Listing?.Service(s.Name);
+            }
             if (shared && Listing is { } current && !current.SharedAccounts().Any() && !ConfirmSharedForOldAgents()) return null;
             Sign(retype ? (shared ? T($"{name} est maintenant un identifiant partagé du service « {s.Name} ».", $"{name} is now a shared account of the \"{s.Name}\" department.")
                                   : T($"{name} est maintenant une personne du service « {s.Name} ».", $"{name} is now a person in the \"{s.Name}\" department."))
@@ -379,6 +388,13 @@ internal sealed class ServicesForm : SectionForm
     /// Le premier identifiant partagé ajoute un champ que les agents antérieurs à 0.14.0 ne connaissent pas : ils
     /// refuseraient cette version de la liste des services (signature recalculée sans ce champ).
     /// </summary>
+    private bool ConfirmMemberSettingsForOldAgents() => MessageBox.Show(this,
+        T("Ce sont les premiers réglages imposés à un membre dans la liste des services.\n\nLes agents antérieurs à la version 0.17.0 refuseront la liste des services à partir de cette modification. " +
+          "Vérifiez d'abord que tous les postes sont à jour (la fenêtre « Gérer le parc » de l'installateur affiche leurs versions).\n\nContinuer ?",
+          "These are the first settings imposed on a member in the department list.\n\nAgents older than version 0.17.0 will refuse the department list from this change on. " +
+          "First check that every PC is up to date (the installer's \"Manage the fleet\" window shows their versions).\n\nContinue?"),
+        "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+
     private bool ConfirmSharedForOldAgents() => MessageBox.Show(this,
         T("C'est le premier identifiant partagé de la liste des services.\n\nLes agents antérieurs à la version 0.14.0 refuseront la liste des services à partir de cette modification. " +
           "Vérifiez d'abord que tous les postes sont à jour (la fenêtre « Gérer le parc » de l'installateur affiche leurs versions).\n\nContinuer ?",
@@ -705,7 +721,7 @@ internal sealed class LastResortDialog : SimpleDialog
 }
 
 /// <summary>Changement demandé dans la fenêtre des membres : ajout, retrait, ou changement de type (<c>Retype</c>).</summary>
-internal readonly record struct MemberChange(string Sid, bool Member, bool Shared, bool Retype);
+internal readonly record struct MemberChange(string Sid, bool Member, bool Shared, bool Retype, Core.Fleet.FleetSettings? Settings = null);
 
 /// <summary>
 /// Membres d'un service (sans accès aux dossiers) : liste, ajout et retrait, chacun une version signée. À l'ajout, on
@@ -717,6 +733,7 @@ internal sealed class ServiceMembersDialog : Form
     private readonly IdentityStore _store;
     private readonly Func<MemberChange, ServiceEntry?> _change;
     private readonly Button _retype = new() { AutoSize = true };
+    private readonly Button _settings = new() { AutoSize = true };
     private readonly bool _canEdit;
     private ServiceEntry _service;
 
@@ -741,7 +758,8 @@ internal sealed class ServiceMembersDialog : Form
         var add = new Button { Text = T("Ajouter…", "Add…"), AutoSize = true, Enabled = canEdit };
         var remove = new Button { Text = T("Retirer", "Remove"), AutoSize = true, Enabled = canEdit };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([add, remove, _retype, close]);
+        _settings.Text = T("Réglages…", "Settings…");
+        buttons.Controls.AddRange([add, remove, _retype, _settings, close]);
         layout.Controls.Add(buttons);
         if (!canEdit) layout.Controls.Add(new Label { AutoSize = true, ForeColor = Theme.Muted, Text = T("Seuls le responsable de ce service et le responsable des services modifient les membres.", "Only this department's manager and the departments manager change the members.") });
         Controls.Add(layout);
@@ -749,6 +767,8 @@ internal sealed class ServiceMembersDialog : Form
         add.Click += (_, _) => Add();
         remove.Click += (_, _) => Remove();
         _retype.Click += (_, _) => Retype();
+        _settings.Click += (_, _) => EditSettings();
+        _list.DoubleClick += (_, _) => EditSettings();
         _list.SelectedIndexChanged += (_, _) => UpdateRetype();
         Fill();
     }
@@ -759,7 +779,11 @@ internal sealed class ServiceMembersDialog : Form
     {
         _list.Items.Clear();
         foreach (var m in _service.Members)
-            _list.Items.Add(_service.IsShared(m) ? People.Name(m) : People.Name(m) + T(" — personne", " — person"));
+        {
+            var settings = _service.SettingsOf(m);
+            _list.Items.Add((_service.IsShared(m) ? People.Name(m) : People.Name(m) + T(" — personne", " — person"))
+                + (settings.IsEmpty ? "" : T(" — imposé : ", " — enforced: ") + settings.Describe()));
+        }
         UpdateRetype();
     }
 
@@ -768,6 +792,20 @@ internal sealed class ServiceMembersDialog : Form
         bool shared = SelectedSid is { } sid && _service.IsShared(sid);
         _retype.Text = shared ? T("C'est une personne", "It is a person") : T("C'est un identifiant partagé", "It is a shared account");
         _retype.Enabled = _canEdit && SelectedSid is not null;
+        _settings.Enabled = _canEdit && SelectedSid is not null;
+    }
+
+    /// <summary>Réglages imposés à ce membre par les responsables (0.17.0) ; l'installateur du parc garde le dernier mot.</summary>
+    private void EditSettings()
+    {
+        if (!_canEdit || SelectedSid is not { } sid) return;
+        var current = _service.SettingsOf(sid);
+        using var dlg = new PersonSettingsDialog(T($"Réglages de {People.Name(sid)} — {_service.Name}", $"Settings of {People.Name(sid)} — {_service.Name}"),
+            T("Réglages imposés à ce membre sur ses postes. « Libre » : la personne choisit. L'installateur du parc garde le dernier mot ; si la personne est dans plusieurs services, le réglage le plus strict s'applique.",
+              "Settings enforced on this member's PCs. \"Free\": the person chooses. The fleet installer has the last word; if the person is in several departments, the strictest setting applies."),
+            new SettingsEditor(forException: false, managerOnly: true), current);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Settings == current) return;
+        Apply(new MemberChange(sid, true, _service.IsShared(sid), false, dlg.Settings));
     }
 
     private void Add()

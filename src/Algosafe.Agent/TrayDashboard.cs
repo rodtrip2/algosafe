@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Algosafe.Core.Keys;
 using static Algosafe.Core.Text.Lang;
 
@@ -302,7 +302,7 @@ internal sealed partial class TrayApp
 
             var here = Theme.Card(T("Sur ce poste", "On this PC"), half, offline, durationRow, paranoid);
             if (fleet.MaxOfflineDays is not null || fleet.OfflineAllowed == false || fleet.Paranoid is not null)
-                here.Controls.Add(Theme.Label(T("Certains réglages sont fixés par l'installateur du parc.", "Some settings are set by the fleet installer."), Theme.Muted, Theme.Small, half - S(28)));
+                here.Controls.Add(Theme.Label(T("Certains réglages sont fixés par l'installateur du parc ou votre responsable.", "Some settings are set by the fleet installer or your manager."), Theme.Muted, Theme.Small, half - S(28)));
 
             var people = Theme.Card(T("Membres", "Members"), half,
                 Theme.Label(a.IsAdmin ? T("Ajoutez ou retirez des personnes, changez leurs droits.", "Add or remove people, change their rights.")

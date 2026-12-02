@@ -244,7 +244,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
         {
             _personalKind.Enabled = false;
             _personalKind.Text += fleet.SharedAccount == true ? T(" — interdit pour un compte partagé (réglé par l'installateur)", " — forbidden for a shared account (set by the installer)")
-                                                              : T(" — interdit (réglé par l'installateur)", " — forbidden (set by the installer)");
+                                                              : T(" — interdit (par l'installateur ou votre responsable)", " — forbidden (by the installer or your manager)");
         }
         Load += (_, _) => LoadServices();
     }
@@ -303,7 +303,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
         bool personal = _personalKind.Checked;
         if (personal && _services?.Current.IsSharedAccount(protector.CurrentUserSid) == true)
             throw new InvalidOperationException(T("Ce compte est un identifiant partagé du service : il ne peut pas avoir de dossier personnel.", "This account is a shared account of the department: it cannot have a personal folder."));
-        if (personal && !Core.Fleet.FleetCache.Read().PersonalFolderAllowed) throw new InvalidOperationException(T("Les dossiers personnels sont interdits sur ce poste par l'installateur.", "Personal folders are forbidden on this PC by the installer."));
+        if (personal && !Core.Fleet.FleetCache.Read().PersonalFolderAllowed) throw new InvalidOperationException(T("Les dossiers personnels vous sont interdits par l'installateur ou votre responsable.", "Personal folders are forbidden for you by the installer or your manager."));
         if (!personal && _service.SelectedItem is null) throw new ArgumentException(T("Choisissez le service du dossier.", "Choose the folder's service."));
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
             personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);

@@ -1,4 +1,4 @@
-using Algosafe.Core.Fleet;
+﻿using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using static Algosafe.Core.Text.Lang;
 
@@ -99,7 +99,9 @@ internal static class FleetService
             }
             PublishPresence(c, fleet, log);
             People.SetShared("parc", fleet?.Current.SharedAccounts() ?? []);
-            var now = fleet?.Current.For(CurrentSid(c)) ?? FleetSettings.None;
+            var sid = CurrentSid(c);
+            // Réglages des responsables de service (0.17.0) d'abord, puis ceux de l'installateur, qui ont le dernier mot.
+            var now = ServiceSettings(c, sid, log).With(fleet?.Current.For(sid) ?? FleetSettings.None);
             if (now != before)
             {
                 FleetCache.Write(now);
@@ -117,6 +119,25 @@ internal static class FleetService
             log("[Parc] Réglages du parc refusés : " + ex.Message);
             return before;
         }
+    }
+
+    /// <summary>
+    /// Réglages imposés à cette personne par les responsables de ses services, dans les listes des services déjà épinglées
+    /// sur ce poste (aucune question posée ici). Liste injoignable ou refusée : ignorée.
+    /// </summary>
+    public static FleetSettings ServiceSettings(AgentConfig c, string sid, Action<string> log)
+    {
+        var result = FleetSettings.None;
+        foreach (var path in c.Folders.Select(f => ShareLayout.ServicesPath(c, f.SharePath)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (!Core.Services.ServiceDirectory.Exists(path) || !Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default())) continue;
+                result = FleetSettings.Strictest(result, Core.Services.ServiceDirectory.LoadPinned(path, PinStore.Default()).Current.SettingsFor(sid));
+            }
+            catch (InvalidDataException ex) { log("[Services] Liste des services refusée : " + ex.Message); }
+        }
+        return result;
     }
 
     /// <summary>Épingle les réglages du parc avec l'empreinte donnée par l'installateur (installation ou « Réglages… »).</summary>

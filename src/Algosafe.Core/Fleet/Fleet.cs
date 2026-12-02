@@ -65,6 +65,23 @@ public sealed record FleetSettings(
 
     public bool IsEmpty => this == None;
 
+    /// <summary>
+    /// Le plus strict des deux, réglage par réglage (personne membre de deux services qui ne disent pas la même chose) :
+    /// hors ligne interdit, durée la plus courte, mode parano imposé, dossier personnel interdit, démarrage automatique.
+    /// Pour les autres réglages, le premier qui en impose un.
+    /// </summary>
+    public static FleetSettings Strictest(FleetSettings a, FleetSettings b) => new(
+        a.OffDomain is null || b.OffDomain is null ? a.OffDomain ?? b.OffDomain : a.OffDomain.Value && b.OffDomain.Value,
+        a.OfflineAllowed is null || b.OfflineAllowed is null ? a.OfflineAllowed ?? b.OfflineAllowed : a.OfflineAllowed.Value && b.OfflineAllowed.Value,
+        a.MaxOfflineDays is null || b.MaxOfflineDays is null ? a.MaxOfflineDays ?? b.MaxOfflineDays : Math.Min(a.MaxOfflineDays.Value, b.MaxOfflineDays.Value),
+        a.Paranoid is null || b.Paranoid is null ? a.Paranoid ?? b.Paranoid : a.Paranoid.Value || b.Paranoid.Value,
+        a.AutoUpdate ?? b.AutoUpdate)
+    {
+        AutoStart = a.AutoStart is null || b.AutoStart is null ? a.AutoStart ?? b.AutoStart : a.AutoStart.Value || b.AutoStart.Value,
+        PersonalFolders = a.PersonalFolders is null || b.PersonalFolders is null ? a.PersonalFolders ?? b.PersonalFolders : a.PersonalFolders.Value && b.PersonalFolders.Value,
+        SharedAccount = a.SharedAccount ?? b.SharedAccount, FolderIcon = a.FolderIcon ?? b.FolderIcon, ShareRedirect = a.ShareRedirect ?? b.ShareRedirect,
+    };
+
     /// <summary>Description lisible (journal, fenêtre, outil en ligne de commande).</summary>
     public string Describe() => DescribeIn(Text.Lang.English);
 

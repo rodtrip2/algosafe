@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
@@ -30,6 +30,17 @@ public sealed record ServiceEntry(string Name, string CadreSid, byte[] CadreSign
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Pole { get; init; }
+
+    /// <summary>
+    /// Réglages imposés par les responsables à certains membres du service (0.17.0) : hors ligne, durée hors ligne, mode
+    /// parano, dossier personnel, démarrage automatique. L'installateur garde le dernier mot (ses réglages passent devant).
+    /// Absent du JSON quand il est vide (mêmes octets qu'avant) ; un agent plus ancien refuse une version qui l'utilise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Fleet.FleetPerson>? MemberSettings { get; init; }
+
+    public Fleet.FleetSettings SettingsOf(string sid) =>
+        MemberSettings?.FirstOrDefault(m => m.Sid == sid)?.Settings ?? Fleet.FleetSettings.None;
 }
 
 /// <summary>
@@ -115,6 +126,14 @@ public sealed record ServiceListRecord(
     public IEnumerable<string> SharedAccounts() => Services.SelectMany(s => s.SharedMembers ?? Enumerable.Empty<string>()).Distinct();
 
     public bool IsSharedAccount(string sid) => Services.Any(s => s.IsShared(sid));
+
+    /// <summary>
+    /// Réglages imposés à cette personne par les responsables de ses services : le plus strict l'emporte quand deux services
+    /// ne disent pas la même chose.
+    /// </summary>
+    public Fleet.FleetSettings SettingsFor(string? sid) =>
+        sid is null ? Fleet.FleetSettings.None
+            : Services.Where(s => s.Members.Contains(sid)).Select(s => s.SettingsOf(sid)).Aggregate(Fleet.FleetSettings.None, Fleet.FleetSettings.Strictest);
 }
 
 /// <summary>Règles de modification de la liste des services.</summary>
@@ -196,7 +215,9 @@ public static class ServiceRules
         var change = member ? $"{sid} ajouté au service « {s.Name} »{(shared ? " (identifiant partagé)" : "")}" : $"{sid} retiré du service « {s.Name} »";
         return Next(current, change, c => c with
         {
-            Services = c.Services.Select(x => x.Name == s.Name ? x with { Members = members, SharedMembers = WithShared(x.SharedMembers, sid, member && shared) } : x).ToList(),
+            Services = c.Services.Select(x => x.Name == s.Name
+                ? x with { Members = members, SharedMembers = WithShared(x.SharedMembers, sid, member && shared), MemberSettings = member ? x.MemberSettings : WithSettings(x.MemberSettings, sid, Fleet.FleetSettings.None) }
+                : x).ToList(),
         });
     }
 
@@ -211,6 +232,32 @@ public static class ServiceRules
         {
             Services = c.Services.Select(x => x.Name == s.Name ? x with { SharedMembers = WithShared(x.SharedMembers, sid, shared) } : x).ToList(),
         });
+    }
+
+    /// <summary>Réglages qu'un responsable peut imposer à un membre de son service (les autres restent à l'installateur).</summary>
+    public static Fleet.FleetSettings ManagerPart(Fleet.FleetSettings s) =>
+        new(OfflineAllowed: s.OfflineAllowed, MaxOfflineDays: s.MaxOfflineDays, Paranoid: s.Paranoid) { PersonalFolders = s.PersonalFolders, AutoStart = s.AutoStart };
+
+    /// <summary>Réglages imposés à un membre par les responsables de son service ; des réglages vides les retirent.</summary>
+    public static ServiceListRecord SetMemberSettings(ServiceListRecord current, string service, string sid, Fleet.FleetSettings settings)
+    {
+        var s = current.Service(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
+        if (!s.Members.Contains(sid)) throw new ArgumentException(T("Ce compte n'est pas membre du service.", "This account is not a member of the department."));
+        if (ManagerPart(settings) != settings)
+            throw new ArgumentException(T("Un responsable peut seulement régler le hors ligne, sa durée, le mode parano, le dossier personnel et le démarrage automatique.",
+                "A manager can only set offline use, its duration, paranoid mode, the personal folder and automatic start."));
+        if (s.SettingsOf(sid) == settings) throw new InvalidOperationException(T("Ce membre a déjà ces réglages.", "This member already has these settings."));
+        return Next(current, settings.IsEmpty ? $"{sid} : réglages retirés dans le service « {s.Name} »" : $"{sid} dans le service « {s.Name} » : {settings.DescribeIn(false)}", c => c with
+        {
+            Services = c.Services.Select(x => x.Name == s.Name ? x with { MemberSettings = WithSettings(x.MemberSettings, sid, settings) } : x).ToList(),
+        });
+    }
+
+    private static IReadOnlyList<Fleet.FleetPerson>? WithSettings(IReadOnlyList<Fleet.FleetPerson>? current, string sid, Fleet.FleetSettings settings)
+    {
+        var list = (current ?? []).Where(m => m.Sid != sid).ToList();
+        if (!settings.IsEmpty) list.Add(new Fleet.FleetPerson(sid, settings));
+        return list.Count == 0 ? null : list; // vide = absent du JSON (mêmes octets qu'avant 0.17.0)
     }
 
     private static IReadOnlyList<string>? WithShared(IReadOnlyList<string>? current, string sid, bool shared)
@@ -320,7 +367,7 @@ public static class ServiceRules
             var expected = next.Services.Select(s =>
             {
                 var before = previous.Service(s.Name);
-                return before is not null && before.CadreSid == sid ? s with { Members = before.Members, SharedMembers = before.SharedMembers } : s;
+                return before is not null && before.CadreSid == sid ? s with { Members = before.Members, SharedMembers = before.SharedMembers, MemberSettings = before.MemberSettings } : s;
             }).ToList();
             if (Same(expected, previous.Services) && SamePole(next, previous) && Same(next.LastResort, previous.LastResort) && samePoles) return;
         }
@@ -357,6 +404,11 @@ public static class ServiceRules
         Require(r.Services.All(s => s.Members.Distinct().Count() == s.Members.Count), "Membre en double dans un service.");
         Require(r.Services.All(s => s.SharedMembers is null || (s.SharedMembers.Count > 0 && s.SharedMembers.Distinct().Count() == s.SharedMembers.Count
             && s.SharedMembers.All(m => s.Members.Contains(m)))), T("Identifiant partagé invalide dans un service.", "Invalid shared account in a department."));
+        Require(r.Services.All(s => s.MemberSettings is null || (s.MemberSettings.Count > 0
+            && s.MemberSettings.Select(m => m.Sid).Distinct().Count() == s.MemberSettings.Count
+            && s.MemberSettings.All(m => s.Members.Contains(m.Sid) && !m.Settings.IsEmpty && ServiceRules.ManagerPart(m.Settings) == m.Settings
+                && (m.Settings.MaxOfflineDays is null || Fleet.FleetRules.OfflineDayChoices.Contains(m.Settings.MaxOfflineDays.Value))))),
+            T("Réglages de membre invalides dans un service.", "Invalid member settings in a department."));
         Require(r.Poles is null || r.Poles.Count > 0, "Liste de pôles vide.");
         Require(r.PoleList.Select(p => p.Name.ToUpperInvariant()).Distinct().Count() == r.PoleList.Count, "Pôle en double.");
         Require(r.PoleList.All(p => !string.IsNullOrWhiteSpace(p.Name)), "Nom de pôle vide.");
