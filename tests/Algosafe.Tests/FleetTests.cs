@@ -34,6 +34,31 @@ public class FleetTests
     }
 
     [Fact]
+    public void IndividualSettingsComeAfterGroupsAndLeaveOldBytesUntouched()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-710");
+        var (fleet, pins) = NewFleet(inst);
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(MaxOfflineDays: 14), inst.Key, inst.Sid));
+        // Sans réglage individuel, le champ n'apparaît pas dans le JSON signé (agents antérieurs : mêmes octets).
+        Assert.DoesNotContain("people", System.Text.Encoding.UTF8.GetString(fleet.Current.ToJson()), StringComparison.OrdinalIgnoreCase);
+
+        fleet.Append(FleetRules.SetException(fleet.Current, "Nuit", ["S-1-5-21-7-7-7-811"], new FleetSettings(MaxOfflineDays: 30, Paranoid: true), inst.Key, inst.Sid));
+        fleet.Append(FleetRules.SetPerson(fleet.Current, "S-1-5-21-7-7-7-811", "Alice", new FleetSettings(MaxOfflineDays: 7) { AutoStart = true }, inst.Key, inst.Sid));
+
+        var r = FleetDirectory.LoadPinned(fleet.Path, pins)!.Current;
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 7, Paranoid: true) { AutoStart = true }, r.For("S-1-5-21-7-7-7-811"));
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 14), r.For("S-1-5-21-7-7-7-812"));
+
+        // Réglages vides : la personne est retirée, et le champ disparaît du JSON.
+        fleet.Append(FleetRules.SetPerson(fleet.Current, "S-1-5-21-7-7-7-811", "Alice", FleetSettings.None, inst.Key, inst.Sid));
+        var after = FleetDirectory.LoadPinned(fleet.Path, pins)!.Current;
+        Assert.Null(after.People);
+        Assert.Equal(new FleetSettings(MaxOfflineDays: 30, Paranoid: true), after.For("S-1-5-21-7-7-7-811"));
+
+        Assert.Throws<InvalidDataException>(() => FleetRules.SetPerson(fleet.Current, "S-1-5-21-7-7-7-811", "Alice", new FleetSettings(MaxOfflineDays: 9), inst.Key, inst.Sid));
+    }
+
+    [Fact]
     public void OnlyInstallersCanSignAndTheChainCannotBeRewritten()
     {
         using var inst = new User("S-1-5-21-7-7-7-701");
