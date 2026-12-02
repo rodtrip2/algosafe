@@ -82,6 +82,17 @@ public class ReleaseRelayTests
     }
 
     [Fact]
+    public void ManifestCopyIsHiddenFromNotes()
+    {
+        // La CI copie le manifeste dans les notes (commentaire HTML pour la page de signature) : la fenêtre ne le montre pas.
+        var release = ReleaseRelay.Parse("""
+            {"tag_name":"v0.3.0","body":"## Nouveautés\r\n* Signature YubiKey\r\n\r\n<!-- algosafe-manifeste: eyJmb3JtYXQiOjF9 -->\n","assets":[]}
+            """);
+        Assert.Equal("## Nouveautés\n* Signature YubiKey", release.Notes);
+        Assert.Equal("a\n\nb", ReleaseRelay.ReadableNotes("a\n<!-- x -->\n\n\nb<!-- non fermé"));
+    }
+
+    [Fact]
     public async Task ReleaseStillUploadingIsNotComplete()
     {
         // Pendant l'envoi par la CI : le manifeste est joint, l'agent est encore en cours d'envoi (état « starter »).
