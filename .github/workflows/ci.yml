@@ -101,5 +101,11 @@ jobs:
           # lire les fichiers joints (pas de CORS), mais lit les notes par l'API. Elle vérifie ces octets avant de signer ;
           # les agents, eux, vérifient la signature sur le manifeste.json joint.
           body=$(gh release view "$TAG" --json body --jq .body | sed '/<!-- algosafe-manifeste:/d')
+          # Notes vides (version créée depuis la page Releases sans texte) : GitHub affiche alors le texte brut, commentaire
+          # compris. On y met donc toujours un texte visible : les notes générées par GitHub, sinon le nom de la version.
+          if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+            body=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body 2>/dev/null || true)
+            [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ] || body="Algosafe $version"
+          fi
           printf '%s\n\n<!-- algosafe-manifeste: %s -->\n' "$body" "$(base64 -w0 publish/manifeste.json)" > notes.md
           gh release edit "$TAG" --notes-file notes.md
