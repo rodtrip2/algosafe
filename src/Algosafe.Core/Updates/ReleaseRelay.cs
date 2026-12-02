@@ -66,7 +66,19 @@ public static class ReleaseRelay
                     && Uri.TryCreate(u.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
                     assets[n.GetString()!] = uri;
             }
-        return new PublishedRelease(root.GetProperty("tag_name").GetString() ?? "", root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "", assets);
+        var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+        return new PublishedRelease(root.GetProperty("tag_name").GetString() ?? "", ReadableNotes(notes), assets);
+    }
+
+    /// <summary>
+    /// Notes d'une version telles qu'une personne doit les lire : sans les commentaires HTML (dont la copie du manifeste
+    /// que la CI y place pour la page de signature, <c>&lt;!-- algosafe-manifeste: … --&gt;</c>), invisibles sur GitHub.
+    /// </summary>
+    public static string ReadableNotes(string notes)
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(notes.Replace("\r\n", "\n"), "<!--.*?(-->|$)", "",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        return System.Text.RegularExpressions.Regex.Replace(text, "\n{3,}", "\n\n").Trim();
     }
 
     /// <summary>
