@@ -159,7 +159,8 @@ It contains no file names, no content and no key, and can be sent to the person 
 ### Your paper code (personal folder)
 
 When a personal folder is created, a paper code is shown **only once**. Write it down and lock it
-away, far from the PC. Only it lets you reopen your files if your Windows account is recreated, and only it
+away, far from the PC. The "Copy the code" button puts it in the clipboard (for a password manager, for example):
+it does not appear in the clipboard history (Windows + V) and it is erased after 45 seconds. Only it lets you reopen your files if your Windows account is recreated, and only it
 opens this folder's backups on your USB drive.
 
 Code lost, or seen by someone else? Dashboard, folder page, "Recovery if an account is lost" card, "New personal
@@ -236,6 +237,14 @@ The person who creates a folder is its owner. They can designate co-administrato
   a department folder can **attach it to another department** ("Change department…"): the new department's manager
   recovers it from then on, the old one no longer opens files written afterwards. The department list must have changed
   since the folder was last attached (the departments manager adds the wanted department, for example).
+- **Removing encryption** (owner and co-administrators): folder menu or dashboard, "Remove encryption…", or
+  right-click the folder in File Explorer, "Remove Algosafe encryption…" (under "Show more options" on Windows 11).
+  The files are decrypted **where they are on the share** and become ordinary files, readable by anyone with access to
+  the server folder. Algosafe's previous versions, recycle bin and activity log are erased. You can stop and resume
+  ("Resume removing the encryption…"); during the operation, the members' PCs no longer synchronise this folder. Once
+  finished, each PC detaches the folder by itself and tells its user; a file modified and not yet sent stays in their
+  local folder, to be copied to the share. To protect the folder again: right-click, "Add to Algosafe…", "Encrypt this
+  folder".
 
 ### Departments and managers
 

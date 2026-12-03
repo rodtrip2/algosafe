@@ -52,6 +52,7 @@ internal static class Program
         bool fromShortcut = args is [Startup.ShortcutArgument];
         if (fromShortcut) args = [];
         if (args is [ExplorerMenu.Command, var fromExplorer]) return FromExplorer(fromExplorer);
+        if (args is [ExplorerMenu.RemoveCommand, var toDecrypt]) return FromExplorer(ExplorerMenu.RemovePrefix + toDecrypt);
         if (args.Length > 0) return RunCommand(args);
         if (setup) return RunSetup();
 
@@ -477,6 +478,7 @@ internal sealed partial class TrayApp : IDisposable
         agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
         agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
         agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
+        agent.Decrypted += (a, mark) => _ui.Post(_ => OnDecrypted(a, mark), null);
         lock (_agents) _agents.Add(agent);
         // Le partage peut être lent ou absent : l'icône est posée à côté, sans retenir l'ouverture.
         Task.Run(() =>
@@ -535,6 +537,7 @@ internal sealed partial class TrayApp : IDisposable
 
     private void AddFromExplorerCore(string raw)
     {
+        if (raw.StartsWith(ExplorerMenu.RemovePrefix, StringComparison.Ordinal)) { RemoveFromExplorer(raw[ExplorerMenu.RemovePrefix.Length..]); return; }
         var path = InstallKitDialog.UncPath(raw.Trim().Trim('"'));
         _log($"Clic droit de l'Explorateur : {FolderAgent.Names.Of(path)}");
         if (SameOrUnder(path, _config.Root) || SameOrUnder(path, AgentConfig.AppData))
@@ -696,7 +699,13 @@ internal sealed partial class TrayApp : IDisposable
                             "ne sera plus synchronisé (vous pourrez le supprimer).",
                             $"Remove \"{a.Name}\" from this computer?\n\nThe encrypted files on the share are not touched; the local folder {a.LocalPath} " +
                             "will no longer be synchronised (you can delete it)."), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        lock (_agents) _agents.Remove(a);
+        Detach(a);
+    }
+
+    /// <summary>Arrête le dossier et l'oublie sur ce poste (sans question ; le dossier local reste).</summary>
+    private void Detach(FolderAgent a)
+    {
+        lock (_agents) if (!_agents.Remove(a)) return;
         try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
         a.Link.DeleteMirror();
@@ -819,6 +828,9 @@ internal sealed partial class TrayApp : IDisposable
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
             folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
+            if (a.IsAdmin || a.Decryption is { Finished: false })
+                folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
+                    : T("Retirer le chiffrement…", "Remove encryption…"), null, (_, _) => RemoveEncryption(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add(T($"Avis de récupération ({a.Notices.Count})…", $"Recovery notices ({a.Notices.Count})…"), null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
             if (a.IsAdmin)
@@ -1460,6 +1472,7 @@ internal sealed partial class TrayApp : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { SecureClipboard.ClearNow(); } catch (ThreadStateException) { } // code copié encore dans le presse-papiers
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _explorer.Dispose();

@@ -405,11 +405,18 @@ internal sealed partial class TrayApp
             if (pick.ShowDialog(this) == DialogResult.OK) _app.AddFromExplorer(pick.SelectedPath);
         }
 
-        private Control[] FolderActions(FolderAgent a) =>
-        [
-            Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
-            Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
-        ];
+        private Control[] FolderActions(FolderAgent a)
+        {
+            var actions = new List<Control>
+            {
+                Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
+                Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
+            };
+            if (a.IsAdmin || a.Decryption is { Finished: false })
+                actions.Add(Theme.Button(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
+                    : T("Retirer le chiffrement…", "Remove encryption…"), () => _app.RemoveEncryption(a), danger: true));
+            return [.. actions];
+        }
 
         private static FlowLayoutPanel Stack() => new()
         {
