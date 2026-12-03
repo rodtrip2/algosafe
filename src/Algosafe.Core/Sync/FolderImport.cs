@@ -50,6 +50,8 @@ public static class FolderImport
             foreach (var d in Directory.EnumerateDirectories(dir))
             {
                 var name = Path.GetFileName(d);
+                // Reste d'un retrait du chiffrement (journal et marque) : effacé quand le dossier redevient un dossier Algosafe.
+                if (dir == folder && name.Equals(FolderDecryption.ArchiveDirectory, StringComparison.OrdinalIgnoreCase)) continue;
                 // Au premier niveau, ces noms sont ceux du format : ils seraient pris pour des sous-dossiers chiffrés ou des métadonnées.
                 if (dir == folder && (Guid.TryParse(name, out _) || name.Equals(FolderJournal.MetaDirectory, StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, d));

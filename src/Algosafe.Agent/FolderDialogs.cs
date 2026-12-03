@@ -338,11 +338,27 @@ internal sealed class PersonalCodeDialog : Form
         usb.Click += (_, _) => { if (SaveToUsb(this, code, Text, text)) copied.Checked = true; };
         var ok = new Button { Text = T("Fermer", "Close"), AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
         copied.CheckedChanged += (_, _) => ok.Enabled = copied.Checked;
+        layout.Controls.Add(CopyRow(code));
         layout.Controls.Add(usb);
         layout.Controls.Add(copied);
         layout.Controls.Add(ok);
         Controls.Add(layout);
         AcceptButton = ok;
+    }
+
+    /// <summary>
+    /// Bouton « Copier le code » (gestionnaire de mots de passe…) : presse-papiers protégé, vidé après quelques secondes.
+    /// La case « J'ai recopié le code » reste à cocher : une copie dans le presse-papiers n'est pas une sauvegarde.
+    /// </summary>
+    internal static Control CopyRow(string code)
+    {
+        var row = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
+        var button = new Button { Text = T("Copier le code", "Copy the code"), AutoSize = true };
+        var note = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = SystemColors.GrayText };
+        button.Click += (_, _) => note.Text = SecureClipboard.Copy(code) ? SecureClipboard.CopiedText : SecureClipboard.FailedText;
+        row.Controls.Add(button);
+        row.Controls.Add(note);
+        return row;
     }
 
     /// <summary>

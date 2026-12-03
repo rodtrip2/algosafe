@@ -161,7 +161,9 @@ Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé �
 ### Votre code papier (dossier personnel)
 
 À la création d'un dossier personnel, un code papier s'affiche **une seule fois**. Recopiez-le et rangez-le
-sous clé, loin du poste. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
+sous clé, loin du poste. Le bouton « Copier le code » le met dans le presse-papiers (pour un gestionnaire de mots
+de passe, par exemple) : il n'apparaît pas dans l'historique du presse-papiers (Windows + V) et il est effacé au bout
+de 45 secondes. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
 seul ouvre les sauvegardes de ce dossier sur votre disque USB.
 
 Code perdu, ou vu par quelqu'un d'autre ? Tableau de bord, page du dossier, carte « Récupération en cas de compte
@@ -242,6 +244,15 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   le responsable du nouveau service le récupère désormais, l'ancien n'ouvre plus les fichiers écrits ensuite. Il faut
   que la liste des services ait changé depuis le dernier rattachement du dossier (le responsable des services y ajoute
   par exemple le service voulu).
+- **Retirer le chiffrement** (propriétaire et co-administrateurs) : menu du dossier ou tableau de bord, « Retirer le
+  chiffrement… », ou clic droit sur le dossier dans l'Explorateur, « Retirer le chiffrement d'Algosafe… » (sous
+  « Afficher plus d'options » avec Windows 11). Les fichiers sont déchiffrés **à leur place sur le partage** et
+  deviennent des fichiers ordinaires, lisibles par toute personne qui a accès au dossier du serveur. Les versions
+  précédentes, la corbeille et le journal d'activité d'Algosafe sont effacés. On peut arrêter puis reprendre
+  (« Reprendre le retrait du chiffrement… ») ; pendant l'opération, les postes des membres ne synchronisent plus ce
+  dossier. Une fois fini, chaque poste détache le dossier tout seul et prévient son utilisateur ; un fichier modifié
+  et pas encore envoyé reste dans son dossier local, à recopier sur le partage. Pour protéger le dossier de nouveau :
+  clic droit, « Ajouter à Algosafe… », « Chiffrer ce dossier ».
 
 ### Services et responsables
 

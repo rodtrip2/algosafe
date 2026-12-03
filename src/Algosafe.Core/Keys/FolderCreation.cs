@@ -57,6 +57,8 @@ public static class FolderCreation
         ring.Dispose();
         if (listSequence is not null) record = FolderKeys.WithServiceList(record, listSequence.Value, key);
         var journal = FolderJournal.Create(folder, record);
+        // Dossier dont le chiffrement avait été retiré : l'ancien journal ne sert plus (nouvel identifiant de dossier).
+        try { Sync.FolderDecryption.DeleteArchive(folder); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         pins.Set(record.FolderId, journal.Entries[0].Hash());
         if (personalPrivate is not null) PersonalFolder.SavePrivate(folder, personalPrivate);
         return new CreatedFolder(record.FolderId, service, recovery, code);

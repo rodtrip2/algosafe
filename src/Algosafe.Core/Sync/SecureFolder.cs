@@ -249,6 +249,7 @@ public sealed class SecureFolder : IDisposable
         {
             var name = System.IO.Path.GetFileName(sub);
             if (encryptedDir && (Guid.TryParse(name, out _) || name == FolderJournal.MetaDirectory)) continue; // parcourus à part, ou métadonnées
+            if (logical.Length == 0 && name.Equals(FolderDecryption.ArchiveDirectory, StringComparison.OrdinalIgnoreCase)) continue; // reste d'un ancien retrait du chiffrement
             Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found);
         }
     }
@@ -1421,6 +1422,13 @@ public sealed class SecureFolder : IDisposable
     {
         if (m.Location is { } signed && signed != (parentId ?? Guid.Empty))
             throw new InvalidDataException(T("emplacement non signé : déplacé hors d'Algosafe", "unsigned location: moved outside Algosafe"));
+    }
+
+    /// <summary>Signature de l'utilisateur sur des données propres à Algosafe (marque de retrait du chiffrement…).</summary>
+    internal byte[] SignAsMe(byte[] data)
+    {
+        RequireWrite();
+        return _me!.Sign(data);
     }
 
     private void RequireWrite()

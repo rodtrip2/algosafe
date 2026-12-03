@@ -14,8 +14,13 @@ public class ExplorerTests
             Assert.Equal("\"C:\\Users\\essai\\AppData\\Local\\Algosafe\\programme\\algosafe-agent.exe\" explorateur \"%1\"", ExplorerMenu.RegisteredCommand(classes));
             using (var bg = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\Directory\Background\shell\Algosafe.Ajouter\command"))
                 Assert.EndsWith("explorateur \"%V\"", (string)bg!.GetValue("")!);
+            Assert.Equal("\"C:\\Users\\essai\\AppData\\Local\\Algosafe\\programme\\algosafe-agent.exe\" explorateur-dechiffrer \"%1\"", ExplorerMenu.RegisteredRemoveCommand(classes));
+            // « Retirer le chiffrement » ne s'affiche pas sur les lecteurs entiers.
+            using (var drive = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\Drive\shell\Algosafe.RetirerChiffrement"))
+                Assert.Null(drive);
             ExplorerMenu.Unregister(classes);
             Assert.Null(ExplorerMenu.RegisteredCommand(classes));
+            Assert.Null(ExplorerMenu.RegisteredRemoveCommand(classes));
         }
         finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classes, throwOnMissingSubKey: false); }
     }

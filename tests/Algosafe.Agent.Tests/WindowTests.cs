@@ -215,6 +215,56 @@ public class WindowTests
         });
     }
 
+    [Fact]
+    public void RemovingEncryptionAsksForAnExplicitConfirmation()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var survey = new Algosafe.Core.Sync.FolderDecryption.Survey(12, 3_400_000, 2, 5, 1, 3, false, []);
+            using var dlg = new RemoveEncryptionDialog("Cardiologie", @"\\serveur\partage\Cardiologie", survey, "3,2 Mo")
+                { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            dlg.Show();
+            Application.DoEvents();
+            var go = FindAll<Button>(dlg).Single(b => b.DialogResult == DialogResult.OK);
+            Assert.False(go.Enabled); // rien sans la case cochée
+            Assert.Null(dlg.AcceptButton); // Entrée ne lance rien
+            FindAll<CheckBox>(dlg).Single().Checked = true;
+            Assert.True(go.Enabled);
+            Capture(dlg, "retirer-chiffrement");
+            dlg.Close();
+        });
+    }
+
+    [Fact]
+    public void ThePersonalCodeCanBeCopiedOutsideTheClipboardHistory()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            using var dlg = new PersonalCodeDialog("ABCD-EFGH-IJKL-MNOP") { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            dlg.Show();
+            Application.DoEvents();
+            var copy = FindAll<Button>(dlg).Single(b => b.Text == Algosafe.Core.Text.Lang.T("Copier le code", "Copy the code"));
+            Capture(dlg, "code-personnel");
+            copy.PerformClick();
+            Application.DoEvents();
+            // Session de CI sans presse-papiers utilisable : la fenêtre le dit, rien d'autre à vérifier.
+            if (FindAll<Label>(dlg).Any(l => l.Text == SecureClipboard.FailedText)) { dlg.Close(); return; }
+            Assert.Equal("ABCD-EFGH-IJKL-MNOP", Clipboard.GetText());
+            Assert.True(Clipboard.GetDataObject()!.GetDataPresent("CanIncludeInClipboardHistory"));
+            SecureClipboard.ClearNow();
+            Assert.False(Clipboard.ContainsText());
+            // Un texte copié ensuite par l'utilisateur n'est pas effacé.
+            SecureClipboard.Copy("secret");
+            Clipboard.SetText("autre chose");
+            SecureClipboard.ClearNow();
+            Assert.Equal("autre chose", Clipboard.GetText());
+            Clipboard.Clear();
+            dlg.Close();
+        });
+    }
+
     private static IEnumerable<T> FindAll<T>(Control root) where T : Control =>
         root.Controls.Cast<Control>().SelectMany(c => (c is T t ? new[] { t } : Array.Empty<T>()).Concat(FindAll<T>(c)));
 
