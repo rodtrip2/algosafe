@@ -226,6 +226,15 @@ The person who creates a folder is its owner. They can designate co-administrato
   login) to filter. The "Browse the directory…" button also opens the usual Windows picker ("Select Users"). You then need their
   **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
   Never accept it by email or chat: this check is what stops another key being slipped in in its place.
+- **Inviting from afar** (0.25.0, person without a domain): "Share…" > "Invite by message…". Enter their name (for
+  you), their role and where to find the storage, then "Create the invitation". Send the **invitation file** by email
+  (or drop it in a shared folder) and give the **code** (5 groups of 5 characters) through **another channel**: text
+  message, call, messaging. An intruder would have to intercept both to pass as the person. They open the file from
+  the icon menu, "Open an invitation…", enter the code, then drop their answer in the shared folder (you then add
+  them automatically) or send it back to you ("Import an answer…"). The invitation is valid for 7 days and once only;
+  their PC pins the folder, which cannot be swapped for another. Also give them access to the storage itself (share,
+  kDrive, Google Drive…). No invitations in the departments' folders of an organisation that only allows accounts of
+  its domain.
 - **Roles**: reader (read only), editor (read and modify), administrator (manages the list).
 - **Temporary access**: tick "Temporary access" when adding, or "End date…" later. The person
   is warned 3 days before and removed automatically the day after the date. Only for readers and editors.

@@ -1078,6 +1078,7 @@ internal sealed class FolderAgent : IDisposable
             ApplyServiceList();
             RemoveExpiredMembers();
             RemoveOutOfDomainMembers();
+            AcceptInvitationAnswers();
             WarnOwnExpiry();
             ApplyAcl();
             WatchShareShortcut();
@@ -1206,6 +1207,45 @@ internal sealed class FolderAgent : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _log("Retrait des accès temporaires différé : " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Agent d'un administrateur (0.25.0) : réponses aux invitations envoyées depuis ce poste, déposées par les invités dans
+    /// <c>.algosafe/invitations</c> du dossier partagé. Chaque réponse est vérifiée avec le code gardé ici, puis la personne
+    /// est ajoutée ; une réponse refusée est effacée (le code n'est jamais réutilisable).
+    /// </summary>
+    private void AcceptInvitationAnswers()
+    {
+        if (_folder is null || !IsAdmin) return;
+        var now = DateTimeOffset.UtcNow;
+        IReadOnlyList<Algosafe.Core.Invitations.PendingInvitations.Pending> pending;
+        try { pending = AgentInvitations.Store.All(now, _folder.Journal.Current.FolderId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        foreach (var p in pending)
+        {
+            var path = Algosafe.Core.Invitations.InvitationRules.ResponsePath(_link.SharePath, p.Invitation.Id);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var response = AgentInvitations.ReadResponse(path);
+                Access().AcceptInvitation(p.Invitation, p.Code, response, now);
+                AgentInvitations.Store.Remove(p.Invitation.Id);
+                File.Delete(path);
+                _log($"Invitation acceptée : {response.Identity.Sid} ({p.Person}), {p.Invitation.Role}");
+                Notify?.Invoke(T("Invitation acceptée", "Invitation accepted"),
+                    T($"{Name} : {response.Identity.Name} ({p.Person}) a rejoint le dossier comme {p.Invitation.Role.ToDisplay()}.",
+                      $"{Name}: {response.Identity.Name} ({p.Person}) joined the folder as {p.Invitation.Role.ToDisplay()}."));
+                RefreshIfJournalChanged();
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                           or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+            {
+                _log("Réponse d'invitation refusée : " + ex.Message);
+                try { File.Delete(path); } catch (IOException) { }
+                Notify?.Invoke(T("Réponse d'invitation refusée", "Invitation answer refused"), $"{Name} ({p.Person}) : {ex.Message}");
+            }
+            catch (IOException ex) { _log("Réponse d'invitation différée : " + ex.Message); }
         }
     }
 

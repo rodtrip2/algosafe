@@ -233,6 +233,15 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   Windows (« Sélectionnez des utilisateurs »). Il faut ensuite son
   **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
   Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
+- **Inviter à distance** (0.25.0, personne sans domaine) : « Partager… » > « Inviter par message… ». Indiquez son nom
+  (pour vous), son rôle et où trouver le stockage, puis « Créer l'invitation ». Envoyez le **fichier d'invitation** par
+  e-mail (ou déposez-le dans un dossier partagé) et donnez le **code** (5 groupes de 5 caractères) par un **autre
+  moyen** : SMS, appel, messagerie. Un intrus devrait intercepter les deux pour se faire passer pour la personne. Elle
+  ouvre le fichier par le menu de l'icône, « Ouvrir une invitation… », saisit le code, puis dépose sa réponse dans le
+  dossier partagé (vous l'ajoutez alors automatiquement) ou vous la renvoie (« Importer une réponse… »). L'invitation
+  vaut 7 jours et une seule fois ; son poste épingle le dossier, qui ne peut pas être remplacé par un autre. Donnez-lui
+  aussi l'accès au stockage lui-même (partage, kDrive, Google Drive…). Pas d'invitation dans les dossiers des services
+  d'une organisation qui n'autorise que les comptes de son domaine.
 - **Rôles** : lecteur (lit seulement), rédacteur (lit et modifie), administrateur (gère la liste).
 - **Accès temporaire** : cochez « Accès temporaire, jusqu'au » à l'ajout, ou « Date de fin… » ensuite. La personne
   est prévenue 3 jours avant et retirée automatiquement le lendemain de la date. Réservé aux lecteurs et rédacteurs.

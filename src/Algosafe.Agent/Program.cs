@@ -951,6 +951,8 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(T("Mon empreinte…", "My fingerprint…"), null, (_, _) => ShowMyFingerprint());
         menu.Items.Add(T("Mes clés…", "My keys…"), null, (_, _) => ShowKeys());
+        if (PcIdentity.OffDomainAllowed)
+            menu.Items.Add(T("Ouvrir une invitation…", "Open an invitation…"), null, (_, _) => { using var dlg = new OpenInvitationDialog(); dlg.ShowDialog(); });
         if (PcIdentity.HasOffDomainIdentity)
             menu.Items.Add(T("Protection de mon identité…", "Protect my identity…"), null, (_, _) =>
             {

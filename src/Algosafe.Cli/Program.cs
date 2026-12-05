@@ -41,6 +41,9 @@ public static class Program
                                                          Applique la liste des services (nouveau cadre, autre service)
           algosafe dossier afficher <dossier>
           algosafe dossier ajouter <dossier> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex lu par la personne>] [--jusqu-au AAAA-MM-JJ]
+          algosafe dossier inviter <dossier> --personne <nom> --role lecteur|redacteur|coadmin --fichier <invitation> [--lieu <où trouver le stockage>]
+          algosafe dossier accepter-reponse <dossier> --fichier <réponse>
+          algosafe invitation ouvrir --fichier <invitation> --code <code> (--reponse <fichier> | --deposer <dossier partagé>)
           algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
@@ -142,6 +145,9 @@ public static class Program
                                                          Applies the department list (new manager, other department)
           algosafe dossier afficher <folder>
           algosafe dossier ajouter <folder> --sid <SID> --role lecteur|redacteur|coadmin [--empreinte <hex read by the person>] [--jusqu-au YYYY-MM-DD]
+          algosafe dossier inviter <folder> --personne <name> --role lecteur|redacteur|coadmin --fichier <invitation> [--lieu <where to find the storage>]
+          algosafe dossier accepter-reponse <folder> --fichier <answer>
+          algosafe invitation ouvrir --fichier <invitation> --code <code> (--reponse <file> | --deposer <shared folder>)
                                                          (lecteur = reader, redacteur = editor, coadmin = co-administrator)
           algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
           algosafe dossier retirer <folder> --sid <SID>
@@ -245,6 +251,9 @@ public static class Program
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
                 case ("dossier", "ajouter"): return AddMember(a);
+                case ("dossier", "inviter"): return Invite(a);
+                case ("dossier", "accepter-reponse"): return AcceptAnswer(a);
+                case ("invitation", "ouvrir"): return OpenInvitation(a);
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
@@ -546,6 +555,83 @@ public static class Program
         journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key, until));
         Console.WriteLine(T($"{sid} : {role.ToDisplay()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}",
             $"{sid}: {role.ToDisplay()}{(until is { } u2 ? $" until {u2.LocalDateTime:yyyy-MM-dd}" : "")}. Fingerprint of their key: {Fingerprint(member.PublicKey)}"));
+        return 0;
+    }
+
+    /// <summary>Invitations envoyées depuis ce poste : même dossier que l'agent, qui accepte aussi les réponses déposées.</summary>
+    private static Algosafe.Core.Invitations.PendingInvitations PendingStore()
+    {
+        var protection = new WindowsAccountKeyProtection();
+        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "invitations"), b => protection.Protect(b), protection.Unprotect);
+    }
+
+    private static FolderAccess FolderAccessFor(Args a, string folder)
+    {
+        var journal = LoadJournal(folder);
+        return new FolderAccess(() => LoadJournal(folder), Protector(a, folder), Identities(a, folder))
+        {
+            DomainRule = journal.Current.Service is null ? null : DomainRuleOf(a, folder),
+        };
+    }
+
+    private static int Invite(Args a)
+    {
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
+        var person = a.Require("personne");
+        var role = ParseRole(a.Require("role"));
+        var output = a.Require("fichier");
+        var access = FolderAccessFor(a, folder);
+        var me = PcIdentity.OwnPublic?.Name ?? $"{Environment.UserDomainName}\\{Environment.UserName}";
+        var (invitation, code) = access.Invite(me, role, Path.GetFileName(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar)), a.Option("lieu"), DateTimeOffset.UtcNow);
+        PendingStore().Save(invitation, person, code);
+        File.WriteAllBytes(output, invitation.ToJson());
+        Console.WriteLine(T($"Invitation enregistrée dans {output}, valable jusqu'au {invitation.Expires.LocalDateTime:dd/MM/yyyy HH:mm}.", $"Invitation saved to {output}, valid until {invitation.Expires.LocalDateTime:yyyy-MM-dd HH:mm}."));
+        Console.WriteLine(T($"Code à donner par un autre canal (SMS, appel) : {code}", $"Code to give through another channel (text message, call): {code}"));
+        return 0;
+    }
+
+    private static int AcceptAnswer(Args a)
+    {
+        var folder = a.RequirePositional(2, T("dossier", "folder"));
+        var response = Algosafe.Core.Invitations.InvitationResponse.FromJson(Algosafe.Core.Files.ShareLimits.ReadAllBytes(a.Require("fichier"), Algosafe.Core.Files.ShareLimits.IdentityRecord + 16 * 1024));
+        var store = PendingStore();
+        var pending = store.Find(response.InvitationId, DateTimeOffset.UtcNow)
+            ?? throw new InvalidOperationException(T("Aucune invitation en attente sur ce poste ne correspond à cette réponse.", "No invitation waiting on this PC matches this answer."));
+        FolderAccessFor(a, folder).AcceptInvitation(pending.Invitation, pending.Code, response, DateTimeOffset.UtcNow);
+        store.Remove(pending.Invitation.Id);
+        Console.WriteLine(T($"{response.Identity.Name} ({response.Identity.Sid}) ajouté(e) : {pending.Invitation.Role.ToDisplay()}.", $"{response.Identity.Name} ({response.Identity.Sid}) added: {pending.Invitation.Role.ToDisplay()}."));
+        return 0;
+    }
+
+    private static int OpenInvitation(Args a)
+    {
+        var invitation = Algosafe.Core.Invitations.Invitation.FromJson(Algosafe.Core.Files.ShareLimits.ReadAllBytes(a.Require("fichier"), 64 * 1024));
+        var code = a.Require("code");
+        var opened = Algosafe.Core.Invitations.InvitationRules.Open(invitation, code, DateTimeOffset.UtcNow);
+        var own = PcIdentity.OwnPublic ?? throw new InvalidOperationException(T("Ce poste n'a pas d'identité sans domaine : « algosafe identite sans-domaine creer --nom <nom> » d'abord.", "This PC has no no-domain identity: run \"algosafe identite sans-domaine creer --nom <name>\" first."));
+        var pins = PinStore.Default();
+        if (pins.Get(invitation.FolderId) is { } pinned && !pinned.AsSpan().SequenceEqual(invitation.GenesisHash))
+            throw new UnauthorizedAccessException(T("Ce poste connaît déjà ce dossier avec une autre empreinte : invitation refusée.", "This PC already knows this folder with another fingerprint: invitation refused."));
+        pins.Set(invitation.FolderId, invitation.GenesisHash);
+        Console.WriteLine(T($"{invitation.InviterName} (empreinte {Fingerprint(invitation.InviterSigningKey)}) vous invite au dossier « {opened.FolderName} » : {invitation.Role.ToDisplay()}.",
+            $"{invitation.InviterName} (fingerprint {Fingerprint(invitation.InviterSigningKey)}) invites you to the \"{opened.FolderName}\" folder: {invitation.Role.ToDisplay()}."));
+        if (opened.Location is { } l) Console.WriteLine(T($"Stockage : {l}", $"Storage: {l}"));
+        var answer = Algosafe.Core.Invitations.InvitationRules.Respond(invitation, code, own, DateTimeOffset.UtcNow).ToJson();
+        if (a.Option("deposer") is { } shared)
+        {
+            if (!FolderJournal.Exists(shared) || !FolderJournal.Load(shared).Entries[0].Hash().AsSpan().SequenceEqual(invitation.GenesisHash))
+                throw new UnauthorizedAccessException(T("Ce dossier n'est pas celui de l'invitation.", "This folder is not the one of the invitation."));
+            var target = Algosafe.Core.Invitations.InvitationRules.ResponsePath(shared, invitation.Id);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, answer);
+            Console.WriteLine(T($"Réponse déposée : {target}", $"Answer dropped: {target}"));
+        }
+        else
+        {
+            var output = a.Require("reponse");
+            File.WriteAllBytes(output, answer);
+            Console.WriteLine(T($"Réponse enregistrée : {output} (à renvoyer à la personne qui vous invite).", $"Answer saved: {output} (send it back to the person who invites you)."));
+        }
         return 0;
     }
 
