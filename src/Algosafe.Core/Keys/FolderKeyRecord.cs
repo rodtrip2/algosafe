@@ -202,6 +202,38 @@ public static class FolderKeys
         return Rotate(current, ring, current.Members.Where(m => !expired.Contains(m.Sid)).ToList(), protector, author);
     }
 
+    /// <summary>
+    /// Membres hors du domaine imposé par la liste des services (0.24.0) que l'agent d'un administrateur doit retirer à
+    /// <paramref name="now"/> : ceux ajoutés après la pose de la règle tout de suite, les autres une fois le préavis passé.
+    /// Le propriétaire n'est jamais retiré ainsi (il doit d'abord transmettre la propriété).
+    /// </summary>
+    public static IReadOnlyList<MemberEntry> OutOfDomainDue(IReadOnlyList<FolderKeyRecord> entries, Services.DomainRule rule, DateTimeOffset now)
+    {
+        var current = entries[^1];
+        return OutOfDomain(current, rule).Where(m => m.Role != Role.Owner && (now >= rule.RemovalDate || AddedAt(entries, m.Sid) >= rule.Since)).ToList();
+    }
+
+    /// <summary>Membres du dossier qui ne sont pas des comptes du domaine de la règle.</summary>
+    public static IReadOnlyList<MemberEntry> OutOfDomain(FolderKeyRecord current, Services.DomainRule rule) =>
+        current.Members.Where(m => !rule.Allows(m.Sid)).ToList();
+
+    /// <summary>Date de la version du journal où le membre est apparu pour la dernière fois sans interruption jusqu'à aujourd'hui.</summary>
+    public static DateTimeOffset AddedAt(IReadOnlyList<FolderKeyRecord> entries, string sid)
+    {
+        var at = entries[^1].Timestamp;
+        for (int i = entries.Count - 1; i >= 0 && entries[i].Member(sid) is not null; i--) at = entries[i].Timestamp;
+        return at;
+    }
+
+    /// <summary>Retire d'un coup les comptes donnés (nouvelle version de clé) ; null si aucun n'est membre. Le propriétaire reste.</summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring)? RemoveMembers(FolderKeyRecord current, FolderKeyRing ring, IReadOnlyCollection<string> sids,
+        IMemberKeyProtector protector, SigningKey author)
+    {
+        var gone = current.Members.Where(m => sids.Contains(m.Sid) && m.Role != Role.Owner).Select(m => m.Sid).ToHashSet();
+        if (gone.Count == 0) return null;
+        return Rotate(current, ring, current.Members.Where(m => !gone.Contains(m.Sid)).ToList(), protector, author);
+    }
+
     /// <summary>Le propriétaire transmet la propriété ; il devient co-administrateur.</summary>
     public static FolderKeyRecord TransferOwnership(FolderKeyRecord current, string newOwnerSid, IMemberKeyProtector protector, SigningKey author)
     {

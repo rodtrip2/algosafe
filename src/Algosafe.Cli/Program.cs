@@ -83,6 +83,7 @@ public static class Program
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (responsable des services sortant, ou deux responsables de service si sa clé est perdue)
           algosafe services dernier-recours --recuperation <x.pub.json>
+          algosafe services domaine --domaine <S-1-5-21-x-y-z|non>
           algosafe services epingler --empreinte <hex>   Au déploiement : épingle la liste sur ce poste (empreinte de « services creer »)
           --services <dossier>   Emplacement de la liste (défaut : .algosafe-services à côté de l'annuaire)
 
@@ -184,6 +185,7 @@ public static class Program
           algosafe services pole --sid <SID> --empreinte <hex> --recuperation <x.pub.json>
                      (outgoing departments manager, or two department managers if their key is lost)
           algosafe services dernier-recours --recuperation <x.pub.json>
+          algosafe services domaine --domaine <S-1-5-21-x-y-z|non>
           algosafe services epingler --empreinte <hex>   At deployment: pins the list on this PC (fingerprint from "services creer")
           --services <folder>    Location of the list (default: .algosafe-services next to the directory)
 
@@ -279,6 +281,8 @@ public static class Program
                         FleetOptions(a, l.Service(service)?.SettingsOf(sid) ?? FleetSettings.None)));
                 }
                 case ("services", "dernier-recours"): return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
+                case ("services", "domaine"): return EditServices(a, (l, me) => ServiceRules.SetDomainOnly(l,
+                    a.Require("domaine") is "non" or "no" ? null : a.Require("domaine")));
                 case ("services", "pole"): return ChangePole(a);
                 case ("parc", "creer"): return CreateFleet(a);
                 case ("parc", "afficher"): return ShowFleet(a);
@@ -533,6 +537,9 @@ public static class Program
         if (a.Option("empreinte") is { } spoken && !FolderAccess.FingerprintMatches(member.PublicKey, spoken))
             throw new UnauthorizedAccessException(T($"L'empreinte de {sid} dans l'annuaire est {Fingerprint(member.PublicKey)} : elle ne correspond pas. Ne l'ajoutez pas.", $"The fingerprint of {sid} in the directory is {Fingerprint(member.PublicKey)}: it does not match. Do not add this person."));
         var journal = LoadJournal(folder);
+        if (journal.Current.Service is not null && DomainRuleOf(a, folder) is { } rule && !rule.Allows(sid))
+            throw new UnauthorizedAccessException(T($"La liste des services n'autorise que les comptes du domaine {rule.DomainSid} : {sid} n'en fait pas partie.",
+                $"The department list only allows accounts of the {rule.DomainSid} domain: {sid} is not one of them."));
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
         var until = a.Option("jusqu-au") is { } d ? EndOfDay(d) : (DateTimeOffset?)null;
@@ -540,6 +547,14 @@ public static class Program
         Console.WriteLine(T($"{sid} : {role.ToDisplay()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}",
             $"{sid}: {role.ToDisplay()}{(until is { } u2 ? $" until {u2.LocalDateTime:yyyy-MM-dd}" : "")}. Fingerprint of their key: {Fingerprint(member.PublicKey)}"));
         return 0;
+    }
+
+    /// <summary>Règle « comptes du domaine seulement » de la liste des services du dossier (épinglée sur ce poste), sinon null.</summary>
+    private static DomainRule? DomainRuleOf(Args a, string folder)
+    {
+        var path = a.Option("services") ?? FolderServicesPath(folder);
+        return ServiceDirectory.Exists(path) && ServiceDirectory.IsPinned(path, PinStore.Default())
+            ? ServiceDirectory.LoadPinned(path, PinStore.Default()).Current.DomainOnly : null;
     }
 
     /// <summary>Fin d'accès : la date donnée, à 23:59 heure locale.</summary>
@@ -1001,6 +1016,9 @@ public static class Program
         Console.WriteLine(T($"Liste des services, version {l.Sequence} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}) : {l.Change}", $"Department list, version {l.Sequence} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}): {l.Change}"));
         Console.WriteLine(T($"Responsable des services : {l.PoleSid}  empreinte {Fingerprint(l.PoleSigningKey)}  récupération « {l.PoleRecovery.Label} »", $"Departments manager: {l.PoleSid}  fingerprint {Fingerprint(l.PoleSigningKey)}  recovery \"{l.PoleRecovery.Label}\""));
         Console.WriteLine(l.LastResort is null ? T("Clé de dernier recours : aucune", "Last-resort key: none") : T($"Clé de dernier recours : « {l.LastResort.Label} »", $"Last-resort key: \"{l.LastResort.Label}\""));
+        Console.WriteLine(l.DomainOnly is { } rule
+            ? T($"Comptes du domaine {rule.DomainSid} seulement (depuis le {rule.Since.LocalDateTime:dd/MM/yyyy}, retrait des autres le {rule.RemovalDate.LocalDateTime:dd/MM/yyyy})", $"Accounts of the {rule.DomainSid} domain only (since {rule.Since.LocalDateTime:yyyy-MM-dd}, others removed on {rule.RemovalDate.LocalDateTime:yyyy-MM-dd})")
+            : T("Comptes autorisés : tous", "Allowed accounts: all"));
         foreach (var pole in l.PoleList.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
             Console.WriteLine(T($"Pôle {pole.Name} : responsable {pole.CadreSid}  empreinte {Fingerprint(pole.CadreSigningKey)}  récupération « {pole.CadreRecovery.Label} »", $"Pole {pole.Name}: manager {pole.CadreSid}  fingerprint {Fingerprint(pole.CadreSigningKey)}  recovery \"{pole.CadreRecovery.Label}\""));
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))

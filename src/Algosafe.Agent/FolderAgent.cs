@@ -153,7 +153,11 @@ internal sealed class FolderAgent : IDisposable
 
     /// <summary>Modifications de la liste d'accès (fenêtre « Partager »), toujours sur le journal relu du partage.</summary>
     public FolderAccess Access() => new(() => SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion),
-        _protector, _identities) { BeforeNewKeyVersion = RememberBeforeNewKey };
+        _protector, _identities) { BeforeNewKeyVersion = RememberBeforeNewKey, DomainRule = DomainRule };
+
+    /// <summary>Règle « comptes du domaine seulement » qui s'applique à ce dossier (dossier de service, liste qui la porte), sinon null.</summary>
+    public Algosafe.Core.Services.DomainRule? DomainRule =>
+        _folder?.Journal.Current.Service is null ? null : _services?.Current.DomainOnly;
 
     /// <summary>
     /// Juste avant un retrait (ou un passage en lecteur) fait depuis ce poste : tout ce qui est sur le partage et que ce
@@ -1073,6 +1077,7 @@ internal sealed class FolderAgent : IDisposable
             _accessLost = false;
             ApplyServiceList();
             RemoveExpiredMembers();
+            RemoveOutOfDomainMembers();
             WarnOwnExpiry();
             ApplyAcl();
             WatchShareShortcut();
@@ -1201,6 +1206,52 @@ internal sealed class FolderAgent : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _log("Retrait des accès temporaires différé : " + ex.Message);
+        }
+    }
+
+    private DateOnly _domainWarned;
+
+    /// <summary>
+    /// Agent d'un administrateur du domaine, quand la liste des services n'autorise que les comptes du domaine (0.24.0) : les
+    /// membres hors domaine ajoutés après la règle sont retirés tout de suite, les autres à la fin du préavis (prévenu chaque jour).
+    /// </summary>
+    private void RemoveOutOfDomainMembers()
+    {
+        if (_folder is null || !IsAdmin || DomainRule is not { } rule || !rule.Allows(_folder.MySid)) return;
+        var now = DateTimeOffset.UtcNow;
+        var current = _folder.Journal.Current;
+        var outside = FolderKeys.OutOfDomain(current, rule);
+        if (outside.Count == 0) return;
+        var due = FolderKeys.OutOfDomainDue(_folder.Journal.Entries, rule, now);
+        var owner = outside.FirstOrDefault(m => m.Role == Role.Owner);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (owner is not null && _domainWarned != today)
+            Warn(T($"Le propriétaire de « {Name} » ({Who(owner.Sid)}) n'est pas un compte du domaine : il doit transmettre la propriété à un compte du domaine.",
+                   $"The owner of "{Name}" ({Who(owner.Sid)}) is not a domain account: they must hand ownership over to a domain account."));
+        if (due.Count == 0)
+        {
+            var waiting = outside.Where(m => m.Role != Role.Owner).ToList();
+            if (waiting.Count == 0 || _domainWarned == today) { _domainWarned = today; return; }
+            _domainWarned = today;
+            Notify?.Invoke(T("Comptes hors domaine", "Accounts outside the domain"),
+                T($"{Name} : votre organisation n'autorise que les comptes de son domaine. Accès retiré le {rule.RemovalDate.LocalDateTime:dd/MM/yyyy} à : {string.Join(", ", waiting.Select(m => Who(m.Sid)))}.",
+                  $"{Name}: your organisation only allows accounts of its domain. Access removed on {rule.RemovalDate.LocalDateTime:yyyy-MM-dd} for: {string.Join(", ", waiting.Select(m => Who(m.Sid)))}."));
+            return;
+        }
+        _domainWarned = today;
+        try
+        {
+            if (Access().RemoveOutOfDomain(now) is null) return;
+            var who = string.Join(", ", due.Select(m => Who(m.Sid)));
+            _log($"Comptes hors domaine retirés (règle de la liste des services) : {who}");
+            Notify?.Invoke(T("Comptes hors domaine retirés", "Accounts outside the domain removed"),
+                T($"{Name} : accès retiré à {who} (votre organisation n'autorise que les comptes de son domaine). Les fichiers vont être rechiffrés.",
+                  $"{Name}: access removed for {who} (your organisation only allows accounts of its domain). The files will be re-encrypted."));
+            RefreshIfJournalChanged();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _log("Retrait des comptes hors domaine différé : " + ex.Message);
         }
     }
 

@@ -321,6 +321,15 @@ department's manager and members, and their own role.
   "General" > "Name the organisation…", or when creating the list). The name is signed in the department list and shown
   at the top of the role tree and in the settings; department managers cannot change it. A named list is only read by
   agents 0.23.0 or later.
+- **Domain accounts only** (0.24.0): the departments manager can allow only accounts of the Active Directory domain in
+  the departments' folders ("Departments and managers" > "General" > "Domain accounts only…", from a PC of the domain,
+  or `algosafe services domaine --domaine S-1-5-21-…`). The rule is signed in the department list, so it applies to every
+  PC, even outside the fleet. Local accounts, accounts of another domain and people without a domain can no longer be
+  added; those who were already members are removed 14 days later by a folder administrator's agent (warned every day
+  until then), then the files are re-encrypted. A person without a domain added after the rule, by a PC that ignores it,
+  is removed at once. An owner outside the domain is not removed: they must hand ownership over. Personal folders stay
+  governed by the fleet ("People without a domain") and the `SansDomaine=0` Windows policy. Only agents 0.24.0 or later
+  read such a list.
 - **My keys** (0.22.0, icon menu or dashboard): the list of the keys you own — signing key, no-domain identity, recovery
   keys of your roles (and those found in "Algosafe-cles" on your USB drives or a chosen folder) — with their protection
   and use. "Export the selection…" or "Export all…" copies their files as they are (still protected) into a dated folder

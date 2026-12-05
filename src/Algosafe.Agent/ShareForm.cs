@@ -236,7 +236,7 @@ internal sealed class AddMemberDialog : Form
         var current = access.Current;
         // Sur un poste hors domaine, seules les personnes sans domaine peuvent être ajoutées.
         _picker = new PersonPicker(access.Identities, sid => current.Member(sid) is not null,
-            domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed);
+            domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed && access.DomainRule is null);
         _picker.SelectionChanged += () => _status.Text = "";
         _picker.Chosen += () => _fingerprint.Focus();
         var ok = new Button { Text = T("Ajouter", "Add"), AutoSize = true };
