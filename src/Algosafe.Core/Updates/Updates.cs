@@ -68,7 +68,48 @@ public static class Publisher
         var tmp = Path.Combine(updatesDir, LatestFile + ".tmp");
         File.WriteAllBytes(tmp, manifest.ToJson());
         File.Move(tmp, Path.Combine(updatesDir, LatestFile), overwrite: true);
+        Prune(updatesDir);
         return manifest;
+    }
+
+    /// <summary>Versions gardées dans le dossier des mises à jour : la dernière et la précédente.</summary>
+    public const int KeptVersions = 2;
+
+    /// <summary>
+    /// Efface les anciennes versions du dossier des mises à jour : garde celle de <c>derniere.json</c> et la précédente
+    /// (un agent qui avait lu l'ancien <c>derniere.json</c> juste avant le dépôt peut finir sa copie). Appelé par celui qui
+    /// vient de déposer une version, donc qui a le droit d'écrire là ; les agents des postes ne suppriment rien sur le partage.
+    /// Seuls les dossiers nommés par un numéro de version plus petit que la dernière sont touchés (et leurs restes
+    /// « .envoi »). Rien ne change pour les agents : ils ne lisent que <c>derniere.json</c> et le dossier de cette version,
+    /// et leur anti-retour arrière tient à la version notée sur le poste, pas aux anciens dossiers.
+    /// Un dossier encore ouvert ailleurs est laissé pour le prochain dépôt.
+    /// </summary>
+    /// <returns>Les versions effacées.</returns>
+    public static IReadOnlyList<string> Prune(string updatesDir, int keep = KeptVersions)
+    {
+        var removed = new List<string>();
+        if (keep < 1 || TryReadLatest(updatesDir) is not { } latest || !System.Version.TryParse(latest.Version, out var newest)) return removed;
+        var older = new List<(System.Version V, string Dir)>();
+        var leftovers = new List<(System.Version V, string Dir)>();
+        foreach (var dir in Directory.EnumerateDirectories(updatesDir))
+        {
+            var name = Path.GetFileName(dir);
+            var staging = name.EndsWith(".envoi", StringComparison.OrdinalIgnoreCase);
+            if (staging) name = name[..^".envoi".Length];
+            if (!System.Version.TryParse(name, out var v) || v >= newest) continue;
+            (staging ? leftovers : older).Add((v, dir));
+        }
+        var kept = older.OrderByDescending(o => o.V).Take(keep - 1).Select(o => o.V).ToHashSet();
+        foreach (var (v, dir) in older.Where(o => !kept.Contains(o.V)).Concat(leftovers))
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+                if (!removed.Contains(v.ToString())) removed.Add(v.ToString());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return removed;
     }
 
     internal static UpdateManifest? TryReadLatest(string dir)

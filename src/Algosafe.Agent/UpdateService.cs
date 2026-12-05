@@ -22,6 +22,9 @@ internal sealed class UpdateService : IDisposable
     private int _running;
 
     private static string StatePath => Path.Combine(AgentConfig.AppData, "mise-a-jour.json");
+
+    /// <summary>Copies locales des versions téléchargées (vérifiées avant installation), vidées une fois la version installée.</summary>
+    internal static string LocalStaging => Path.Combine(AgentConfig.AppData, "mises-a-jour");
     private sealed record UpdateState(string InstalledVersion);
 
     public UpdateService(AgentConfig config, Action<string> log, Action<UpdateManifest> installed)
@@ -110,7 +113,7 @@ internal sealed class UpdateService : IDisposable
                 return T($"Partage : version {manifest.Version} disponible, mais l'agent est installé hors du profil ({installDir}) : mise à jour manuelle.", $"Share: version {manifest.Version} available, but the agent is installed outside the profile ({installDir}): manual update.");
             }
             _log($"Version {manifest.Version} disponible : vérification des fichiers.");
-            var staged = Updater.Stage(_updatesDir, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"));
+            var staged = Updater.Stage(_updatesDir, manifest, LocalStaging);
             InstallStaged(staged, manifest);
             return T($"Partage : version {manifest.Version} installée, l'agent redémarre.", $"Share: version {manifest.Version} installed, the agent restarts.");
         }
@@ -150,6 +153,7 @@ internal sealed class UpdateService : IDisposable
         Directory.CreateDirectory(AgentConfig.AppData);
         File.WriteAllText(StatePath, JsonSerializer.Serialize(new UpdateState(manifest.Version)));
         _log($"Version {manifest.Version} installée dans {installDir}.");
+        ClearLocalStaging();
         _installed(manifest);
     }
 
@@ -157,6 +161,21 @@ internal sealed class UpdateService : IDisposable
     public static void Restart()
     {
         Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--attendre {Environment.ProcessId}") { UseShellExecute = false });
+    }
+
+    /// <summary>
+    /// Efface les copies locales des versions téléchargées : les fichiers sont installés à côté de l'agent, ces copies
+    /// (une par version, chacune de la taille des exécutables) ne servent plus. Un dossier encore tenu par l'antivirus
+    /// est laissé pour la prochaine fois.
+    /// </summary>
+    private void ClearLocalStaging()
+    {
+        if (!Directory.Exists(LocalStaging)) return;
+        foreach (var dir in Directory.EnumerateDirectories(LocalStaging))
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"Copie locale non effacée ({Path.GetFileName(dir)}) : {ex.Message}"); }
+        }
     }
 
     private static bool IsUserWritable(string dir)

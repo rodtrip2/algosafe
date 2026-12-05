@@ -946,7 +946,7 @@ internal sealed partial class TrayApp : IDisposable
             try
             {
                 long shown = -1;
-                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, Path.Combine(AgentConfig.AppData, "mises-a-jour"),
+                var staged = await Algosafe.Core.Updates.ReleaseRelay.DownloadAsync(release, manifest, UpdateService.LocalStaging,
                     _releases.Download, (done, total) =>
                     {
                         // Au plus une mise à jour de la fenêtre par Mo reçu.
@@ -969,8 +969,9 @@ internal sealed partial class TrayApp : IDisposable
                 var trusted = _updates.Trusted();
                 // Le manifeste de la CI et la signature de l'éditeur sont déposés à côté : les agents vérifient les deux signatures.
                 var proof = editor is null ? null : await Algosafe.Core.Updates.ReleaseRelay.DownloadEditorProof(release, _releases.Download);
-                Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, editor, proof);
+                var pruned = Algosafe.Core.Updates.ReleaseRelay.Deploy(staged, endorsed, trusted, _updates.UpdatesDir, editor, proof);
                 _log($"[Versions GitHub] Version {manifest.Version} validée et déployée dans {_updates.UpdatesDir}.");
+                if (pruned.Count > 0) _log($"[Versions GitHub] Anciennes versions effacées du partage : {string.Join(", ", pruned)}.");
                 // Ce poste aussi : s'il n'installe pas la version (refus, erreur), l'installateur doit le savoir.
                 Ui(f => f.Step(T("Installation sur ce poste…", "Installing on this PC…"), marquee: true));
                 var here = _updates.CheckNow();
