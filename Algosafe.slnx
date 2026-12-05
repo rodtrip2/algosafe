@@ -3,6 +3,7 @@
     <Project Path="src/Algosafe.Agent/Algosafe.Agent.csproj" />
     <Project Path="src/Algosafe.Cli/Algosafe.Cli.csproj" />
     <Project Path="src/Algosafe.Core/Algosafe.Core.csproj" />
+    <Project Path="src/Algosafe.Remote.Smb/Algosafe.Remote.Smb.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Algosafe.Agent.Tests/Algosafe.Agent.Tests.csproj" />

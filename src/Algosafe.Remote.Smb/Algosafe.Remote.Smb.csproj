@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Accès SMB direct, sans Windows (application Android) : bibliothèque SMBLibrary, LGPL-3.0, liée dynamiquement
+       (licence compatible avec l'EUPL 1.2). Séparée du noyau pour que l'agent Windows n'en dépende pas. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SMBLibrary" Version="1.5.8.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Algosafe.Core\Algosafe.Core.csproj" />
+  </ItemGroup>
+
+</Project>
