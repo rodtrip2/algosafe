@@ -243,6 +243,8 @@ public sealed class SecureFolder : IDisposable
             if (ShellNoise.Contains(name)) continue;
             // Raccourci du dossier « transparent » posé par l'agent à la racine (voir l'agent, ShareRedirect).
             if (logical.Length == 0 && name.Equals(FolderShortcutFile, StringComparison.OrdinalIgnoreCase)) continue;
+            // Avis « Fichiers chiffrés par Algosafe » posé par l'agent à la racine (voir ShareView).
+            if (logical.Length == 0 && encryptedDir && ShareView.IsNotice(name)) continue;
             found.Add(new PlainFile(f, FolderPaths.Combine(logical, name), new FileInfo(f).Length));
         }
         foreach (var sub in Directory.GetDirectories(phys))

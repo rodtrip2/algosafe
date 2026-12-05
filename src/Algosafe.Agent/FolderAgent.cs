@@ -113,6 +113,13 @@ internal sealed class FolderAgent : IDisposable
     private readonly object _mirrorLock = new();
 
     public string LocalPath { get; }
+
+    /// <summary>
+    /// Dossier à ouvrir dans l'Explorateur : le dossier créé sur le partage lui-même quand il est transparent (il montre
+    /// alors les fichiers en clair), sinon la copie locale. Partage injoignable : la copie locale, sans attendre le réseau.
+    /// </summary>
+    public string ExplorerPath => ShareRedirect.Enabled && (IsOpen || LastSync is null) && ShareRedirect.IsApplied(_link.SharePath) ? _link.SharePath : LocalPath;
+
     public string Name => _link.LocalName;
     public DateTimeOffset? LastSync { get; private set; }
     /// <summary>État « à jour » (comparé par le diagnostic).</summary>
@@ -1044,6 +1051,7 @@ internal sealed class FolderAgent : IDisposable
             WarnOwnExpiry();
             ApplyAcl();
             WatchShareShortcut();
+            TidyShareView();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             RememberCurrentVersions();
@@ -1169,6 +1177,21 @@ internal sealed class FolderAgent : IDisposable
         {
             _log("Retrait des accès temporaires différé : " + ex.Message);
         }
+    }
+
+    private DateTimeOffset _lastTidy = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Toutes les 10 minutes : le dossier du partage ne montre que les fichiers (éléments techniques cachés) et l'avis
+    /// « Fichiers chiffrés par Algosafe » (voir <see cref="Algosafe.Core.Files.ShareView"/>). Les dossiers créés avant la 0.19.0 sont mis en
+    /// ordre au premier passage.
+    /// </summary>
+    private void TidyShareView()
+    {
+        if (DateTimeOffset.UtcNow - _lastTidy < TimeSpan.FromMinutes(10)) return;
+        _lastTidy = DateTimeOffset.UtcNow;
+        if (Algosafe.Core.Files.ShareView.Tidy(_link.SharePath, English) is > 0 and var n)
+            _log($"Dossier du partage mis en ordre ({n} élément(s) : avis, éléments techniques cachés).");
     }
 
     private readonly HashSet<string> _shortcutWarned = [];
