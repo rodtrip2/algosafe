@@ -23,4 +23,10 @@ de côté à cause du coût du compte Apple Developer (99 $ par an) ; le même c
 Les stockages en ligne passent d'abord par l'application de chaque fournisseur, puis par WebDAV (kDrive, Nextcloud,
 NAS). Plus tard, sur demande : accès direct par les API Google Drive et Microsoft Graph, et Proton Drive quand son SDK
 sera ouvert aux applications tierces (préversion non prise en charge pour les tiers en janvier 2026). iCloud Drive n'a
-pas d'API publique : il reste accessible seulement par son application.
+pas d'API publique : il reste accessible seulement par son application. Ces API prendraient place derrière
+`IRemoteStore` (0.27.0), comme WebDAV.
+
+## Copie WebDAV partielle
+
+En 0.27.0, un stockage WebDAV utilisé sans application est recopié en entier (fichiers chiffrés) sur l'appareil. Plus
+tard : ne recopier que les dossiers dont on est membre, et télécharger les fichiers à l'ouverture.

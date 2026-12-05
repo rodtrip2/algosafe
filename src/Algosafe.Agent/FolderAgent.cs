@@ -1072,6 +1072,7 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
             if (CheckDecryption()) return;
+            SyncRemote(force: false);
             if (_engine is null)
             {
                 OpenFolder();
@@ -1094,6 +1095,7 @@ internal sealed class FolderAgent : IDisposable
             TidyShareView();
             var actions = _engine!.Reconcile();
             AdoptProviderCopies();
+            SyncRemote(force: true);
             _engine.SaveState(_statePath);
             RememberCurrentVersions();
             JournalRepairNeeded = false;
@@ -1282,7 +1284,8 @@ internal sealed class FolderAgent : IDisposable
             _keptOnDevice = true;
             try
             {
-                if (Algosafe.Core.Files.CloudStorage.ProviderOf(_link.SharePath) is { } root)
+                if (RemoteShares.For(_link.SharePath) is not null) CloudProvider = "WebDAV";
+                else if (Algosafe.Core.Files.CloudStorage.ProviderOf(_link.SharePath) is { } root)
                 {
                     CloudProvider = root.Provider;
                     var n = Algosafe.Core.Files.CloudStorage.KeepOnDevice(Path.Combine(_link.SharePath, FolderJournal.MetaDirectory));
@@ -1305,6 +1308,16 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>
+    /// Stockage WebDAV sans application (0.27.0) : la copie locale qui tient lieu de partage est synchronisée avant le
+    /// passage (nouveautés des autres) et après (envoi de ce qui a changé ici). Injoignable : on continue sur la copie.
+    /// </summary>
+    private void SyncRemote(bool force)
+    {
+        try { RemoteShares.SyncFor(_link.SharePath, force, _log); }
+        catch (IOException ex) { _log(ex.Message + T(" Les changements seront envoyés plus tard.", " Changes will be sent later.")); }
+    }
+
+    /// <summary>
     /// Stockage en ligne (0.26.0) : le journal du partage diffère de celui vérifié par ce poste parce que le fournisseur a
     /// gardé les entrées d'un autre poste à la place des siennes. Les entrées de ce poste sont mises de côté pour être réunies
     /// (<see cref="MergeLostBranches"/>), puis la chaîne du partage est acceptée au prochain passage. Sur un partage réseau,
@@ -1314,7 +1327,7 @@ internal sealed class FolderAgent : IDisposable
     {
         try
         {
-            if (_link.FolderId is not { } id || Algosafe.Core.Files.CloudStorage.ProviderOf(_link.SharePath) is null) return false;
+            if (_link.FolderId is not { } id || (Algosafe.Core.Files.CloudStorage.ProviderOf(_link.SharePath) is null && RemoteShares.For(_link.SharePath) is null)) return false;
             var pins = PinStore.Default();
             var name = id.ToString();
             FolderJournal.SetAsideProviderCopies(_link.SharePath);

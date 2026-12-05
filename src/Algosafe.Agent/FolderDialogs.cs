@@ -194,10 +194,18 @@ internal abstract class SimpleDialog : Form
         {
             var menu = new ContextMenuStrip();
             var roots = Core.Files.CloudStorage.Roots();
-            if (roots.Count == 0)
+            if (roots.Count == 0 && RemoteShares.All().Count == 0)
                 menu.Items.Add(new ToolStripMenuItem(T("Aucun stockage en ligne trouvé : installez d'abord l'application du fournisseur (kDrive, Google Drive, OneDrive, iCloud, Proton Drive…).",
                     "No online storage found: first install the provider's app (kDrive, Google Drive, OneDrive, iCloud, Proton Drive…).")) { Enabled = false });
             foreach (var r in roots) menu.Items.Add($"{r.Provider} — {r.Path}", null, (_, _) => target.Text = r.Path);
+            foreach (var e in RemoteShares.All())
+                menu.Items.Add($"WebDAV — {e.User} @ {new Uri(e.Url).Host}", null, (_, _) => target.Text = RemoteShares.MirrorOf(e));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(T("WebDAV sans application (kDrive, Nextcloud, ownCloud…)…", "WebDAV without an app (kDrive, Nextcloud, ownCloud…)…"), null, (_, _) =>
+            {
+                using var dlg = new WebDavDialog();
+                if (dlg.ShowDialog() == DialogResult.OK && dlg.MirrorPath is { } mirror) target.Text = mirror;
+            });
             menu.Show(cloud, new Point(0, cloud.Height));
         };
         var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };

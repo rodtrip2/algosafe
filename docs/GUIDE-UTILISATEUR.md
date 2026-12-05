@@ -80,6 +80,10 @@ l'ajout (« Ajouter un dossier existant… »), le bouton **« Stockage en ligne
 fournisseur ne voit que des fichiers chiffrés aux noms illisibles ; pour partager, donnez l'accès au dossier chez le
 fournisseur puis ajoutez ou invitez la personne dans Algosafe.
 
+- Sans l'application du fournisseur : « Stockage en ligne… » puis **« WebDAV sans application… »** (kDrive, Nextcloud,
+  ownCloud, pCloud, NAS…). Indiquez l'adresse WebDAV du dossier qui contient vos dossiers Algosafe, votre identifiant et
+  un **mot de passe d'application** créé chez le fournisseur (jamais le mot de passe du compte). Algosafe en garde une
+  copie chiffrée sur le poste, envoie les changements et reçoit ceux des autres ; sans réseau, il continue sur la copie.
 - Les fichiers techniques d'Algosafe (`.algosafe`) restent toujours disponibles sur l'appareil.
 - Si deux postes modifient le même fichier avant d'être synchronisés, le fournisseur crée une copie en conflit :
   Algosafe garde la version au vrai nom et range l'autre dans les **versions précédentes** du fichier, avec un avis.

@@ -80,6 +80,10 @@ Proton Drive, Nextcloud, Dropbox. When creating ("Create a secure folder…") or
 **"Online storage…"** button offers those found on the PC. The provider only sees encrypted files with unreadable
 names; to share, give access to the folder at the provider, then add or invite the person in Algosafe.
 
+- Without the provider's app: "Online storage…" then **"WebDAV without an app…"** (kDrive, Nextcloud, ownCloud,
+  pCloud, NAS…). Enter the WebDAV address of the folder that holds your Algosafe folders, your user name and an **app
+  password** created at the provider (never your account password). Algosafe keeps an encrypted copy on the PC, sends
+  changes and receives other people's; without a network, it keeps working on the copy.
 - Algosafe's technical files (`.algosafe`) are always kept available on the device.
 - If two PCs change the same file before being synced, the provider creates a conflicted copy: Algosafe keeps the
   version under the real name and files the other under the file's **previous versions**, with a notice.
