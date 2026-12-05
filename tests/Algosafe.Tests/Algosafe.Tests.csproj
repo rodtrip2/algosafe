@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Algosafe.Core\Algosafe.Core.csproj" />
+    <ProjectReference Include="..\..\src\Algosafe.Remote.Smb\Algosafe.Remote.Smb.csproj" />
   </ItemGroup>
 
 </Project>
