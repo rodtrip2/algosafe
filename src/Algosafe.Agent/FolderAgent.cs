@@ -1209,10 +1209,27 @@ internal sealed class FolderAgent : IDisposable
         try { found = ShareRedirect.Watch(_link); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
         { found = null; _log("Vérification du dossier transparent impossible : " + ex.Message); }
+        CheckIntranetOnce();
         if (found is null) { _shortcutWarned.Clear(); return; }
         _log("Dossier transparent : " + found);
         if (_shortcutWarned.Add(found))
             Notify?.Invoke(T("Dossier du partage modifié", "Share folder changed"), $"{Name} : {found}");
+    }
+
+    private bool _intranetChecked;
+
+    /// <summary>
+    /// Dossier du partage transparent (par ce poste ou un autre) désigné par une adresse IP, un nom à points ou un lecteur
+    /// réseau : sans cela, Windows demanderait confirmation à chaque ouverture du raccourci de dossier. Une fois par
+    /// démarrage : le serveur est ajouté aux sites intranet du compte, et l'utilisateur est prévenu si Windows le laisse
+    /// en zone Internet.
+    /// </summary>
+    private void CheckIntranetOnce()
+    {
+        if (_intranetChecked || !ShareRedirect.IsApplied(_link.SharePath)) return;
+        _intranetChecked = true;
+        if (ShareRedirect.CheckIntranet(_link.SharePath, _log) is { } warning)
+            Notify?.Invoke(T("Avertissement de Windows à l'ouverture", "Windows warning when opening"), $"{Name} : {warning}");
     }
 
     private bool _accessLost;

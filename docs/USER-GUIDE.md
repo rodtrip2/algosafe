@@ -61,9 +61,12 @@ PC turning it on is enough for everyone who has Algosafe and access to the folde
   they point to `%LOCALAPPDATA%\Algosafe\liens\<folder id>`, which each agent links to its own local copy. The
   encrypted files do not change.
 - Without Algosafe (or without access to the folder), opening it shows "location is not available".
-- If the share is reached by IP address (`\\192.168…`), Windows treats it as "Internet" and asks for confirmation on
-  every opening: the agent then adds that one server to the account's intranet sites (a per-user setting, removed on
-  uninstall). If the organisation enforces zones by group policy, use the server name instead.
+- If the share is reached by IP address (`\\192.168…`), a dotted name or a network drive mapped to either, Windows treats
+  it as "Internet" and asks for confirmation on every opening ("These files might be harmful to your computer"). As soon
+  as the share folder is transparent (made so by this PC or another), the agent adds that one server to the account's
+  intranet sites (a per-user setting, removed on uninstall), then checks the zone Windows gives it. If it stays
+  "Internet" (zones enforced by the organisation), a notification says so: use the server's short name, or ask IT to
+  add it to the intranet sites.
 - Unticking the option removes those two files from the folders linked to this PC.
 - Those two files are on the share: someone who can write there could change them so that the folder leads
   elsewhere. Each agent checks them on every pass, option ticked or not: a `target.lnk` that does not lead to
