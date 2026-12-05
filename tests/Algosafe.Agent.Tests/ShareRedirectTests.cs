@@ -137,4 +137,24 @@ public class ShareRedirectTests
         Assert.Null(ShareRedirect.ServerOf(@"C:\Users\essai\Algosafe"));
         Assert.Null(ShareRedirect.ServerOf(@"\\?\C:\essai"));
     }
+    [Fact]
+    public void ServerGivenByIpIsMovedToTheIntranetZone()
+    {
+        // Adresse de documentation (RFC 5737) : aucun vrai serveur.
+        const string share = @"\\192.0.2.77\partage\Dossier";
+        const string key = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Ranges\Algosafe-192.0.2.77";
+        Assert.Equal(share, ShareRedirect.ToUnc(share));
+        Assert.Equal(@"C:\Users\essai", ShareRedirect.ToUnc(@"C:\Users\essai")); // lecteur local : inchangé
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+        try
+        {
+            Assert.Equal(3, ShareRedirect.ZoneOf(share)); // adresse IP : zone Internet par défaut
+            var log = new List<string>();
+            Assert.Null(ShareRedirect.CheckIntranet(share, log.Add));
+            Assert.Contains(log, l => l.Contains("192.0.2.77"));
+            Assert.Equal(1, ShareRedirect.ZoneOf(share));
+            Assert.Null(ShareRedirect.EnsureIntranet(share)); // déjà fait
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false); }
+    }
 }
