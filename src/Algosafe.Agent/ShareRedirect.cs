@@ -268,17 +268,48 @@ internal static partial class ShareRedirect
     {
         var unc = ToUnc(sharePath);
         if (ServerOf(unc) is not { } host) return null;
-        try { if (EnsureIntranet(sharePath) is { } added) log($"Serveur {added} ajouté aux sites intranet de ce compte (ouverture sans avertissement de Windows)."); }
+        try
+        {
+            if (EnsureIntranet(sharePath) is { } added)
+            {
+                log($"Serveur {added} ajouté aux sites intranet de ce compte (ouverture sans avertissement de Windows).");
+                // Le gestionnaire de zones garde en mémoire, dans ce programme, les zones lues au premier appel : la
+                // zone réelle se vérifie au démarrage suivant. Une stratégie qui ignore les sites du compte se voit tout de suite.
+                return ZonesImposed() ? Warning(host, 3) : null;
+            }
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { log($"Sites intranet : {ex.Message}"); }
         var zone = ZoneOf(unc);
         if (zone is not (3 or 4)) return null;
         log($"Le serveur {host} reste classé en zone {(zone == 3 ? "Internet" : "sites sensibles")} par Windows (zones imposées par l'organisation ?).");
-        return Algosafe.Core.Text.Lang.T(
+        return Warning(host, zone);
+    }
+
+    private static string Warning(string host, int zone) =>
+        Algosafe.Core.Text.Lang.T(
             $"Windows classe le serveur {host} en zone {(zone == 3 ? "Internet" : "sites sensibles")} : il demandera confirmation à chaque ouverture du dossier. "
             + "Ouvrez le partage par le nom court du serveur, ou demandez à votre service informatique d'ajouter ce serveur aux sites intranet.",
             $"Windows puts the server {host} in the {(zone == 3 ? "Internet" : "Restricted sites")} zone: it will ask for confirmation each time the folder is opened. "
             + "Open the share by the server's short name, or ask your IT department to add this server to the intranet sites.");
+
+    /// <summary>
+    /// Les sites intranet du compte sont-ils ignorés ? Stratégie « zones de la machine seulement » (Security_HKLM_only),
+    /// ou liste des sites imposée par stratégie de groupe (ZoneMapKey).
+    /// </summary>
+    internal static bool ZonesImposed()
+    {
+        const string policies = @"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings";
+        try
+        {
+            using (var m = Registry.LocalMachine.OpenSubKey(policies))
+                if (m?.GetValue("Security_HKLM_only") is int only && only != 0) return true;
+            foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
+                using (var k = root.OpenSubKey(policies + @"\ZoneMapKey"))
+                    if (k is not null && k.ValueCount > 0) return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return false;
     }
 
     /// <summary>Zone de sécurité que Windows donne à un chemin (0 poste, 1 intranet, 2 approuvés, 3 Internet, 4 sensibles ; -1 inconnu).</summary>

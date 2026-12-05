@@ -152,9 +152,23 @@ public class ShareRedirectTests
             var log = new List<string>();
             Assert.Null(ShareRedirect.CheckIntranet(share, log.Add));
             Assert.Contains(log, l => l.Contains("192.0.2.77"));
-            Assert.Equal(1, ShareRedirect.ZoneOf(share));
             Assert.Null(ShareRedirect.EnsureIntranet(share)); // déjà fait
+            Assert.Equal(1, ZoneInNewProcess(share)); // un programme lancé ensuite (l'Explorateur rouvert) voit l'intranet
         }
         finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false); }
+    }
+
+    /// <summary>Zone vue par un nouveau processus (le gestionnaire de zones garde ses lectures en mémoire dans le processus).</summary>
+    private static int ZoneInNewProcess(string path)
+    {
+        var script = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class Z{[DllImport(\"urlmon.dll\")]static extern int CoInternetCreateSecurityManager(IntPtr p,out M m,int r);"
+            + "[ComImport,Guid(\"79eac9ee-baf9-11ce-8c82-00aa004ba90b\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface M{void A(IntPtr s);void B(out IntPtr s);[PreserveSig]int MapUrlToZone([MarshalAs(UnmanagedType.LPWStr)]string u,out int z,int f);}"
+            + "public static int Of(string u){M m;CoInternetCreateSecurityManager(IntPtr.Zero,out m,0);int z;m.MapUrlToZone(u,out z,0);return z;}}'; [Z]::Of('" + path + "')";
+        var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script])
+            { RedirectStandardOutput = true, UseShellExecute = false };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        return int.Parse(output);
     }
 }
