@@ -148,6 +148,41 @@ public sealed class IdentityStore(string directory)
     }
 
     /// <summary>
+    /// Remet dans cet annuaire une clé de signature exportée (0.22.0) : la fiche doit être celle du compte courant et ce compte
+    /// doit savoir l'ouvrir. Refusé si l'annuaire contient déjà une autre clé pour ce compte (réinitialiser d'abord).
+    /// Renvoie faux si la même fiche y était déjà.
+    /// </summary>
+    public bool ImportOwn(IMemberKeyProtector protector, string json)
+    {
+        var sid = protector.CurrentUserSid;
+        if (OffDomainIdentity.IsKeyId(sid)) throw new InvalidOperationException(T("Une identité sans domaine se retrouve avec son code papier.", "A no-domain identity is restored with its paper code."));
+        IdentityRecord record;
+        try { record = JsonSerializer.Deserialize<IdentityRecord>(json, Json.Options) ?? throw new InvalidDataException(T("Fiche vide.", "Empty record.")); }
+        catch (JsonException) { throw new InvalidDataException(T("Ce fichier n'est pas une clé de signature Algosafe.", "This file is not an Algosafe signing key.")); }
+        if (record.Sid != sid) throw new InvalidDataException(T("Cette clé de signature appartient à un autre compte.", "This signing key belongs to another account."));
+        var pkcs8 = protector.TryUnprotect(record.ProtectedPrivateKey)
+            ?? throw new UnauthorizedAccessException(T("Ce compte Windows n'ouvre pas cette clé de signature.", "This Windows account cannot open this signing key."));
+        try
+        {
+            using var key = SigningKey.ImportPrivate(pkcs8);
+            if (!key.PublicKey.AsSpan().SequenceEqual(record.PublicKey)) throw new InvalidDataException(T("Fiche d'identité incohérente.", "Inconsistent identity record."));
+        }
+        finally { Array.Clear(pkcs8); }
+        if (Find(sid) is { } existing)
+        {
+            if (existing.PublicKey.AsSpan().SequenceEqual(record.PublicKey)) return false;
+            throw new InvalidOperationException(T("L'annuaire contient déjà une autre clé pour votre compte : réinitialisez d'abord les réglages en effaçant votre clé.",
+                                                  "The directory already holds another key for your account: first reset the settings, erasing your key."));
+        }
+        System.IO.Directory.CreateDirectory(Directory);
+        var path = PathFor(sid);
+        using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) fs.Write(System.Text.Encoding.UTF8.GetBytes(json));
+        OwnGuard?.Forget(sid); // l'ancienne clé mémorisée ne doit pas faire refuser celle qu'on remet
+        OwnGuard?.Created(sid, path, record, json);
+        return true;
+    }
+
+    /// <summary>
     /// Réinitialisation complète demandée par la personne (0.21.0) : efface SA fiche de cet annuaire et les copies que ce poste
     /// en garde. Sans retour : les rôles et dossiers signés avec cette clé ne peuvent plus l'être par elle. Renvoie vrai si
     /// une fiche a été effacée.

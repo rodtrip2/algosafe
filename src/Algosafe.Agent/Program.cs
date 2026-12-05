@@ -747,6 +747,31 @@ internal sealed partial class TrayApp : IDisposable
 
     private bool _restartAfterReset;
 
+    /// <summary>« Mes clés… » (0.22.0) : clés possédées, export individuel ou complet, remise de sa clé de signature.</summary>
+    internal void ShowKeys()
+    {
+        var store = Algosafe.Agent.FleetService.Identities(_config);
+        var sid = Algosafe.Agent.FleetService.CurrentSid(_config);
+        var first = _agents.FirstOrDefault();
+        var listPath = first is not null ? ShareLayout.ServicesPath(_config, first.Link.SharePath) : ShareLayout.RememberedServices(_config);
+        IReadOnlyList<OwnedKey> Gather(IReadOnlyList<string> extra)
+        {
+            Algosafe.Core.Services.ServiceListRecord? list = null;
+            Algosafe.Core.Fleet.FleetRecord? fleet = null;
+            try
+            {
+                if (listPath is not null && Algosafe.Core.Services.ServiceDirectory.Exists(listPath) && Algosafe.Core.Services.ServiceDirectory.IsPinned(listPath, PinStore.Default()))
+                    list = Algosafe.Core.Services.ServiceDirectory.LoadPinned(listPath, PinStore.Default()).Current;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Clés] " + ex.Message); }
+            try { fleet = Algosafe.Agent.FleetService.Load(_config)?.Current; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Clés] " + ex.Message); }
+            return KeyInventory.Gather(store, sid, list, fleet, PcIdentity.HasOffDomainIdentity ? PcIdentity.DefaultFile : null, KeyInventory.DefaultSearchFolders(extra));
+        }
+        using var form = new KeysForm(Gather, store);
+        form.ShowDialog();
+    }
+
     /// <summary>
     /// « Réinitialiser les réglages… » (0.21.0) : ce poste oublie liste des services, parc et empreintes ; au choix, la liste et
     /// le parc du partage sont mis de côté (par leur responsable / installateur) et la clé de signature de la personne est effacée.
@@ -925,6 +950,7 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(T("Créer un dossier sécurisé…", "Create a secure folder…"), null, (_, _) => CreateNew());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(T("Mon empreinte…", "My fingerprint…"), null, (_, _) => ShowMyFingerprint());
+        menu.Items.Add(T("Mes clés…", "My keys…"), null, (_, _) => ShowKeys());
         if (PcIdentity.HasOffDomainIdentity)
             menu.Items.Add(T("Protection de mon identité…", "Protect my identity…"), null, (_, _) =>
             {

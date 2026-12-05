@@ -317,6 +317,10 @@ department's manager and members, and their own role.
   directory is gone, your agent puts your record back (PC copy) instead of creating a new key: you keep your roles.
   Likewise for the fleet settings: the PC remembers the last ones followed, and "Become the fleet installer…" first
   offers to put back those you were an installer of (same fingerprint) rather than create new ones.
+- **My keys** (0.22.0, icon menu or dashboard): the list of the keys you own — signing key, no-domain identity, recovery
+  keys of your roles (and those found in "Algosafe-cles" on your USB drives or a chosen folder) — with their protection
+  and use. "Export the selection…" or "Export all…" copies their files as they are (still protected) into a dated folder
+  with a README.txt; "Import my signing key…" puts an exported key back in the directory (same Windows account).
 - **Start from scratch** (0.21.0): "Settings…" > "Organisation" > "Reset the settings…". The PC forgets the department
   list, the fleet settings and their fingerprints (memory stored in a dated folder, not erased); encrypted folders stay
   linked. Optionally: set aside the share's list (departments manager) and fleet settings (installer), renamed

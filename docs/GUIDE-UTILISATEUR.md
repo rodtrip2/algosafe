@@ -330,6 +330,11 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   au lieu de vous créer une nouvelle clé : vous gardez vos rôles. De même pour les réglages du parc : le poste retient
   les derniers suivis, et « Devenir installateur du parc… » propose d'abord de remettre ceux dont vous étiez installateur
   (même empreinte) plutôt que d'en créer d'autres.
+- **Mes clés** (0.22.0, menu de l'icône ou tableau de bord) : la liste des clés que vous possédez — clé de signature,
+  identité hors domaine, clés de récupération de vos rôles (et celles trouvées dans « Algosafe-cles » de vos clés USB ou
+  d'un dossier choisi) — avec leur protection et leur usage. « Exporter la sélection… » ou « Tout exporter… » copie leurs
+  fichiers tels quels (toujours protégés) dans un dossier daté avec un LISEZMOI.txt ; « Importer ma clé de signature… »
+  remet une clé exportée dans l'annuaire (même compte Windows).
 - **Repartir de zéro** (0.21.0) : « Réglages… » > « Organisation » > « Réinitialiser les réglages… ». Le poste oublie la
   liste des services, les réglages du parc et leurs empreintes (mémoire rangée dans un dossier daté, pas effacée) ; les
   dossiers chiffrés restent reliés. Au choix : mettre de côté la liste du partage (responsable des services) et les
