@@ -501,7 +501,7 @@ internal sealed partial class TrayApp : IDisposable
             var agent = StartAgent(link);
             _log($"[{link.LocalName}] Dossier relié.");
             Refresh();
-            System.Diagnostics.Process.Start(new ProcessStartInfo(agent.LocalPath) { UseShellExecute = true });
+            System.Diagnostics.Process.Start(new ProcessStartInfo(agent.ExplorerPath) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -553,7 +553,7 @@ internal sealed partial class TrayApp : IDisposable
             var linked = _config.Folders.FirstOrDefault(f => string.Equals(Path.GetFullPath(f.SharePath).TrimEnd('\\'), algosafe, StringComparison.OrdinalIgnoreCase));
             FolderAgent? running;
             lock (_agents) running = linked is null ? null : _agents.FirstOrDefault(a => a.Link == linked);
-            if (running is not null) { Process.Start(new ProcessStartInfo(running.LocalPath) { UseShellExecute = true }); return; }
+            if (running is not null) { Process.Start(new ProcessStartInfo(running.ExplorerPath) { UseShellExecute = true }); return; }
             using var add = new AddFolderDialog(_config, algosafe);
             if (add.ShowDialog() == DialogResult.OK && add.Link is { } link) AddLink(link);
             return;
@@ -786,7 +786,7 @@ internal sealed partial class TrayApp : IDisposable
         foreach (var a in _agents)
         {
             var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
-            folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true }));
+            folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true }));
             var offline = new ToolStripMenuItem(T($"Disponible hors ligne ({a.Link.OfflineLabel})", $"Available offline ({a.Link.OfflineLabel})") + (_fleet.OfflineAllowed == false ? Imposed : ""))
                 { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
             offline.Click += (_, _) => SetKeepOffline(a, offline.Checked);
@@ -836,7 +836,7 @@ internal sealed partial class TrayApp : IDisposable
             if (a.IsAdmin)
                 folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
             folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
-            folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
+            folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
             menu.Items.Add(folder);
         }
         if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem(T("Aucun dossier", "No folder")) { Enabled = false });

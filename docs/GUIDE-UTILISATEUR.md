@@ -39,6 +39,15 @@ variantes au choix dans « Réglages… », ou imposées à tout le parc par l'i
 d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (« Réglages… », section « Dossiers et Explorateur ») : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
+### Ce que montre le dossier du partage
+
+Le dossier créé sur le partage est le dossier des données : on n'y voit que les fichiers. Les éléments techniques
+(dossier `.algosafe`, en-têtes `.algosafe-dossier` des sous-dossiers) sont cachés. Sans l'option ci-dessous, les
+fichiers y apparaissent chiffrés, sous des noms illisibles ; un avis `! Fichiers chiffrés par Algosafe.txt` (en tête
+de liste) explique alors à toute personne qui ouvre le dossier qu'il ne s'agit ni d'un rançongiciel ni d'une panne.
+Les dossiers existants sont mis en ordre au premier passage de l'agent. Avec l'option, le menu « Ouvrir dans
+l'Explorateur » ouvre directement ce dossier du partage, qui montre vos fichiers en clair.
+
 ### Dossier du partage transparent (facultatif)
 
 Option « Dossier du partage transparent » dans « Réglages… » (ou `algosafe-agent partage-transparent oui`, ou imposée

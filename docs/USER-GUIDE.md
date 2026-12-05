@@ -42,6 +42,14 @@ chosen in "Settings…", or imposed on the whole fleet by the installer), so you
 glance. On the share, this icon is optional ("Settings…", "Folders and Explorer" section): it writes a `desktop.ini` file that
 is visible on the server. PCs without Algosafe see an ordinary folder.
 
+### What the share folder shows
+
+The folder created on the share is the data folder: only the files are visible there. Technical items (the
+`.algosafe` folder, the `.algosafe-dossier` headers of subfolders) are hidden. Without the option below, the files
+appear encrypted, under unreadable names; a `! Files encrypted by Algosafe.txt` notice (at the top of the list) then
+tells anyone who opens the folder that this is neither ransomware nor a fault. Existing folders are tidied on the
+agent's first pass. With the option, "Open in File Explorer" opens this share folder directly, showing your files in clear.
+
 ### Transparent share folder (optional)
 
 "Transparent share folder" option in "Settings…" (or `algosafe-agent partage-transparent oui`, or imposed on the whole

@@ -177,6 +177,8 @@ public static class FolderDecryption
             }
             if (!Directory.EnumerateFileSystemEntries(d.PhysicalPath).Any()) Directory.Delete(d.PhysicalPath);
         }
+        // Les fichiers redeviennent ordinaires : l'avis « Fichiers chiffrés par Algosafe » n'a plus lieu d'être.
+        Files.ShareView.RemoveNotice(folder.Path);
         var staging = Staging(folder.Path);
         MoveInto(staging, folder.Path);
         Directory.Delete(staging, recursive: true);
