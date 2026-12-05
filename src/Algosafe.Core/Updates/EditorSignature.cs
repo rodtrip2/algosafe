@@ -20,6 +20,21 @@ public sealed record EditorKeys(string RpId, string Origin, IReadOnlyList<Editor
 {
     public const string FileName = "editeur-webauthn.json";
 
+    /// <summary>
+    /// Clés épinglées à la compilation dans le noyau (même fichier que l'agent, lié par Algosafe.Core.csproj) : servent aux
+    /// licences, vérifiées aussi par l'outil en ligne de commande et l'application Android. Null tant qu'aucune clé n'y figure.
+    /// </summary>
+    public static EditorKeys? Pinned => _pinned.Value;
+
+    private static readonly Lazy<EditorKeys?> _pinned = new(() =>
+    {
+        using var s = typeof(EditorKeys).Assembly.GetManifestResourceStream(FileName);
+        if (s is null) return null;
+        using var m = new MemoryStream();
+        s.CopyTo(m);
+        return Parse(m.ToArray());
+    });
+
     /// <summary>Lit le fichier épinglé (identifiants en base64url, clés publiques SubjectPublicKeyInfo en base64). Null s'il ne contient aucune clé.</summary>
     public static EditorKeys? Parse(ReadOnlySpan<byte> json)
     {
@@ -114,17 +129,28 @@ public sealed record EditorSignature(string Version, byte[] CredentialId, byte[]
         catch (JsonException) { return T("manifeste de la CI illisible", "unreadable CI manifest"); }
         if (Updater.ContentProblem(manifest) is { } content) return content;
         if (sig.Version != manifest.Version) return T("la signature de l'éditeur porte un autre numéro de version", "the publisher signature is for another version number");
-        var key = keys.Keys.FirstOrDefault(k => k.CredentialId.AsSpan().SequenceEqual(sig.CredentialId));
+        return AssertionProblem(keys, Challenge(rawManifest), sig.CredentialId, sig.AuthenticatorData, sig.ClientDataJson, sig.Signature,
+            T("la signature de l'éditeur porte sur un autre manifeste", "the publisher signature is for another manifest"));
+    }
+
+    /// <summary>
+    /// Vérifie une assertion WebAuthn de l'éditeur pour un défi donné (mises à jour, licences) : clé épinglée, type,
+    /// défi, origine exacte, empreinte du rpId, toucher et code PIN, signature ECDSA. Null si elle est valide.
+    /// </summary>
+    public static string? AssertionProblem(EditorKeys keys, byte[] challenge, byte[] credentialId, byte[] authenticatorData, byte[] clientDataJson,
+        byte[] signature, string otherChallenge)
+    {
+        var key = keys.Keys.FirstOrDefault(k => k.CredentialId.AsSpan().SequenceEqual(credentialId));
         if (key is null) return T("clé de sécurité de l'éditeur inconnue (non épinglée dans cet agent)", "unknown publisher security key (not pinned in this agent)");
 
         // clientDataJSON : type, défi, origine.
         try
         {
-            using var doc = JsonDocument.Parse(sig.ClientDataJson);
+            using var doc = JsonDocument.Parse(clientDataJson);
             var c = doc.RootElement;
             if (c.GetProperty("type").GetString() != "webauthn.get") return T("signature de l'éditeur : type inattendu", "publisher signature: unexpected type");
-            if (!Base64Url.Decode(c.GetProperty("challenge").GetString()).AsSpan().SequenceEqual(Challenge(rawManifest)))
-                return T("la signature de l'éditeur porte sur un autre manifeste", "the publisher signature is for another manifest");
+            if (!Base64Url.Decode(c.GetProperty("challenge").GetString()).AsSpan().SequenceEqual(challenge))
+                return otherChallenge;
             if (c.GetProperty("origin").GetString() != keys.Origin) return T("signature de l'éditeur faite depuis une autre page que la page de signature", "publisher signature made from another page than the signing page");
             if (c.TryGetProperty("crossOrigin", out var cross) && cross.ValueKind == JsonValueKind.True) return T("signature de l'éditeur faite depuis une page intégrée", "publisher signature made from an embedded page");
             if (c.TryGetProperty("topOrigin", out _)) return T("signature de l'éditeur faite depuis une page intégrée", "publisher signature made from an embedded page");
@@ -135,7 +161,7 @@ public sealed record EditorSignature(string Version, byte[] CredentialId, byte[]
         }
 
         // authenticatorData : empreinte du rpId (32 octets), indicateurs, compteur (4 octets).
-        var auth = sig.AuthenticatorData;
+        var auth = authenticatorData;
         if (auth.Length < 37) return T("signature de l'éditeur : données de la clé trop courtes", "publisher signature: key data too short");
         if (!auth.AsSpan(0, 32).SequenceEqual(SHA256.HashData(Encoding.UTF8.GetBytes(keys.RpId)))) return T("signature de l'éditeur faite pour un autre site", "publisher signature made for another site");
         const byte UserPresent = 0x01, UserVerified = 0x04;
@@ -144,12 +170,12 @@ public sealed record EditorSignature(string Version, byte[] CredentialId, byte[]
 
         var signed = new byte[auth.Length + 32];
         auth.CopyTo(signed, 0);
-        SHA256.HashData(sig.ClientDataJson).CopyTo(signed, auth.Length);
+        SHA256.HashData(clientDataJson).CopyTo(signed, auth.Length);
         try
         {
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(key.PublicKey, out _);
-            if (!ecdsa.VerifyData(signed, sig.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
+            if (!ecdsa.VerifyData(signed, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
                 return T("signature de l'éditeur invalide", "invalid publisher signature");
         }
         catch (CryptographicException) { return T("signature de l'éditeur invalide", "invalid publisher signature"); }

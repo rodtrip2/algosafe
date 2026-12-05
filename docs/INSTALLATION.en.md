@@ -249,6 +249,15 @@ afterwards. The installer who approves it puts the publisher's signature on the 
 Every hour, each agent checks the `algosafe\mises-a-jour` folder, installs the new version in
 `%LOCALAPPDATA%\Algosafe\programme` and restarts.
 
+### Licence (optional)
+
+Algosafe for Windows is complete and free without a licence. A licence, signed by the publisher with their security key
+(`*.algosafe-licence` file, checked offline), only shows "Registered: <licensee>" in Settings > General; without one,
+"Not registered". Nothing is blocked. The same licence, if it covers Android, allows writing from the Android app. For a
+whole organisation, put the file at the root of the share or next to the departments list; on a single PC: "Add a
+licence…" or `algosafe licence installer <file>`. The number of seats is informative. Check: `algosafe licence
+verifier <file>`.
+
 ### Uninstalling
 
 Windows Settings › Apps › Installed apps › **Algosafe** › Uninstall, or icon menu

@@ -7,6 +7,7 @@ const API = "https://api.github.com/repos/" + REPO;
 const KEYS_URL = "https://raw.githubusercontent.com/" + REPO + "/main/src/Algosafe.Agent/editeur-webauthn.json";
 const WORKFLOW = "signature-editeur.yml";
 const DOMAIN = new TextEncoder().encode("ALGS-mise-a-jour-webauthn-v1\0");
+const LICENCE_DOMAIN = new TextEncoder().encode("ALGS-licence-webauthn-v1\0");
 const MARKER = /<!-- algosafe-manifeste: ([A-Za-z0-9+/=]+) -->/;
 
 const $ = (id) => document.getElementById(id);
@@ -191,6 +192,63 @@ function download() {
   a.click();
 }
 
+// ---------- Licences (format vérifié par src/Algosafe.Core/Licensing/Licence.cs) ----------
+
+async function issueLicence() {
+  const licensee = $("lic-name").value.trim();
+  if (!licensee) return alertBox("Indiquez le titulaire de la licence.");
+  const apps = [];
+  if ($("lic-windows").checked) apps.push("windows");
+  if ($("lic-android").checked) apps.push("android");
+  if (!apps.length) return alertBox("Cochez au moins une application.");
+  const seats = Math.max(0, parseInt($("lic-seats").value || "0", 10) || 0);
+  const allow = pinned.concat(localKeys());
+  if (!allow.length) return alertBox("Aucune clé enregistrée : enregistrez d'abord votre clé de sécurité.");
+  const terms = {
+    format: 1,
+    product: "algosafe",
+    id: crypto.randomUUID(),
+    licensee,
+    kind: $("lic-kind").value,
+    seats,
+    issued: new Date().toISOString().slice(0, 10),
+    expires: $("lic-end").value || null,
+    apps,
+    note: $("lic-note").value.trim(),
+  };
+  const raw = new TextEncoder().encode(JSON.stringify(terms));
+  const data = new Uint8Array(LICENCE_DOMAIN.length + raw.length);
+  data.set(LICENCE_DOMAIN); data.set(raw, LICENCE_DOMAIN.length);
+  try {
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: await sha256(data),
+      rpId: location.hostname,
+      allowCredentials: allow.map((k) => ({ type: "public-key", id: fromB64u(k.credentialId) })),
+      userVerification: "required",
+      timeout: 120000,
+    } });
+    const id = b64u(cred.rawId);
+    const file = JSON.stringify({
+      format: 1,
+      licence: b64u(raw),
+      credentialId: id,
+      authenticatorData: b64u(cred.response.authenticatorData),
+      clientDataJSON: b64u(cred.response.clientDataJSON),
+      signature: b64u(cred.response.signature),
+    }, null, 2);
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+    a.download = licensee.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 60) + ".algosafe-licence";
+    a.click();
+    const isPinned = pinned.some((k) => k.credentialId === id);
+    $("lic-msg").textContent = "Licence signée et téléchargée (" + terms.kind + ", " + (seats ? seats + " poste(s)" : "postes sans limite") + ", "
+      + (terms.expires ? "jusqu'au " + terms.expires : "sans fin") + ")."
+      + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée, la licence sera refusée.");
+  } catch (e) {
+    alertBox("Signature annulée ou refusée : " + e.message);
+  }
+}
+
 // ---------- Jeton ----------
 
 function showToken() {
@@ -207,6 +265,7 @@ function alertBox(msg) {
 
 $("btn-register").onclick = register;
 $("btn-sign").onclick = sign;
+$("btn-licence").onclick = issueLicence;
 $("btn-send").onclick = send;
 $("btn-download").onclick = download;
 $("btn-copy").onclick = () => navigator.clipboard.writeText($("reg-json").value);

@@ -1,4 +1,6 @@
 using Algosafe.Core.Keys;
+using Algosafe.Core.Licensing;
+using Algosafe.Core.Updates;
 using Algosafe.Core.Services;
 using static Algosafe.Core.Text.Lang;
 
@@ -128,13 +130,50 @@ internal sealed class SettingsForm : SectionForm
         alert.SelectedIndexChanged += (_, _) => { AppIcons.AlertStyle = AppIcons.AlertStyles[alert.SelectedIndex].Id; Preview(); _actions.TrayIcon(); Saved(); };
         Preview();
 
+        // Recherche hors du fil de l'interface : un partage injoignable ne doit pas figer la fenêtre.
+        var licenceText = Theme.Label(T("Recherche de la licence…", "Looking for the licence…"), maxWidth: TextWidth);
+        _ = Task.Run(() => Licence()).ContinueWith(t =>
+        {
+            var text = t.Result.Describe();
+            if (licenceText.IsDisposed) return;
+            if (licenceText.IsHandleCreated) licenceText.BeginInvoke(() => licenceText.Text = text);
+            else licenceText.HandleCreated += (_, _) => licenceText.Text = text;
+        }, TaskScheduler.Default);
+        var addLicence = Theme.Button(T("Ajouter une licence…", "Add a licence…"), () =>
+        {
+            using var dialog = new OpenFileDialog { Title = T("Licence Algosafe", "Algosafe licence"), Filter = T("Licence Algosafe", "Algosafe licence") + $" (*{LicenceFile.Extension})|*{LicenceFile.Extension}" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                Licences.Install(dialog.FileName, EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today));
+                Render();
+                SetStatus(T("Licence ajoutée.", "Licence added."));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Fail(T("Licence", "Licence"), ex); }
+        });
+
         return Stack(
+            Theme.Card(T("Licence", "Licence"), CardWidth,
+                licenceText,
+                addLicence,
+                Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Pour tout un établissement, posez le fichier de licence à la racine du partage ou à côté de la liste des services.",
+                       "Optional: Algosafe for Windows stays complete and free without a licence. For a whole organisation, put the licence file at the root of the share or next to the departments list."))),
             Theme.Card(T("Langue", "Language"), CardWidth, language),
             Theme.Card(T("Démarrage", "Start-up"), CardWidth, autoStart, desktop),
             Theme.Card(T("Icône près de l'horloge", "Icon next to the clock"), CardWidth,
                 Labeled(T("Icône :", "Icon:"), tray, trayPreview),
                 Labeled(T("En cas de problème :", "When there is a problem:"), alert, alertPreview),
                 Note(T("Algosafe change d'icône quand un dossier demande votre attention (partage injoignable, conflit, fichier en clair…).", "Algosafe changes its icon when a folder needs your attention (share unreachable, conflict, unencrypted file…)."))));
+    }
+
+    /// <summary>Licence de ce poste : dossier local, puis dossiers de la liste des services, du parc et racines des partages reliés.</summary>
+    private LicenceStatus Licence()
+    {
+        static string? Dir(string? file) => string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file);
+        var places = new List<string?> { Dir(_config.Services), Dir(_config.LastServices), Dir(_config.Fleet), Dir(_config.LastFleet) };
+        places.AddRange(_config.Folders.Select(f => Path.GetDirectoryName(f.SharePath)));
+        try { return Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), places); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return new(null, null, ex.Message); }
     }
 
     private FlowLayoutPanel Labeled(string label, params Control[] content)
