@@ -124,6 +124,7 @@ internal sealed partial class TrayApp
             AddNavAction(Theme.Icon.Shield, T("Chiffrer un dossier existant…", "Encrypt an existing folder…"), PickAndEncrypt);
             AddNavAction(Theme.Icon.Settings, T("Réglages…", "Settings…"), () => _app.ShowSettings(), bottom: true);
             AddNavAction(Theme.Icon.Fingerprint, T("Mon empreinte…", "My fingerprint…"), _app.ShowMyFingerprint, bottom: true);
+            AddNavAction(Theme.Icon.Key, T("Mes clés…", "My keys…"), _app.ShowKeys, bottom: true);
             if (PcIdentity.HasOffDomainIdentity)
                 AddNavAction(Theme.Icon.Shield, T("Protection de mon identité…", "Protect my identity…"), _app.ChangeProtection, bottom: true);
             AddNavAction(Theme.Icon.People, T("Services et responsables…", "Departments and managers…"), _app.ShowServices, bottom: true);

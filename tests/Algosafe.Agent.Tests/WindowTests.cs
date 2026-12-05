@@ -147,6 +147,25 @@ public class WindowTests
     }
 
     [Fact]
+    public void KeysWindowListsKeysAndFitsTheScreen()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var key = new Algosafe.Core.Keys.OwnedKey(Algosafe.Core.Keys.OwnedKeyKind.Recovery, "Clé de récupération « Essai »", "0123456789ABCDEF", "code papier",
+                ["responsable des services"], [new Algosafe.Core.Keys.KeyFile("Essai.pub.json", null, [1])], "fichier .prive.json introuvable");
+            using var form = new KeysForm(_ => [key], null) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            form.Show();
+            Application.DoEvents();
+            var area = Screen.FromControl(form).WorkingArea;
+            Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
+            Assert.Equal(1, form.SectionCount);
+            Capture(form, "mes-cles");
+            form.Close();
+        });
+    }
+
+    [Fact]
     public void SettingsWindowShowsItsFourSectionsAndFitsTheScreen()
     {
         if (!OperatingSystem.IsWindows()) return;
