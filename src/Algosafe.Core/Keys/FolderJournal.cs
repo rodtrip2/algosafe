@@ -47,10 +47,10 @@ public sealed class FolderJournal
     }
 
     /// <summary>Nombre d'entrées présentes sur le partage (pour savoir si un autre poste a modifié la liste d'accès).</summary>
-    public static int CountOnDisk(string folder) => Entries(JournalDirectory(folder)).Count;
+    public static int CountOnDisk(string folder) => EntryFiles(JournalDirectory(folder)).Count;
 
     /// <summary>Entrées du journal sur le disque (« 000001.json »…), sans les copies en conflit d'un stockage en ligne.</summary>
-    private static List<string> Entries(string dir) =>
+    private static List<string> EntryFiles(string dir) =>
         Directory.GetFiles(dir, "??????.json").Where(f => Path.GetFileNameWithoutExtension(f).All(char.IsAsciiDigit)).Order(StringComparer.Ordinal).ToList();
 
     /// <summary>
@@ -79,7 +79,7 @@ public sealed class FolderJournal
     /// <summary>Empreinte de la dernière entrée sur le disque : différente de celle en mémoire si un fournisseur l'a remplacée.</summary>
     public static byte[]? LastHashOnDisk(string folder)
     {
-        var files = Entries(JournalDirectory(folder));
+        var files = EntryFiles(JournalDirectory(folder));
         return files.Count == 0 ? null : Crypto.Primitives.Sha256(Files.ShareLimits.ReadAllBytes(files[^1], Files.ShareLimits.ChainEntry));
     }
 
@@ -104,7 +104,7 @@ public sealed class FolderJournal
     {
         var dir = journalDirectory ?? JournalDirectory(folder);
         if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(T("Ce dossier n'est pas un dossier Algosafe.", "This folder is not an Algosafe folder."));
-        var files = Entries(dir);
+        var files = EntryFiles(dir);
         if (files.Count == 0) throw new InvalidDataException(T("Journal de clé vide.", "Empty key journal."));
         var entries = new List<FolderKeyRecord>();
         for (int i = 0; i < files.Count; i++)
