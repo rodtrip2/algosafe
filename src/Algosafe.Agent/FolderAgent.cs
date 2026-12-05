@@ -1227,7 +1227,7 @@ internal sealed class FolderAgent : IDisposable
         var today = DateOnly.FromDateTime(DateTime.Now);
         if (owner is not null && _domainWarned != today)
             Warn(T($"Le propriétaire de « {Name} » ({Who(owner.Sid)}) n'est pas un compte du domaine : il doit transmettre la propriété à un compte du domaine.",
-                   $"The owner of "{Name}" ({Who(owner.Sid)}) is not a domain account: they must hand ownership over to a domain account."));
+                   $"The owner of \"{Name}\" ({Who(owner.Sid)}) is not a domain account: they must hand ownership over to a domain account."));
         if (due.Count == 0)
         {
             var waiting = outside.Where(m => m.Role != Role.Owner).ToList();
