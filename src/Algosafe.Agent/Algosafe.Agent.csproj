@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.371" PrivateAssets="all" />
-    <PackageReference Include="System.DirectoryServices" Version="10.0.13" />
+    <PackageReference Include="System.DirectoryServices" Version="11.0.0" />
   </ItemGroup>
 
   <!-- Clés de sécurité de l'éditeur (YubiKey, WebAuthn), épinglées dans l'agent : signature des versions publiées. -->
