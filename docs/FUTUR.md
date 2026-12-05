@@ -12,3 +12,15 @@ de chaque organisation et récupérable par les responsables des deux côtés, s
 - Changement de format de la liste des services (les agents antérieurs refuseront une liste qui l'utilise).
 - À décider : retrait du partenariat par l'un des deux seul, sort des dossiers communs après retrait, affichage dans
   l'arborescence des rôles.
+
+## Application iPhone
+
+L'application téléphone est développée d'abord pour Android (.NET MAUI, lecture et écriture). La version iPhone est mise
+de côté à cause du coût du compte Apple Developer (99 $ par an) ; le même code MAUI pourra la produire plus tard.
+
+## Accès direct à Google Drive, OneDrive et Proton Drive
+
+Les stockages en ligne passent d'abord par l'application de chaque fournisseur, puis par WebDAV (kDrive, Nextcloud,
+NAS). Plus tard, sur demande : accès direct par les API Google Drive et Microsoft Graph, et Proton Drive quand son SDK
+sera ouvert aux applications tierces (préversion non prise en charge pour les tiers en janvier 2026). iCloud Drive n'a
+pas d'API publique : il reste accessible seulement par son application.

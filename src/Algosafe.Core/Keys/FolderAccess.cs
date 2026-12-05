@@ -17,6 +17,12 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     /// </summary>
     public Action? BeforeNewKeyVersion { get; init; }
 
+    /// <summary>
+    /// Règle « comptes du domaine seulement » de la liste des services, pour un dossier rattaché à un service (0.24.0) :
+    /// l'ajout d'un compte hors du domaine est refusé. Null pour un dossier personnel ou sans règle.
+    /// </summary>
+    public Services.DomainRule? DomainRule { get; init; }
+
     /// <summary>Annuaire des clés de signature utilisé pour les ajouts (personnes proposées dans la fenêtre « Partager »).</summary>
     public IdentityStore Identities => identities;
 
@@ -58,11 +64,15 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     public IReadOnlyList<IdentityRecord> OffDomainCandidates()
     {
         var current = Current;
+        if (DomainRule is not null) return [];
         return identities.ListOffDomain().Where(r => current.Member(r.Sid) is null).ToList();
     }
 
     public FolderKeyRecord Add(string sid, Role role, string spokenFingerprint, DateTimeOffset? expires = null)
     {
+        if (DomainRule is { } rule && !rule.Allows(sid))
+            throw new UnauthorizedAccessException(T("Votre organisation n'autorise que les comptes de son domaine dans les dossiers de ses services : ce compte n'en fait pas partie (compte local, autre domaine ou personne sans domaine).",
+                "Your organisation only allows accounts of its domain in its departments' folders: this account is not one of them (local account, other domain or person without a domain)."));
         var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé de signature Algosafe : elle doit d'abord lancer l'agent ou l'outil une fois.", "This person has no Algosafe signing key yet: they must first run the agent or the tool once."));
         if (!FingerprintMatches(publicKey, spokenFingerprint))
             throw new UnauthorizedAccessException(T("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.", "The fingerprint does not match this person's key in the directory. Do not add them, and tell the department manager."));
@@ -81,6 +91,25 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         return Change((journal, ring, key) =>
         {
             var (record, newRing) = FolderKeys.RemoveExpired(journal.Current, ring, now, protector, key)
+                ?? throw new IOException(T("Accès déjà retirés par un autre administrateur.", "Access already removed by another administrator."));
+            newRing.Dispose();
+            return record;
+        });
+    }
+
+    /// <summary>
+    /// Retire les membres hors du domaine imposé (agent d'un administrateur du domaine) : ceux ajoutés après la pose de la
+    /// règle, et tous les autres une fois le préavis passé. Null s'il n'y a rien à retirer.
+    /// </summary>
+    public FolderKeyRecord? RemoveOutOfDomain(DateTimeOffset now)
+    {
+        if (DomainRule is not { } rule) return null;
+        var journal = loadJournal();
+        var due = FolderKeys.OutOfDomainDue(journal.Entries, rule, now).Select(m => m.Sid).ToHashSet();
+        if (due.Count == 0) return null;
+        return Change((j, ring, key) =>
+        {
+            var (record, newRing) = FolderKeys.RemoveMembers(j.Current, ring, due, protector, key)
                 ?? throw new IOException(T("Accès déjà retirés par un autre administrateur.", "Access already removed by another administrator."));
             newRing.Dispose();
             return record;

@@ -89,6 +89,16 @@ public sealed record ServiceListRecord(
     public string? Organisation { get; init; }
 
     /// <summary>
+    /// Règle « comptes du domaine seulement » (0.24.0), posée par le responsable des services : voir <see cref="DomainRule"/>.
+    /// Absente du JSON tant qu'elle n'est pas posée (mêmes octets qu'avant) ; un agent plus ancien refuse une version qui la porte.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DomainRule? DomainOnly { get; init; }
+
+    /// <summary>Le compte peut-il être membre d'un dossier de service ou d'un service ? (toujours vrai sans règle)</summary>
+    public bool AllowsAccount(string sid) => DomainOnly?.Allows(sid) ?? true;
+
+    /// <summary>
     /// Vue de <see cref="Poles"/> jamais nulle. Exclue du JSON : sinon elle ajoute « poleList » aux octets signés et à
     /// l'empreinte, et les listes créées avant 0.15.0 ne se vérifient plus (corrigé en 0.15.5).
     /// </summary>
@@ -338,6 +348,25 @@ public static class ServiceRules
         return Next(current, clean is null ? "Nom de l'organisation retiré" : $"Organisation nommée « {clean} »", c => c with { Organisation = clean });
     }
 
+    /// <summary>
+    /// Pose (identifiant du domaine) ou retire (null) la règle « comptes du domaine seulement » : responsable des services
+    /// seulement. Refusée si un responsable ou un membre de service n'est pas un compte de ce domaine.
+    /// </summary>
+    public static ServiceListRecord SetDomainOnly(ServiceListRecord current, string? domainSid, DateTimeOffset? since = null)
+    {
+        if (domainSid is null)
+            return Next(current, "Règle « comptes du domaine seulement » retirée", c => c with { DomainOnly = null });
+        var clean = domainSid.Trim().ToUpperInvariant();
+        if (!DomainAccounts.IsDomainSid(clean)) throw new ArgumentException(T("Identifiant de domaine invalide (attendu : S-1-5-21-x-y-z).", "Invalid domain identifier (expected: S-1-5-21-x-y-z)."));
+        if (current.DomainOnly is { } same && same.DomainSid == clean) throw new InvalidOperationException(T("Cette règle est déjà posée.", "This rule is already set."));
+        return Next(current, $"Comptes du domaine {clean} seulement", c => c with { DomainOnly = new DomainRule(clean, since ?? DateTimeOffset.UtcNow) });
+    }
+
+    /// <summary>Comptes de la liste (responsables, membres) qui ne sont pas des comptes du domaine donné.</summary>
+    public static IReadOnlyList<string> OutsideDomain(ServiceListRecord r, string domainSid) =>
+        new[] { r.PoleSid }.Concat(r.PoleList.Select(p => p.CadreSid)).Concat(r.Services.SelectMany(s => s.Members.Prepend(s.CadreSid)))
+            .Distinct().Where(sid => !DomainAccounts.InDomain(domainSid, sid)).ToList();
+
     public static ServiceListRecord SetLastResort(ServiceListRecord current, RecoveryPublicKey? lastResort) =>
         Next(current, lastResort is null ? "Clé de dernier recours retirée" : $"Clé de dernier recours « {lastResort.Label} »",
             c => c with { LastResort = lastResort });
@@ -365,6 +394,7 @@ public static class ServiceRules
         Require(signers.Count > 0, "Aucune signature valide.");
         if (signers.Contains(previous.PoleSid)) return; // le responsable des services peut tout modifier
         Require(next.Organisation == previous.Organisation, T("Seul le responsable des services nomme l'organisation.", "Only the departments manager names the organisation."));
+        Require(Same(next.DomainOnly, previous.DomainOnly), T("Seul le responsable des services pose ou retire la règle « comptes du domaine seulement ».", "Only the departments manager sets or removes the \"domain accounts only\" rule."));
 
         bool samePoles = Same(next.Poles, previous.Poles);
         var managers = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid) || previous.PoleList.Any(p => p.CadreSid == sid)).ToHashSet();
@@ -428,6 +458,10 @@ public static class ServiceRules
             T("Réglages de membre invalides dans un service.", "Invalid member settings in a department."));
         Require(r.Organisation is null || (r.Organisation.Length is > 0 and <= 120 && r.Organisation == r.Organisation.Trim() && !r.Organisation.Any(char.IsControl)),
             T("Nom d'organisation invalide.", "Invalid organisation name."));
+        Require(r.DomainOnly is null || DomainAccounts.IsDomainSid(r.DomainOnly.DomainSid), T("Identifiant de domaine invalide.", "Invalid domain identifier."));
+        if (r.DomainOnly is { } rule && OutsideDomain(r, rule.DomainSid) is { Count: > 0 } outside)
+            throw new InvalidDataException(T($"Comptes du domaine seulement : ces comptes de la liste des services n'en font pas partie : {string.Join(", ", outside)}. Retirez-les ou remplacez-les d'abord.",
+                $"Domain accounts only: these accounts of the department list are not part of it: {string.Join(", ", outside)}. Remove or replace them first."));
         Require(r.Poles is null || r.Poles.Count > 0, "Liste de pôles vide.");
         Require(r.PoleList.Select(p => p.Name.ToUpperInvariant()).Distinct().Count() == r.PoleList.Count, "Pôle en double.");
         Require(r.PoleList.All(p => !string.IsNullOrWhiteSpace(p.Name)), "Nom de pôle vide.");

@@ -334,6 +334,16 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   responsables » > « Général » > « Nommer l'organisation… », ou dès la création de la liste). Le nom est signé dans la
   liste des services et s'affiche en tête de l'arborescence des rôles et dans les réglages ; les responsables de service
   ne peuvent pas le changer. Une liste nommée n'est lue que par les agents 0.23.0 ou plus récents.
+- **Comptes du domaine seulement** (0.24.0) : le responsable des services peut n'autoriser que les comptes du domaine
+  Active Directory dans les dossiers des services (« Services et responsables » > « Général » > « Comptes du domaine
+  seulement… », depuis un poste du domaine, ou `algosafe services domaine --domaine S-1-5-21-…`). La règle est signée
+  dans la liste des services : elle vaut pour tous les postes, même hors du parc. Les comptes locaux, ceux d'un autre
+  domaine et les personnes sans domaine ne peuvent plus être ajoutés ; ceux qui étaient déjà membres sont retirés
+  14 jours plus tard par l'agent d'un administrateur du dossier (prévenu chaque jour d'ici là), puis les fichiers sont
+  rechiffrés. Une personne sans domaine ajoutée après la règle, par un poste qui l'ignore, est retirée tout de suite. Un
+  propriétaire hors domaine n'est pas retiré : il doit transmettre la propriété. Les dossiers personnels restent réglés
+  par le parc (« Personnes sans domaine ») et la stratégie Windows `SansDomaine=0`. Liste lue seulement par les agents
+  0.24.0 ou plus récents.
 - **Mes clés** (0.22.0, menu de l'icône ou tableau de bord) : la liste des clés que vous possédez — clé de signature,
   identité hors domaine, clés de récupération de vos rôles (et celles trouvées dans « Algosafe-cles » de vos clés USB ou
   d'un dossier choisi) — avec leur protection et leur usage. « Exporter la sélection… » ou « Tout exporter… » copie leurs

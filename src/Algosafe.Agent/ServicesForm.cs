@@ -132,6 +132,12 @@ internal sealed class ServicesForm : SectionForm
             Theme.Label(T("Nom donné par le responsable des services, signé avec la liste : il distingue les organisations (hôpital, groupement…) dans les fenêtres de chaque poste.",
                           "Name given by the departments manager, signed with the list: it tells organisations (hospital, group…) apart in every PC's windows."), Theme.Muted, maxWidth: width));
         if (IsPole) orgCard.Controls.Add(Theme.Row(Theme.Button(l.Organisation is null ? T("Nommer l'organisation…", "Name the organisation…") : T("Renommer…", "Rename…"), NameOrganisation)));
+        orgCard.Controls.Add(Theme.Label(l.DomainOnly is { } rule
+            ? T($"Comptes du domaine seulement ({rule.DomainSid}) depuis le {rule.Since.LocalDateTime:dd/MM/yyyy} : les comptes locaux, ceux d'un autre domaine et les personnes sans domaine ne peuvent pas être ajoutés aux dossiers des services ; ceux qui y étaient ont été retirés le {rule.RemovalDate.LocalDateTime:dd/MM/yyyy}.",
+                $"Domain accounts only ({rule.DomainSid}) since {rule.Since.LocalDateTime:yyyy-MM-dd}: local accounts, accounts of another domain and people without a domain cannot be added to the departments' folders; those who were there are removed on {rule.RemovalDate.LocalDateTime:yyyy-MM-dd}.")
+            : T("Tous les comptes peuvent être ajoutés aux dossiers des services, y compris les personnes sans domaine (selon les réglages du parc).",
+                "Any account can be added to the departments' folders, people without a domain included (depending on the fleet settings)."), Theme.Muted, maxWidth: width));
+        if (IsPole) orgCard.Controls.Add(Theme.Row(Theme.Button(l.DomainOnly is null ? T("Comptes du domaine seulement…", "Domain accounts only…") : T("Autoriser tous les comptes…", "Allow all accounts…"), DomainOnly)));
         var cards = new List<Control>
         {
             orgCard,
@@ -638,6 +644,48 @@ internal sealed class ServicesForm : SectionForm
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         Sign(dlg.Name is null ? T("Nom de l'organisation retiré.", "Organisation name removed.") : T($"Organisation nommée « {dlg.Name} ». Les agents antérieurs à 0.23.0 refusent cette version : mettez les postes à jour.", $"Organisation named \"{dlg.Name}\". Agents older than 0.23.0 refuse this version: update the PCs."),
             l => ServiceRules.SetOrganisation(l, dlg.Name), "general");
+    }
+
+    /// <summary>
+    /// Règle « comptes du domaine seulement » (0.24.0) : le domaine est celui du responsable des services, sur un poste du
+    /// domaine. Les membres hors domaine des dossiers des services sont retirés après un préavis de 14 jours.
+    /// </summary>
+    private void DomainOnly()
+    {
+        if (Listing is not { } l) return;
+        if (l.DomainOnly is not null)
+        {
+            if (MessageBox.Show(this, T("Autoriser de nouveau tous les comptes dans les dossiers des services (selon les réglages du parc) ?", "Allow all accounts again in the departments' folders (depending on the fleet settings)?"),
+                    "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            Sign(T("Tous les comptes sont de nouveau autorisés.", "All accounts are allowed again."), x => ServiceRules.SetDomainOnly(x, null), "general");
+            return;
+        }
+        var domain = DomainAccounts.DomainOf(_mySid);
+        if (!PcIdentity.IsDomainJoined() || domain is null)
+        {
+            SetStatus(T("Posez cette règle depuis un poste du domaine, avec votre compte du domaine.", "Set this rule from a PC of the domain, with your domain account."), error: true);
+            return;
+        }
+        var outside = ServiceRules.OutsideDomain(l, domain);
+        if (outside.Count > 0)
+        {
+            SetStatus(T($"Ces comptes de la liste des services ne sont pas du domaine : {string.Join(", ", outside.Select(People.Name))}. Retirez-les ou remplacez-les d'abord.",
+                $"These accounts of the department list are not domain accounts: {string.Join(", ", outside.Select(People.Name))}. Remove or replace them first."), error: true);
+            return;
+        }
+        if (MessageBox.Show(this, T($"N'autoriser que les comptes du domaine {domain} dans les dossiers des services ?\n\n" +
+                "• Les comptes locaux, ceux d'un autre domaine et les personnes sans domaine ne pourront plus y être ajoutés, depuis aucun poste.\n" +
+                "• Ceux qui en sont déjà membres seront retirés dans 14 jours ; les administrateurs des dossiers sont prévenus chaque jour d'ici là.\n" +
+                "• Les dossiers personnels restent réglés par le parc (« Personnes sans domaine »).\n" +
+                "• Les agents antérieurs à 0.24.0 refuseront cette version de la liste : mettez les postes à jour.",
+                $"Only allow accounts of the {domain} domain in the departments' folders?\n\n" +
+                "• Local accounts, accounts of another domain and people without a domain can no longer be added, from any PC.\n" +
+                "• Those who are already members will be removed in 14 days; folder administrators are warned every day until then.\n" +
+                "• Personal folders stay governed by the fleet (\"People without a domain\").\n" +
+                "• Agents older than 0.24.0 will refuse this version of the list: update the PCs."),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Sign(T($"Comptes du domaine {domain} seulement. Les agents antérieurs à 0.24.0 refusent cette version : mettez les postes à jour.", $"Accounts of the {domain} domain only. Agents older than 0.24.0 refuse this version: update the PCs."),
+            x => ServiceRules.SetDomainOnly(x, domain), "general");
     }
 
     /// <summary>Signe et ajoute la version suivante, préparée sur la liste relue du partage.</summary>
