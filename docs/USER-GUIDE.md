@@ -300,6 +300,24 @@ department's manager and members, and their own role.
   pole from the start, the provisional key wraps none of their folders. A key that is still a department's or a
   pole's key is kept after the handover.
 
+- **Provisional role: is a recovery key needed?** Yes, always. Every role (departments, pole or department manager)
+  records a recovery key in the list, and the folders concerned are protected for it from the appointment, even a
+  provisional one. Use a key **reserved for this role** ("Create the provisional key…", named "… - provisoire"), never
+  your own key: at the handover, the folders are re-wrapped for the holder's key, then you destroy the provisional key.
+- **Organisation** (0.20.0): tree of roles, from the departments manager to poles, departments, managers and members,
+  with each one's state: provisional (orange), "you", recovery key, and whether the signing key in the list is still the
+  one in the directory (red otherwise: the person must be appointed again). A click shows the details; "Change
+  manager…" and "Members…" act on the chosen item. A "Fleet" branch shows the fleet settings' installers, with the
+  same check of their signing key.
+- **Where to keep the list** (0.20.0): preferably at the root of the share, away from the encrypted folders (the creation
+  window offers "At the root of the share"); the key directory goes with it. PCs look for it in every parent folder.
+- **If all folders were deleted** (0.20.0): the PC remembers the last verified list and opens it with no linked folder.
+  If the list itself is gone, "Departments and managers…" offers "Put the list back here" (or elsewhere) from the copy
+  every PC keeps: same poles, departments, managers, keys and fingerprint, nothing to re-enter on the other PCs. If the
+  directory is gone, your agent puts your record back (PC copy) instead of creating a new key: you keep your roles.
+  Likewise for the fleet settings: the PC remembers the last ones followed, and "Become the fleet installer…" first
+  offers to put back those you were an installer of (same fingerprint) rather than create new ones.
+
 ## 3. Managers: using a recovery key
 
 A recovery key is for when nobody can open a folder any more: a member away for a long time, an account

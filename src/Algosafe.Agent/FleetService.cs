@@ -14,8 +14,15 @@ internal static class FleetService
     public static string PathFor(AgentConfig c, string share) => c.Fleet ?? Path.Combine(ShareLayout.Parent(share), FleetDirectory.DefaultName);
 
     /// <summary>Emplacement des réglages du parc : réglage explicite, sinon à côté du premier dossier relié.</summary>
-    public static string? PathFor(AgentConfig c) =>
-        c.Fleet ?? (c.Folders.FirstOrDefault()?.SharePath is { } share ? PathFor(c, share) : null);
+    public static string? PathFor(AgentConfig c)
+    {
+        if (c.Fleet is not null) return c.Fleet;
+        var beside = c.Folders.FirstOrDefault()?.SharePath is { } share ? PathFor(c, share) : null;
+        // 0.20.0 : les derniers réglages suivis, s'il n'y en a pas à côté du premier dossier (ou plus aucun dossier relié).
+        try { if (beside is not null && FleetDirectory.Exists(beside)) return beside; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return c.LastFleet ?? beside;
+    }
 
     /// <summary>
     /// Réglages épinglés (null : aucun, ou pas épinglés sur ce poste), en suivant les rattachements signés : un parc
@@ -74,7 +81,8 @@ internal static class FleetService
 
     /// <summary>Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter).</summary>
     public static IdentityStore? Identities(AgentConfig c) =>
-        c.Folders.FirstOrDefault()?.SharePath is { } share ? ShareLayout.Identities(c, share) : null;
+        c.Folders.FirstOrDefault()?.SharePath is { } share ? ShareLayout.Identities(c, share)
+        : (c.Directory ?? c.LastDirectory) is { } d ? new IdentityStore(d) : null; // sans dossier relié : l'annuaire retenu (0.20.0)
 
     /// <summary>Identifiant de la personne : identité sans domaine de ce poste, sinon compte Windows.</summary>
     public static string CurrentSid(AgentConfig c) =>
@@ -91,6 +99,11 @@ internal static class FleetService
         try
         {
             var fleet = Load(c, m => log("[Parc] " + m));
+            if (fleet is not null && !string.Equals(c.LastFleet, fleet.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                c.LastFleet = fleet.Path; // retenu pour le retrouver sans dossier relié (0.20.0)
+                c.Save();
+            }
             if (fleet is not null && PathFor(c) is { } usual && !FleetRules.SamePath(usual, fleet.Path))
             {
                 log($"[Parc] Ce poste suit maintenant le parc de {fleet.Path} (rattachement signé par un installateur).");

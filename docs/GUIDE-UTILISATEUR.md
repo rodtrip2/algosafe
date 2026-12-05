@@ -310,6 +310,26 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   fois que nécessaire (par exemple : cadre de service → cadre de pôle → directeur des soins), toujours signée par le
   responsable du moment. Si les services sont rattachés à un pôle dès le départ, la clé provisoire n'emballe aucun de
   leurs dossiers. Une clé qui reste celle d'un service ou d'un pôle se garde après la passation.
+- **Rôle provisoire : faut-il une clé de récupération ?** Oui, toujours. Chaque rôle (responsable des services, de
+  pôle, de service) inscrit une clé de récupération dans la liste, et les dossiers concernés sont protégés pour elle
+  dès sa désignation, même provisoire. Utilisez une clé **réservée à ce rôle** (« Créer la clé provisoire… », nommée
+  « … - provisoire »), jamais votre clé personnelle : à la passation, les dossiers sont ré-emballés pour la clé du
+  titulaire, puis vous détruisez la clé provisoire.
+- **Organisation** (0.20.0) : arborescence des rôles, du responsable des services aux pôles, services, responsables
+  et membres, avec l'état de chacun : provisoire (orange), « vous », clé de récupération, et si la clé de signature
+  inscrite dans la liste est toujours celle de l'annuaire (rouge sinon : la personne doit être redésignée). Un clic
+  affiche le détail ; « Changer de responsable… » et « Membres… » agissent sur l'élément choisi. Une branche « Parc »
+  montre les installateurs des réglages du parc, avec le même contrôle de leur clé de signature.
+- **Où ranger la liste** (0.20.0) : de préférence à la racine du partage, à l'écart des dossiers chiffrés (la fenêtre de
+  création propose « À la racine du partage ») ; l'annuaire des clés va avec elle. Les postes la cherchent dans tous les
+  dossiers parents de leurs dossiers.
+- **Si tous les dossiers ont été supprimés** (0.20.0) : le poste retient la dernière liste vérifiée et la rouvre sans
+  dossier relié. Si la liste elle-même a disparu, « Services et responsables… » propose « Remettre la liste ici » (ou
+  ailleurs) depuis la copie que chaque poste garde : mêmes pôles, services, responsables, clés et empreinte, aucune
+  empreinte à ressaisir sur les autres postes. Si l'annuaire a disparu, votre agent y remet votre fiche (copie du poste)
+  au lieu de vous créer une nouvelle clé : vous gardez vos rôles. De même pour les réglages du parc : le poste retient
+  les derniers suivis, et « Devenir installateur du parc… » propose d'abord de remettre ceux dont vous étiez installateur
+  (même empreinte) plutôt que d'en créer d'autres.
 
 ## 3. Cadres : utiliser une clé de récupération
 

@@ -18,7 +18,8 @@ internal static class ShareLayout
     /// </summary>
     public static string IdentitiesPath(AgentConfig c, string share) =>
         LinkFor(c, share)?.Directory ?? c.Directory
-        ?? ShareLocator.Directory(share, ServicesPath(c, share), c.Folders.Where(f => !Same(f.SharePath, share)).Select(f => f.Directory ?? Path.Combine(Parent(f.SharePath), TechnicalFolders.Directory)))
+        ?? ShareLocator.Directory(share, ServicesPath(c, share), c.Folders.Where(f => !Same(f.SharePath, share)).Select(f => f.Directory ?? Path.Combine(Parent(f.SharePath), TechnicalFolders.Directory))
+                                                                  .Concat(c.LastDirectory is { } last ? [last] : []))
         ?? Path.Combine(Parent(share), TechnicalFolders.Directory);
 
     /// <summary>
@@ -40,7 +41,40 @@ internal static class ShareLayout
 
     private static IEnumerable<string> KnownServices(AgentConfig c, string share) =>
         c.Folders.Where(f => !Same(f.SharePath, share))
-                 .Select(f => f.Services ?? ShareLocator.Up(f.SharePath, ServiceDirectory.DefaultName, ServiceDirectory.Exists).FirstOrDefault() ?? DefaultServicesPath(f.SharePath));
+                 .Select(f => f.Services ?? ShareLocator.Up(f.SharePath, ServiceDirectory.DefaultName, ServiceDirectory.Exists).FirstOrDefault() ?? DefaultServicesPath(f.SharePath))
+                 .Concat(c.LastServices is { } last ? [last] : []);
+
+    /// <summary>
+    /// Retient la liste des services vérifiée et son annuaire (0.20.0), pour les retrouver quand plus aucun dossier n'est relié.
+    /// Renvoie vrai si la mémoire a changé (à enregistrer).
+    /// </summary>
+    public static bool Remember(AgentConfig c, string servicesPath, string? directory)
+    {
+        bool changed = false;
+        if (directory is not null && System.IO.Directory.Exists(directory) && !string.Equals(c.LastDirectory, directory, StringComparison.OrdinalIgnoreCase))
+        {
+            c.LastDirectory = directory;
+            changed = true;
+        }
+        try
+        {
+            if (!ServiceDirectory.Exists(servicesPath) || !ServiceDirectory.IsPinned(servicesPath, PinStore.Default())) return changed;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return changed; }
+        if (!string.Equals(c.LastServices, servicesPath, StringComparison.OrdinalIgnoreCase)) { c.LastServices = servicesPath; changed = true; }
+        return changed;
+    }
+
+    /// <summary>Liste des services à ouvrir sans dossier relié : le réglage de l'agent, sinon la dernière vérifiée sur ce poste.</summary>
+    public static string? RememberedServices(AgentConfig c) => c.Services ?? c.LastServices;
+
+    /// <summary>Annuaire qui va avec une liste des services : le réglage, la mémoire du poste, sinon celui qui est à côté d'elle.</summary>
+    public static string DirectoryBeside(AgentConfig c, string servicesPath)
+    {
+        var beside = Path.Combine(Parent(servicesPath), TechnicalFolders.Directory);
+        return c.Directory ?? (System.IO.Directory.Exists(beside) ? beside : null)
+            ?? (c.LastDirectory is { } last && System.IO.Directory.Exists(last) ? last : null) ?? beside;
+    }
 
     private static FolderLink? LinkFor(AgentConfig c, string share) => c.Folders.FirstOrDefault(f => Same(f.SharePath, share));
 
@@ -341,8 +375,8 @@ internal sealed class CreateFolderDialog : SimpleDialog
         {
             if (PcIdentity.HasOffDomainIdentity)
                 throw new IOException(T("Votre fiche n'a pas pu être publiée dans l'annuaire du partage (droits d'écriture ?).", "Your record could not be published in the share directory (write rights?)."));
-            identities.Create(protector);
-            Program.Log("Clé de signature créée dans " + identities.Directory);
+            var (_, restored) = identities.CreateOrRestore(protector);
+            Program.Log((restored ? "Clé de signature de ce compte remise (copie du poste) dans " : "Clé de signature créée dans ") + identities.Directory);
         }
         bool personal = _personalKind.Checked;
         if (personal && _services?.Current.IsSharedAccount(protector.CurrentUserSid) == true)

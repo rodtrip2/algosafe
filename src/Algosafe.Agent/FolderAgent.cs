@@ -58,6 +58,15 @@ public sealed class AgentConfig
     public string? Directory { get; set; }
     /// <summary>Liste des services signée par le responsable des services, si elle n'est pas à côté des dossiers.</summary>
     public string? Services { get; set; }
+    /// <summary>
+    /// Dernière liste des services vérifiée sur ce poste, et son annuaire (0.20.0) : retenus même quand plus aucun dossier
+    /// n'est relié, pour que « Services et responsables… » la retrouve (avant, elle n'était cherchée qu'à côté des dossiers).
+    /// Simple mémoire du poste : contrairement à <see cref="Services"/>, elle ne remplace pas la liste trouvée près d'un dossier.
+    /// </summary>
+    public string? LastServices { get; set; }
+    public string? LastDirectory { get; set; }
+    /// <summary>Derniers réglages du parc suivis par ce poste (0.20.0) : retrouvés même sans dossier relié.</summary>
+    public string? LastFleet { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }
@@ -555,6 +564,8 @@ internal sealed class FolderAgent : IDisposable
         Notify?.Invoke(T("Dossier non sauvegardé", "Folder not backed up"), T($"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.", $"\"{Name}\" has not been backed up by anyone for {days} days. Plug in your backup disk or ask a member."));
     }
     public IdentityStore Identities => _identities;
+    /// <summary>Emplacement de la liste des services de ce dossier (elle peut ne pas exister).</summary>
+    public string ServicesPath => _servicesPath;
     public event Action<string, string>? Notify;
 
     /// <param name="protector">Null : identité de ce poste (compte du domaine ou identité sans domaine).</param>

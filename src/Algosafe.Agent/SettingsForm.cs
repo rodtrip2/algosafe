@@ -313,7 +313,11 @@ internal sealed class SettingsForm : SectionForm
         var card = Theme.Card(T("Liste des services", "Department list"), CardWidth);
         if (FirstShare is not { } share)
         {
-            card.Controls.Add(Note(T("Ajoutez d'abord un dossier : la liste des services se trouve à côté des dossiers, sur le partage.", "Add a folder first: the department list is next to the folders, on the share.")));
+            card.Controls.Add(Note(ShareLayout.RememberedServices(_config) is { } known
+                ? T($"Aucun dossier relié. Dernière liste des services vérifiée sur ce poste : {known}.", $"No linked folder. Last department list verified on this PC: {known}.")
+                : T("Aucun dossier relié : choisissez le dossier du partage qui contient la liste des services, ou celui où la créer (de préférence la racine du partage).",
+                    "No linked folder: choose the share folder that contains the department list, or the one where to create it (preferably the root of the share).")));
+            card.Controls.Add(Theme.Row(Theme.Button(T("Services et responsables…", "Departments and managers…"), OpenServices, primary: true)));
             return card;
         }
         var path = ShareLayout.ServicesPath(_config, share);
