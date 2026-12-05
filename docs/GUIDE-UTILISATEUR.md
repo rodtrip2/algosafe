@@ -83,9 +83,11 @@ fournisseur puis ajoutez ou invitez la personne dans Algosafe.
 - Les fichiers techniques d'Algosafe (`.algosafe`) restent toujours disponibles sur l'appareil.
 - Si deux postes modifient le même fichier avant d'être synchronisés, le fournisseur crée une copie en conflit :
   Algosafe garde la version au vrai nom et range l'autre dans les **versions précédentes** du fichier, avec un avis.
-- Si deux administrateurs modifient la liste d'accès en même temps, une seule modification est gardée (avis) :
-  vérifiez la liste dans « Partager… » et refaites l'autre si besoin. Évitez de retirer quelqu'un sur deux postes à la
-  fois.
+- Si deux administrateurs modifient la liste d'accès en même temps sur deux postes, le fournisseur n'en garde qu'une ;
+  Algosafe met l'autre de côté et l'agent d'un administrateur la **refait automatiquement** sur la liste gardée (avis).
+  Un retrait est toujours refait ; si les deux ont changé le rôle ou la fin d'accès d'une même personne, le plus
+  restrictif l'emporte. Les fichiers chiffrés entre-temps avec la clé perdue sont rechiffrés. Seule une transmission
+  de propriété perdue est à refaire par le propriétaire (l'avis le dit).
 
 ### Ajouter un dossier depuis l'Explorateur
 

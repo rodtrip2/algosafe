@@ -83,8 +83,11 @@ names; to share, give access to the folder at the provider, then add or invite t
 - Algosafe's technical files (`.algosafe`) are always kept available on the device.
 - If two PCs change the same file before being synced, the provider creates a conflicted copy: Algosafe keeps the
   version under the real name and files the other under the file's **previous versions**, with a notice.
-- If two administrators change the access list at the same time, only one change is kept (notice): check the list in
-  "Share…" and redo the other if needed. Avoid removing someone on two PCs at once.
+- If two administrators change the access list at the same time on two PCs, the provider keeps only one; Algosafe
+  sets the other aside and an administrator's agent **redoes it automatically** on the kept list (notice). A removal
+  is always redone; if both changed the same person's role or access end, the more restrictive wins. Files encrypted
+  meanwhile with the lost key are re-encrypted. Only a lost ownership transfer must be redone by the owner (the notice
+  says so).
 
 ### Adding a folder from File Explorer
 

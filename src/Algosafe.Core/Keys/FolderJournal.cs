@@ -70,10 +70,43 @@ public sealed class FolderJournal
     {
         var copies = ProviderCopies(folder);
         if (copies.Count == 0) return 0;
-        var aside = Path.Combine(folder, MetaDirectory, "journal-ecarte", DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-conflit");
+        var aside = Path.Combine(JournalMerge.AsideRoot(folder), DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + JournalMerge.ConflictSuffix);
         Directory.CreateDirectory(aside);
         foreach (var c in copies) File.Move(c, Path.Combine(aside, Path.GetFileName(c)), overwrite: true);
         return copies.Count;
+    }
+
+    /// <summary>
+    /// Stockage en ligne (0.26.0) : entrées de fin de journal qui ne suivent plus la précédente, parce que le fournisseur a
+    /// gardé l'entrée d'un autre poste à la place de celle qu'elles citent (ou laissé un trou). Elles sont mises de côté
+    /// dans <c>journal-ecarte\&lt;date&gt;-conflit</c> pour être réunies (<see cref="JournalMerge"/>) ; renvoie leur nombre.
+    /// Contrôle de structure seulement : la chaîne restante est entièrement revérifiée au chargement.
+    /// </summary>
+    public static int SetAsideBrokenTail(string folder)
+    {
+        var dir = JournalDirectory(folder);
+        if (!Directory.Exists(dir)) return 0;
+        var files = EntryFiles(dir);
+        int broken = -1;
+        byte[]? previous = null;
+        for (int i = 0; i < files.Count && broken < 0; i++)
+        {
+            var bytes = Files.ShareLimits.ReadAllBytes(files[i], Files.ShareLimits.ChainEntry);
+            if (Path.GetFileName(files[i]) != FileName(i + 1)) { broken = i; break; }
+            if (previous is not null)
+            {
+                FolderKeyRecord record;
+                try { record = FolderKeyRecord.FromJson(bytes); }
+                catch (System.Text.Json.JsonException) { break; } // illisible : le chargement le signalera
+                if (record.PreviousHash is null || !record.PreviousHash.AsSpan().SequenceEqual(Crypto.Primitives.Sha256(previous))) { broken = i; break; }
+            }
+            previous = bytes;
+        }
+        if (broken < 1) return 0;
+        var aside = Path.Combine(JournalMerge.AsideRoot(folder), DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + JournalMerge.ConflictSuffix);
+        Directory.CreateDirectory(aside);
+        foreach (var f in files.Skip(broken)) File.Move(f, Path.Combine(aside, Path.GetFileName(f)), overwrite: true);
+        return files.Count - broken;
     }
 
     /// <summary>Empreinte de la dernière entrée sur le disque : différente de celle en mémoire si un fournisseur l'a remplacée.</summary>

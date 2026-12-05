@@ -234,6 +234,19 @@ public static class FolderKeys
         return Rotate(current, ring, current.Members.Where(m => !gone.Contains(m.Sid)).ToList(), protector, author);
     }
 
+    /// <summary>
+    /// Nouvelle liste de membres sans nouvelle version de clé (réunion d'une modification simultanée, 0.26.0) : les
+    /// enveloppes vides sont créées avec la clé actuelle. Personne ne peut être retiré ainsi (vérifié par <see cref="VerifySuccessor"/>).
+    /// </summary>
+    public static FolderKeyRecord Replace(FolderKeyRecord current, FolderKeyRing ring, IReadOnlyList<MemberEntry> members,
+        IMemberKeyProtector protector, SigningKey author)
+    {
+        if (current.Members.Any(p => !members.Any(m => m.Sid == p.Sid)))
+            throw new InvalidOperationException(T("Retrait d'un membre sans nouvelle version de clé.", "Member removed without a new key version."));
+        var wrapped = members.Select(m => m.Envelope.Length == 0 ? m with { Envelope = protector.Protect(m.Sid, ring.Current) } : m).ToList();
+        return Next(current, author, protector, wrapped, current.Recovery, current.History, current.KeyVersion);
+    }
+
     /// <summary>Le propriétaire transmet la propriété ; il devient co-administrateur.</summary>
     public static FolderKeyRecord TransferOwnership(FolderKeyRecord current, string newOwnerSid, IMemberKeyProtector protector, SigningKey author)
     {
