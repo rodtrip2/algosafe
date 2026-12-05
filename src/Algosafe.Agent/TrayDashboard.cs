@@ -68,7 +68,7 @@ internal sealed partial class TrayApp
             MessageBox.Show(T("Protection changée. Elle servira au prochain démarrage de l'agent.", "Protection changed. It will be used the next time the agent starts."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    private static void OpenInExplorer(FolderAgent a) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
+    private static void OpenInExplorer(FolderAgent a) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
 
     private void ShowOpenElsewhere(FolderAgent a, List<(string Name, string Who, DateTimeOffset Since)> elsewhere) =>
         MessageBox.Show(string.Join("\n", elsewhere.Select(x => T($"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}", $"{x.Name}: {x.Who}, since {x.Since.ToLocalTime():HH:mm}"))),
@@ -202,7 +202,7 @@ internal sealed partial class TrayApp
                 Theme.Card(T("Sauvegarde", "Backup"), tile,
                     Theme.Label(_app._config.Backup is null ? T("Aucun disque réglé", "No disk set") : last is null ? T("Pas encore faite", "Not done yet") : $"{last.Value.ToLocalTime():dd/MM HH:mm}", font: Theme.Bold),
                     _app._config.Backup is null ? Theme.Link(T("Choisir un disque…", "Choose a disk…"), () => _app.ShowSettings("backup"))
-                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => Task.Run(() => _app._backup.RunNow())),
+                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => _app.BackupNow()),
                     Theme.Link(T("Restaurer…", "Restore…"), () => RestoreBackupDialog.Run(this, _app._config, () => Agents.FirstOrDefault()?.Protector))),
                 Theme.Card(T("Version", "Version"), tile,
                     Theme.Label(Program.ShortVersion, font: Theme.Bold),
@@ -405,11 +405,18 @@ internal sealed partial class TrayApp
             if (pick.ShowDialog(this) == DialogResult.OK) _app.AddFromExplorer(pick.SelectedPath);
         }
 
-        private Control[] FolderActions(FolderAgent a) =>
-        [
-            Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
-            Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
-        ];
+        private Control[] FolderActions(FolderAgent a)
+        {
+            var actions = new List<Control>
+            {
+                Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
+                Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
+            };
+            if (a.IsAdmin || a.Decryption is { Finished: false })
+                actions.Add(Theme.Button(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
+                    : T("Retirer le chiffrement…", "Remove encryption…"), () => _app.RemoveEncryption(a), danger: true));
+            return [.. actions];
+        }
 
         private static FlowLayoutPanel Stack() => new()
         {

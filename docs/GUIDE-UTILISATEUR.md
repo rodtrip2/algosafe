@@ -39,6 +39,15 @@ variantes au choix dans « Réglages… », ou imposées à tout le parc par l'i
 d'œil des dossiers ordinaires. Sur le partage, cette icône est facultative (« Réglages… », section « Dossiers et Explorateur ») : elle écrit un
 fichier `desktop.ini` visible sur le serveur. Les postes sans Algosafe y voient un dossier ordinaire.
 
+### Ce que montre le dossier du partage
+
+Le dossier créé sur le partage est le dossier des données : on n'y voit que les fichiers. Les éléments techniques
+(dossier `.algosafe`, en-têtes `.algosafe-dossier` des sous-dossiers) sont cachés. Sans l'option ci-dessous, les
+fichiers y apparaissent chiffrés, sous des noms illisibles ; un avis `! Fichiers chiffrés par Algosafe.txt` (en tête
+de liste) explique alors à toute personne qui ouvre le dossier qu'il ne s'agit ni d'un rançongiciel ni d'une panne.
+Les dossiers existants sont mis en ordre au premier passage de l'agent. Avec l'option, le menu « Ouvrir dans
+l'Explorateur » ouvre directement ce dossier du partage, qui montre vos fichiers en clair.
+
 ### Dossier du partage transparent (facultatif)
 
 Option « Dossier du partage transparent » dans « Réglages… » (ou `algosafe-agent partage-transparent oui`, ou imposée
@@ -161,7 +170,9 @@ Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé �
 ### Votre code papier (dossier personnel)
 
 À la création d'un dossier personnel, un code papier s'affiche **une seule fois**. Recopiez-le et rangez-le
-sous clé, loin du poste. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
+sous clé, loin du poste. Le bouton « Copier le code » le met dans le presse-papiers (pour un gestionnaire de mots
+de passe, par exemple) : il n'apparaît pas dans l'historique du presse-papiers (Windows + V) et il est effacé au bout
+de 45 secondes. Lui seul vous permet de rouvrir vos fichiers si votre compte Windows est recréé, et lui
 seul ouvre les sauvegardes de ce dossier sur votre disque USB.
 
 Code perdu, ou vu par quelqu'un d'autre ? Tableau de bord, page du dossier, carte « Récupération en cas de compte
@@ -242,6 +253,15 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   le responsable du nouveau service le récupère désormais, l'ancien n'ouvre plus les fichiers écrits ensuite. Il faut
   que la liste des services ait changé depuis le dernier rattachement du dossier (le responsable des services y ajoute
   par exemple le service voulu).
+- **Retirer le chiffrement** (propriétaire et co-administrateurs) : menu du dossier ou tableau de bord, « Retirer le
+  chiffrement… », ou clic droit sur le dossier dans l'Explorateur, « Retirer le chiffrement d'Algosafe… » (sous
+  « Afficher plus d'options » avec Windows 11). Les fichiers sont déchiffrés **à leur place sur le partage** et
+  deviennent des fichiers ordinaires, lisibles par toute personne qui a accès au dossier du serveur. Les versions
+  précédentes, la corbeille et le journal d'activité d'Algosafe sont effacés. On peut arrêter puis reprendre
+  (« Reprendre le retrait du chiffrement… ») ; pendant l'opération, les postes des membres ne synchronisent plus ce
+  dossier. Une fois fini, chaque poste détache le dossier tout seul et prévient son utilisateur ; un fichier modifié
+  et pas encore envoyé reste dans son dossier local, à recopier sur le partage. Pour protéger le dossier de nouveau :
+  clic droit, « Ajouter à Algosafe… », « Chiffrer ce dossier ».
 
 ### Services et responsables
 

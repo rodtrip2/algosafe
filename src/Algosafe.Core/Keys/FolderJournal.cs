@@ -65,9 +65,10 @@ public sealed class FolderJournal
     /// Charge et vérifie toute la chaîne. <paramref name="pinnedGenesisHash"/> : empreinte de la première
     /// entrée mémorisée par le poste à la première ouverture (refus si le journal a été remplacé).
     /// </summary>
-    public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null, Func<long, Services.ServiceListRecord?>? services = null)
+    /// <param name="journalDirectory">Autre emplacement du journal (journal gardé après le retrait du chiffrement) ; par défaut <c>.algosafe\journal</c>.</param>
+    public static FolderJournal Load(string folder, byte[]? pinnedGenesisHash = null, Func<long, Services.ServiceListRecord?>? services = null, string? journalDirectory = null)
     {
-        var dir = JournalDirectory(folder);
+        var dir = journalDirectory ?? JournalDirectory(folder);
         if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(T("Ce dossier n'est pas un dossier Algosafe.", "This folder is not an Algosafe folder."));
         var files = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).ToList();
         if (files.Count == 0) throw new InvalidDataException(T("Journal de clé vide.", "Empty key journal."));

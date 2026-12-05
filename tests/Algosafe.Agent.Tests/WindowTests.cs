@@ -215,8 +215,117 @@ public class WindowTests
         });
     }
 
+    [Fact]
+    public void RemovingEncryptionAsksForAnExplicitConfirmation()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            var survey = new Algosafe.Core.Sync.FolderDecryption.Survey(12, 3_400_000, 2, 5, 1, 3, false, []);
+            using var dlg = new RemoveEncryptionDialog("Cardiologie", @"\\serveur\partage\Cardiologie", survey, "3,2 Mo")
+                { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            dlg.Show();
+            Application.DoEvents();
+            var go = FindAll<Button>(dlg).Single(b => b.DialogResult == DialogResult.OK);
+            Assert.False(go.Enabled); // rien sans la case cochée
+            Assert.Null(dlg.AcceptButton); // Entrée ne lance rien
+            FindAll<CheckBox>(dlg).Single().Checked = true;
+            Assert.True(go.Enabled);
+            Capture(dlg, "retirer-chiffrement");
+            dlg.Close();
+        });
+    }
+
+    [Fact]
+    public void ThePersonalCodeCanBeCopiedOutsideTheClipboardHistory()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            using var dlg = new PersonalCodeDialog("ABCD-EFGH-IJKL-MNOP") { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            dlg.Show();
+            Application.DoEvents();
+            var copy = FindAll<Button>(dlg).Single(b => b.Text == Algosafe.Core.Text.Lang.T("Copier le code", "Copy the code"));
+            Capture(dlg, "code-personnel");
+            copy.PerformClick();
+            Application.DoEvents();
+            // Session de CI sans presse-papiers utilisable : la fenêtre le dit, rien d'autre à vérifier.
+            if (FindAll<Label>(dlg).Any(l => l.Text == SecureClipboard.FailedText)) { dlg.Close(); return; }
+            Assert.Equal("ABCD-EFGH-IJKL-MNOP", Clipboard.GetText());
+            Assert.True(Clipboard.GetDataObject()!.GetDataPresent("CanIncludeInClipboardHistory"));
+            SecureClipboard.ClearNow();
+            Assert.False(Clipboard.ContainsText());
+            // Un texte copié ensuite par l'utilisateur n'est pas effacé.
+            SecureClipboard.Copy("secret");
+            Clipboard.SetText("autre chose");
+            SecureClipboard.ClearNow();
+            Assert.Equal("autre chose", Clipboard.GetText());
+            Clipboard.Clear();
+            dlg.Close();
+        });
+    }
+
     private static IEnumerable<T> FindAll<T>(Control root) where T : Control =>
         root.Controls.Cast<Control>().SelectMany(c => (c is T t ? new[] { t } : Array.Empty<T>()).Concat(FindAll<T>(c)));
+
+    [Fact]
+    public void ProgressWindowShowsBytesTimeLeftAndAStallNotice()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            using var form = new WorkProgressForm("Chiffrement de « Compta »", "Chaque fichier est chiffré, relu pour vérification, puis son original en clair est effacé du partage.", canStop: true);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(0, 0);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            Assert.Equal(ProgressBarStyle.Marquee, form.Display.Bar.Style); // rien reçu : la barre défile, elle ne reste pas figée
+            Capture(form, "progression-debut");
+
+            var big = new Algosafe.Core.Text.WorkProgress(450, 1000, 11, 340, @"Comptes rendus\2026\réunion.mp4", 300L << 20, 1L << 30);
+            form.Display.Report(big);
+            form.Display.Refresh();
+            Assert.Equal(ProgressBarStyle.Continuous, form.Display.Bar.Style);
+            Assert.Equal(450, form.Display.Bar.Value);
+            Assert.StartsWith("45 % · ", form.Display.Summary.Text);
+            Assert.Contains("340", form.Display.Summary.Text);
+            Assert.StartsWith(Algosafe.Core.Text.ProgressText.Item(big), form.Display.Item.Text); // « réunion.mp4 (29 % de 1,00 Go) »
+            Assert.Contains("29 %", form.Display.Item.Text);
+            Capture(form, "progression-gros-fichier");
+
+            // La hauteur ne change pas d'un fichier à l'autre, même avec un chemin très long.
+            var height = form.Height;
+            form.Display.Report(new Algosafe.Core.Text.WorkProgress(460, 1000, 12, 340, string.Join("\\", Enumerable.Repeat("un dossier au nom très long", 12)) + "\\x.docx", 10, 100));
+            form.Display.Refresh();
+            Application.DoEvents();
+            Assert.Equal(height, form.Height);
+
+            form.Display.Step("Copie du programme sur ce PC…");
+            form.Display.Refresh();
+            Assert.True(form.Display.Heading.Visible);
+            Assert.Equal(ProgressBarStyle.Marquee, form.Display.Bar.Style);
+            form.Close();
+        });
+    }
+
+    [Fact]
+    public void WorkRunsOffTheInterfaceThreadAndItsErrorIsRethrown()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            int ui = Environment.CurrentManagedThreadId;
+            var worker = WorkProgressForm.Run(null, "Essai", null, f =>
+            {
+                f.Display.Report(new Algosafe.Core.Text.WorkProgress(1, 2));
+                return Environment.CurrentManagedThreadId;
+            });
+            Assert.NotEqual(ui, worker);
+            var ex = Assert.Throws<IOException>(() => WorkProgressForm.Run<int>(null, "Essai", null, _ => throw new IOException("disque plein")));
+            Assert.Equal("disque plein", ex.Message);
+        });
+    }
 
     private static void Capture(Form form, string name)
     {

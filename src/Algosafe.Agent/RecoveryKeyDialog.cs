@@ -84,6 +84,7 @@ internal sealed class PaperCodeDialog : Form
         layout.Controls.Add(new TextBox { ReadOnly = true, Multiline = true, Width = 560, Height = 64, Font = new Font(FontFamily.GenericMonospace, 13f), Text = code, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background, TabStop = false });
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(560, 0),
             Text = T($"Fichier à donner au responsable des services : {publicPath}", $"File to give to the departments manager: {publicPath}") });
+        layout.Controls.Add(PersonalCodeDialog.CopyRow(code));
         var done = new CheckBox { AutoSize = true, Text = T("J'ai recopié le code sur papier", "I have written the code down on paper") };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
         done.CheckedChanged += (_, _) => close.Enabled = done.Checked;

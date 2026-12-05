@@ -15,6 +15,19 @@ internal static class ExplorerMenu
     public const string Command = "explorateur";
     private const string VerbName = "Algosafe.Ajouter";
 
+    /// <summary>Entrée « Retirer le chiffrement d'Algosafe… » : dossiers seulement (et le vide d'un dossier ouvert).</summary>
+    public const string RemoveCommand = "explorateur-dechiffrer";
+    private const string RemoveVerbName = "Algosafe.RetirerChiffrement";
+
+    /// <summary>Préfixe de la demande passée à l'agent lancé (« | » ne peut pas figurer dans un chemin Windows).</summary>
+    public const string RemovePrefix = "dechiffrer|";
+
+    private static readonly (string Class, string Argument)[] RemoveTargets =
+    [
+        (@"Directory\shell", "%1"),
+        (@"Directory\Background\shell", "%V"),
+    ];
+
     /// <summary>Clic droit sur un dossier, sur un lecteur (réseau mappé compris), sur un partage, et dans le vide d'un dossier ouvert.</summary>
     private static readonly (string Class, string Argument)[] Targets =
     [
@@ -25,6 +38,7 @@ internal static class ExplorerMenu
     ];
 
     public static string Label => T("Ajouter à Algosafe…", "Add to Algosafe…");
+    public static string RemoveLabel => T("Retirer le chiffrement d'Algosafe…", "Remove Algosafe encryption…");
 
     /// <summary>Crée ou met à jour l'entrée pour <paramref name="agentExe"/>. <paramref name="classesKey"/> : pour les essais.</summary>
     public static void Register(string agentExe, string classesKey = @"Software\Classes")
@@ -37,12 +51,29 @@ internal static class ExplorerMenu
             using var command = verb.CreateSubKey("command");
             command.SetValue("", $"\"{agentExe}\" {Command} \"{arg}\"");
         }
+        foreach (var (cls, arg) in RemoveTargets)
+        {
+            using var verb = Registry.CurrentUser.CreateSubKey($@"{classesKey}\{cls}\{RemoveVerbName}");
+            verb.SetValue("MUIVerb", RemoveLabel);
+            verb.SetValue("Icon", $"\"{agentExe}\",0");
+            using var command = verb.CreateSubKey("command");
+            command.SetValue("", $"\"{agentExe}\" {RemoveCommand} \"{arg}\"");
+        }
     }
 
     public static void Unregister(string classesKey = @"Software\Classes")
     {
         foreach (var (cls, _) in Targets)
             Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{VerbName}", throwOnMissingSubKey: false);
+        foreach (var (cls, _) in RemoveTargets)
+            Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{RemoveVerbName}", throwOnMissingSubKey: false);
+    }
+
+    /// <summary>La commande « Retirer le chiffrement » enregistrée pour un dossier (null : pas d'entrée).</summary>
+    public static string? RegisteredRemoveCommand(string classesKey = @"Software\Classes")
+    {
+        using var key = Registry.CurrentUser.OpenSubKey($@"{classesKey}\Directory\shell\{RemoveVerbName}\command");
+        return key?.GetValue("") as string;
     }
 
     /// <summary>La commande enregistrée pour un dossier (null : pas d'entrée).</summary>
@@ -62,9 +93,11 @@ internal static class ExplorerMenu
         try
         {
             using (var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{VerbName}"))
-                if (key?.GetValue("MUIVerb") as string == Label && RegisteredCommand() == $"\"{Installer.InstalledAgent}\" {Command} \"%1\"") return;
+            using (var remove = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{RemoveVerbName}"))
+                if (key?.GetValue("MUIVerb") as string == Label && RegisteredCommand() == $"\"{Installer.InstalledAgent}\" {Command} \"%1\""
+                    && remove?.GetValue("MUIVerb") as string == RemoveLabel && RegisteredRemoveCommand() == $"\"{Installer.InstalledAgent}\" {RemoveCommand} \"%1\"") return;
             Register(Installer.InstalledAgent);
-            log("Entrée « Ajouter à Algosafe » du clic droit de l'Explorateur : enregistrée.");
+            log("Entrées « Ajouter à Algosafe » et « Retirer le chiffrement » du clic droit de l'Explorateur : enregistrées.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { log("Entrée du clic droit non enregistrée : " + ex.Message); }
