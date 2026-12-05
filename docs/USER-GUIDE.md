@@ -317,6 +317,10 @@ department's manager and members, and their own role.
   directory is gone, your agent puts your record back (PC copy) instead of creating a new key: you keep your roles.
   Likewise for the fleet settings: the PC remembers the last ones followed, and "Become the fleet installer…" first
   offers to put back those you were an installer of (same fingerprint) rather than create new ones.
+- **Organisation name** (0.23.0): the departments manager can name the organisation ("Departments and managers" >
+  "General" > "Name the organisation…", or when creating the list). The name is signed in the department list and shown
+  at the top of the role tree and in the settings; department managers cannot change it. A named list is only read by
+  agents 0.23.0 or later.
 - **My keys** (0.22.0, icon menu or dashboard): the list of the keys you own — signing key, no-domain identity, recovery
   keys of your roles (and those found in "Algosafe-cles" on your USB drives or a chosen folder) — with their protection
   and use. "Export the selection…" or "Export all…" copies their files as they are (still protected) into a dated folder

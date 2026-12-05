@@ -354,6 +354,7 @@ internal sealed class SettingsForm : SectionForm
             return card;
         }
         var fingerprint = Convert.ToHexString(list.Versions[0].Hash());
+        if (list.Current.Organisation is { } org) card.Controls.Add(Theme.Label(org, font: Theme.Bold, maxWidth: TextWidth));
         card.Controls.Add(Theme.Label(T($"Version {list.Current.Sequence}, {list.Current.Services.Count} service(s), responsable des services : {People.Name(list.Current.PoleSid)}.",
                                         $"Version {list.Current.Sequence}, {list.Current.Services.Count} department(s), departments manager: {People.Name(list.Current.PoleSid)}."), maxWidth: TextWidth));
         card.Controls.Add(Note(T($"Empreinte retenue par ce poste : {FleetFingerprintDialog.Format(fingerprint)[..19]}…", $"Fingerprint kept by this PC: {FleetFingerprintDialog.Format(fingerprint)[..19]}…")));

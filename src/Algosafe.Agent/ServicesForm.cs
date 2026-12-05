@@ -127,8 +127,14 @@ internal sealed class ServicesForm : SectionForm
         foreach (var s in l.Services.Where(s => s.Members.Contains(_mySid))) myRoles.Add(T($"membre du service « {s.Name} »", $"member of the \"{s.Name}\" department"));
         var fp = new TextBox { ReadOnly = true, Width = width, Font = new Font(FontFamily.GenericMonospace, 10f), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Background,
             Text = FleetFingerprintDialog.Format(Convert.ToHexString(_services!.Versions[0].Hash())) };
+        var orgCard = Theme.Card(T("Organisation", "Organisation"), width + S(28),
+            Theme.Label(l.Organisation ?? T("Sans nom", "Unnamed"), font: Theme.Bold, maxWidth: width),
+            Theme.Label(T("Nom donné par le responsable des services, signé avec la liste : il distingue les organisations (hôpital, groupement…) dans les fenêtres de chaque poste.",
+                          "Name given by the departments manager, signed with the list: it tells organisations (hospital, group…) apart in every PC's windows."), Theme.Muted, maxWidth: width));
+        if (IsPole) orgCard.Controls.Add(Theme.Row(Theme.Button(l.Organisation is null ? T("Nommer l'organisation…", "Name the organisation…") : T("Renommer…", "Rename…"), NameOrganisation)));
         var cards = new List<Control>
         {
+            orgCard,
             Theme.Card(T("Votre rôle", "Your role"), width + S(28), Theme.Label(myRoles.Count == 0 ? T("Aucun rôle dans la liste des services.", "No role in the department list.") : Capitalize(string.Join(", ", myRoles)) + ".", maxWidth: width),
                 Theme.Label(ToAssign(l) is { Count: > 0 } todo
                     ? T($"À attribuer plus tard (clé provisoire) : {string.Join(", ", todo)}. « Changer de responsable… » le moment venu.", $"To assign later (provisional key): {string.Join(", ", todo)}. \"Change manager…\" when the time comes.")
@@ -145,7 +151,7 @@ internal sealed class ServicesForm : SectionForm
             Theme.Card(T("Version", "Version"), width + S(28), Theme.Label(T($"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm})", $"Version {l.Sequence} — {l.Change} ({l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm})"), maxWidth: width)),
         };
         if (IsPole) // carte « Responsable des services » : la passation se fait depuis elle
-            cards[1].Controls.Add(Theme.Row(Theme.Button(T("Transmettre le rôle de responsable des services…", "Hand over the departments manager role…"), HandOver)));
+            cards[2].Controls.Add(Theme.Row(Theme.Button(T("Transmettre le rôle de responsable des services…", "Hand over the departments manager role…"), HandOver)));
         if (SafeProposal() is { } p)
             cards.Insert(1, Theme.Card(T("En attente d'une seconde signature", "Waiting for a second signature"), width + S(28),
                 Theme.Label(T($"{p.Change}, signée par {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Un autre responsable de service la contresigne avec « algosafe services pole ».",
@@ -196,7 +202,7 @@ internal sealed class ServicesForm : SectionForm
         });
         AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
         if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
-        NavFooter = T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
+        NavFooter = (l.Organisation is { } org ? org + " · " : "") + T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
         Select(keep);
     }
 
@@ -281,7 +287,7 @@ internal sealed class ServicesForm : SectionForm
         {
             var protector = PcIdentity.For(_store);
             using var key = OpenMine(protector);
-            var created = ServiceDirectory.Create(_path, ServiceRules.Create(key, protector.CurrentUserSid, dlg.PoleRecovery!, dlg.LastResortKey));
+            var created = ServiceDirectory.Create(_path, ServiceRules.Create(key, protector.CurrentUserSid, dlg.PoleRecovery!, dlg.LastResortKey, dlg.Organisation));
             PinStore.Default().SetNamed(ServiceDirectory.PinName(_path), created.Versions[0].Hash());
             Program.Log($"[Services] Liste des services créée dans {_path}.");
         }, "general");
@@ -381,7 +387,7 @@ internal sealed class ServicesForm : SectionForm
     {
         string Line(string head, List<string> states) => states.Count == 0 ? head : $"{head}  [{string.Join(", ", states)}]";
         var poleStates = States(l.PoleSid, l.PoleSigningKey, l.PoleRecovery);
-        var root = Node(Line(T($"Responsable des services : {People.Name(l.PoleSid)}", $"Departments manager: {People.Name(l.PoleSid)}"), poleStates),
+        var root = Node(Line((l.Organisation is { } org ? org + " — " : "") + T($"Responsable des services : {People.Name(l.PoleSid)}", $"Departments manager: {People.Name(l.PoleSid)}"), poleStates),
             new RoleNode("pole", null, HolderDetails(T("Responsable des services", "Departments manager"), l.PoleSid, l.PoleSigningKey, l.PoleRecovery,
                 T($"Crée les pôles et désigne leurs responsables, ajoute des services, transmet son rôle. Récupère les dossiers des services sans pôle. " +
                   $"Liste : version {l.Sequence} du {l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {l.PoleList.Count} pôle(s), {l.Services.Count} service(s).",
@@ -625,6 +631,15 @@ internal sealed class ServicesForm : SectionForm
         }
     }
 
+    /// <summary>Nom de l'organisation (0.23.0), signé dans la liste par le responsable des services.</summary>
+    private void NameOrganisation()
+    {
+        using var dlg = new OrganisationNameDialog(Listing?.Organisation);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Sign(dlg.Name is null ? T("Nom de l'organisation retiré.", "Organisation name removed.") : T($"Organisation nommée « {dlg.Name} ». Les agents antérieurs à 0.23.0 refusent cette version : mettez les postes à jour.", $"Organisation named \"{dlg.Name}\". Agents older than 0.23.0 refuse this version: update the PCs."),
+            l => ServiceRules.SetOrganisation(l, dlg.Name), "general");
+    }
+
     /// <summary>Signe et ajoute la version suivante, préparée sur la liste relue du partage.</summary>
     private void Sign(string done, Func<ServiceListRecord, ServiceListRecord> edit, string? keep = null) => Guarded(done, () =>
     {
@@ -852,6 +867,7 @@ internal sealed class CreateServicesDialog : SimpleDialog
 {
     private readonly TextBox _pole = new() { Width = 360 };
     private readonly TextBox _lastResort = new() { Width = 360 };
+    private readonly TextBox _organisation = new() { Width = 360, MaxLength = 120 };
     private readonly CheckBox _provisional = new() { AutoSize = true, MaximumSize = new Size(560, 0),
         Text = T("À titre provisoire : je transmettrai ce rôle plus tard à la personne prévue",
                  "Provisionally: I will hand this role over later to the intended person") };
@@ -886,6 +902,7 @@ internal sealed class CreateServicesDialog : SimpleDialog
         create.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, _provisional.Checked ? T($"{Short(me)} - pôle provisoire", $"{Short(me)} - provisional departments manager") : me) is { } path) _pole.Text = path; };
         _provisional.CheckedChanged += (_, _) => ApplyMode();
         ApplyMode();
+        AddRow(T("Nom de l'organisation (facultatif) :", "Organisation name (optional):"), _organisation);
         AddFull(intro);
         AddFull(_provisional);
         AddFull(hint);
@@ -897,6 +914,7 @@ internal sealed class CreateServicesDialog : SimpleDialog
 
     public RecoveryPublicKey? PoleRecovery { get; private set; }
     public RecoveryPublicKey? LastResortKey { get; private set; }
+    public string? Organisation => _organisation.Text.Trim().Length == 0 ? null : _organisation.Text.Trim();
     public bool Provisional => _provisional.Checked;
 
     private static string Short(string name) => name.Contains('\\') ? name[(name.LastIndexOf('\\') + 1)..] : name;
@@ -1265,4 +1283,23 @@ internal sealed class PickPersonDialog : SimpleDialog
         Sid = _who.ResolveSid() ?? throw new ArgumentException(_who.TypedText.Length == 0 ? T("Choisissez une personne dans la liste.", "Choose a person from the list.") : T("Compte introuvable dans le domaine.", "Account not found in the domain."));
         return true;
     }
+}
+
+/// <summary>Nom de l'organisation (0.23.0) : vide pour le retirer.</summary>
+internal sealed class OrganisationNameDialog : SimpleDialog
+{
+    private readonly TextBox _name = new() { Width = 360, MaxLength = 120 };
+
+    public OrganisationNameDialog(string? current) : base(T("Nom de l'organisation", "Organisation name"), T("Enregistrer", "Save"))
+    {
+        _name.Text = current ?? "";
+        AddRow(T("Nom :", "Name:"), _name);
+        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
+            "Par exemple « Hôpital A » ou « GHT X ». Il est signé avec la liste et affiché sur chaque poste. Les agents antérieurs à 0.23.0 refusent une liste nommée : mettez d'abord les postes à jour.",
+            "For example \"Hospital A\" or \"Group X\". It is signed with the list and shown on every PC. Agents older than 0.23.0 refuse a named list: update the PCs first.") });
+    }
+
+    public new string? Name => _name.Text.Trim().Length == 0 ? null : _name.Text.Trim();
+
+    protected override bool Accept() => true;
 }

@@ -82,6 +82,13 @@ public sealed record ServiceListRecord(
     public IReadOnlyList<PoleEntry>? Poles { get; init; }
 
     /// <summary>
+    /// Nom de l'organisation (0.23.0), donné par le responsable des services : « Hôpital A », « GHT X »… Absent du JSON tant
+    /// qu'il n'est pas donné (mêmes octets qu'avant) ; un agent plus ancien refuse une version qui le porte.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Organisation { get; init; }
+
+    /// <summary>
     /// Vue de <see cref="Poles"/> jamais nulle. Exclue du JSON : sinon elle ajoute « poleList » aux octets signés et à
     /// l'empreinte, et les listes créées avant 0.15.0 ne se vérifient plus (corrigé en 0.15.5).
     /// </summary>
@@ -142,10 +149,12 @@ public static class ServiceRules
     public const int CurrentFormat = 1;
 
     /// <summary>Première version, créée et signée par le premier responsable des services, désigné par le déployeur.</summary>
-    public static ServiceListRecord Create(SigningKey poleKey, string poleSid, RecoveryPublicKey poleRecovery, RecoveryPublicKey? lastResort)
+    public static ServiceListRecord Create(SigningKey poleKey, string poleSid, RecoveryPublicKey poleRecovery, RecoveryPublicKey? lastResort, string? organisation = null)
     {
         var record = new ServiceListRecord(CurrentFormat, 1, poleSid, poleKey.PublicKey, poleRecovery, lastResort, [],
-            "Création de la liste des services", null, DateTimeOffset.UtcNow, []);
+            "Création de la liste des services", null, DateTimeOffset.UtcNow, [])
+            { Organisation = string.IsNullOrWhiteSpace(organisation) ? null : organisation.Trim() };
+        CheckShape(record);
         return Sign(record, poleSid, poleKey);
     }
 
@@ -322,6 +331,13 @@ public static class ServiceRules
     public static ServiceListRecord ChangePole(ServiceListRecord current, string sid, byte[] signingKey, RecoveryPublicKey recovery) =>
         Next(current, $"Nouveau responsable des services : {sid}", c => c with { PoleSid = sid, PoleSigningKey = signingKey, PoleRecovery = recovery });
 
+    /// <summary>Nom de l'organisation (responsable des services seulement) ; vide ou null le retire.</summary>
+    public static ServiceListRecord SetOrganisation(ServiceListRecord current, string? name)
+    {
+        var clean = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        return Next(current, clean is null ? "Nom de l'organisation retiré" : $"Organisation nommée « {clean} »", c => c with { Organisation = clean });
+    }
+
     public static ServiceListRecord SetLastResort(ServiceListRecord current, RecoveryPublicKey? lastResort) =>
         Next(current, lastResort is null ? "Clé de dernier recours retirée" : $"Clé de dernier recours « {lastResort.Label} »",
             c => c with { LastResort = lastResort });
@@ -348,6 +364,7 @@ public static class ServiceRules
         var signers = ValidSigners(next, sid => KeyIn(previous, sid));
         Require(signers.Count > 0, "Aucune signature valide.");
         if (signers.Contains(previous.PoleSid)) return; // le responsable des services peut tout modifier
+        Require(next.Organisation == previous.Organisation, T("Seul le responsable des services nomme l'organisation.", "Only the departments manager names the organisation."));
 
         bool samePoles = Same(next.Poles, previous.Poles);
         var managers = signers.Where(sid => previous.Services.Any(s => s.CadreSid == sid) || previous.PoleList.Any(p => p.CadreSid == sid)).ToHashSet();
@@ -409,6 +426,8 @@ public static class ServiceRules
             && s.MemberSettings.All(m => s.Members.Contains(m.Sid) && !m.Settings.IsEmpty && ServiceRules.ManagerPart(m.Settings) == m.Settings
                 && (m.Settings.MaxOfflineDays is null || Fleet.FleetRules.OfflineDayChoices.Contains(m.Settings.MaxOfflineDays.Value))))),
             T("Réglages de membre invalides dans un service.", "Invalid member settings in a department."));
+        Require(r.Organisation is null || (r.Organisation.Length is > 0 and <= 120 && r.Organisation == r.Organisation.Trim() && !r.Organisation.Any(char.IsControl)),
+            T("Nom d'organisation invalide.", "Invalid organisation name."));
         Require(r.Poles is null || r.Poles.Count > 0, "Liste de pôles vide.");
         Require(r.PoleList.Select(p => p.Name.ToUpperInvariant()).Distinct().Count() == r.PoleList.Count, "Pôle en double.");
         Require(r.PoleList.All(p => !string.IsNullOrWhiteSpace(p.Name)), "Nom de pôle vide.");

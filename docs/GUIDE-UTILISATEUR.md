@@ -330,6 +330,10 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   au lieu de vous créer une nouvelle clé : vous gardez vos rôles. De même pour les réglages du parc : le poste retient
   les derniers suivis, et « Devenir installateur du parc… » propose d'abord de remettre ceux dont vous étiez installateur
   (même empreinte) plutôt que d'en créer d'autres.
+- **Nom de l'organisation** (0.23.0) : le responsable des services peut nommer l'organisation (« Services et
+  responsables » > « Général » > « Nommer l'organisation… », ou dès la création de la liste). Le nom est signé dans la
+  liste des services et s'affiche en tête de l'arborescence des rôles et dans les réglages ; les responsables de service
+  ne peuvent pas le changer. Une liste nommée n'est lue que par les agents 0.23.0 ou plus récents.
 - **Mes clés** (0.22.0, menu de l'icône ou tableau de bord) : la liste des clés que vous possédez — clé de signature,
   identité hors domaine, clés de récupération de vos rôles (et celles trouvées dans « Algosafe-cles » de vos clés USB ou
   d'un dossier choisi) — avec leur protection et leur usage. « Exporter la sélection… » ou « Tout exporter… » copie leurs
