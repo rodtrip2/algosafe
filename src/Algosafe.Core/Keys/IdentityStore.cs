@@ -114,6 +114,39 @@ public sealed class IdentityStore(string directory)
         return record;
     }
 
+    /// <summary>
+    /// Clé de signature du compte courant pour cet annuaire : si ce poste garde la copie d'une fiche que ce compte avait déjà
+    /// (annuaire supprimé, ou nouvel annuaire ailleurs sur le partage), cette fiche est remise et la même clé resservira ;
+    /// sinon une nouvelle clé est créée (0.20.0). Sans cela, supprimer l'annuaire faisait perdre ses rôles : la liste des
+    /// services et les dossiers connaissent l'ancienne clé, plus la nouvelle. Renvoie la fiche et si elle a été remise.
+    /// </summary>
+    public (IdentityRecord Record, bool Restored) CreateOrRestore(IMemberKeyProtector protector)
+    {
+        var sid = protector.CurrentUserSid;
+        if (Find(sid) is { } existing) return (existing, false);
+        if (!OffDomainIdentity.IsKeyId(sid) && OwnGuard is { } guard)
+        {
+            foreach (var copy in guard.SavedCopies(sid))
+            {
+                var pkcs8 = protector.TryUnprotect(copy.Record.ProtectedPrivateKey);
+                if (pkcs8 is null) continue; // fiche d'un autre poste ou compte : ce compte ne l'ouvre pas
+                try
+                {
+                    using var key = SigningKey.ImportPrivate(pkcs8);
+                    if (!key.PublicKey.AsSpan().SequenceEqual(copy.Record.PublicKey)) continue;
+                }
+                catch (CryptographicException) { continue; }
+                finally { Array.Clear(pkcs8); }
+                System.IO.Directory.CreateDirectory(Directory);
+                var path = PathFor(sid);
+                using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) fs.Write(System.Text.Encoding.UTF8.GetBytes(copy.Json));
+                guard.Created(sid, path, copy.Record, copy.Json);
+                return (copy.Record, true);
+            }
+        }
+        return (Create(protector), false);
+    }
+
     /// <summary>Ouvre la clé de signature du compte courant.</summary>
     public SigningKey OpenOwn(IMemberKeyProtector protector)
     {
@@ -162,6 +195,29 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
         pins.SaveText(PinName(sid, path) + ".json", json);
         try { harden?.Invoke(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
+    }
+
+    /// <summary>
+    /// Copies des fiches de ce compte gardées par ce poste (une par annuaire où il a eu une clé), de la plus récente à la plus
+    /// ancienne. Seule la fiche dont la clé publique est celle mémorisée avec elle est rendue.
+    /// </summary>
+    public IReadOnlyList<(IdentityRecord Record, string Json)> SavedCopies(string sid)
+    {
+        var list = new List<(IdentityRecord, string, DateTime)>();
+        foreach (var file in pins.Find("identite-" + sid + "-*.json"))
+        {
+            try
+            {
+                var name = System.IO.Path.GetFileNameWithoutExtension(file);
+                var json = File.ReadAllText(file);
+                var record = JsonSerializer.Deserialize<IdentityRecord>(json, Json.Options);
+                if (record is null || record.Sid != sid || pins.GetNamed(name) is not { } known
+                    || !known.AsSpan().SequenceEqual(SigningPublicKey.FingerprintOf(record.PublicKey))) continue;
+                list.Add((record, json, File.GetLastWriteTimeUtc(file)));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException or ArgumentException) { }
+        }
+        return list.OrderByDescending(x => x.Item3).Select(x => (x.Item1, x.Item2)).ToList();
     }
 
     /// <summary>Vérifie la fiche du compte courant avant d'en ouvrir la clé.</summary>

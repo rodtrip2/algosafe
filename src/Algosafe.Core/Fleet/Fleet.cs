@@ -376,6 +376,7 @@ public sealed class FleetDirectory
     /// <summary>Réglages épinglés sur ce poste, ou null s'ils n'existent pas ou ne sont pas épinglés (erreur s'ils diffèrent de l'épingle).</summary>
     public static FleetDirectory? LoadPinned(string path, PinStore pins)
     {
+        AdoptMoved(path, pins);
         var pinned = pins.GetNamed(PinName(path));
         if (pinned is null || !Exists(path)) return null;
         var d = Load(path);
@@ -433,7 +434,54 @@ public sealed class FleetDirectory
         return d;
     }
 
-    public static bool IsPinned(string path, PinStore pins) => pins.GetNamed(PinName(path)) is not null;
+    public static bool IsPinned(string path, PinStore pins) => pins.GetNamed(PinName(path)) is not null || AdoptMoved(path, pins);
+
+    /// <summary>
+    /// Réglages trouvés à un emplacement inconnu de ce poste, mais dont la première version est celle de réglages déjà épinglés
+    /// ici : ce sont les mêmes, déplacés ou remis ailleurs (0.20.0). Épinglés à ce nouvel emplacement, avec la mémoire de l'ancien.
+    /// Des réglages différents ne sont jamais adoptés (ils exigent toujours l'empreinte de l'installateur).
+    /// </summary>
+    public static bool AdoptMoved(string path, PinStore pins)
+    {
+        try
+        {
+            if (!Exists(path)) return false;
+            var name = PinName(path);
+            return pins.GetNamed(name) is not null || ChainCopies.Adopt(pins, "parc-", name, Load(path).Versions[0].Hash());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException
+                                       or System.Security.Cryptography.CryptographicException or FormatException or ArgumentException) { return false; }
+    }
+
+    /// <summary>Copie des réglages du parc gardée par ce poste (voir <see cref="SavedCopies"/>).</summary>
+    public sealed record SavedFleet(ChainCopies.Saved Chain, FleetRecord Latest);
+
+    /// <summary>Réglages du parc dont ce poste garde une copie complète (pour les remettre s'ils ont été supprimés du partage).</summary>
+    public static IReadOnlyList<SavedFleet> SavedCopies(PinStore pins)
+    {
+        var list = new List<SavedFleet>();
+        foreach (var c in ChainCopies.SavedChains(pins, "parc-"))
+        {
+            try { list.Add(new SavedFleet(c, FleetRecord.FromJson(c.Last))); }
+            catch (Exception e) when (e is InvalidDataException or JsonException) { }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Remet sur le partage, à <paramref name="path"/>, des réglages du parc disparus, depuis la copie de ce poste : toutes leurs
+    /// versions, revérifiées. Empreinte et installateurs inchangés ; les postes qui les suivaient les reconnaissent.
+    /// </summary>
+    public static FleetDirectory RestoreFromCopies(PinStore pins, SavedFleet saved, string path)
+    {
+        if (Exists(path)) throw new InvalidOperationException(T("Des réglages du parc existent déjà à cet emplacement.", "Fleet settings already exist at this location."));
+        ChainCopies.RestoreChain(pins, saved.Chain, path, PinName(path), () =>
+        {
+            if (!Load(path).Versions[0].Hash().AsSpan().SequenceEqual(saved.Chain.Genesis))
+                throw new InvalidDataException(T("Copie des réglages du parc incohérente.", "Inconsistent copy of the fleet settings."));
+        });
+        return LoadPinned(path, pins)!;
+    }
 
     public static string PinName(string path) =>
         "parc-" + Convert.ToHexString(Primitives.Sha256(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).TrimEnd('\\', '/').ToUpperInvariant())))[..16];

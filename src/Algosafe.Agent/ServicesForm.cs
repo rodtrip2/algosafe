@@ -13,7 +13,9 @@ namespace Algosafe.Agent;
 /// </summary>
 internal sealed class ServicesForm : SectionForm
 {
-    private readonly string _path;
+    private string _path;
+    /// <summary>Emplacement de la liste (il peut changer quand la liste est créée ou remise ailleurs).</summary>
+    public string ServicesPath => _path;
     private readonly IdentityStore _store;
     private readonly string _mySid;
     private ServiceDirectory? _services;
@@ -22,13 +24,17 @@ internal sealed class ServicesForm : SectionForm
     private readonly Action<IWin32Window>? _recover;
 
     /// <param name="recover">« Récupérer des fichiers… » (clé de récupération d'un responsable) ; absent dans les essais.</param>
-    public ServicesForm(string path, IdentityStore store, string mySid, Action<IWin32Window>? recover = null)
+    private readonly Algosafe.Core.Fleet.FleetDirectory? _fleet;
+
+    /// <param name="fleet">Réglages du parc suivis par ce poste, montrés dans l'arborescence des rôles (installateurs).</param>
+    public ServicesForm(string path, IdentityStore store, string mySid, Action<IWin32Window>? recover = null, Algosafe.Core.Fleet.FleetDirectory? fleet = null)
         : base(T("Algosafe — services et responsables", "Algosafe — departments and managers"), new Size(860, 560))
     {
         _path = path;
         _store = store;
         _mySid = mySid;
         _recover = recover;
+        _fleet = fleet;
         People.Learn(store);
         _list = Theme.List(S(30));
         _list.DoubleClick += (_, _) => Members();
@@ -77,7 +83,25 @@ internal sealed class ServicesForm : SectionForm
         int width = S(520);
         if (Listing is not { } l)
         {
-            var intro = Stack(Theme.Card(T("Aucune liste des services sur ce partage", "No department list on this share"), width + S(28),
+            var emptyCards = new List<Control>();
+            if (SavedLists() is { Count: > 0 } saved)
+            {
+                var card = Theme.Card(T("Liste des services gardée par ce poste", "Department list kept by this PC"), width + S(28),
+                    Theme.Label(T("Il n'y a plus de liste des services à cet emplacement, mais ce poste garde une copie complète d'une liste qu'il a déjà vérifiée. " +
+                                  "La remettre rend les mêmes pôles, services, responsables et clés de récupération, avec la même empreinte : les autres postes la reconnaissent sans rien ressaisir.",
+                                  "There is no department list at this location any more, but this PC keeps a full copy of a list it has already verified. " +
+                                  "Putting it back restores the same poles, departments, managers and recovery keys, with the same fingerprint: the other PCs recognise it without re-entering anything."), maxWidth: width));
+                foreach (var copy in saved.Take(3))
+                {
+                    var c = copy.Latest;
+                    card.Controls.Add(Theme.Label(T($"Version {c.Sequence} du {c.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — responsable des services : {People.Name(c.PoleSid)} — {c.PoleList.Count} pôle(s), {c.Services.Count} service(s)",
+                                                    $"Version {c.Sequence} of {c.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — departments manager: {People.Name(c.PoleSid)} — {c.PoleList.Count} pole(s), {c.Services.Count} department(s)"), font: Theme.Bold, maxWidth: width));
+                    card.Controls.Add(Theme.Row(Theme.Button(T("Remettre la liste ici", "Put the list back here"), () => Restore(copy, _path), primary: true),
+                                                Theme.Button(T("Remettre ailleurs…", "Put it back elsewhere…"), () => { if (ChooseLocation() is { } p) Restore(copy, p); })));
+                }
+                emptyCards.Add(card);
+            }
+            emptyCards.Add(Theme.Card(T("Aucune liste des services sur ce partage", "No department list on this share"), width + S(28),
                 Theme.Label(T("La liste des services dit qui peut récupérer les dossiers de chaque service : le responsable du service et le responsable des services. " +
                               "Sans elle, chaque créateur de dossier donne lui-même les clés de récupération, et seuls les dossiers personnels sont simples à créer.",
                               "The department list says who can recover each department's folders: the department manager and the departments manager. " +
@@ -87,10 +111,8 @@ internal sealed class ServicesForm : SectionForm
                 Theme.Label(T("Vous pouvez aussi la créer à titre provisoire, pour démarrer avec vos propres services, puis transmettre ce rôle plus tard à la personne prévue : l'empreinte de la liste ne changera pas.",
                               "You can also create it provisionally, to start with your own departments, then hand this role over later to the intended person: the list fingerprint will not change."), Theme.Muted, maxWidth: width),
                 Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
-            AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
-            AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
-        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
-            Select(0);
+            emptyCards.Add(LocationCard(width));
+            var intro = Stack([.. emptyCards]);            Select(0);
             return;
         }
 
@@ -128,6 +150,14 @@ internal sealed class ServicesForm : SectionForm
         AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => general)
         {
             Subtitle = T("Liste signée par le responsable des services ; chaque poste la vérifie.", "List signed by the departments manager; every PC verifies it."),
+        });
+
+        AddSection(new Section("organisation", Theme.Icon.Fleet, T("Organisation", "Organisation"), T("Organisation des rôles", "Organisation of roles"), () => OrganisationView(l))
+        {
+            Fill = true, Dynamic = true,
+            Subtitle = T("Qui est responsable de quoi, avec l'état de chaque rôle. Cliquez sur un élément pour son détail ; double-clic sur un service : ses membres.",
+                         "Who is responsible for what, with the state of each role. Click an item for its details; double-click a department: its members."),
+            Actions = () => [Theme.Button(T("Changer de responsable…", "Change manager…"), ChangeFromTree), Theme.Button(T("Membres…", "Members…"), MembersFromTree)],
         });
 
         _poles.Items.Clear();
@@ -246,11 +276,349 @@ internal sealed class ServicesForm : SectionForm
             : T("Liste des services créée : vous êtes responsable des services.", "Department list created: you are the departments manager."), () =>
         {
             var protector = PcIdentity.For(_store);
-            using var key = _store.OpenOwn(protector);
+            using var key = OpenMine(protector);
             var created = ServiceDirectory.Create(_path, ServiceRules.Create(key, protector.CurrentUserSid, dlg.PoleRecovery!, dlg.LastResortKey));
             PinStore.Default().SetNamed(ServiceDirectory.PinName(_path), created.Versions[0].Hash());
             Program.Log($"[Services] Liste des services créée dans {_path}.");
         }, "general");
+    }
+
+    /// <summary>
+    /// Ma clé de signature. Si l'annuaire a été supprimé (ou n'existe pas à cet emplacement), la fiche que ce poste garde est
+    /// remise d'abord (0.20.0) : c'est la clé que la liste connaît. Sinon elle est créée (première liste).
+    /// </summary>
+    private Algosafe.Core.Signing.SigningKey OpenMine(IMemberKeyProtector protector)
+    {
+        var (_, restored) = _store.CreateOrRestore(protector);
+        if (restored) Program.Log($"[Services] Fiche d'identité de ce compte remise dans {_store.Directory} (copie du poste).");
+        return _store.OpenOwn(protector);
+    }
+
+    // ---------- Arborescence des rôles (0.20.0) ----------
+
+    /// <summary>Élément de l'arborescence : ce qu'il désigne (pour les boutons) et son détail.</summary>
+    internal sealed record RoleNode(string Kind, string? Name, string Details);
+
+    private TreeView? _tree;
+
+    /// <summary>État d'une clé de signature inscrite dans la liste, comparée à la fiche de l'annuaire.</summary>
+    internal enum KeyState { Matches, NoRecord, Differs }
+
+    internal static KeyState SigningKeyState(IdentityStore store, string sid, byte[] listed)
+    {
+        try
+        {
+            if (store.Find(sid) is not { } record) return KeyState.NoRecord;
+            return record.PublicKey.AsSpan().SequenceEqual(listed) ? KeyState.Matches : KeyState.Differs;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException) { return KeyState.NoRecord; }
+    }
+
+    /// <summary>Courts états d'un titulaire de rôle, affichés dans l'arborescence.</summary>
+    private List<string> States(string sid, byte[] signingKey, RecoveryPublicKey recovery)
+    {
+        var states = new List<string>();
+        if (sid == _mySid) states.Add(T("vous", "you"));
+        if (IsProvisional(recovery)) states.Add(T("provisoire", "provisional"));
+        states.Add(SigningKeyState(_store, sid, signingKey) switch
+        {
+            KeyState.Matches => T("clé de signature conforme", "signing key matches"),
+            KeyState.Differs => T("clé de signature différente de l'annuaire", "signing key differs from the directory"),
+            _ => T("pas de fiche dans l'annuaire", "no record in the directory"),
+        });
+        return states;
+    }
+
+    private string HolderDetails(string role, string sid, byte[] signingKey, RecoveryPublicKey recovery, string duties)
+    {
+        var lines = new List<string>
+        {
+            role,
+            "",
+            T($"Titulaire : {People.Name(sid)}{(sid == _mySid ? " (vous)" : "")}", $"Holder: {People.Name(sid)}{(sid == _mySid ? " (you)" : "")}"),
+            T($"Compte : {sid}", $"Account: {sid}"),
+            T($"Empreinte de signature : {FolderAccess.Fingerprint(signingKey)}", $"Signing fingerprint: {FolderAccess.Fingerprint(signingKey)}"),
+            T("(vérifiée de vive voix à sa désignation)", "(checked aloud when appointed)"),
+            T($"Clé de récupération : « {recovery.Label} »", $"Recovery key: \"{recovery.Label}\""),
+            IsProvisional(recovery)
+                ? T("Statut : PROVISOIRE. Le moment venu : « Changer de responsable… », puis détruire la clé provisoire (fichier .prive.json et code papier).",
+                    "Status: PROVISIONAL. When the time comes: \"Change manager…\", then destroy the provisional key (.prive.json file and paper code).")
+                : T("Statut : définitif.", "Status: permanent."),
+        };
+        lines.Add(SigningKeyState(_store, sid, signingKey) switch
+        {
+            KeyState.Matches => T("Annuaire : la fiche de cette personne porte bien cette clé ; elle peut signer avec ce rôle.",
+                                  "Directory: this person's record carries this key; they can sign with this role."),
+            KeyState.Differs => T("Annuaire : la fiche de cette personne porte une AUTRE clé (annuaire supprimé puis recréé ?). Elle ne peut plus signer avec ce rôle : " +
+                                  "il faut la redésigner (« Changer de responsable… ») avec l'empreinte de sa nouvelle clé.",
+                                  "Directory: this person's record carries ANOTHER key (directory deleted then recreated?). They can no longer sign with this role: " +
+                                  "appoint them again (\"Change manager…\") with their new key's fingerprint."),
+            _ => T("Annuaire : aucune fiche pour cette personne à cet emplacement. Son agent la remettra (copie de son poste) à sa prochaine signature.",
+                   "Directory: no record for this person at this location. Their agent will put it back (copy from their PC) at their next signature."),
+        });
+        lines.Add("");
+        lines.Add(duties);
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static TreeNode Node(string text, RoleNode tag, Color? color = null, bool bold = false)
+    {
+        var n = new TreeNode(text) { Tag = tag, ToolTipText = tag.Details };
+        if (color is { } c) n.ForeColor = c;
+        if (bold) n.NodeFont = Theme.Bold;
+        return n;
+    }
+
+    private Color? ColorOf(string sid, byte[] signingKey, RecoveryPublicKey recovery) =>
+        SigningKeyState(_store, sid, signingKey) == KeyState.Differs ? Theme.Danger : IsProvisional(recovery) ? Theme.Warning : null;
+
+    /// <summary>Arbre des rôles : responsable des services → pôles → services → responsable et membres, avec un panneau de détail.</summary>
+    internal TreeNode BuildTree(ServiceListRecord l)
+    {
+        string Line(string head, List<string> states) => states.Count == 0 ? head : $"{head}  [{string.Join(", ", states)}]";
+        var poleStates = States(l.PoleSid, l.PoleSigningKey, l.PoleRecovery);
+        var root = Node(Line(T($"Responsable des services : {People.Name(l.PoleSid)}", $"Departments manager: {People.Name(l.PoleSid)}"), poleStates),
+            new RoleNode("pole", null, HolderDetails(T("Responsable des services", "Departments manager"), l.PoleSid, l.PoleSigningKey, l.PoleRecovery,
+                T($"Crée les pôles et désigne leurs responsables, ajoute des services, transmet son rôle. Récupère les dossiers des services sans pôle. " +
+                  $"Liste : version {l.Sequence} du {l.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}, {l.PoleList.Count} pôle(s), {l.Services.Count} service(s).",
+                  $"Creates poles and appoints their managers, adds departments, hands over the role. Recovers the folders of departments without a pole. " +
+                  $"List: version {l.Sequence} of {l.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}, {l.PoleList.Count} pole(s), {l.Services.Count} department(s)."))),
+            ColorOf(l.PoleSid, l.PoleSigningKey, l.PoleRecovery), bold: true);
+
+        root.Nodes.Add(l.LastResort is { } lr
+            ? Node(T($"Clé de dernier recours : « {lr.Label} »", $"Last-resort key: \"{lr.Label}\""), new RoleNode("lastresort", null,
+                T($"Clé de dernier recours « {lr.Label} »\n\nDétenue par la direction ; ouvre aussi les dossiers personnels, sur demande de la direction. Chaque usage est signalé à la personne concernée.",
+                  $"Last-resort key \"{lr.Label}\"\n\nHeld by management; also opens personal folders, at management's request. Each use is reported to the person concerned.").Replace("\n", Environment.NewLine)))
+            : Node(T("Clé de dernier recours : pas encore créée (facultative)", "Last-resort key: not created yet (optional)"), new RoleNode("lastresort", null,
+                T("Pas de clé de dernier recours. Le responsable des services peut la créer (section Général).", "No last-resort key. The departments manager can create it (General section).")), Theme.Muted));
+
+        TreeNode ServiceNode(ServiceEntry s)
+        {
+            var st = States(s.CadreSid, s.CadreSigningKey, s.CadreRecovery);
+            var pole = l.PoleOf(s);
+            var recoverers = pole is null ? T("le responsable des services", "the departments manager") : T($"le responsable du pôle « {pole.Name} »", $"the manager of the \"{pole.Name}\" pole");
+            var sn = Node(Line(T($"Service « {s.Name} » — responsable : {People.Name(s.CadreSid)}", $"Department \"{s.Name}\" — manager: {People.Name(s.CadreSid)}"), st),
+                new RoleNode("service", s.Name, HolderDetails(T($"Responsable du service « {s.Name} »", $"Manager of the \"{s.Name}\" department"), s.CadreSid, s.CadreSigningKey, s.CadreRecovery,
+                    T($"Gère les membres du service. Ses dossiers sont récupérables par ce responsable, par {recoverers}" + (l.LastResort is null ? "." : " et par la clé de dernier recours.") +
+                      $" {s.Members.Count} membre(s), dont {s.SharedMembers?.Count ?? 0} identifiant(s) partagé(s) ; réglages imposés à {s.MemberSettings?.Count ?? 0} membre(s).",
+                      $"Manages the department's members. Its folders are recoverable by this manager, by {recoverers}" + (l.LastResort is null ? "." : " and by the last-resort key.") +
+                      $" {s.Members.Count} member(s), including {s.SharedMembers?.Count ?? 0} shared account(s); settings imposed on {s.MemberSettings?.Count ?? 0} member(s)."))),
+                ColorOf(s.CadreSid, s.CadreSigningKey, s.CadreRecovery));
+            foreach (var m in s.Members.OrderBy(People.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var tags = new List<string>();
+                if (m == _mySid) tags.Add(T("vous", "you"));
+                if (s.IsShared(m)) tags.Add(T("identifiant partagé", "shared account"));
+                if (s.MemberSettings?.Any(x => x.Sid == m) == true) tags.Add(T("réglages imposés", "imposed settings"));
+                sn.Nodes.Add(Node(Line(T($"Membre : {People.Name(m)}", $"Member: {People.Name(m)}"), tags), new RoleNode("member", s.Name,
+                    T($"Membre du service « {s.Name} » : {People.Name(m)} ({m}).\n\nÊtre membre ne donne accès à aucun dossier : cela choisit le service proposé à la création d'un dossier.",
+                      $"Member of the \"{s.Name}\" department: {People.Name(m)} ({m}).\n\nBeing a member gives access to no folder: it sets the department suggested when creating a folder.").Replace("\n", Environment.NewLine)), Theme.Muted));
+            }
+            return sn;
+        }
+
+        foreach (var po in l.PoleList.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var st = States(po.CadreSid, po.CadreSigningKey, po.CadreRecovery);
+            var services = l.Services.Where(s => s.Pole == po.Name).OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            var pn = Node(Line(T($"Pôle « {po.Name} » — responsable : {People.Name(po.CadreSid)}", $"Pole \"{po.Name}\" — manager: {People.Name(po.CadreSid)}"), st),
+                new RoleNode("polegroup", po.Name, HolderDetails(T($"Responsable du pôle « {po.Name} »", $"Manager of the \"{po.Name}\" pole"), po.CadreSid, po.CadreSigningKey, po.CadreRecovery,
+                    T($"Ajoute des services à son pôle, change leurs responsables et leurs membres, et récupère leurs dossiers. {services.Count} service(s).",
+                      $"Adds departments to the pole, changes their managers and members, and recovers their folders. {services.Count} department(s)."))),
+                ColorOf(po.CadreSid, po.CadreSigningKey, po.CadreRecovery), bold: true);
+            foreach (var s in services) pn.Nodes.Add(ServiceNode(s));
+            root.Nodes.Add(pn);
+        }
+        var loose = l.Services.Where(s => l.PoleOf(s) is null).OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (loose.Count > 0)
+        {
+            var group = Node(T($"Services sans pôle ({loose.Count})", $"Departments without a pole ({loose.Count})"), new RoleNode("group", null,
+                T("Services rattachés directement au responsable des services : il récupère leurs dossiers.", "Departments directly under the departments manager: they recover their folders.")), Theme.Muted, bold: true);
+            foreach (var s in loose) group.Nodes.Add(ServiceNode(s));
+            root.Nodes.Add(group);
+        }
+        return root;
+    }
+
+    /// <summary>Branche « Parc » : installateurs des réglages du parc (rôle à part, sans accès aux dossiers).</summary>
+    internal TreeNode BuildFleetTree(Algosafe.Core.Fleet.FleetDirectory? fleet)
+    {
+        if (fleet is null)
+            return Node(T("Parc : aucun réglage du parc suivi par ce poste", "Fleet: no fleet settings followed by this PC"), new RoleNode("fleet", null,
+                T("Ce poste ne suit pas de réglages du parc. Un installateur peut les créer (« Devenir installateur du parc… ») ou les faire épingler (« Réglages… » > « Organisation »).",
+                  "This PC follows no fleet settings. An installer can create them (\"Become the fleet installer…\") or have them pinned (\"Settings…\" > \"Organisation\").")), Theme.Muted, bold: true);
+        var f = fleet.Current;
+        var root = Node(T($"Parc : {f.Installers.Count} installateur(s)", $"Fleet: {f.Installers.Count} installer(s)"), new RoleNode("fleet", null,
+            T($"Réglages du parc ({fleet.Path})\n\nVersion {f.Sequence} du {f.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm}. Empreinte : {FleetFingerprintDialog.Format(fleet.Fingerprint)}\n" +
+              $"{f.Exceptions.Count} groupe(s) d'exceptions, réglages individuels pour {f.PeopleList.Count} personne(s).\n\n" +
+              "Les installateurs règlent le comportement des agents et valident les mises à jour ; ils n'ont accès à aucun dossier.",
+              $"Fleet settings ({fleet.Path})\n\nVersion {f.Sequence} of {f.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm}. Fingerprint: {FleetFingerprintDialog.Format(fleet.Fingerprint)}\n" +
+              $"{f.Exceptions.Count} exception group(s), individual settings for {f.PeopleList.Count} person(s).\n\n" +
+              "Installers configure the agents and approve updates; they have access to no folder.").Replace("\n", Environment.NewLine)), bold: true);
+        foreach (var i in f.Installers.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var state = SigningKeyState(_store, i.Sid, i.SigningKey);
+            var tags = new List<string>();
+            if (i.Sid == _mySid) tags.Add(T("vous", "you"));
+            tags.Add(state switch
+            {
+                KeyState.Matches => T("clé de signature conforme", "signing key matches"),
+                KeyState.Differs => T("clé de signature différente de l'annuaire", "signing key differs from the directory"),
+                _ => T("pas de fiche dans l'annuaire", "no record in the directory"),
+            });
+            var details = T($"Installateur : {i.Name} ({i.Sid})\nEmpreinte de signature : {FolderAccess.Fingerprint(i.SigningKey)}\n\n", $"Installer: {i.Name} ({i.Sid})\nSigning fingerprint: {FolderAccess.Fingerprint(i.SigningKey)}\n\n")
+                + (state == KeyState.Differs
+                    ? T("La fiche de l'annuaire porte une AUTRE clé : cet installateur ne peut plus signer les réglages. Un autre installateur doit le retirer puis le rajouter avec sa nouvelle empreinte.",
+                        "The directory record carries ANOTHER key: this installer can no longer sign the settings. Another installer must remove and add them again with their new fingerprint.")
+                    : T("Règle les agents, gère les exceptions et valide les mises à jour (« Gérer le parc… »).", "Configures agents, manages exceptions and approves updates (\"Manage the fleet…\")."));
+            root.Nodes.Add(Node($"{T("Installateur", "Installer")} : {i.Name}  [{string.Join(", ", tags)}]", new RoleNode("installer", i.Sid, details.Replace("\n", Environment.NewLine)),
+                state == KeyState.Differs ? Theme.Danger : null));
+        }
+        return root;
+    }
+
+    private Control OrganisationView(ServiceListRecord l)
+    {
+        var tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, ShowNodeToolTips = false, FullRowSelect = true, Font = Theme.Body,
+                                  BorderStyle = BorderStyle.None, ItemHeight = S(24), Indent = S(20) };
+        var details = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
+                                    BackColor = Theme.Background, Font = Theme.Body };
+        tree.Nodes.Add(BuildTree(l));
+        tree.Nodes.Add(BuildFleetTree(_fleet));
+        tree.ExpandAll();
+        tree.AfterSelect += (_, e) => details.Text = (e.Node?.Tag as RoleNode)?.Details ?? "";
+        tree.NodeMouseDoubleClick += (_, e) => { tree.SelectedNode = e.Node; if ((e.Node?.Tag as RoleNode)?.Kind is "service" or "member") MembersFromTree(); };
+        tree.SelectedNode = tree.Nodes[0];
+        _tree = tree;
+        var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(0, S(6), 0, 0), MaximumSize = new Size(S(820), 0),
+            Text = T("Orange : rôle provisoire (à transmettre). Rouge : la clé de signature inscrite dans la liste n'est plus celle de l'annuaire. Gris : membres, sans droit sur les dossiers.",
+                     "Orange: provisional role (to hand over). Red: the signing key in the list is no longer the one in the directory. Grey: members, with no right on folders.") };
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        details.Margin = new Padding(S(10), 0, 0, 0);
+        split.Controls.Add(tree, 0, 0);
+        split.Controls.Add(details, 1, 0);
+        var panel = new Panel { Dock = DockStyle.Fill };
+        panel.Controls.Add(split);
+        panel.Controls.Add(legend);
+        return panel;
+    }
+
+    private RoleNode? TreeSelection => _tree?.SelectedNode?.Tag as RoleNode;
+
+    /// <summary>« Changer de responsable… » depuis l'arborescence : service, pôle ou responsable des services sélectionné.</summary>
+    private void ChangeFromTree()
+    {
+        if (Listing is not { } l) return;
+        switch (TreeSelection)
+        {
+            case { Kind: "service" or "member", Name: { } service }:
+                _list.SelectedIndex = l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => s.Name).ToList().IndexOf(service);
+                ChangeCadre();
+                break;
+            case { Kind: "polegroup", Name: { } pole }:
+                if (!IsPole) { SetStatus(T("Seul le responsable des services change le responsable d'un pôle.", "Only the departments manager changes a pole's manager."), error: true); return; }
+                _poles.SelectedIndex = l.PoleList.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Select(p => p.Name).ToList().IndexOf(pole);
+                ChangePoleManager();
+                break;
+            case { Kind: "pole" }:
+                if (!IsPole) { SetStatus(T("Seul le responsable des services transmet son rôle.", "Only the departments manager hands over the role."), error: true); return; }
+                HandOver();
+                break;
+            default:
+                SetStatus(T("Choisissez un responsable, un pôle ou un service dans l'arborescence.", "Choose a manager, a pole or a department in the tree."), error: true);
+                break;
+        }
+    }
+
+    private void MembersFromTree()
+    {
+        if (Listing is not { } l || TreeSelection is not { Kind: "service" or "member", Name: { } service })
+        {
+            SetStatus(T("Choisissez un service dans l'arborescence.", "Choose a department in the tree."), error: true);
+            return;
+        }
+        _list.SelectedIndex = l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => s.Name).ToList().IndexOf(service);
+        Members();
+    }
+
+    /// <summary>Copies de listes gardées par ce poste (liste supprimée du partage) ; vide en cas d'erreur de lecture.</summary>
+    private static IReadOnlyList<ServiceDirectory.SavedList> SavedLists()
+    {
+        try { return ServiceDirectory.SavedCopies(PinStore.Default()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>Racine d'un partage réseau (\\serveur\partage), ou null pour un chemin local.</summary>
+    internal static string? ShareRoot(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            return full.StartsWith(@"\\", StringComparison.Ordinal) && Path.GetPathRoot(full) is { Length: > 2 } root ? root.TrimEnd('\\') : null;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    /// <summary>
+    /// Carte « Emplacement de la liste » (avant sa création) : où elle sera créée, et le conseil de la mettre à la racine du
+    /// partage, à l'écart des dossiers, pour qu'aucune suppression de dossier ne l'emporte.
+    /// </summary>
+    private FlowLayoutPanel LocationCard(int width)
+    {
+        var card = Theme.Card(T("Emplacement de la liste", "Location of the list"), width + S(28),
+            Theme.Label(_path, font: Theme.Bold, maxWidth: width),
+            Theme.Label(T("Conseil : mettez la liste des services (et l'annuaire des clés, qui la suit) à la racine du partage, à l'écart des dossiers chiffrés. " +
+                          "Les postes la cherchent dans tous les dossiers parents : elle sert à tous les dossiers du partage, et supprimer des dossiers ne la touche pas.",
+                          "Tip: put the department list (and the key directory, which follows it) at the root of the share, away from the encrypted folders. " +
+                          "PCs look for it in every parent folder: it serves every folder of the share, and deleting folders does not touch it."), Theme.Muted, maxWidth: width));
+        var buttons = new List<Control>();
+        if (ShareRoot(_path) is { } root && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(_path).TrimEnd('\\')), root, StringComparison.OrdinalIgnoreCase))
+            buttons.Add(Theme.Button(T("À la racine du partage", "At the root of the share"), () => MoveTo(Path.Combine(root, ServiceDirectory.DefaultName))));
+        buttons.Add(Theme.Button(T("Changer d'emplacement…", "Change location…"), () => { if (ChooseLocation() is { } p) MoveTo(p); }));
+        card.Controls.Add(Theme.Row([.. buttons]));
+        return card;
+    }
+
+    /// <summary>Nouvel emplacement de la liste à créer (ou déjà là : elle est alors ouverte, après vérification de son empreinte).</summary>
+    private void MoveTo(string path)
+    {
+        if (ServiceDirectory.Exists(path) && !ServiceDirectory.IsPinned(path, PinStore.Default()) && !ServicesFingerprintDialog.Ask(path)) return;
+        _path = path;
+        try { Reload("general"); SetStatus(T("Emplacement de la liste : ", "List location: ") + path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { SetStatus(ex.Message, error: true); }
+    }
+
+    /// <summary>Dossier du partage où mettre la liste (son dossier .algosafe-services y sera créé).</summary>
+    private string? ChooseLocation()
+    {
+        using var f = new FolderBrowserDialog { Description = T("Dossier du partage où mettre la liste des services", "Share folder where to put the department list"), UseDescriptionForTitle = true };
+        try { f.InitialDirectory = ShareRoot(_path) ?? Path.GetDirectoryName(Path.GetFullPath(_path).TrimEnd('\\')) ?? ""; } catch (ArgumentException) { }
+        if (f.ShowDialog(this) != DialogResult.OK) return null;
+        var chosen = f.SelectedPath.TrimEnd('\\', '/');
+        return string.Equals(Path.GetFileName(chosen), ServiceDirectory.DefaultName, StringComparison.OrdinalIgnoreCase) ? chosen : Path.Combine(chosen, ServiceDirectory.DefaultName);
+    }
+
+    /// <summary>Remet la liste gardée par ce poste à <paramref name="path"/> (toutes ses versions, revérifiées).</summary>
+    private void Restore(ServiceDirectory.SavedList copy, string path)
+    {
+        try
+        {
+            var restored = ServiceDirectory.RestoreFromCopies(PinStore.Default(), copy, path);
+            _path = path;
+            Program.Log($"[Services] Liste des services remise dans {path} (version {restored.Current.Sequence}, copie de ce poste).");
+            Reload("general");
+            SetStatus(T($"Liste des services remise (version {restored.Current.Sequence}). Les postes la retrouvent dans les dossiers parents de leurs dossiers.",
+                        $"Department list put back (version {restored.Current.Sequence}). PCs find it in the parent folders of their folders."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                       or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            Program.Log("[Services] Remise de la liste : " + ex);
+            SetStatus(ex.Message, error: true);
+        }
     }
 
     /// <summary>Signe et ajoute la version suivante, préparée sur la liste relue du partage.</summary>
@@ -258,7 +626,7 @@ internal sealed class ServicesForm : SectionForm
     {
         var services = ServiceDirectory.LoadPinned(_path, PinStore.Default());
         var protector = PcIdentity.For(_store);
-        using var key = _store.OpenOwn(protector);
+        using var key = OpenMine(protector);
         var next = ServiceRules.Sign(edit(services.Current), protector.CurrentUserSid, key);
         services.Append(next);
         Program.Log($"[Services] Version {next.Sequence} : {next.Change}");
@@ -501,9 +869,11 @@ internal sealed class CreateServicesDialog : SimpleDialog
                 : T($"Vous ({me}) deviendrez responsable des services. Choisissez votre clé publique de récupération (fichier .pub.json) ; si vous n'en avez pas, créez-la ici : le code papier s'affichera une seule fois.",
                     $"You ({me}) will become the departments manager. Choose your recovery public key (.pub.json file); if you have none, create it here: the paper code will be shown only once.");
             hint.Text = p
-                ? T("Ici, créez seulement la clé provisoire du responsable des services (« Créer la clé provisoire… »). Vous la détruirez après la passation.\n" +
+                ? T("Une clé de récupération est obligatoire, même à titre provisoire : elle récupère les dossiers des services sans pôle. " +
+                    "Créez ici la clé provisoire du responsable des services (« Créer la clé provisoire… »), réservée à ce rôle. Vous la détruirez après la passation.\n" +
                     "Votre clé personnelle de responsable de service se crée ensuite, quand vous ajoutez votre service (« Ajouter un service… » > « Créer ma clé… »). Ce sont deux clés différentes.",
-                    "Here, create only the departments manager's provisional key (\"Create the provisional key…\"). You will destroy it after the handover.\n" +
+                    "A recovery key is required, even provisionally: it recovers the folders of the departments without a pole. " +
+                    "Create the departments manager's provisional key here (\"Create the provisional key…\"), reserved for this role. You will destroy it after the handover.\n" +
                     "Your own department manager key is created afterwards, when you add your department (\"Add a department…\" > \"Create my key…\"). They are two different keys.")
                 : T("Cochez cette case si une autre personne doit prendre ce rôle plus tard.", "Tick this box if someone else is to take this role later.");
             keyLabel.Text = p ? T("Clé provisoire du responsable des services :", "Departments manager's provisional key:") : T("Ma clé de récupération :", "My recovery key:");
@@ -595,19 +965,41 @@ internal sealed class ServiceManagerDialog : SimpleDialog
             later.Click += (_, _) => AssignLater();
             AddFull(Theme.Row(later));
             AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
-                "Vous en serez responsable en attendant, avec une clé réservée à ce rôle. Le moment venu : « Changer de responsable… », puis détruisez la clé provisoire.",
-                "You will be its manager meanwhile, with a key reserved for this role. When the time comes: \"Change manager…\", then destroy the provisional key.") });
+                "Vous en serez responsable en attendant. Ce bouton crée la clé de récupération réservée à ce rôle (obligatoire, même provisoire) et vous désigne : rien d'autre à remplir. " +
+                "Le moment venu : « Changer de responsable… », puis détruisez la clé provisoire.",
+                "You will be its manager meanwhile. This button creates the recovery key reserved for this role (required, even provisionally) and appoints you: nothing else to fill in. " +
+                "When the time comes: \"Change manager…\", then destroy the provisional key.") });
         }
         AddRow(T("Empreinte lue :", "Fingerprint read:"), _fingerprint, new Label { AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, Text = T("(inutile si c'est vous)", "(not needed if it is you)") });
         var mine = new Button { Text = T("Créer ma clé…", "Create my key…"), AutoSize = true };
-        mine.Click += (_, _) => { if (RecoveryKeyDialog.Run(this, Environment.UserName) is { } path) _recovery.Text = path; };
+        // Rôle provisoire : la clé créée ici est réservée à ce rôle (nom « … - provisoire »), jamais la clé personnelle.
+        mine.Click += (_, _) =>
+        {
+            var label = _temporary.Checked ? (ServiceName.Length > 0 ? ServiceName : Environment.UserName) + ServicesForm.ProvisionalSuffix : Environment.UserName;
+            if (RecoveryKeyDialog.Run(this, label) is { } path) _recovery.Text = path;
+        };
         AddRow(T("Sa clé de récupération :", "Their recovery key:"), _recovery, CreateServicesDialog.Pair(ServicesForm.BrowsePublic(_recovery), mine));
         // Provisoire ou définitif : simple mention « - provisoire » au nom de la clé dans la liste signée (aucun changement
         // de format ; la clé est toujours reconnue par sa clé publique). La case suit le nom du fichier choisi, modifiable.
         AddFull(_temporary);
-        AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Muted, Text = T(
-            "Un rôle provisoire est signalé à son détenteur (« À attribuer plus tard ») et dans les listes. Le moment venu, il le transmet, puis détruit la clé utilisée.",
-            "A provisional role is shown to its holder (\"To assign later\") and in the lists. When the time comes, they hand it over, then destroy the key used.") });
+        var keyHelp = new Label { AutoSize = true, MaximumSize = new Size(560, 0) };
+        void ApplyTemporary()
+        {
+            mine.Text = _temporary.Checked ? T("Créer la clé provisoire…", "Create the provisional key…") : T("Créer ma clé…", "Create my key…");
+            keyHelp.ForeColor = _temporary.Checked ? Theme.Warning : Theme.Muted;
+            keyHelp.Text = _temporary.Checked
+                ? T("Clé de récupération : OUI, elle est obligatoire, même à titre provisoire. Les dossiers " + (_pole ? "des services sans pôle" : _poleEntry ? "du pôle" : "du service") + " sont protégés pour elle dès maintenant ; sans elle, son responsable ne pourrait rien récupérer.\n" +
+                    "Créez une clé RÉSERVÉE à ce rôle (« Créer la clé provisoire… », ou la personne qui assure l'intérim en crée une sur son poste), et non votre clé personnelle : " +
+                    "à la passation, les dossiers seront ré-emballés pour la clé du titulaire, puis la clé provisoire sera détruite (fichier .prive.json et code papier).",
+                    "Recovery key: YES, it is required, even provisionally. The folders of " + (_pole ? "the departments without a pole" : _poleEntry ? "the pole" : "the department") + " are protected for it from now on; without it, its manager could not recover anything.\n" +
+                    "Create a key RESERVED for this role (\"Create the provisional key…\", or the person acting in the meantime creates one on their PC), not your own key: " +
+                    "at the handover, the folders will be re-wrapped for the holder's key, then the provisional key will be destroyed (.prive.json file and paper code).")
+                : T("Un rôle provisoire est signalé à son détenteur (« À attribuer plus tard ») et dans les listes. Le moment venu, il le transmet, puis détruit la clé utilisée.",
+                    "A provisional role is shown to its holder (\"To assign later\") and in the lists. When the time comes, they hand it over, then destroy the key used.");
+        }
+        _temporary.CheckedChanged += (_, _) => ApplyTemporary();
+        ApplyTemporary();
+        AddFull(keyHelp);
         _recovery.TextChanged += (_, _) =>
         {
             try { if (File.Exists(_recovery.Text.Trim())) _temporary.Checked = ServicesForm.IsProvisional(RecoveryKeyFiles.ReadPublic(_recovery.Text.Trim())); }

@@ -728,6 +728,7 @@ internal sealed class InstallKitDialog : SimpleDialog
         if (config.Services is { Length: > 0 } configured) return configured;
         var candidates = new List<string>();
         if (config.Folders.FirstOrDefault()?.SharePath is { } share) candidates.Add(ShareLayout.ServicesPath(config, share));
+        if (config.LastServices is { Length: > 0 } last) candidates.Add(last);
         if (Path.GetDirectoryName(Path.GetFullPath(fleetPath).TrimEnd('\\', '/')) is { } parent) candidates.Add(Path.Combine(parent, Core.Services.ServiceDirectory.DefaultName));
         try { return candidates.FirstOrDefault(Core.Services.ServiceDirectory.Exists) ?? candidates.FirstOrDefault(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return candidates.FirstOrDefault(); }

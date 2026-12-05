@@ -486,6 +486,7 @@ internal sealed partial class TrayApp : IDisposable
             try { if (FolderIcon.EnsureIconFile()) FolderIcon.ApplyTo(agent.LocalPath, link.SharePath, _log); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
             ShareRedirect.ApplyTo(link, agent.LocalPath, _log);
+            RememberServices(agent);
         });
         return agent;
     }
@@ -1234,7 +1235,8 @@ internal sealed partial class TrayApp : IDisposable
 
     private FleetRole ComputeFleetRole()
     {
-        if (_config.Folders.Count == 0) return FleetRole.None;
+        if (_config.Folders.Count == 0 && _config.Fleet is null && _config.LastFleet is null) return FleetRole.None;
+        if (Algosafe.Agent.FleetService.Identities(_config) is null) return FleetRole.None;
         var path = Algosafe.Agent.FleetService.PathFor(_config);
         var fleet = Algosafe.Agent.FleetService.Load(_config);
         if (fleet is not null) return fleet.Current.Installer(Algosafe.Agent.FleetService.CurrentSid(_config)) is not null ? FleetRole.Installer : FleetRole.None;
@@ -1244,9 +1246,10 @@ internal sealed partial class TrayApp : IDisposable
     /// <summary>Crée les réglages du parc : cette personne en devient le premier installateur.</summary>
     private void CreateFleet()
     {
-        var a = _agents.FirstOrDefault();
+        var identities = Algosafe.Agent.FleetService.Identities(_config);
         var path = Algosafe.Agent.FleetService.PathFor(_config);
-        if (a is null || path is null) return;
+        if (identities is null || path is null) return;
+        if (RestoreFleet(identities, path)) return;
         if (MessageBox.Show(
                 T("Devenir installateur du parc ?\n\n" +
                 "• Vous pourrez imposer des réglages à tous les agents (mode sans domaine, hors ligne, mode parano, mises à jour), avec des exceptions par personne ;\n" +
@@ -1262,8 +1265,9 @@ internal sealed partial class TrayApp : IDisposable
                 $"Location: {path}"), T("Algosafe — installateur", "Algosafe — installer"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
-            var protector = PcIdentity.For(a.Identities);
-            using var key = a.Identities.OpenOwn(protector);
+            var protector = PcIdentity.For(identities);
+            identities.CreateOrRestore(protector);
+            using var key = identities.OpenOwn(protector);
             var sid = protector.CurrentUserSid;
             var genesis = Algosafe.Core.Fleet.FleetRules.Create(key, sid, People.Name(sid));
             var fleet = Algosafe.Core.Fleet.FleetDirectory.Create(path, genesis, PinStore.Default());
@@ -1279,23 +1283,55 @@ internal sealed partial class TrayApp : IDisposable
         }
     }
 
-    /// <summary>« Services et responsables… » : liste des services du partage du premier dossier (rôles, membres, clés de récupération).</summary>
+    /// <summary>Retient la liste des services vérifiée d'un dossier et son annuaire (0.20.0), pour les retrouver sans dossier relié.</summary>
+    private void RememberServices(FolderAgent agent)
+    {
+        try
+        {
+            if (ShareLayout.Remember(_config, agent.ServicesPath, agent.Identities.Directory)) _ui.Post(_ => SaveConfig(), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { _log("[Services] Mémoire de la liste : " + ex.Message); }
+    }
+
+    /// <summary>
+    /// « Services et responsables… » : liste des services du partage du premier dossier (rôles, membres, clés de récupération).
+    /// Sans dossier relié (0.20.0) : la dernière liste vérifiée sur ce poste, sinon un dossier du partage à choisir.
+    /// </summary>
     internal void ShowServices()
     {
         var a = _agents.FirstOrDefault();
-        if (a is null)
-        {
-            MessageBox.Show(T("Ajoutez d'abord un dossier : la liste des services se trouve à côté des dossiers, sur le partage.", "Add a folder first: the department list is next to the folders, on the share."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
         try
         {
-            var path = ShareLayout.ServicesPath(_config, a.Link.SharePath);
-            // Liste trouvée plus haut dans le partage : son empreinte d'abord (la fenêtre l'épinglerait sinon sans vérification).
-            if (!ShareLayout.ServicesPathChosen(_config, a.Link.SharePath, path) && Algosafe.Core.Services.ServiceDirectory.Exists(path)
-                && !Algosafe.Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default()) && !ServicesFingerprintDialog.Ask(path)) return;
-            using var form = new ServicesForm(path, a.Identities, a.MySid, owner => RecoverFiles(owner));
+            string path;
+            IdentityStore store;
+            if (a is not null)
+            {
+                path = ShareLayout.ServicesPath(_config, a.Link.SharePath);
+                store = a.Identities;
+                // Liste trouvée plus haut dans le partage : son empreinte d'abord (la fenêtre l'épinglerait sinon sans vérification).
+                if (!ShareLayout.ServicesPathChosen(_config, a.Link.SharePath, path) && Algosafe.Core.Services.ServiceDirectory.Exists(path)
+                    && !Algosafe.Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default()) && !ServicesFingerprintDialog.Ask(path)) return;
+            }
+            else
+            {
+                var remembered = ShareLayout.RememberedServices(_config);
+                if (remembered is null || !Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(remembered).TrimEnd('\\', '/'))))
+                {
+                    remembered = ChooseServicesLocation(remembered);
+                    if (remembered is null) return;
+                }
+                path = remembered;
+                if (Algosafe.Core.Services.ServiceDirectory.Exists(path) && !Algosafe.Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default())
+                    && !ServicesFingerprintDialog.Ask(path)) return;
+                store = new IdentityStore(ShareLayout.DirectoryBeside(_config, path));
+            }
+            var mySid = PcIdentity.For(store).CurrentUserSid;
+            Algosafe.Core.Fleet.FleetDirectory? fleet = null;
+            try { fleet = Algosafe.Agent.FleetService.Load(_config); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Parc] " + ex.Message); }
+            using var form = new ServicesForm(path, store, mySid, owner => RecoverFiles(owner), fleet);
             form.ShowDialog();
+            if (ShareLayout.Remember(_config, form.ServicesPath, store.Directory)) SaveConfig();
             Task.Run(() => _agents.ForEach(x => x.SyncNow())); // nouvelles clés de récupération appliquées par les administrateurs
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException)
@@ -1305,14 +1341,66 @@ internal sealed partial class TrayApp : IDisposable
         }
     }
 
+    /// <summary>Aucun dossier relié ni liste connue : le dossier du partage où se trouve (ou se trouvera) la liste des services.</summary>
+    private static string? ChooseServicesLocation(string? previous)
+    {
+        MessageBox.Show(T("Aucun dossier n'est relié à ce poste. Choisissez le dossier du partage qui contient la liste des services " +
+                          "(par exemple la racine du partage), ou celui où la créer.",
+                          "No folder is linked to this PC. Choose the share folder that contains the department list " +
+                          "(for example the root of the share), or the one where to create it."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var f = new FolderBrowserDialog { Description = T("Dossier du partage de la liste des services", "Share folder of the department list"), UseDescriptionForTitle = true };
+        if (previous is not null) { try { f.InitialDirectory = Path.GetDirectoryName(Path.GetFullPath(previous).TrimEnd('\\', '/')) ?? ""; } catch (ArgumentException) { } }
+        if (f.ShowDialog() != DialogResult.OK) return null;
+        var chosen = f.SelectedPath.TrimEnd('\\', '/');
+        return string.Equals(Path.GetFileName(chosen), Algosafe.Core.Services.ServiceDirectory.DefaultName, StringComparison.OrdinalIgnoreCase)
+            ? chosen : Path.Combine(chosen, Algosafe.Core.Services.ServiceDirectory.DefaultName);
+    }
+
+    /// <summary>
+    /// Réglages du parc supprimés du partage (avec les dossiers) alors que ce poste en garde une copie dont cette personne est
+    /// installatrice (0.20.0) : propose de les remettre plutôt que d'en créer d'autres (nouvelle empreinte à ressaisir partout).
+    /// Renvoie vrai si la question a été posée et traitée.
+    /// </summary>
+    private bool RestoreFleet(IdentityStore identities, string path)
+    {
+        var sid = PcIdentity.For(identities).CurrentUserSid;
+        Algosafe.Core.Fleet.FleetDirectory.SavedFleet? saved;
+        try { saved = Algosafe.Core.Fleet.FleetDirectory.SavedCopies(PinStore.Default()).FirstOrDefault(f => f.Latest.Installer(sid) is not null && f.Latest.MergedInto is null); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        if (saved is null) return false;
+        var answer = MessageBox.Show(
+            T($"Ce poste garde une copie des réglages du parc dont vous êtes installateur (version {saved.Latest.Sequence}, {saved.Latest.Installers.Count} installateur(s)), " +
+              $"mais ils ne sont plus sur le partage.\n\nLes remettre ici ({path}) ? Mêmes réglages, mêmes installateurs, même empreinte : les postes qui les suivaient les reconnaissent.\n\n" +
+              "Non : créer de nouveaux réglages (nouvelle empreinte à saisir sur chaque poste).",
+              $"This PC keeps a copy of the fleet settings you are an installer of (version {saved.Latest.Sequence}, {saved.Latest.Installers.Count} installer(s)), " +
+              $"but they are no longer on the share.\n\nPut them back here ({path})? Same settings, same installers, same fingerprint: the PCs that followed them recognise them.\n\n" +
+              "No: create new settings (new fingerprint to enter on every PC)."),
+            T("Algosafe — réglages du parc", "Algosafe — fleet settings"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        if (answer == DialogResult.No) return false;
+        if (answer == DialogResult.Cancel) return true;
+        try
+        {
+            var fleet = Algosafe.Core.Fleet.FleetDirectory.RestoreFromCopies(PinStore.Default(), saved, path);
+            _log($"[Parc] Réglages du parc remis dans {path} (version {fleet.Current.Sequence}, copie de ce poste).");
+            ApplyFleet();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                       or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            _log("[Parc] Remise impossible : " + ex);
+            MessageBox.Show(T("Les réglages du parc n'ont pas pu être remis : ", "The fleet settings could not be put back: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        return true;
+    }
+
     private void ManageFleet()
     {
-        var a = _agents.FirstOrDefault();
-        if (a is null) return;
+        var identities = Algosafe.Agent.FleetService.Identities(_config);
+        if (identities is null) return;
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException(T("Réglages du parc introuvables.", "Fleet settings not found."));
-            using var form = new FleetForm(fleet, a.Identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config);
+            using var form = new FleetForm(fleet, identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config);
             form.ShowDialog();
             ApplyFleet();
         }
@@ -1435,8 +1523,9 @@ internal sealed partial class TrayApp : IDisposable
             {
                 if (MessageBox.Show(T("Vous n'avez pas encore de clé de signature Algosafe. La créer maintenant ?", "You do not have an Algosafe signing key yet. Create it now?"), "Algosafe",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                record = store.Create(protector);
-                _log("Clé de signature créée dans " + store.Directory);
+                bool restored;
+                (record, restored) = store.CreateOrRestore(protector);
+                _log((restored ? "Clé de signature de ce compte remise (copie du poste) dans " : "Clé de signature créée dans ") + store.Directory);
             }
             // Compte du domaine : la clé affichée est celle que ce poste sait ouvrir et a mémorisée, pas seulement celle de
             // l'annuaire (une fiche fabriquée afficherait sinon l'empreinte de son auteur, et la vérification de vive voix passerait).

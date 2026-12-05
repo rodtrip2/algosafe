@@ -476,12 +476,69 @@ public sealed class ServiceDirectory
         return new ServiceDirectory(path, versions);
     }
 
-    /// <summary>Une liste est-elle déjà épinglée sur ce poste pour cet emplacement ?</summary>
-    public static bool IsPinned(string path, PinStore pins) => pins.GetNamed(PinName(path)) is not null;
+    /// <summary>
+    /// Une liste est-elle déjà épinglée sur ce poste pour cet emplacement ? Une liste déplacée ou remise ailleurs sur le partage
+    /// l'est aussi, si sa première version est celle d'une liste déjà épinglée ici (<see cref="AdoptMoved"/>).
+    /// </summary>
+    public static bool IsPinned(string path, PinStore pins) => pins.GetNamed(PinName(path)) is not null || AdoptMoved(path, pins);
+
+    /// <summary>
+    /// Liste trouvée à un emplacement que ce poste ne connaît pas encore, mais dont la première version (donc l'empreinte)
+    /// est celle d'une liste déjà épinglée ici : c'est la même liste, déplacée ou remise ailleurs (0.20.0). Elle est épinglée
+    /// à ce nouvel emplacement, avec la mémoire de l'ancien (dernière version vue, copies) : une copie plus ancienne déposée
+    /// là reste refusée. Personne ne peut fabriquer une autre liste avec la même première version (elle est signée et hachée).
+    /// </summary>
+    public static bool AdoptMoved(string path, PinStore pins)
+    {
+        try
+        {
+            if (!Exists(path)) return false;
+            var name = PinName(path);
+            return pins.GetNamed(name) is not null || ChainCopies.Adopt(pins, "services-", name, Load(path).Versions[0].Hash());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException
+                                       or System.Security.Cryptography.CryptographicException or FormatException or ArgumentException) { return false; }
+    }
+
+    /// <summary>Copie, gardée par ce poste, d'une liste des services qu'il a déjà vérifiée (voir <see cref="SavedCopies"/>).</summary>
+    /// <param name="Latest">Dernière version copiée.</param>
+    public sealed record SavedList(ChainCopies.Saved Chain, ServiceListRecord Latest)
+    {
+        public byte[] Genesis => Chain.Genesis;
+    }
+
+    /// <summary>
+    /// Listes des services dont ce poste garde une copie complète (chaque version vérifiée y est copiée, voir
+    /// <see cref="ChainCopies"/>), de la plus récente à la plus ancienne ; une même liste vue à plusieurs emplacements
+    /// n'apparaît qu'une fois.
+    /// </summary>
+    public static IReadOnlyList<SavedList> SavedCopies(PinStore pins)
+    {
+        var list = new List<SavedList>();
+        foreach (var c in ChainCopies.SavedChains(pins, "services-"))
+        {
+            try { list.Add(new SavedList(c, ServiceListRecord.FromJson(c.Last))); }
+            catch (Exception e) when (e is InvalidDataException or System.Text.Json.JsonException) { }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Remet sur le partage, à <paramref name="path"/>, une liste des services disparue, depuis la copie de ce poste : toutes
+    /// ses versions, revérifiées depuis la première. Les signatures et l'empreinte ne changent pas : les autres postes
+    /// la reconnaissent (même première version) sans nouvelle saisie d'empreinte. Rien n'est écrit par-dessus une liste existante.
+    /// </summary>
+    public static ServiceDirectory RestoreFromCopies(PinStore pins, SavedList saved, string path)
+    {
+        if (Exists(path)) throw new InvalidOperationException(T("Une liste des services existe déjà à cet emplacement.", "A department list already exists at this location."));
+        ChainCopies.RestoreChain(pins, saved.Chain, path, PinName(path), () => Load(path, saved.Genesis));
+        return LoadPinned(path, pins);
+    }
 
     /// <summary>Ouvre la liste en l'épinglant à la première ouverture (comme les dossiers).</summary>
     public static ServiceDirectory LoadPinned(string path, PinStore pins)
     {
+        AdoptMoved(path, pins);
         var first = Load(path);
         var pinned = pins.GetNamed(PinName(path));
         if (pinned is null) pins.SetNamed(PinName(path), first.Versions[0].Hash());

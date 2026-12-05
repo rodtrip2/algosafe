@@ -155,4 +155,85 @@ public static class ChainCopies
         }
         return moved.Select(m => m.To).ToList();
     }
+    // ---------- Chaîne supprimée ou déplacée sur le partage (0.20.0) ----------
+
+    /// <summary>Copie complète d'une chaîne gardée par ce poste : nom de son épingle, première entrée épinglée, entrées copiées.</summary>
+    public sealed record Saved(string Name, byte[] Genesis, int Count, byte[] Last, DateTime CopiedAt);
+
+    /// <summary>
+    /// Chaînes dont ce poste garde une copie (épingles <paramref name="prefix"/>*), une par première entrée (la plus longue),
+    /// pour remettre sur le partage une liste ou des réglages supprimés avec les dossiers.
+    /// </summary>
+    public static IReadOnlyList<Saved> SavedChains(PinStore pins, string prefix)
+    {
+        var found = new List<Saved>();
+        foreach (var dir in pins.FindDirectories(prefix + "*.copies"))
+        {
+            try
+            {
+                var name = Path.GetFileName(dir)[..^".copies".Length];
+                if (pins.GetNamed(name) is not { } genesis) continue;
+                int n = 0;
+                while (File.Exists(Path.Combine(dir, FileName(n + 1)))) n++;
+                if (n == 0) continue;
+                var last = Path.Combine(dir, FileName(n));
+                found.Add(new Saved(name, genesis, n, File.ReadAllBytes(last), File.GetLastWriteTimeUtc(last)));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+        }
+        return found.GroupBy(f => Convert.ToHexString(f.Genesis))
+                    .Select(g => g.OrderByDescending(f => f.Count).ThenByDescending(f => f.CopiedAt).First())
+                    .OrderByDescending(f => f.CopiedAt).ToList();
+    }
+
+    /// <summary>
+    /// Chaîne trouvée sous un nom d'épingle inconnu (<paramref name="name"/>) mais dont la première entrée est celle d'une chaîne
+    /// déjà épinglée ici (<paramref name="prefix"/>*) : c'est la même, déplacée ou remise ailleurs. Elle est épinglée sous ce nom
+    /// avec la mémoire de l'autre (dernière entrée vue, copies), pour qu'une copie plus ancienne reste refusée.
+    /// </summary>
+    public static bool Adopt(PinStore pins, string prefix, string name, byte[] genesis)
+    {
+        if (pins.GetNamed(name) is { } own) return own.AsSpan().SequenceEqual(genesis);
+        foreach (var pin in pins.Find(prefix + "*.pin"))
+        {
+            var other = Path.GetFileNameWithoutExtension(pin);
+            if (other == name || pins.GetNamed(other) is not { } hash || !hash.AsSpan().SequenceEqual(genesis)) continue;
+            pins.CopyMemory(other, name);
+            pins.SetNamed(name, genesis);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Remet dans <paramref name="chainDir"/> (vide) toutes les entrées copiées de la chaîne <paramref name="saved"/>, puis
+    /// <paramref name="verify"/> la revérifie depuis la première ; rien ne reste écrit si elle ne se vérifie pas. La chaîne est
+    /// épinglée sous <paramref name="newName"/>, avec la mémoire de l'ancien emplacement.
+    /// </summary>
+    public static void RestoreChain(PinStore pins, Saved saved, string chainDir, string newName, Action verify)
+    {
+        if (File.Exists(Path.Combine(chainDir, FileName(1)))) throw new InvalidOperationException(T("Une chaîne existe déjà à cet emplacement.", "A chain already exists at this location."));
+        Directory.CreateDirectory(chainDir);
+        var written = new List<string>();
+        try
+        {
+            for (long i = 1; Copy(pins, saved.Name, i) is { } bytes; i++)
+            {
+                var target = Path.Combine(chainDir, FileName(i));
+                using (var fs = new FileStream(target, FileMode.CreateNew, FileAccess.Write)) fs.Write(bytes);
+                written.Add(target);
+            }
+            verify();
+            if (newName != saved.Name)
+            {
+                pins.CopyMemory(saved.Name, newName);
+                pins.SetNamed(newName, saved.Genesis);
+            }
+        }
+        catch
+        {
+            foreach (var f in written) { try { File.Delete(f); } catch (IOException) { } }
+            throw;
+        }
+    }
 }

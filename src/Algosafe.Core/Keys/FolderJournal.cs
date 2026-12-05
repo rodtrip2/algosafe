@@ -215,6 +215,36 @@ public sealed class PinStore(string directory)
 
     public string PathOf(string fileName) => Path.Combine(directory, fileName);
 
+    /// <summary>Fichiers gardés avec les épingles dont le nom suit <paramref name="pattern"/> (« services-*.pin »…), sans erreur si le dossier n'existe pas.</summary>
+    public IReadOnlyList<string> Find(string pattern) =>
+        Directory.Exists(directory) ? Directory.GetFiles(directory, pattern).Order(StringComparer.Ordinal).ToList() : [];
+
+    /// <summary>Dossiers gardés avec les épingles dont le nom suit <paramref name="pattern"/> (copies des chaînes…).</summary>
+    public IReadOnlyList<string> FindDirectories(string pattern) =>
+        Directory.Exists(directory) ? Directory.GetDirectories(directory, pattern).Order(StringComparer.Ordinal).ToList() : [];
+
+    /// <summary>
+    /// Reporte sur <paramref name="to"/> la mémoire de la chaîne <paramref name="from"/> (dernière entrée vérifiée et copies),
+    /// quand la même chaîne a changé d'emplacement : sans cela, une copie raccourcie déposée au nouvel endroit passerait.
+    /// Ne remplace rien de ce que <paramref name="to"/> a déjà.
+    /// </summary>
+    public void CopyMemory(string from, string to)
+    {
+        Directory.CreateDirectory(directory);
+        var mark = Path.Combine(directory, from + ".derniere");
+        var target = Path.Combine(directory, to + ".derniere");
+        if (File.Exists(mark) && !File.Exists(target)) File.Copy(mark, target);
+        var copies = ChainCopies.CopiesDirectory(this, from);
+        if (!Directory.Exists(copies)) return;
+        var dest = ChainCopies.CopiesDirectory(this, to);
+        Directory.CreateDirectory(dest);
+        foreach (var f in Directory.GetFiles(copies, "??????.json"))
+        {
+            var d = Path.Combine(dest, Path.GetFileName(f));
+            if (!File.Exists(d)) File.Copy(f, d);
+        }
+    }
+
     private static string RestoredHint(string markFile) => Text.Lang.T(
         $" Si le partage a été restauré depuis une sauvegarde, vérifiez la liste d'accès puis supprimez {markFile} sur ce poste.",
         $" If the share was restored from a backup, check the access list, then delete {markFile} on this PC.");
