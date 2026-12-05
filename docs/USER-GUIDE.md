@@ -73,6 +73,22 @@ PC turning it on is enough for everyone who has Algosafe and access to the folde
   `…\Algosafe\liens\<id>` is rewritten (or removed), a modified Algosafe `desktop.ini` is put back, and a `desktop.ini`
   replaced by another one that declares an Explorer handler is reported by a notification.
 
+### Folder on online storage (kDrive, Google Drive, OneDrive…)
+
+An Algosafe folder can live in the folder synced by a provider's app: kDrive, Google Drive, OneDrive, iCloud Drive,
+Proton Drive, Nextcloud, Dropbox. When creating ("Create a secure folder…") or adding ("Add an existing folder…"), the
+**"Online storage…"** button offers those found on the PC. The provider only sees encrypted files with unreadable
+names; to share, give access to the folder at the provider, then add or invite the person in Algosafe.
+
+- Algosafe's technical files (`.algosafe`) are always kept available on the device.
+- If two PCs change the same file before being synced, the provider creates a conflicted copy: Algosafe keeps the
+  version under the real name and files the other under the file's **previous versions**, with a notice.
+- If two administrators change the access list at the same time on two PCs, the provider keeps only one; Algosafe
+  sets the other aside and an administrator's agent **redoes it automatically** on the kept list (notice). A removal
+  is always redone; if both changed the same person's role or access end, the more restrictive wins. Files encrypted
+  meanwhile with the lost key are re-encrypted. Only a lost ownership transfer must be redone by the owner (the notice
+  says so).
+
 ### Adding a folder from File Explorer
 
 Right-click a folder on the share (or the empty space of an open folder), then "Add to Algosafe…". On Windows 11, the

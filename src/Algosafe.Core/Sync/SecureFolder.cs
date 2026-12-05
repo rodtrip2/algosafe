@@ -372,12 +372,48 @@ public sealed class SecureFolder : IDisposable
     public List<RemoteDirectory> ListDirectories(List<string>? errors = null) => Scan(errors).Dirs;
 
     /// <summary>Parcourt tout le dossier : sous-dossiers (parents d'abord) et fichiers.</summary>
+    /// <summary>Copies en conflit d'un stockage en ligne trouvées au dernier <see cref="Scan"/> (0.26.0).</summary>
+    public IReadOnlyList<string> ProviderCopies { get; private set; } = [];
+
+    /// <summary>
+    /// Range les copies en conflit d'un stockage en ligne : chacune devient la version précédente la plus récente de son
+    /// fichier (rien n'est perdu, « Versions précédentes » la rend), ou prend le vrai nom si le fichier n'existe plus que
+    /// sous forme de copie. Seul un membre qui peut écrire le fait. Renvoie les noms réels des fichiers concernés.
+    /// </summary>
+    public IReadOnlyList<string> AdoptProviderCopies()
+    {
+        if (!CanWrite || ProviderCopies.Count == 0) return [];
+        var done = new List<string>();
+        foreach (var copy in ProviderCopies)
+        {
+            if (!File.Exists(copy)) continue;
+            try
+            {
+                var (rel, parent) = DirectoryOf(copy);
+                var e = Read(copy, rel, parent);
+                var canonical = Locate(e.FileId);
+                if (canonical is not null && File.Exists(canonical)) ArchiveVersion(e.FileId, copy);
+                else
+                {
+                    var dest = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(copy)!, $"{e.FileId}.sec");
+                    File.Move(copy, dest);
+                    lock (_indexGate) _files[e.FileId] = dest;
+                }
+                done.Add(e.Name);
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        ProviderCopies = [];
+        return done;
+    }
+
     public (List<RemoteDirectory> Dirs, List<RemoteEntry> Files) Scan(List<string>? errors = null)
     {
         var dirs = new List<RemoteDirectory>();
         var files = new List<RemoteEntry>();
         var fileIndex = new Dictionary<Guid, string>();
         var unreadable = new HashSet<Guid>();
+        var copies = new List<string>();
         var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
         queue.Enqueue((Path, "", null));
         while (queue.Count > 0)
@@ -386,6 +422,13 @@ public sealed class SecureFolder : IDisposable
             foreach (var fi in new DirectoryInfo(phys).EnumerateFiles("*.sec"))
             {
                 var sec = fi.FullName;
+                // Copie en conflit d'un stockage en ligne (« <id> (1).sec ») : le vrai nom reste la version courante ;
+                // la copie est rangée ensuite dans les versions précédentes (AdoptProviderCopies).
+                if (!Guid.TryParse(System.IO.Path.GetFileNameWithoutExtension(fi.Name), out _))
+                {
+                    if (Algosafe.Core.Files.CloudStorage.IsProviderCopy(fi.Name, out _)) copies.Add(sec);
+                    continue;
+                }
                 try
                 {
                     var e = Read(fi, rel, parentId);
@@ -423,6 +466,7 @@ public sealed class SecureFolder : IDisposable
             _dirs = dirs.ToDictionary(d => d.DirId);
             _unreadable = unreadable;
         }
+        ProviderCopies = copies;
         return (dirs, files);
     }
 
@@ -1210,6 +1254,101 @@ public sealed class SecureFolder : IDisposable
         return new(done, filesLeft + activityLeft, errors);
     }
 
+    /// <summary>
+    /// Modification simultanée de la liste d'accès sur un stockage en ligne (0.26.0) : rechiffre avec la clé actuelle les
+    /// éléments chiffrés avec une version de clé d'une branche perdue du journal (<see cref="LostBranch"/>), que les autres
+    /// membres ne peuvent pas ouvrir. La signature d'origine est vérifiée avec les membres de la branche ; l'élément est
+    /// resigné par l'administrateur, et marqué « rechiffré depuis » pour que le poste d'origine n'y voie pas de conflit.
+    /// <see cref="ReencryptResult.Remaining"/> ne compte que les éléments lisibles avec ces clés et pas encore traités.
+    /// </summary>
+    public ReencryptResult ReencryptLostKeyFiles(IReadOnlyDictionary<uint, byte[]> lostKeys, Func<byte[], uint, byte[]?> lostWriterKey,
+        long maxBytes = long.MaxValue)
+    {
+        RequireWrite();
+        var errors = new List<string>();
+        if (lostKeys.Count == 0) return new(0, 0, errors);
+        byte[]? Lost(uint v) => lostKeys.GetValueOrDefault(v);
+        var candidates = new List<string>();
+        foreach (var f in EncryptedItems())
+        {
+            try
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (s.Length < 28 || !lostKeys.ContainsKey(KeyVersionOf(s))) continue;
+                s.Position = 0;
+                try { EncryptedFile.ReadInfo(s, _ring.ForVersion); continue; } // chiffré avec la clé gardée : rien à faire
+                catch (Exception ex) when (IsReadError(ex)) { }
+                s.Position = 0;
+                try { EncryptedFile.ReadInfo(s, Lost); candidates.Add(f); }
+                catch (Exception ex) when (IsReadError(ex)) { errors.Add($"{RelativeShare(f)} : {ex.Message}"); }
+            }
+            catch (IOException) { }
+        }
+        int done = 0, failed = 0;
+        long bytes = 0;
+        foreach (var f in candidates)
+        {
+            if (bytes >= maxBytes) break;
+            try
+            {
+                long length = new FileInfo(f).Length;
+                string tag = TagOf(f);
+                Guid id;
+                using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var head = EncryptedFile.ReadInfo(s, Lost);
+                    CheckAuthorStillAllowed(head, tag);
+                    id = head.FileId;
+                }
+                var tmp = Reencrypt(f, id, m => m with { ReencryptedFrom = m.ReencryptedFrom ?? tag }, Lost, lostWriterKey);
+                try
+                {
+                    if (TagOf(f) != tag) { errors.Add(T($"{RelativeShare(f)} : modifié pendant le rechiffrement, repris plus tard", $"{RelativeShare(f)}: modified during re-encryption, will be retried later")); failed++; continue; }
+                    File.Move(tmp, f, overwrite: true);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                done++;
+                bytes += length;
+            }
+            catch (Exception ex) when (IsReadError(ex) || ex is IOException)
+            {
+                errors.Add($"{RelativeShare(f)} : {ex.Message}");
+                failed++;
+            }
+        }
+        int left = candidates.Count - done - failed;
+        // Journal d'activité écrit avec une clé perdue : rescellé avec la clé actuelle.
+        if (Directory.Exists(ActivityDir))
+            foreach (var f in Directory.EnumerateFiles(ActivityDir, "*.json", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var file = System.Text.Json.JsonSerializer.Deserialize<ActivityFile>(File.ReadAllText(f));
+                    if (file is null || Lost(file.KeyVersion) is not { } key) continue;
+                    if (_ring.ForVersion(file.KeyVersion) is { } kept)
+                    {
+                        try { Algosafe.Core.Crypto.Primitives.Open(kept, file.Sealed, ActivityAad(file.KeyVersion)); continue; }
+                        catch (System.Security.Cryptography.CryptographicException) { }
+                    }
+                    if (bytes >= maxBytes) { left++; continue; }
+                    var plain = Algosafe.Core.Crypto.Primitives.Open(key, file.Sealed, ActivityAad(file.KeyVersion));
+                    var resealed = Algosafe.Core.Crypto.Primitives.Seal(_ring.Current, plain, ActivityAad(_ring.CurrentVersion));
+                    var next = new ActivityFile(_ring.CurrentVersion, resealed, file.Sid,
+                        _me!.Sign(Algosafe.Core.Crypto.Primitives.Concat(ActivityAad(_ring.CurrentVersion), resealed)), MySid);
+                    var tmp = f + ".tmp";
+                    File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(next));
+                    File.Move(tmp, f, overwrite: true);
+                    done++;
+                    bytes += plain.Length;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                {
+                    errors.Add(T($"journal d'activité {System.IO.Path.GetFileName(f)} : {ex.Message}", $"activity log {System.IO.Path.GetFileName(f)}: {ex.Message}"));
+                }
+            }
+        return new(done, Math.Max(0, left), errors);
+    }
+
     /// <summary>Fichiers chiffrés du dossier : fichiers, en-têtes des sous-dossiers, versions précédentes et corbeille.</summary>
     private IEnumerable<string> EncryptedItems()
     {
@@ -1297,14 +1436,17 @@ public sealed class SecureFolder : IDisposable
     /// pas tout le fichier en mémoire). Le contenu n'est accepté que si la signature d'origine est valide : sinon le
     /// déchiffrement échoue en fin de lecture et le fichier temporaire est effacé. Renvoie ce fichier temporaire.
     /// </summary>
-    private string Reencrypt(string sec, Guid fileId, Func<FileMetadata, FileMetadata> change)
+    private string Reencrypt(string sec, Guid fileId, Func<FileMetadata, FileMetadata> change,
+        Func<uint, byte[]?>? keyFor = null, Func<byte[], uint, byte[]?>? writerKey = null)
     {
+        keyFor ??= _ring.ForVersion;
+        writerKey ??= Journal.WriterKey;
         var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
         try
         {
             FileInfoSec head0;
             using (var head = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read))
-                head0 = EncryptedFile.ReadInfo(head, _ring.ForVersion);
+                head0 = EncryptedFile.ReadInfo(head, keyFor);
             // Renommage, déplacement, restauration : jamais de quoi blanchir une version refusée sous une nouvelle signature.
             CheckAuthorStillAllowed(head0, TagOf(sec));
             var meta = head0.Metadata;
@@ -1316,7 +1458,7 @@ public sealed class SecureFolder : IDisposable
                 {
                     using var input = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.Read);
                     var keyVersion = KeyVersionOf(input);
-                    var verified = EncryptedFile.Decrypt(input, writer, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+                    var verified = EncryptedFile.Decrypt(input, writer, keyFor, fp => writerKey(fp, keyVersion));
                     // Les métadonnées reprises ont été lues avant la vérification : elles doivent être celles que l'auteur a signées
                     // (fichier remplacé entre les deux lectures sinon).
                     if (verified.FileId != head0.FileId || verified.Metadata != meta)

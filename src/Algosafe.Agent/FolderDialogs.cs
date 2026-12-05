@@ -183,6 +183,28 @@ internal abstract class SimpleDialog : Form
         _row++;
     }
 
+    /// <summary>
+    /// « Parcourir… » et « Stockage en ligne… » (0.26.0) : le second propose les dossiers synchronisés par les applications
+    /// des fournisseurs (kDrive, Google Drive, OneDrive, iCloud Drive, Proton Drive, Nextcloud, Dropbox) trouvés sur ce poste.
+    /// </summary>
+    protected static Control BrowseOrCloud(TextBox target, string description)
+    {
+        var cloud = new Button { Text = T("Stockage en ligne…", "Online storage…"), AutoSize = true };
+        cloud.Click += (_, _) =>
+        {
+            var menu = new ContextMenuStrip();
+            var roots = Core.Files.CloudStorage.Roots();
+            if (roots.Count == 0)
+                menu.Items.Add(new ToolStripMenuItem(T("Aucun stockage en ligne trouvé : installez d'abord l'application du fournisseur (kDrive, Google Drive, OneDrive, iCloud, Proton Drive…).",
+                    "No online storage found: first install the provider's app (kDrive, Google Drive, OneDrive, iCloud, Proton Drive…).")) { Enabled = false });
+            foreach (var r in roots) menu.Items.Add($"{r.Provider} — {r.Path}", null, (_, _) => target.Text = r.Path);
+            menu.Show(cloud, new Point(0, cloud.Height));
+        };
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        row.Controls.AddRange([Browse(target, description), cloud]);
+        return row;
+    }
+
     /// <param name="technical">Dossier technique attendu (.algosafe-parc…) : il est caché, donc invisible dans le choix de
     /// dossier ; choisir le dossier du partage qui le contient suffit.</param>
     protected static Button Browse(TextBox target, string description, string? technical = null)
@@ -248,7 +270,7 @@ internal sealed class AddFolderDialog : SimpleDialog
     public AddFolderDialog(AgentConfig config, string? share = null) : base(T("Ajouter un dossier Algosafe", "Add an Algosafe folder"), T("Ajouter", "Add"))
     {
         _config = config;
-        AddRow(T("Dossier du partage :", "Share folder:"), _share, Browse(_share, T("Dossier Algosafe sur le partage", "Algosafe folder on the share")));
+        AddRow(T("Dossier du partage :", "Share folder:"), _share, BrowseOrCloud(_share, T("Dossier Algosafe sur le partage", "Algosafe folder on the share")));
         AddRow(T("Nom sur ce poste :", "Name on this PC:"), _name);
         AddFull(_offline);
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(520, 0), Text = T("Vous devez faire partie des membres du dossier : demandez à son administrateur de vous ajouter (menu Partager).", "You must be a member of the folder: ask its administrator to add you (Share menu).") });
@@ -302,7 +324,7 @@ internal sealed class CreateFolderDialog : SimpleDialog
         else if (parent is not null) _parent.Text = parent;
         else if (first is not null) _parent.Text = ShareLayout.Parent(first);
         if (_existing is not null) AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent);
-        else AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent, Browse(_parent, T("Emplacement du nouveau dossier sur le partage", "Location of the new folder on the share")));
+        else AddRow(T("Emplacement sur le partage :", "Location on the share:"), _parent, BrowseOrCloud(_parent, T("Emplacement du nouveau dossier sur le partage", "Location of the new folder on the share")));
         AddRow(T("Nom du dossier :", "Folder name:"), _name);
         AddFull(_serviceKind);
         AddRow(T("Service :", "Service:"), _service);
