@@ -121,6 +121,17 @@ internal static partial class ShareRedirect
         return FolderIcon.Apply(sharePath, DesktopIni());
     }
 
+    /// <summary>Le dossier du partage est-il transparent (desktop.ini et target.lnk d'Algosafe en place) ?</summary>
+    public static bool IsApplied(string sharePath)
+    {
+        try
+        {
+            var ini = Path.Combine(sharePath, "desktop.ini");
+            return File.Exists(ini) && IsRedirectIni(FolderIcon.ReadIni(ini)) && File.Exists(Path.Combine(sharePath, LinkFileName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     /// <summary>Retire la redirection du partage : il redevient un dossier ordinaire (avec l'icône si elle est voulue).</summary>
     public static void RemoveFromShare(string sharePath)
     {

@@ -68,7 +68,7 @@ internal sealed partial class TrayApp
             MessageBox.Show(T("Protection changée. Elle servira au prochain démarrage de l'agent.", "Protection changed. It will be used the next time the agent starts."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    private static void OpenInExplorer(FolderAgent a) => Process.Start(new ProcessStartInfo(a.LocalPath) { UseShellExecute = true });
+    private static void OpenInExplorer(FolderAgent a) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
 
     private void ShowOpenElsewhere(FolderAgent a, List<(string Name, string Who, DateTimeOffset Since)> elsewhere) =>
         MessageBox.Show(string.Join("\n", elsewhere.Select(x => T($"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}", $"{x.Name}: {x.Who}, since {x.Since.ToLocalTime():HH:mm}"))),

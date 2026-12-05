@@ -42,6 +42,7 @@ public static class FolderImport
             {
                 var name = Path.GetFileName(f);
                 if (IsShellNoise(name)) continue;
+                if (dir == folder && Files.ShareView.IsNotice(name)) continue; // avis d'un ancien chiffrement : remplacé, pas chiffré
                 // Au premier niveau, un « .sec » serait pris pour un fichier déjà chiffré et resterait en clair.
                 if (dir == folder && (name.Equals(SecureFolder.DirectoryMetaFile, StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, f));
