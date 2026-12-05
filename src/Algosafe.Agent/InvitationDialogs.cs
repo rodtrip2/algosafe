@@ -11,7 +11,7 @@ internal static class AgentInvitations
     private static readonly WindowsAccountKeyProtection Protection = new();
 
     public static PendingInvitations Store { get; } =
-        new(Path.Combine(FolderAgent.AppData, "invitations"), b => Protection.Protect(b), Protection.Unprotect);
+        new(Path.Combine(AgentConfig.AppData, "invitations"), b => Protection.Protect(b), Protection.Unprotect);
 
     public static Invitation ReadInvitation(string path) => Invitation.FromJson(ShareLimits.ReadAllBytes(path, 64 * 1024));
 
