@@ -112,7 +112,11 @@ internal sealed class ServicesForm : SectionForm
                               "You can also create it provisionally, to start with your own departments, then hand this role over later to the intended person: the list fingerprint will not change."), Theme.Muted, maxWidth: width),
                 Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
             emptyCards.Add(LocationCard(width));
-            var intro = Stack([.. emptyCards]);            Select(0);
+            var intro = Stack([.. emptyCards]);
+            AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
+            AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+            if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
+            Select(0);
             return;
         }
 
