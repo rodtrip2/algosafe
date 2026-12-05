@@ -69,8 +69,7 @@ internal sealed class RemoveEncryptionDialog : Form
 /// <summary>Progression du retrait du chiffrement : arrêt possible entre deux fichiers, reprise ensuite.</summary>
 internal sealed class RemoveEncryptionForm : Form
 {
-    private readonly ProgressBar _bar = new() { Width = 460, Minimum = 0, Maximum = 1 };
-    private readonly Label _current = new() { AutoSize = true, MaximumSize = new Size(460, 0) };
+    private readonly ProgressDisplay _progress = new();
     private readonly Button _stop = new() { Text = T("Arrêter", "Stop"), AutoSize = true };
     private readonly CancellationTokenSource _cancel = new();
 
@@ -94,19 +93,14 @@ internal sealed class RemoveEncryptionForm : Form
             Text = T("Chaque fichier est déchiffré (sa signature est vérifiée) puis sa copie chiffrée est effacée du partage.",
                      "Each file is decrypted (its signature is checked), then its encrypted copy is erased from the share."),
         });
-        layout.Controls.Add(_bar);
-        layout.Controls.Add(_current);
+        layout.Controls.AddRange(_progress.Controls);
         layout.Controls.Add(_stop);
         Controls.Add(layout);
-        _stop.Click += (_, _) => { _cancel.Cancel(); _stop.Enabled = false; _current.Text = T("Arrêt après le fichier en cours…", "Stopping after the current file…"); };
+        _stop.Click += (_, _) => { _cancel.Cancel(); _stop.Enabled = false; _progress.Stopping(T("Arrêt après le fichier en cours…", "Stopping after the current file…")); };
         Shown += async (_, _) =>
         {
-            var progress = new Progress<(int Done, int Total, string Path)>(p =>
-            {
-                _bar.Maximum = Math.Max(1, p.Total);
-                _bar.Value = Math.Min(p.Done, _bar.Maximum);
-                if (!_cancel.IsCancellationRequested) _current.Text = $"{p.Done} / {p.Total}  {p.Path}";
-            });
+            // Avancement en octets, signalé aussi pendant un gros fichier, avec le temps restant (ProgressDisplay).
+            var progress = _progress;
             try { Result = await Task.Run(() => agent.RemoveEncryption(progress, _cancel.Token)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
                                            or System.Security.Cryptography.CryptographicException)
@@ -120,7 +114,7 @@ internal sealed class RemoveEncryptionForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _cancel.Dispose();
+        if (disposing) { _cancel.Dispose(); _progress.Dispose(); }
         base.Dispose(disposing);
     }
 }

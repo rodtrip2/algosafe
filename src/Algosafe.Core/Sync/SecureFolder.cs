@@ -1,6 +1,7 @@
 ﻿using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Signing;
+using Algosafe.Core.Text;
 using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
@@ -257,7 +258,11 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>Chiffre un fichier déposé en clair à son emplacement logique, puis efface la copie en clair du partage.</summary>
-    public RemoteEntry EncryptPlainFile(PlainFile plain)
+    /// <param name="progress">
+    /// Reçoit chaque bloc traité : le fichier est lu une fois pour son empreinte, une fois pour le chiffrer, puis relu
+    /// déchiffré pour vérification, soit trois fois sa longueur en tout (<see cref="EncryptPasses"/>).
+    /// </param>
+    public RemoteEntry EncryptPlainFile(PlainFile plain, Action<long>? progress = null)
     {
         var parent = "";
         foreach (var part in FolderPaths.Parent(plain.LogicalPath).Split('/', StringSplitOptions.RemoveEmptyEntries))
@@ -273,12 +278,13 @@ public sealed class SecureFolder : IDisposable
         // en écriture ailleurs (un tableur ouvert) échoue ici et reste en place, pour un prochain passage.
         using (var input = new FileStream(plain.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            var expected = System.Security.Cryptography.SHA256.HashData(input);
+            Stream source = progress is null ? input : new ProgressReadStream(input, progress);
+            var expected = System.Security.Cryptography.SHA256.HashData(source);
             input.Position = 0;
-            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), input, written);
+            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), source, written);
             // Relu et déchiffré avant d'effacer l'original : la copie en clair ne disparaît qu'une fois la copie chiffrée prouvée.
             using var check = new HashingSink();
-            DecryptTo(entry.FileId, check);
+            DecryptTo(entry.FileId, progress is null ? check : new ProgressWriteStream(check, progress));
             if (!check.Hash().AsSpan().SequenceEqual(expected))
             {
                 Delete(entry.FileId);
@@ -301,6 +307,9 @@ public sealed class SecureFolder : IDisposable
         }
         return entry;
     }
+
+    /// <summary>Nombre de passages sur le contenu d'un fichier chiffré par <see cref="EncryptPlainFile"/> (empreinte, chiffrement, vérification).</summary>
+    public const int EncryptPasses = 3;
 
     private string ConflictFree(string path)
     {
@@ -969,16 +978,21 @@ public sealed class SecureFolder : IDisposable
     /// signé compris), versions précédentes, corbeille et journal d'activité. Ne modifie rien ; utile après un incident
     /// sur le serveur (droits modifiés, restauration, rançongiciel). Lit tout le contenu chiffré du dossier.
     /// </summary>
-    public VerifyReport Verify(IProgress<string>? progress = null)
+    /// <param name="work">Avancement en octets relus (fichiers actuels ; versions, corbeille et activité viennent ensuite).</param>
+    public VerifyReport Verify(IProgress<string>? progress = null, IProgress<WorkProgress>? work = null)
     {
         var problems = new List<string>();
         var (_, files) = Scan(problems);
         int versions = 0, trash = 0;
-        foreach (var f in files)
+        var counter = new ProgressCounter(work, files.Sum(f => f.Length + 64 * 1024), files.Count);
+        for (int i = 0; i < files.Count; i++)
         {
+            var f = files[i];
             progress?.Report(f.Name);
-            try { DecryptTo(f.FileId, Stream.Null); }
+            counter.Begin(i, f.Name, f.Length, f.Length + 64 * 1024);
+            try { DecryptTo(f.FileId, work is null ? Stream.Null : new ProgressWriteStream(Stream.Null, counter.Add)); }
             catch (Exception ex) when (ex is IOException || IsReadError(ex)) { problems.Add($"{f.Name} : {ex.Message}"); }
+            counter.End();
             var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", f.FileId.ToString());
             if (!Directory.Exists(dir)) continue;
             foreach (var v in Directory.GetFiles(dir, "*.sec"))

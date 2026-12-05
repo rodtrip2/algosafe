@@ -3,6 +3,7 @@ using System.Text.Json;
 using Algosafe.Core.Crypto;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Recovery;
+using Algosafe.Core.Text;
 using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Backup;
@@ -74,14 +75,21 @@ public static class BackupStore
         protected override void Dispose(bool disposing) { if (disposing) _hash.Dispose(); base.Dispose(disposing); }
     }
 
+    /// <summary>Coût fixe d'un fichier dans la barre de progression (ouverture, déplacement), compté comme 64 Ko.</summary>
+    private const long PerFileCost = 64 * 1024;
+
     public static string FolderRoot(string disk, Guid folderId) => Path.Combine(disk, RootName, folderId.ToString());
 
     /// <summary>
     /// Sauvegarde un dossier du partage. <paramref name="personalKeys"/> : clés de récupération personnelles (dossier personnel),
     /// null pour un dossier de service. <paramref name="protector"/> sert à emballer la clé de sauvegarde pour le compte courant.
     /// </summary>
+    /// <param name="progress">
+    /// Avancement en octets : chaque fichier compte deux fois (lecture pour l'empreinte, puis copie s'il est nouveau ;
+    /// un fichier déjà sauvegardé est compté d'un coup après son empreinte).
+    /// </param>
     public static BackupResult Backup(string disk, string sharedFolder, FolderJournal journal, IMemberKeyProtector protector,
-        IReadOnlyList<RecoveryPublicKey>? personalKeys = null, DateTimeOffset? now = null, bool force = false)
+        IReadOnlyList<RecoveryPublicKey>? personalKeys = null, DateTimeOffset? now = null, bool force = false, IProgress<WorkProgress>? progress = null)
     {
         var folderId = journal.Current.FolderId;
         var root = FolderRoot(disk, folderId);
@@ -96,22 +104,27 @@ public static class BackupStore
             var entries = new List<SnapshotEntry>();
             int newObjects = 0;
             long newBytes = 0;
-            foreach (var file in FilesToSave(sharedFolder))
+            var files = FilesToSave(sharedFolder).ToList();
+            var lengths = files.Select(f => { try { return new FileInfo(f).Length; } catch (IOException) { return 0L; } }).ToList();
+            var counter = new ProgressCounter(progress, lengths.Sum(l => 2 * l + PerFileCost), files.Count);
+            for (int i = 0; i < files.Count; i++)
             {
+                var file = files[i];
                 // Lu en flux, jamais en entier en mémoire : une première lecture pour l'empreinte (dédoublonnage),
                 // une seconde pour copier, vérifiée à l'arrivée (fichier modifié entre-temps : réessayé au prochain passage).
                 string hash;
                 long size;
-                using (var fs = OpenShared(file)) { hash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant(); size = fs.Length; }
                 var rel = Path.GetRelativePath(sharedFolder, file).Replace('\\', '/');
+                counter.Begin(i, rel, lengths[i], 2 * lengths[i] + PerFileCost);
+                using (var fs = OpenShared(file)) { hash = Convert.ToHexString(SHA256.HashData(new ProgressReadStream(fs, counter.Add))).ToLowerInvariant(); size = fs.Length; }
                 entries.Add(new SnapshotEntry(rel, hash, size));
                 var obj = ObjectPath(root, hash);
-                if (File.Exists(obj)) continue;
+                if (File.Exists(obj)) { counter.End(); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(obj)!);
                 var tmp = obj + ".tmp";
                 try
                 {
-                    using (var input = new HashingReadStream(OpenShared(file), leaveOpen: false))
+                    using (var input = new HashingReadStream(new ProgressReadStream(OpenShared(file), counter.Add, leaveOpen: false), leaveOpen: false))
                     using (var output = new FileStream(tmp, FileMode.Create, FileAccess.Write))
                     {
                         if (key is null) input.CopyTo(output, 1 << 20);
@@ -124,7 +137,9 @@ public static class BackupStore
                 }
                 finally { if (File.Exists(tmp)) File.Delete(tmp); }
                 newObjects++;
+                counter.End();
             }
+            counter.Finish(files.Count);
             // Garde-fou rançongiciel : si plus de 20 % des fichiers ont changé, on ne remplace pas les bonnes sauvegardes.
             var previous = Snapshots(disk, folderId).LastOrDefault().Snapshot;
             if (!force && previous is not null && previous.Entries.Count >= SuspiciousMinimum)
@@ -197,7 +212,9 @@ public static class BackupStore
     /// en vérifiant l'empreinte de chaque fichier. Pour un dossier personnel, la clé de sauvegarde est ouverte par le compte
     /// courant (<paramref name="protector"/>) ou par le code personnel (<paramref name="personalCode"/>).
     /// </summary>
-    public static int Restore(string disk, Snapshot snapshot, string destination, IMemberKeyProtector? protector = null, RSA? personalCode = null)
+    /// <param name="progress">Avancement en octets restaurés, signalé aussi pendant un gros fichier.</param>
+    public static int Restore(string disk, Snapshot snapshot, string destination, IMemberKeyProtector? protector = null, RSA? personalCode = null,
+        IProgress<WorkProgress>? progress = null)
     {
         var root = FolderRoot(disk, snapshot.FolderId);
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
@@ -205,8 +222,11 @@ public static class BackupStore
         byte[]? key = snapshot.Personal ? OpenPersonalKey(root, protector, personalCode) : null;
         try
         {
+            var counter = new ProgressCounter(progress, snapshot.Entries.Sum(e => Math.Max(0, e.Size) + PerFileCost), snapshot.Entries.Count);
+            int index = -1;
             foreach (var e in snapshot.Entries)
             {
+                counter.Begin(++index, e.Path, e.Size, Math.Max(0, e.Size) + PerFileCost);
                 // L'instantané vient d'un disque USB : un chemin avec « \ » passerait sous Windows pour un séparateur
                 // (« a\..\..\x ») et sortirait du dossier de destination.
                 if (e.Path.Split('/').Any(p => p is "" or "." or ".." || p.IndexOfAny([':', '\\']) >= 0))
@@ -221,9 +241,10 @@ public static class BackupStore
                     using (var input = new FileStream(ObjectPath(root, e.Hash), FileMode.Open, FileAccess.Read, FileShare.Read))
                     using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write))
                     using (var hashing = new HashingWriteStream(output))
+                    using (var counting = new ProgressWriteStream(hashing, counter.Add))
                     {
-                        if (key is null) input.CopyTo(hashing, 1 << 20);
-                        else BackupObject.Open(key, input, hashing, Convert.FromHexString(e.Hash));
+                        if (key is null) input.CopyTo(counting, 1 << 20);
+                        else BackupObject.Open(key, input, counting, Convert.FromHexString(e.Hash));
                         if (Convert.ToHexString(hashing.Hash()).ToLowerInvariant() != e.Hash)
                             throw new InvalidDataException(T("Fichier de sauvegarde altéré : ", "Altered backup file: ") + e.Path);
                     }
@@ -231,7 +252,9 @@ public static class BackupStore
                 }
                 catch (System.Security.Cryptography.CryptographicException) { throw new InvalidDataException(T("Fichier de sauvegarde altéré : ", "Altered backup file: ") + e.Path); }
                 finally { if (File.Exists(partial)) File.Delete(partial); }
+                counter.End();
             }
+            counter.Finish(snapshot.Entries.Count);
             // Le dossier restauré doit avoir un journal valide.
             var journal = FolderJournal.Load(destination);
             if (journal.Current.FolderId != snapshot.FolderId) throw new InvalidDataException(T("Le journal restauré concerne un autre dossier.", "The restored journal belongs to another folder."));

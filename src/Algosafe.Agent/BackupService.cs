@@ -58,7 +58,15 @@ internal sealed class BackupService : IDisposable
     /// <summary>Le garde-fou a arrêté la dernière sauvegarde (trop de fichiers changés).</summary>
     public bool Blocked { get; private set; }
 
-    public void RunNow(bool silent = false, bool force = false)
+    /// <summary>Une sauvegarde est en cours (automatique ou demandée).</summary>
+    public bool Running => Volatile.Read(ref _running) == 1;
+
+    /// <summary>Le disque de sauvegarde est réglé et branché.</summary>
+    public bool DiskReady => _config.Backup is { } disk && Directory.Exists(disk);
+
+    /// <param name="progress">Avancement en octets du dossier en cours (fenêtre de « Sauvegarder maintenant »).</param>
+    /// <param name="step">Dossier en cours (« Sauvegarde de « Compta » (1 sur 3)… »).</param>
+    public void RunNow(bool silent = false, bool force = false, IProgress<Algosafe.Core.Text.WorkProgress>? progress = null, Action<string>? step = null)
     {
         if (_config.Backup is not { } disk)
         {
@@ -71,11 +79,14 @@ internal sealed class BackupService : IDisposable
         {
             int ok = 0, failed = 0;
             Blocked = false;
-            foreach (var a in _agents())
+            var agents = _agents();
+            for (int i = 0; i < agents.Count; i++)
             {
+                var a = agents[i];
+                step?.Invoke(T($"Sauvegarde de « {a.Name} » ({i + 1} sur {agents.Count})…", $"Backing up \"{a.Name}\" ({i + 1} of {agents.Count})…"));
                 try
                 {
-                    var r = a.BackupTo(disk, force);
+                    var r = a.BackupTo(disk, force, progress);
                     _log($"{a.Name} : {r.Files} fichier(s), {r.NewObjects} nouveau(x), {r.NewBytes:N0} o.");
                     ok++;
                 }

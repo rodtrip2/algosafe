@@ -235,12 +235,12 @@ internal sealed class FolderAgent : IDisposable
     public string MySid => _protector.CurrentUserSid;
 
     /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
-    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false)
+    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false, IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion);
         var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
         var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
-        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force);
+        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force, progress: progress);
         try { Algosafe.Core.Backup.BackupStore.WriteMarker(_link.SharePath, MySid); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Trace de sauvegarde non écrite : " + ex.Message); }
         return result;
@@ -347,12 +347,12 @@ internal sealed class FolderAgent : IDisposable
     /// Vérifie toutes les signatures du dossier (fichiers, versions, corbeille, journal d'activité) sans rien modifier.
     /// Lit tout le contenu chiffré : à lancer hors du fil de l'interface. Null si le partage est injoignable.
     /// </summary>
-    public SecureFolder.VerifyReport? Verify()
+    public SecureFolder.VerifyReport? Verify(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         SecureFolder? folder;
         lock (_syncLock) folder = _folder;
         if (folder is null) return null;
-        var r = folder.Verify();
+        var r = folder.Verify(work: progress);
         _log($"Vérification complète : {r.Files} fichier(s), {r.Versions} version(s), {r.TrashFiles} en corbeille, {r.ActivityEntries} événement(s) ; {r.Problems.Count} problème(s).");
         foreach (var p in r.Problems) _log("  problème : " + p);
         return r;
@@ -512,18 +512,24 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
-    public int EncryptPlainFiles()
+    public int EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         lock (_syncLock)
         {
             if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             int n = 0;
-            foreach (var p in _folder.FindPlainFiles())
+            var plain = _folder.FindPlainFiles();
+            long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
+            var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
+            foreach (var p in plain)
             {
-                _folder.EncryptPlainFile(p);
+                counter.Begin(n, p.LogicalPath, p.Length, Weight(p));
+                _folder.EncryptPlainFile(p, counter.Add);
+                counter.End();
                 _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
                 n++;
             }
+            counter.Finish(plain.Count);
             _lastPlainCheck = DateTimeOffset.MinValue;
             PlainFiles = [];
             Run();
@@ -1299,7 +1305,7 @@ internal sealed class FolderAgent : IDisposable
     /// Retire le chiffrement du dossier, sur place (administrateurs seulement). Les dernières modifications de ce poste sont
     /// d'abord envoyées ; ensuite plus rien n'est synchronisé. On peut arrêter et reprendre.
     /// </summary>
-    public FolderDecryption.Result RemoveEncryption(IProgress<(int Done, int Total, string Path)>? progress, CancellationToken cancel)
+    public FolderDecryption.Result RemoveEncryption(IProgress<Algosafe.Core.Text.WorkProgress>? progress, CancellationToken cancel)
     {
         SecureFolder folder;
         lock (_syncLock)

@@ -1,3 +1,4 @@
+using Algosafe.Core.Text;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Sync;
 
@@ -143,9 +144,8 @@ public class FolderDecryptionTests
         File.WriteAllText(Path.Combine(e.Share, "a.txt"), "déposé en clair"); // même nom, déposé à côté sans Algosafe
         using (var f = e.Open(e.Owner))
         {
-            int calls = 0;
             using var stop = new CancellationTokenSource();
-            var progress = new SyncProgress(_ => { if (++calls == 2) stop.Cancel(); });
+            var progress = new SyncProgress(p => { if (p.Item == 1) stop.Cancel(); });
             var first = FolderDecryption.Run(f, progress, stop.Token);
             Assert.False(first.Finished);
             Assert.True(first.NotDone > 0);
@@ -161,8 +161,8 @@ public class FolderDecryptionTests
     }
 
     /// <summary>Progression synchrone (Progress&lt;T&gt; passe par le contexte de synchronisation, trop tard pour l'essai).</summary>
-    private sealed class SyncProgress(Action<(int, int, string)> report) : IProgress<(int Done, int Total, string Path)>
+    private sealed class SyncProgress(Action<WorkProgress> report) : IProgress<WorkProgress>
     {
-        public void Report((int Done, int Total, string Path) value) => report(value);
+        public void Report(WorkProgress value) => report(value);
     }
 }

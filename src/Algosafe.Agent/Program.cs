@@ -727,7 +727,7 @@ internal sealed partial class TrayApp : IDisposable
             TrayIcon = Refresh,
             ShareRedirect = RefreshShareRedirect,
             Fleet = () => Task.Run(() => ApplyFleet()),
-            BackupNow = () => Task.Run(() => _backup.RunNow()),
+            BackupNow = () => BackupNow(),
             Services = ShowServices,
             Folders = () => Agents().Select(a => (a.LocalPath, a.Link.SharePath)).ToList(),
             Protector = () => Agents().FirstOrDefault()?.Protector,
@@ -860,13 +860,13 @@ internal sealed partial class TrayApp : IDisposable
         var last = BackupService.LastSuccess;
         menu.Items.Add(_config.Backup is null ? T("Sauvegarder maintenant (aucun disque réglé)", "Back up now (no disk set)")
             : T($"Sauvegarder maintenant sur {_config.Backup}", $"Back up now to {_config.Backup}") + (last is null ? "" : T($" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})", $" (last: {last.Value.ToLocalTime():dd/MM HH:mm})")),
-            null, (_, _) => Task.Run(() => _backup.RunNow()));
+            null, (_, _) => BackupNow());
         if (_backup.Blocked)
             menu.Items.Add(T("Sauvegarder quand même (garde-fou rançongiciel)", "Back up anyway (ransomware safeguard)"), null, (_, _) =>
             {
                 if (MessageBox.Show(T("Plus de 20 % des fichiers ont changé depuis la dernière sauvegarde. Si les fichiers s'ouvrent normalement, continuer ?", "More than 20% of the files changed since the last backup. If the files open normally, continue?"),
                         "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    Task.Run(() => _backup.RunNow(force: true));
+                    BackupNow(force: true);
             });
         menu.Items.Add(T("Rechercher une mise à jour", "Check for updates"), null, (_, _) => CheckForUpdates());
         menu.Items.Add(T("Ouvrir le journal", "Open the log"), null, (_, _) => Program.OpenLog());
@@ -993,6 +993,33 @@ internal sealed partial class TrayApp : IDisposable
         });
     }
 
+    /// <summary>Fenêtre de la sauvegarde demandée (une seule à la fois), remontrée si on redemande.</summary>
+    private WorkProgressForm? _backupWindow;
+
+    /// <summary>
+    /// « Sauvegarder maintenant » : fenêtre d'avancement (dossier en cours, octets, temps restant), qu'on peut masquer ;
+    /// le résultat arrive ensuite en bulle comme pour la sauvegarde automatique.
+    /// </summary>
+    internal void BackupNow(bool force = false)
+    {
+        if (_backupWindow is { IsDisposed: false } open) { open.Show(); open.Activate(); return; }
+        if (_backup.Running)
+        {
+            _icon.ShowBalloonTip(4000, T("Sauvegarde Algosafe", "Algosafe backup"), T("Une sauvegarde est déjà en cours.", "A backup is already running."), ToolTipIcon.Info);
+            return;
+        }
+        if (!_backup.DiskReady) { Task.Run(() => _backup.RunNow(force: force)); return; } // explique pourquoi (aucun disque, disque débranché)
+        _backupWindow = WorkProgressForm.Start(T("Sauvegarde Algosafe", "Algosafe backup"),
+            T($"Copie de vos dossiers chiffrés sur {_config.Backup}. Vous pouvez masquer cette fenêtre : la sauvegarde continue.",
+              $"Copying your encrypted folders to {_config.Backup}. You can hide this window: the backup goes on."),
+            f => _backup.RunNow(force: force, progress: f.Display, step: f.Display.Step),
+            error =>
+            {
+                _backupWindow = null;
+                if (error is not null) _log("[Sauvegarde] " + error);
+            });
+    }
+
     /// <summary>Installation d'une version GitHub en cours (une seule à la fois) : sa fenêtre d'avancement.</summary>
     private UpdateProgressForm? _installing;
 
@@ -1021,15 +1048,15 @@ internal sealed partial class TrayApp : IDisposable
         var text = T($"Ces fichiers ont été déposés directement sur le partage de « {a.Name} », sans chiffrement : quiconque a les droits du serveur peut les lire.\n\n{list}", $"These files were put directly on the share of \"{a.Name}\", unencrypted: anyone with rights on the server can read them.\n\n{list}");
         if (!a.CanWrite) { MessageBox.Show(text + T("\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "\n\nYou are a reader: tell an editor or an administrator of the folder."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (MessageBox.Show(text + T("\n\nLes chiffrer maintenant et retirer les copies en clair du partage ?", "\n\nEncrypt them now and remove the plaintext copies from the share?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        Task.Run(() =>
+        WorkProgressForm.Start(T($"Chiffrement des fichiers en clair de « {a.Name} »", $"Encrypting the plaintext files of \"{a.Name}\""), null, f =>
         {
-            try { var n = a.EncryptPlainFiles(); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{n} fichier(s) chiffré(s) et retiré(s) du partage.", $"{n} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null); }
+            try { var n = a.EncryptPlainFiles(f.Display); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{n} fichier(s) chiffré(s) et retiré(s) du partage.", $"{n} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 _log($"[{a.Name}] Chiffrement des fichiers en clair : {ex}");
                 _ui.Post(_ => MessageBox.Show(T("Chiffrement impossible : ", "Encryption failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
-        });
+        }, _ => { });
     }
 
     private void CreateReport()
@@ -1351,14 +1378,17 @@ internal sealed partial class TrayApp : IDisposable
     /// <summary>Vérification complète en arrière-plan ; le résultat s'affiche à la fin (problèmes détaillés dans le journal).</summary>
     private void VerifyFolder(FolderAgent a)
     {
-        _icon.ShowBalloonTip(5000, "Algosafe", T($"{a.Name} : vérification de toutes les signatures en cours…", $"{a.Name}: checking all signatures…"), ToolTipIcon.Info);
-        Task.Run(() =>
+        // Fenêtre d'avancement (masquable) : la vérification relit tout le dossier et peut durer longtemps.
+        string text = "";
+        var icon = MessageBoxIcon.Information;
+        WorkProgressForm.Start(T($"Vérification de « {a.Name} »", $"Checking \"{a.Name}\""),
+            T("Chaque fichier est relu et sa signature vérifiée, sans rien modifier. Vous pouvez masquer cette fenêtre : la vérification continue.",
+              "Each file is read back and its signature checked, without changing anything. You can hide this window: the check goes on."),
+            f =>
         {
-            string text;
-            var icon = MessageBoxIcon.Information;
             try
             {
-                var r = a.Verify();
+                var r = a.Verify(f.Display);
                 if (r is null) { text = T("Partage injoignable : vérification impossible.", "Share unreachable: cannot check."); icon = MessageBoxIcon.Warning; }
                 else
                 {
@@ -1377,8 +1407,7 @@ internal sealed partial class TrayApp : IDisposable
                 }
             }
             catch (Exception ex) { text = T("Vérification interrompue : ", "Check interrupted: ") + ex.Message; icon = MessageBoxIcon.Warning; }
-            _ui.Post(_ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon), null);
-        });
+        }, _ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon));
     }
 
     private void ShowMyFingerprint()
