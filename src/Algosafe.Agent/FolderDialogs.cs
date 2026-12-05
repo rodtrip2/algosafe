@@ -1,4 +1,5 @@
-﻿using Algosafe.Core.Keys;
+﻿using Algosafe.Core.Files;
+using Algosafe.Core.Keys;
 using Algosafe.Core.Services;
 using Algosafe.Core.Sync;
 using static Algosafe.Core.Text.Lang;
@@ -9,8 +10,45 @@ namespace Algosafe.Agent;
 internal static class ShareLayout
 {
     public static string Parent(string share) => Path.GetDirectoryName(Path.GetFullPath(share).TrimEnd('\\', '/'))!;
-    public static IdentityStore Identities(AgentConfig c, string share) => new(c.Directory ?? Path.Combine(Parent(share), ".algosafe-annuaire"));
-    public static string ServicesPath(AgentConfig c, string share) => c.Services ?? Path.Combine(Parent(share), ServiceDirectory.DefaultName);
+    public static IdentityStore Identities(AgentConfig c, string share) => new(IdentitiesPath(c, share));
+
+    /// <summary>
+    /// Annuaire du dossier : celui retenu à l'ajout du dossier, le réglage de l'agent, sinon celui qui est à côté de la liste
+    /// des services, d'un dossier parent ou d'un autre dossier relié (<see cref="ShareLocator"/>), sinon à côté du dossier.
+    /// </summary>
+    public static string IdentitiesPath(AgentConfig c, string share) =>
+        LinkFor(c, share)?.Directory ?? c.Directory
+        ?? ShareLocator.Directory(share, ServicesPath(c, share), c.Folders.Where(f => !Same(f.SharePath, share)).Select(f => f.Directory ?? Path.Combine(Parent(f.SharePath), TechnicalFolders.Directory)))
+        ?? Path.Combine(Parent(share), TechnicalFolders.Directory);
+
+    /// <summary>
+    /// Liste des services du dossier : celle retenue à l'ajout du dossier, le réglage de l'agent, sinon la plus proche
+    /// dans les dossiers parents ou celle, déjà épinglée, d'un autre dossier relié (<see cref="ShareLocator"/>) ; à défaut,
+    /// l'emplacement à côté du dossier (là où « Créer la liste des services » la crée).
+    /// </summary>
+    public static string ServicesPath(AgentConfig c, string share) =>
+        LinkFor(c, share)?.Services ?? c.Services
+        ?? ShareLocator.Services(share, KnownServices(c, share), PinStore.Default())
+        ?? DefaultServicesPath(share);
+
+    /// <summary>Emplacement d'avant la 0.19.3 : juste à côté du dossier (liste suivie sans empreinte à la première ouverture).</summary>
+    public static string DefaultServicesPath(string share) => Path.Combine(Parent(share), ServiceDirectory.DefaultName);
+
+    /// <summary>La liste vient-elle d'un emplacement sûr (choisi, réglé, ou à côté du dossier comme avant), et non d'une recherche ?</summary>
+    public static bool ServicesPathChosen(AgentConfig c, string share, string path) =>
+        LinkFor(c, share)?.Services is not null || c.Services is not null || Same(path, DefaultServicesPath(share));
+
+    private static IEnumerable<string> KnownServices(AgentConfig c, string share) =>
+        c.Folders.Where(f => !Same(f.SharePath, share))
+                 .Select(f => f.Services ?? ShareLocator.Up(f.SharePath, ServiceDirectory.DefaultName, ServiceDirectory.Exists).FirstOrDefault() ?? DefaultServicesPath(f.SharePath));
+
+    private static FolderLink? LinkFor(AgentConfig c, string share) => c.Folders.FirstOrDefault(f => Same(f.SharePath, share));
+
+    private static bool Same(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
 
     public static ServiceDirectory? Services(AgentConfig c, string share)
     {
@@ -192,7 +230,13 @@ internal sealed class AddFolderDialog : SimpleDialog
         var share = Path.GetFullPath(_share.Text.Trim());
         var (id, canWrite) = ShareLayout.Check(_config, share);
         if (_config.Folders.Any(f => f.FolderId == id)) throw new InvalidOperationException(T("Ce dossier est déjà relié à ce poste.", "This folder is already linked to this PC."));
-        Link = new FolderLink(share, ShareLayout.UniqueLocalName(_config, _name.Text)) { FolderId = id, Offline = _offline.Checked };
+        var services = ShareLayout.ServicesPath(_config, share);
+        Link = new FolderLink(share, ShareLayout.UniqueLocalName(_config, _name.Text))
+        {
+            FolderId = id, Offline = _offline.Checked,
+            Services = ServiceDirectory.Exists(services) && ServiceDirectory.IsPinned(services, PinStore.Default()) ? services : null,
+            Directory = ShareLayout.IdentitiesPath(_config, share),
+        };
         Program.Log($"Dossier ajouté depuis l'agent : {share} ({(canWrite ? "lecture et écriture" : "lecture seule")}).");
         return true;
     }
@@ -261,8 +305,8 @@ internal sealed class CreateFolderDialog : SimpleDialog
             _services = ShareLayout.Services(_config, Path.Combine(_parent.Text, "x"));
             if (_services is null)
             {
-                Status.Text = _personalKind.Enabled ? T("Pas de liste des services à cet emplacement : seul un dossier personnel peut être créé.", "No service list at this location: only a personal folder can be created.")
-                                                    : T("Pas de liste des services à cet emplacement, et les dossiers personnels sont interdits sur ce poste : aucun dossier ne peut être créé ici.", "No service list at this location, and personal folders are forbidden on this PC: no folder can be created here.");
+                Status.Text = _personalKind.Enabled ? T("Aucune liste des services trouvée (ni dans cet emplacement ou ses dossiers parents, ni à côté de vos dossiers Algosafe) : seul un dossier personnel peut être créé.", "No department list found (neither at this location or its parent folders, nor next to your Algosafe folders): only a personal folder can be created.")
+                                                    : T("Aucune liste des services trouvée (ni dans cet emplacement ou ses dossiers parents, ni à côté de vos dossiers Algosafe), et les dossiers personnels sont interdits sur ce poste : aucun dossier ne peut être créé ici.", "No department list found (neither at this location or its parent folders, nor next to your Algosafe folders), and personal folders are forbidden on this PC: no folder can be created here.");
                 if (_personalKind.Enabled) _personalKind.Checked = true;
                 return;
             }
@@ -308,7 +352,13 @@ internal sealed class CreateFolderDialog : SimpleDialog
         var created = FolderCreation.Create(folder, protector, identities, PinStore.Default(), _services,
             personal ? null : (string)_service.SelectedItem!, personal, ownerName: PcIdentity.Own()?.Name ?? Environment.UserName);
         PersonalCode = created.PersonalCode;
-        Link = new FolderLink(folder, ShareLayout.UniqueLocalName(_config, name)) { FolderId = created.FolderId };
+        Link = new FolderLink(folder, ShareLayout.UniqueLocalName(_config, name))
+        {
+            FolderId = created.FolderId,
+            // Retenus pour ce dossier : la liste et l'annuaire trouvés plus haut dans le partage restent les siens même si
+            // l'autre dossier qui les a fait trouver est retiré de ce poste.
+            Services = _services?.Path, Directory = identities.Directory,
+        };
         Program.Log($"Dossier créé depuis l'agent : {folder} ({(personal ? "personnel" : "service " + created.Service)}).");
         return true;
     }

@@ -317,6 +317,14 @@ internal sealed class SettingsForm : SectionForm
             return card;
         }
         var path = ShareLayout.ServicesPath(_config, share);
+        if (!ShareLayout.ServicesPathChosen(_config, share, path) && ServiceDirectory.Exists(path) && !ServiceDirectory.IsPinned(path, PinStore.Default()))
+        {
+            // Trouvée plus haut dans le partage : jamais suivie sans son empreinte (n'importe qui peut en déposer une).
+            card.Controls.Add(Theme.Label(T($"Une liste des services se trouve plus haut sur le partage ({path}) : elle n'est pas encore vérifiée sur ce poste.",
+                                            $"A department list is higher up on the share ({path}): it is not yet checked on this PC."), maxWidth: TextWidth));
+            card.Controls.Add(Theme.Row(Theme.Button(T("Vérifier son empreinte…", "Check its fingerprint…"), () => { if (ServicesFingerprintDialog.Ask(path)) Render(); }, primary: true)));
+            return card;
+        }
         ServiceDirectory? list = null;
         try { list = ServiceDirectory.Exists(path) ? ServiceDirectory.LoadPinned(path, PinStore.Default()) : null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
