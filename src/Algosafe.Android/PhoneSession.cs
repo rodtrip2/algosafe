@@ -91,6 +91,7 @@ public static class PhoneSession
         return s.Kind switch
         {
             "webdav" => new WebDavStore(new Uri(s.Address), s.User, password),
+            "smb" => await Task.Run(() => new Algosafe.Remote.Smb.SmbStore(Algosafe.Remote.Smb.SmbLocation.Parse(s.Address), s.Domain ?? "", s.User, password)),
             _ => throw new NotSupportedException($"Stockage « {s.Kind} » pas encore pris en charge sur ce téléphone."),
         };
     }

@@ -100,7 +100,8 @@ it is invited like a person, so it cannot join a folder restricted to domain acc
 
 1. **Mon identité…**: your name, then copy the **paper code** shown only once. An identity created elsewhere is
    recovered with its paper code.
-2. **Stockage…**: WebDAV address, user name and app password (as on the PC). SMB network shares come next.
+2. **Stockage…**: WebDAV (address, user name, app password, as on the PC) or a **network share**
+   (`\\server\share\folder`, account and password, over internal Wi-Fi or VPN).
 3. **Ouvrir une invitation…**: the `.algosafe-invitation` file you received and the code sent separately. Access is
    granted once the inviter's Algosafe has processed the answer.
 4. **Synchroniser**, then tap a folder and a file: it opens decrypted in the app of your choice. The plaintext copy

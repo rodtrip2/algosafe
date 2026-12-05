@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Application Android autonome (0.29.0) : identité propre sans domaine, stockage WebDAV (puis SMB), lecture des dossiers.
+  <!-- Application Android autonome (0.29.0) : identité propre sans domaine, stockage WebDAV ou SMB, lecture des dossiers.
        Hors de la solution principale : elle demande la charge de travail « maui-android » (voir .github/workflows/android.yml). -->
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework>
@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Algosafe.Core\Algosafe.Core.csproj" />
+    <ProjectReference Include="..\Algosafe.Remote.Smb\Algosafe.Remote.Smb.csproj" />
   </ItemGroup>
 
 </Project>

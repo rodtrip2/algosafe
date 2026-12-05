@@ -8,12 +8,14 @@ on:
     paths:
       - 'src/Algosafe.Android/**'
       - 'src/Algosafe.Core/**'
+      - 'src/Algosafe.Remote.Smb/**'
       - '.github/workflows/android.yml'
   push:
     branches: [main]
     paths:
       - 'src/Algosafe.Android/**'
       - 'src/Algosafe.Core/**'
+      - 'src/Algosafe.Remote.Smb/**'
 
 permissions:
   contents: read

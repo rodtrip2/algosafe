@@ -1,12 +1,15 @@
 namespace Algosafe.Mobile.Pages;
 
-/// <summary>Choix du stockage : WebDAV (kDrive, Nextcloud, ownCloud, pCloud, NAS…) ; le partage réseau SMB suivra.</summary>
+/// <summary>Choix du stockage : WebDAV (kDrive, Nextcloud, ownCloud, pCloud, NAS…) ou partage réseau SMB (réseau interne ou VPN).</summary>
 public sealed class StoragePage : ContentPage
 {
     public StoragePage()
     {
         Title = "Stockage";
         var current = PhoneSession.Settings;
+        var kind = new Picker { Title = "Type de stockage", ItemsSource = new List<string> { "WebDAV (kDrive, Nextcloud…)", "Partage réseau (SMB)" }, SelectedIndex = current?.Kind == "smb" ? 1 : 0 };
+        var domain = new Entry { Placeholder = "Domaine (facultatif)", Text = current?.Domain };
+        var help = new Label();
         var address = new Entry { Placeholder = "https://…/remote.php/dav/files/nom/Algosafe/", Keyboard = Keyboard.Url, Text = current?.Address };
         var user = new Entry { Placeholder = "Identifiant", Text = current?.User };
         var password = new Entry { Placeholder = "Mot de passe d'application", IsPassword = true };
@@ -18,9 +21,10 @@ public sealed class StoragePage : ContentPage
             save.IsEnabled = false;
             try
             {
-                var settings = new StorageSettings("webdav", (address.Text ?? "").Trim(), (user.Text ?? "").Trim());
+                var settings = new StorageSettings(kind.SelectedIndex == 1 ? "smb" : "webdav", (address.Text ?? "").Trim(), (user.Text ?? "").Trim(),
+                    kind.SelectedIndex == 1 && !string.IsNullOrWhiteSpace(domain.Text) ? domain.Text.Trim() : null);
                 if (settings.Address.Length == 0 || settings.User.Length == 0 || string.IsNullOrEmpty(password.Text))
-                    throw new ArgumentException("Adresse, identifiant et mot de passe d'application obligatoires.");
+                    throw new ArgumentException("Adresse, identifiant et mot de passe obligatoires.");
                 var store = await PhoneSession.OpenStoreAsync(settings, password.Text);
                 try { await store.ListAsync(""); }
                 finally { (store as IDisposable)?.Dispose(); }
@@ -37,6 +41,19 @@ public sealed class StoragePage : ContentPage
             }
             finally { save.IsEnabled = true; }
         };
+        void KindChanged()
+        {
+            bool smb = kind.SelectedIndex == 1;
+            domain.IsVisible = smb;
+            address.Placeholder = smb ? @"\\serveur\partage\dossier" : "https://…/remote.php/dav/files/nom/Algosafe/";
+            address.Keyboard = smb ? Keyboard.Default : Keyboard.Url;
+            password.Placeholder = smb ? "Mot de passe du compte" : "Mot de passe d'application";
+            help.Text = smb
+                ? "Partage réseau Windows qui contient les dossiers Algosafe, joignable en Wi-Fi interne ou par VPN. Compte du domaine (ou du serveur) et son mot de passe ; les fichiers restent chiffrés."
+                : "Adresse WebDAV du dossier qui contient les dossiers Algosafe. Créez un mot de passe d'application chez le fournisseur : n'utilisez pas celui de votre compte. Le fournisseur ne voit que des fichiers chiffrés.";
+        }
+        kind.SelectedIndexChanged += (_, _) => KindChanged();
+        KindChanged();
         Content = new ScrollView
         {
             Content = new VerticalStackLayout
@@ -44,9 +61,7 @@ public sealed class StoragePage : ContentPage
                 Padding = 16, Spacing = 10,
                 Children =
                 {
-                    new Label { Text = "Adresse WebDAV du dossier qui contient les dossiers Algosafe." },
-                    address, user, password,
-                    new Label { Text = "Créez un mot de passe d'application chez le fournisseur : n'utilisez pas celui de votre compte. Le fournisseur ne voit que des fichiers chiffrés.", TextColor = Colors.Gray },
+                    kind, help, address, domain, user, password,
                     save, status,
                 },
             },

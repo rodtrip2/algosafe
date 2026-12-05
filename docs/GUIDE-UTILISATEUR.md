@@ -100,8 +100,8 @@ domaine : il est invité comme une personne, et n'entre donc pas dans un dossier
 
 1. **Mon identité…** : votre nom, puis recopiez le **code papier** affiché une seule fois. Une identité déjà créée
    ailleurs se retrouve avec son code papier.
-2. **Stockage…** : adresse WebDAV, identifiant et mot de passe d'application (comme sur PC). Le partage réseau SMB
-   arrive ensuite.
+2. **Stockage…** : WebDAV (adresse, identifiant, mot de passe d'application, comme sur PC) ou **partage réseau**
+   (`\\serveur\partage\dossier`, compte et mot de passe, en Wi-Fi interne ou par VPN).
 3. **Ouvrir une invitation…** : le fichier `.algosafe-invitation` reçu et le code transmis à part. L'accès est donné
    quand l'Algosafe de la personne qui invite a traité la réponse.
 4. **Synchroniser**, puis touchez un dossier et un fichier : il s'ouvre déchiffré dans l'application de votre choix.
