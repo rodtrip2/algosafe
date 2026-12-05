@@ -147,6 +147,20 @@ public sealed class IdentityStore(string directory)
         return (Create(protector), false);
     }
 
+    /// <summary>
+    /// Réinitialisation complète demandée par la personne (0.21.0) : efface SA fiche de cet annuaire et les copies que ce poste
+    /// en garde. Sans retour : les rôles et dossiers signés avec cette clé ne peuvent plus l'être par elle. Renvoie vrai si
+    /// une fiche a été effacée.
+    /// </summary>
+    public bool DeleteOwn(string sid)
+    {
+        var path = PathFor(sid);
+        bool deleted = File.Exists(path);
+        if (deleted) File.Delete(path);
+        OwnGuard?.Forget(sid);
+        return deleted;
+    }
+
     /// <summary>Ouvre la clé de signature du compte courant.</summary>
     public SigningKey OpenOwn(IMemberKeyProtector protector)
     {
@@ -218,6 +232,12 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException or ArgumentException) { }
         }
         return list.OrderByDescending(x => x.Item3).Select(x => (x.Item1, x.Item2)).ToList();
+    }
+
+    /// <summary>Oublie la clé mémorisée de ce compte et les copies de ses fiches (réinitialisation complète).</summary>
+    public void Forget(string sid)
+    {
+        foreach (var f in pins.Find("identite-" + sid + "-*")) File.Delete(f);
     }
 
     /// <summary>Vérifie la fiche du compte courant avant d'en ouvrir la clé.</summary>

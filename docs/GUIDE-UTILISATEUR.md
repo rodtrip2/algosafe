@@ -330,7 +330,12 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   au lieu de vous créer une nouvelle clé : vous gardez vos rôles. De même pour les réglages du parc : le poste retient
   les derniers suivis, et « Devenir installateur du parc… » propose d'abord de remettre ceux dont vous étiez installateur
   (même empreinte) plutôt que d'en créer d'autres.
-
+- **Repartir de zéro** (0.21.0) : « Réglages… » > « Organisation » > « Réinitialiser les réglages… ». Le poste oublie la
+  liste des services, les réglages du parc et leurs empreintes (mémoire rangée dans un dossier daté, pas effacée) ; les
+  dossiers chiffrés restent reliés. Au choix : mettre de côté la liste du partage (responsable des services) et les
+  réglages du parc (installateur) — renommés « …mis-de-cote-date », tous les postes les perdent ; et effacer votre clé de
+  signature, **sans retour** (une nouvelle est créée ; un autre administrateur devra vous rajouter aux dossiers que vous
+  administriez). Confirmation : taper REINITIALISER. L'agent redémarre ensuite.
 ## 3. Cadres : utiliser une clé de récupération
 
 Une clé de récupération sert quand plus personne ne peut ouvrir un dossier : membre absent longtemps, compte

@@ -14,6 +14,8 @@ internal sealed class SettingsActions
     public Action BackupNow { get; init; } = () => { };
     /// <summary>Ouvre « Services et responsables… » (création de la liste des services, rôles, membres).</summary>
     public Action Services { get; init; } = () => { };
+    /// <summary>« Réinitialiser les réglages… » ; vrai si la réinitialisation a eu lieu (la fenêtre se ferme, l'agent redémarre).</summary>
+    public Func<IWin32Window, bool> Reset { get; init; } = _ => false;
     /// <summary>Dossiers reliés : chemin local et dossier du partage.</summary>
     public Func<IReadOnlyList<(string Local, string Share)>> Folders { get; init; } = () => [];
     /// <summary>Identité de ce poste (sauvegardes des dossiers personnels), null si aucun dossier n'est relié.</summary>
@@ -300,6 +302,12 @@ internal sealed class SettingsForm : SectionForm
         return Stack(
             ServicesCard(),
             FleetCard(),
+            Theme.Card(T("Repartir de zéro", "Start from scratch"), CardWidth,
+                Note(T("Oublie sur ce poste la liste des services, les réglages du parc et leurs empreintes ; au choix, met de côté ceux du partage et efface votre clé de signature. " +
+                       "Les dossiers chiffrés restent reliés.",
+                       "Forgets on this PC the department list, the fleet settings and their fingerprints; optionally, sets aside the share's ones and erases your signing key. " +
+                       "Encrypted folders stay linked.")),
+                Theme.Row(Theme.Button(T("Réinitialiser les réglages…", "Reset the settings…"), () => { if (_actions.Reset(this)) Close(); }, danger: true))),
             Theme.Card(T("Personnes sans domaine", "People without a domain"), CardWidth, offDomain,
                 Note(T("Pour les postes et les personnes hors d'un domaine Active Directory (particuliers, associations, petites structures).",
                        "For PCs and people outside an Active Directory domain (individuals, associations, small organisations)."))));

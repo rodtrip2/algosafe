@@ -317,7 +317,12 @@ department's manager and members, and their own role.
   directory is gone, your agent puts your record back (PC copy) instead of creating a new key: you keep your roles.
   Likewise for the fleet settings: the PC remembers the last ones followed, and "Become the fleet installer…" first
   offers to put back those you were an installer of (same fingerprint) rather than create new ones.
-
+- **Start from scratch** (0.21.0): "Settings…" > "Organisation" > "Reset the settings…". The PC forgets the department
+  list, the fleet settings and their fingerprints (memory stored in a dated folder, not erased); encrypted folders stay
+  linked. Optionally: set aside the share's list (departments manager) and fleet settings (installer), renamed
+  "…mis-de-cote-date", so every PC loses them; and erase your signing key, **with no way back** (a new one is created;
+  another administrator will have to add you again to the folders you administered). Confirmation: type REINITIALISER.
+  The agent then restarts.
 ## 3. Managers: using a recovery key
 
 A recovery key is for when nobody can open a folder any more: a member away for a long time, an account
