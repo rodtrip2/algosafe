@@ -15,7 +15,8 @@ de chaque organisation et récupérable par les responsables des deux côtés, s
 
 ## Application iPhone
 
-L'application téléphone est développée d'abord pour Android (.NET MAUI, lecture et écriture). La version iPhone est mise
+L'application téléphone est développée d'abord pour Android (.NET MAUI, autonome : identité propre, WebDAV puis SMB,
+lecture puis écriture). La version iPhone est mise
 de côté à cause du coût du compte Apple Developer (99 $ par an) ; le même code MAUI pourra la produire plus tard.
 
 ## Accès direct à Google Drive, OneDrive et Proton Drive
@@ -30,3 +31,9 @@ pas d'API publique : il reste accessible seulement par son application. Ces API 
 
 En 0.27.0, un stockage WebDAV utilisé sans application est recopié en entier (fichiers chiffrés) sur l'appareil. Plus
 tard : ne recopier que les dossiers dont on est membre, et télécharger les fichiers à l'ouverture.
+
+## Application Android : diffusion
+
+En 0.29.0, l'APK d'essai produit par la CI est signé avec une clé de débogage (installation à la main). Pour une
+diffusion (Play Store, F-Droid ou téléchargement direct), une clé de signature Android de l'éditeur sera nécessaire,
+gardée hors de la CI comme la clé de publication.

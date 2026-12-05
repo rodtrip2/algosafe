@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Pas de sauvegarde Android des données de l'application : la clé du téléphone ne doit pas partir chez Google. -->
+  <application android:allowBackup="false" android:fullBackupContent="false" android:supportsRtl="true" android:label="Algosafe" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

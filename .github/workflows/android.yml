@@ -1,0 +1,41 @@
+name: Android
+
+# Application Android autonome : compilée à chaque demande de fusion qui la touche, APK d'essai joint à l'exécution.
+# L'APK d'essai est signé avec une clé de débogage générée par le SDK : pour l'installer à la main seulement.
+# La signature de diffusion reste chez l'éditeur (jamais dans la CI).
+on:
+  pull_request:
+    paths:
+      - 'src/Algosafe.Android/**'
+      - 'src/Algosafe.Core/**'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/Algosafe.Android/**'
+      - 'src/Algosafe.Core/**'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Charge de travail MAUI Android
+        run: dotnet workload install maui-android
+      - name: Dépendances Android (SDK, plateforme)
+        run: dotnet build src/Algosafe.Android -t:InstallAndroidDependencies -f net10.0-android -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSDKLicenses=True
+      - name: APK d'essai
+        run: dotnet publish src/Algosafe.Android -f net10.0-android -c Release -p:AndroidSdkDirectory="$ANDROID_HOME" -o publish-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: algosafe-android-essai
+          path: publish-android/*.apk
+          if-no-files-found: error

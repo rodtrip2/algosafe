@@ -93,6 +93,19 @@ names; to share, give access to the folder at the provider, then add or invite t
   meanwhile with the lost key are re-encrypted. Only a lost ownership transfer must be redone by the owner (the notice
   says so).
 
+### Android phone, without a computer
+
+The Android app (preview, 0.29.0) gives access to folders without a PC. The phone has **its own** no-domain identity:
+it is invited like a person, so it cannot join a folder restricted to domain accounts.
+
+1. **Mon identité…**: your name, then copy the **paper code** shown only once. An identity created elsewhere is
+   recovered with its paper code.
+2. **Stockage…**: WebDAV address, user name and app password (as on the PC). SMB network shares come next.
+3. **Ouvrir une invitation…**: the `.algosafe-invitation` file you received and the code sent separately. Access is
+   granted once the inviter's Algosafe has processed the answer.
+4. **Synchroniser**, then tap a folder and a file: it opens decrypted in the app of your choice. The plaintext copy
+   stays inside the app and is erased an hour later. Writing from the phone comes next.
+
 ### Adding a folder from File Explorer
 
 Right-click a folder on the share (or the empty space of an open folder), then "Add to Algosafe…". On Windows 11, the

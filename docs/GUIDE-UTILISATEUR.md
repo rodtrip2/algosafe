@@ -93,6 +93,20 @@ fournisseur puis ajoutez ou invitez la personne dans Algosafe.
   restrictif l'emporte. Les fichiers chiffrés entre-temps avec la clé perdue sont rechiffrés. Seule une transmission
   de propriété perdue est à refaire par le propriétaire (l'avis le dit).
 
+### Téléphone Android, sans ordinateur
+
+L'application Android (essai, 0.29.0) donne accès aux dossiers sans PC. Le téléphone a **sa propre identité** sans
+domaine : il est invité comme une personne, et n'entre donc pas dans un dossier réservé aux comptes du domaine.
+
+1. **Mon identité…** : votre nom, puis recopiez le **code papier** affiché une seule fois. Une identité déjà créée
+   ailleurs se retrouve avec son code papier.
+2. **Stockage…** : adresse WebDAV, identifiant et mot de passe d'application (comme sur PC). Le partage réseau SMB
+   arrive ensuite.
+3. **Ouvrir une invitation…** : le fichier `.algosafe-invitation` reçu et le code transmis à part. L'accès est donné
+   quand l'Algosafe de la personne qui invite a traité la réponse.
+4. **Synchroniser**, puis touchez un dossier et un fichier : il s'ouvre déchiffré dans l'application de votre choix.
+   La copie en clair reste dans l'application et est effacée une heure après. L'écriture depuis le téléphone suivra.
+
 ### Ajouter un dossier depuis l'Explorateur
 
 Clic droit sur un dossier du partage (ou dans le vide d'un dossier ouvert), puis « Ajouter à Algosafe… ». Sous
