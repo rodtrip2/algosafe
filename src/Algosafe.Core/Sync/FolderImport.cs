@@ -1,4 +1,5 @@
 using Algosafe.Core.Keys;
+using Algosafe.Core.Text;
 using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
@@ -41,6 +42,7 @@ public static class FolderImport
             {
                 var name = Path.GetFileName(f);
                 if (IsShellNoise(name)) continue;
+                if (dir == folder && Files.ShareView.IsNotice(name)) continue; // avis d'un ancien chiffrement : remplacé, pas chiffré
                 // Au premier niveau, un « .sec » serait pris pour un fichier déjà chiffré et resterait en clair.
                 if (dir == folder && (name.Equals(SecureFolder.DirectoryMetaFile, StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, f));
@@ -50,6 +52,8 @@ public static class FolderImport
             foreach (var d in Directory.EnumerateDirectories(dir))
             {
                 var name = Path.GetFileName(d);
+                // Reste d'un retrait du chiffrement (journal et marque) : effacé quand le dossier redevient un dossier Algosafe.
+                if (dir == folder && name.Equals(FolderDecryption.ArchiveDirectory, StringComparison.OrdinalIgnoreCase)) continue;
                 // Au premier niveau, ces noms sont ceux du format : ils seraient pris pour des sous-dossiers chiffrés ou des métadonnées.
                 if (dir == folder && (Guid.TryParse(name, out _) || name.Equals(FolderJournal.MetaDirectory, StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, d));
@@ -84,20 +88,25 @@ public static class FolderImport
     /// pendant l'opération ou au nom impossible reste en clair et figure dans <see cref="Result.Failed"/> ; on peut relancer.
     /// Un arrêt demandé par <paramref name="cancel"/> prend effet entre deux fichiers.
     /// </summary>
-    public static Result Run(SecureFolder folder, IProgress<(int Done, int Total, string Path)>? progress = null, CancellationToken cancel = default)
+    /// <param name="progress">
+    /// Avancement en octets (pondérés par les trois passages sur chaque fichier), signalé aussi pendant un gros fichier :
+    /// la barre ne reste pas figée et le temps restant peut être estimé.
+    /// </param>
+    public static Result Run(SecureFolder folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         var plain = folder.FindPlainFiles();
         var failed = new List<(string, string)>();
         int done = 0;
         long bytes = 0;
+        var counter = new ProgressCounter(progress, plain.Sum(Weight), plain.Count);
         for (int i = 0; i < plain.Count; i++)
         {
             var p = plain[i];
-            progress?.Report((i, plain.Count, p.LogicalPath));
+            counter.Begin(i, p.LogicalPath, p.Length, Weight(p));
             if (cancel.IsCancellationRequested) break; // arrêt entre deux fichiers : le reste attend un prochain passage
             try
             {
-                folder.EncryptPlainFile(p);
+                folder.EncryptPlainFile(p, counter.Add);
                 done++;
                 bytes += p.Length;
             }
@@ -105,10 +114,20 @@ public static class FolderImport
             {
                 failed.Add((p.LogicalPath, ex.Message));
             }
+            counter.End();
         }
-        progress?.Report((done + failed.Count, plain.Count, ""));
+        if (!cancel.IsCancellationRequested) counter.Finish(plain.Count);
         return new Result(done, bytes, failed, plain.Count - done - failed.Count);
     }
+
+    /// <summary>
+    /// Poids d'un fichier dans la barre : ses trois passages, plus un forfait pour ce qui ne dépend pas de sa taille
+    /// (ouverture sur le partage, journal, effacement), qui domine pour les petits fichiers.
+    /// </summary>
+    private static long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + PerFileCost;
+
+    /// <summary>Coût fixe d'un fichier, compté comme 256 Ko de contenu.</summary>
+    internal const long PerFileCost = 256 * 1024;
 
     private static bool IsShellNoise(string name) =>
         name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) || name.Equals("thumbs.db", StringComparison.OrdinalIgnoreCase) || name.Equals(".ds_store", StringComparison.OrdinalIgnoreCase);

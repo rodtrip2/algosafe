@@ -175,23 +175,27 @@ internal sealed class RestoreBackupDialog : SimpleDialog
         var dest = _dest.Text.Trim();
         if (dest.Length == 0 || !Path.IsPathFullyQualified(dest)) throw new ArgumentException(T("Choisissez où mettre les dossiers restaurés.", "Choose where to put the restored folders."));
         Restored.Clear(); Failed.Clear();
-        UseWaitCursor = true;
-        try
+        var code = _code.Text;
+        var until = Until;
+        // Sur un fil à part, avec une barre de progression : la fenêtre restait figée pendant toute la restauration.
+        WorkProgressForm.Run(this, T("Restauration depuis une sauvegarde", "Restoring from a backup"), null, f =>
         {
-            foreach (var id in chosen)
+            for (int index = 0; index < chosen.Count; index++)
             {
-                var latest = BackupStore.Latest(disks, id, Until);
+                var id = chosen[index];
+                var latest = BackupStore.Latest(disks, id, until);
                 if (latest is null) continue;
                 var (disk, snap) = latest.Value;
                 var name = NameOf(id, false);
+                f.Display.Step(T($"Restauration de « {name} » ({index + 1} sur {chosen.Count})…", $"Restoring \"{name}\" ({index + 1} of {chosen.Count})…"));
                 var target = Path.Combine(dest, Safe(name));
                 for (int i = 2; Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any(); i++) target = Path.Combine(dest, Safe($"{name} ({i})"));
-                RSA? code = null;
+                RSA? personal = null;
                 try
                 {
-                    if (snap.Personal && _code.Text.Trim().Length > 0)
-                        code = RecoveryKeys.Open(RecoveryKeyFiles.ReadPrivate(BackupStore.PersonalPrivateCopy(disk, id)), _code.Text);
-                    int n = BackupStore.Restore(disk, snap, target, snap.Personal && code is null ? _protector() : null, code);
+                    if (snap.Personal && code.Trim().Length > 0)
+                        personal = RecoveryKeys.Open(RecoveryKeyFiles.ReadPrivate(BackupStore.PersonalPrivateCopy(disk, id)), code);
+                    int n = BackupStore.Restore(disk, snap, target, snap.Personal && personal is null ? _protector() : null, personal, f.Display);
                     Restored.Add(T($"{name} : {n} fichier(s), instantané du {snap.Taken.ToLocalTime():dd/MM/yyyy HH:mm}", $"{name}: {n} file(s), snapshot of {snap.Taken.ToLocalTime():yyyy-MM-dd HH:mm}"));
                     Program.Log($"[Restauration] {id} : {n} fichier(s) depuis {disk} (instantané du {snap.Taken:u}) dans {target}.");
                 }
@@ -200,10 +204,10 @@ internal sealed class RestoreBackupDialog : SimpleDialog
                     Failed.Add($"{name} : {ex.Message}");
                     Program.Log($"[Restauration] {id} : {ex}");
                 }
-                finally { code?.Dispose(); }
+                finally { personal?.Dispose(); }
             }
-        }
-        finally { UseWaitCursor = false; }
+            return true;
+        });
         if (Restored.Count == 0) throw new InvalidOperationException(string.Join("\n", Failed.DefaultIfEmpty(T("Rien n'a été restauré.", "Nothing was restored."))));
         Destination = dest;
         return true;

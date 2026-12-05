@@ -24,7 +24,10 @@ internal static class Installer
     public static bool IsInstalledCopy =>
         string.Equals(Path.GetFullPath(Environment.ProcessPath ?? ""), Path.GetFullPath(InstalledAgent), StringComparison.OrdinalIgnoreCase);
 
-    public static int Install(bool force, Action<string> say, string? services = null, string? fingerprint = null, bool desktopShortcut = false)
+    /// <param name="progress">Avancement de la copie du programme (octets), pour la fenêtre de l'assistant.</param>
+    /// <param name="step">Étape en cours (« Copie du programme… »), pour la même fenêtre.</param>
+    public static int Install(bool force, Action<string> say, string? services = null, string? fingerprint = null, bool desktopShortcut = false,
+                              IProgress<Core.Text.WorkProgress>? progress = null, Action<string>? step = null)
     {
         if (services is not null)
         {
@@ -43,10 +46,18 @@ internal static class Installer
             return 1;
         }
 
+        step?.Invoke(T("Arrêt de l'agent déjà lancé…", "Stopping the running agent…"));
         StopOtherAgents(say);
         Directory.CreateDirectory(InstallDir);
+        // Copie par blocs avec avancement : l'agent autonome fait plus de 100 Mo, long depuis une clé USB ou un partage.
+        var sizes = new[] { AgentExe, CliExe }.Select(n => n == AgentExe ? Environment.ProcessPath! : Path.Combine(source, n))
+            .Select(f => File.Exists(f) ? new FileInfo(f).Length : 0).ToArray();
+        var counter = new Core.Text.ProgressCounter(progress, sizes.Sum(), items: 0);
+        step?.Invoke(T("Copie du programme sur ce PC…", "Copying the program to this PC…"));
+        int index = -1;
         foreach (var name in new[] { AgentExe, CliExe })
         {
+            index++;
             // L'agent copié est le programme en cours, quel que soit son nom : un navigateur nomme le second téléchargement
             // « algosafe-agent (1).exe », et le « algosafe-agent.exe » voisin peut être une ancienne version.
             var from = name == AgentExe ? Environment.ProcessPath! : Path.Combine(source, name);
@@ -59,13 +70,17 @@ internal static class Installer
             if (name != AgentExe && FileVersion(from) is { } other && other != incoming)
             {
                 say(T($"{name} à côté de l'agent est en version {other}, pas {incoming} : non installé.", $"{name} next to the agent is version {other}, not {incoming}: not installed."));
+                counter.Grow(-sizes[index]);
                 continue;
             }
             var to = Path.Combine(InstallDir, name);
-            File.Copy(from, to, overwrite: true);
+            counter.Begin(0, name, sizes[index], sizes[index]);
+            Core.Text.ProgressCopy.CopyFile(from, to, counter.Add);
+            counter.End();
             Unblock(to);
             say(T($"Copié : {to}", $"Copied: {to}"));
         }
+        step?.Invoke(T("Démarrage automatique, raccourcis et menu de l'Explorateur…", "Automatic start, shortcuts and Explorer menu…"));
         Startup.ApplyAutoStart(InstalledAgent);
         say(Startup.AutoStartEnabled ? T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on.")
             : T("Lancement automatique à l'ouverture de session : désactivé.", "Automatic start at sign-in: off."));

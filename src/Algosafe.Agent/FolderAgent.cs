@@ -113,6 +113,13 @@ internal sealed class FolderAgent : IDisposable
     private readonly object _mirrorLock = new();
 
     public string LocalPath { get; }
+
+    /// <summary>
+    /// Dossier à ouvrir dans l'Explorateur : le dossier créé sur le partage lui-même quand il est transparent (il montre
+    /// alors les fichiers en clair), sinon la copie locale. Partage injoignable : la copie locale, sans attendre le réseau.
+    /// </summary>
+    public string ExplorerPath => ShareRedirect.Enabled && (IsOpen || LastSync is null) && ShareRedirect.IsApplied(_link.SharePath) ? _link.SharePath : LocalPath;
+
     public string Name => _link.LocalName;
     public DateTimeOffset? LastSync { get; private set; }
     /// <summary>État « à jour » (comparé par le diagnostic).</summary>
@@ -228,12 +235,12 @@ internal sealed class FolderAgent : IDisposable
     public string MySid => _protector.CurrentUserSid;
 
     /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
-    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false)
+    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false, IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion);
         var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
         var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
-        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force);
+        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force, progress: progress);
         try { Algosafe.Core.Backup.BackupStore.WriteMarker(_link.SharePath, MySid); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Trace de sauvegarde non écrite : " + ex.Message); }
         return result;
@@ -340,12 +347,12 @@ internal sealed class FolderAgent : IDisposable
     /// Vérifie toutes les signatures du dossier (fichiers, versions, corbeille, journal d'activité) sans rien modifier.
     /// Lit tout le contenu chiffré : à lancer hors du fil de l'interface. Null si le partage est injoignable.
     /// </summary>
-    public SecureFolder.VerifyReport? Verify()
+    public SecureFolder.VerifyReport? Verify(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         SecureFolder? folder;
         lock (_syncLock) folder = _folder;
         if (folder is null) return null;
-        var r = folder.Verify();
+        var r = folder.Verify(work: progress);
         _log($"Vérification complète : {r.Files} fichier(s), {r.Versions} version(s), {r.TrashFiles} en corbeille, {r.ActivityEntries} événement(s) ; {r.Problems.Count} problème(s).");
         foreach (var p in r.Problems) _log("  problème : " + p);
         return r;
@@ -505,18 +512,24 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
-    public int EncryptPlainFiles()
+    public int EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         lock (_syncLock)
         {
             if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
             int n = 0;
-            foreach (var p in _folder.FindPlainFiles())
+            var plain = _folder.FindPlainFiles();
+            long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
+            var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
+            foreach (var p in plain)
             {
-                _folder.EncryptPlainFile(p);
+                counter.Begin(n, p.LogicalPath, p.Length, Weight(p));
+                _folder.EncryptPlainFile(p, counter.Add);
+                counter.End();
                 _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
                 n++;
             }
+            counter.Finish(plain.Count);
             _lastPlainCheck = DateTimeOffset.MinValue;
             PlainFiles = [];
             Run();
@@ -1027,6 +1040,8 @@ internal sealed class FolderAgent : IDisposable
     {
         try
         {
+            if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
+            if (CheckDecryption()) return;
             if (_engine is null)
             {
                 OpenFolder();
@@ -1042,6 +1057,7 @@ internal sealed class FolderAgent : IDisposable
             WarnOwnExpiry();
             ApplyAcl();
             WatchShareShortcut();
+            TidyShareView();
             var actions = _engine!.Reconcile();
             _engine.SaveState(_statePath);
             RememberCurrentVersions();
@@ -1169,6 +1185,21 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    private DateTimeOffset _lastTidy = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Toutes les 10 minutes : le dossier du partage ne montre que les fichiers (éléments techniques cachés) et l'avis
+    /// « Fichiers chiffrés par Algosafe » (voir <see cref="Algosafe.Core.Files.ShareView"/>). Les dossiers créés avant la 0.19.0 sont mis en
+    /// ordre au premier passage.
+    /// </summary>
+    private void TidyShareView()
+    {
+        if (DateTimeOffset.UtcNow - _lastTidy < TimeSpan.FromMinutes(10)) return;
+        _lastTidy = DateTimeOffset.UtcNow;
+        if (Algosafe.Core.Files.ShareView.Tidy(_link.SharePath, English) is > 0 and var n)
+            _log($"Dossier du partage mis en ordre ({n} élément(s) : avis, éléments techniques cachés).");
+    }
+
     private readonly HashSet<string> _shortcutWarned = [];
 
     /// <summary>desktop.ini et target.lnk du dossier du partage (dossier transparent) : altérés, remis ou signalés.</summary>
@@ -1207,6 +1238,97 @@ internal sealed class FolderAgent : IDisposable
             + (kept > 0 ? $" {kept} fichier(s) modifié(s) ou ouvert(s) restent dans le dossier : enregistrez-les ailleurs si besoin, ils ne seront plus synchronisés." : ""),
             $"{why} The copies of \"{Name}\" on this PC have been erased."
             + (kept > 0 ? $" {kept} modified or open file(s) remain in the folder: save them elsewhere if needed, they will no longer be synchronised." : "")));
+    }
+
+    // ---------- Retrait du chiffrement ----------
+
+    /// <summary>Retrait du chiffrement lancé depuis ce poste : aucune synchronisation pendant l'opération.</summary>
+    private volatile bool _removingHere;
+    private bool _decryptedSeen;
+
+    /// <summary>Marque de retrait du chiffrement trouvée sur le partage (null : aucune).</summary>
+    public DecryptionMark? Decryption { get; private set; }
+
+    /// <summary>Le chiffrement du dossier a été retiré par un administrateur : l'application détache le dossier de ce poste.</summary>
+    public event Action<FolderAgent, DecryptionMark>? Decrypted;
+
+    /// <summary>Fichiers modifiés ou ouverts restés dans le dossier local (après l'effacement des copies inchangées).</summary>
+    public int KeptLocalFiles { get { try { return _view.Enumerate().Count(f => f.IsHydrated); } catch (IOException) { return 0; } } }
+
+    /// <summary>
+    /// Une marque signée par un administrateur dit que le chiffrement est retiré ou en cours de retrait : on ne synchronise
+    /// plus (les fichiers chiffrés disparaissent du partage, ce n'est pas une suppression). Une fois fini, les copies
+    /// inchangées du poste sont effacées et l'application détache le dossier.
+    /// </summary>
+    private bool CheckDecryption()
+    {
+        if (_link.FolderId is not { } id) return false;
+        DecryptionMark? mark;
+        try
+        {
+            if (_services is null) { try { LoadServices(); } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { } }
+            mark = FolderDecryption.Check(_link.SharePath, PinStore.Default(), id, ServiceVersion);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        Decryption = mark;
+        if (mark is null) return false;
+        HasProblem = false;
+        if (!mark.Finished)
+        {
+            LastStatus = mark.Sid == MySid
+                ? T("retrait du chiffrement interrompu : à reprendre (menu du dossier)", "encryption removal interrupted: resume it (folder menu)")
+                : T($"retrait du chiffrement en cours par {Who(mark.Sid)}", $"encryption being removed by {Who(mark.Sid)}");
+            return true;
+        }
+        LastStatus = T("chiffrement retiré", "encryption removed");
+        if (_decryptedSeen) return true;
+        _decryptedSeen = true;
+        _log($"Chiffrement du dossier retiré par {Who(mark.Sid)} le {mark.At.LocalDateTime:dd/MM/yyyy HH:mm} : le dossier va être détaché de ce poste.");
+        DropIndex();
+        CloseMirror();
+        try { EncryptedMirror.Delete(MirrorPath); } catch (IOException ex) { _log("Copie chiffrée non effacée : " + ex.Message); }
+        var actions = SyncEngine.PurgeOfflineCopies(_view, _state, TimeSpan.Zero, DateTimeOffset.UtcNow, "chiffrement retiré");
+        foreach (var a in actions) _log(Line(a));
+        if (actions.Count > 0) { try { _state.Save(_statePath); } catch (IOException) { } }
+        Decrypted?.Invoke(this, mark);
+        return true;
+    }
+
+    /// <summary>Inventaire avant le retrait du chiffrement (refus éventuels, nombre de fichiers, versions, corbeille).</summary>
+    public FolderDecryption.Survey InspectRemoval()
+    {
+        var folder = _folder ?? throw new InvalidOperationException(T("Le dossier n'est pas ouvert (partage injoignable ?).", "The folder is not open (share unreachable?)."));
+        return FolderDecryption.Inspect(folder);
+    }
+
+    /// <summary>
+    /// Retire le chiffrement du dossier, sur place (administrateurs seulement). Les dernières modifications de ce poste sont
+    /// d'abord envoyées ; ensuite plus rien n'est synchronisé. On peut arrêter et reprendre.
+    /// </summary>
+    public FolderDecryption.Result RemoveEncryption(IProgress<Algosafe.Core.Text.WorkProgress>? progress, CancellationToken cancel)
+    {
+        SecureFolder folder;
+        lock (_syncLock)
+        {
+            if (Decryption is not { Finished: false }) Run(); // dernières modifications de ce poste envoyées
+            if (_folder is null) OpenFolder(); // reprise : le passage s'arrête à la marque, sans rouvrir le dossier
+            folder = _folder ?? throw new InvalidOperationException(T("Le dossier n'est pas ouvert (partage injoignable ?).", "The folder is not open (share unreachable?)."));
+            _removingHere = true;
+        }
+        try
+        {
+            _log("Retrait du chiffrement : début.");
+            var result = FolderDecryption.Run(folder, progress, cancel);
+            _log($"Retrait du chiffrement : {result.Decrypted} fichier(s) déchiffré(s), {result.Failed.Count} refusé(s), {result.NotDone} pas encore fait(s)"
+                 + (result.Finished ? " ; terminé." : " ; à reprendre."));
+            foreach (var (path, reason) in result.Failed) _log($"Resté chiffré : {Names.Of(path)} ({reason})");
+            return result;
+        }
+        finally
+        {
+            _removingHere = false;
+            SyncNow(); // marque relue : « à reprendre », ou chiffrement retiré (dossier détaché)
+        }
     }
 
     private DateOnly _expiryWarned;
