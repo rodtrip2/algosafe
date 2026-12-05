@@ -732,9 +732,88 @@ internal sealed partial class TrayApp : IDisposable
             Services = ShowServices,
             Folders = () => Agents().Select(a => (a.LocalPath, a.Link.SharePath)).ToList(),
             Protector = () => Agents().FirstOrDefault()?.Protector,
+            Reset = ResetSettings,
         }, section);
         form.ShowDialog();
+        if (_restartAfterReset)
+        {
+            UpdateService.Restart(); // l'agent repart de zéro : listes, parc et identité relus
+            Dispose();
+            Application.Exit();
+            return;
+        }
         Refresh();
+    }
+
+    private bool _restartAfterReset;
+
+    /// <summary>
+    /// « Réinitialiser les réglages… » (0.21.0) : ce poste oublie liste des services, parc et empreintes ; au choix, la liste et
+    /// le parc du partage sont mis de côté (par leur responsable / installateur) et la clé de signature de la personne est effacée.
+    /// </summary>
+    private bool ResetSettings(IWin32Window owner)
+    {
+        var store = Algosafe.Agent.FleetService.Identities(_config);
+        string sid = Algosafe.Agent.FleetService.CurrentSid(_config);
+        var first = _agents.FirstOrDefault();
+        var listPath = first is not null ? ShareLayout.ServicesPath(_config, first.Link.SharePath) : ShareLayout.RememberedServices(_config);
+        bool canList = false;
+        try
+        {
+            if (listPath is not null && Algosafe.Core.Services.ServiceDirectory.Exists(listPath))
+                canList = Algosafe.Core.Services.ServiceDirectory.IsPinned(listPath, PinStore.Default())
+                          && Algosafe.Core.Services.ServiceDirectory.LoadPinned(listPath, PinStore.Default()).Current.PoleSid == sid;
+            else listPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Réinitialisation] " + ex.Message); }
+        Algosafe.Core.Fleet.FleetDirectory? fleet = null;
+        try { fleet = Algosafe.Agent.FleetService.Load(_config); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Réinitialisation] " + ex.Message); }
+
+        using var dlg = new ResetDialog(listPath, canList, fleet?.Path, fleet?.Current.Installer(sid) is not null, _config.Folders.Count);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return false;
+        var now = DateTime.Now;
+        var done = new List<string>();
+        try
+        {
+            if (dlg.SetAsideList && Algosafe.Core.Services.OrganisationReset.SetAside(listPath!, now) is { } l)
+                done.Add(T($"Liste des services mise de côté : {l}", $"Department list set aside: {l}"));
+            if (dlg.SetAsideFleet && Algosafe.Core.Services.OrganisationReset.SetAside(fleet!.Path, now) is { } f)
+                done.Add(T($"Réglages du parc mis de côté : {f}", $"Fleet settings set aside: {f}"));
+            _config.Services = null;
+            _config.LastServices = null;
+            _config.Fleet = null;
+            _config.LastFleet = null;
+            foreach (var link in _config.Folders) link.Services = null;
+            SaveConfig();
+            Algosafe.Core.Fleet.FleetCache.Write(Algosafe.Core.Fleet.FleetSettings.None);
+            if (Algosafe.Core.Services.OrganisationReset.ArchivePins(PinStore.Default(), now) is { } archive)
+                done.Add(T($"Mémoire de ce poste rangée dans {archive}", $"This PC's memory stored in {archive}"));
+            if (dlg.EraseKey)
+            {
+                if (PcIdentity.HasOffDomainIdentity)
+                {
+                    File.Delete(PcIdentity.DefaultFile);
+                    PcIdentity.Forget();
+                }
+                bool erased = store?.DeleteOwn(sid) == true;
+                new OwnIdentityGuard(PinStore.Default()).Forget(sid);
+                done.Add(erased ? T("Votre clé de signature est effacée : une nouvelle sera créée.", "Your signing key is erased: a new one will be created.")
+                                : T("Copies de votre clé effacées sur ce poste (aucune fiche trouvée dans l'annuaire).", "Copies of your key erased on this PC (no record found in the directory)."));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _log("[Réinitialisation] " + ex);
+            MessageBox.Show(owner, T("Réinitialisation interrompue : ", "Reset interrupted: ") + ex.Message + (done.Count > 0 ? "\n\n" + T("Déjà fait :\n", "Already done:\n") + string.Join("\n", done) : ""),
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        _log("[Réinitialisation] " + (done.Count == 0 ? "réglages oubliés sur ce poste" : string.Join(" ; ", done)));
+        MessageBox.Show(owner, T("Réglages réinitialisés. L'agent va redémarrer.\n\n", "Settings reset. The agent will restart.\n\n") + string.Join("\n", done.Select(x => "• " + x)),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        _restartAfterReset = true;
+        return true;
     }
 
     /// <summary>« Récupérer des fichiers… » : clé de récupération ou code personnel, pour un dossier dont on n'est pas membre.</summary>
