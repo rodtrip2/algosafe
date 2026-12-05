@@ -47,7 +47,41 @@ public sealed class FolderJournal
     }
 
     /// <summary>Nombre d'entrées présentes sur le partage (pour savoir si un autre poste a modifié la liste d'accès).</summary>
-    public static int CountOnDisk(string folder) => Directory.GetFiles(JournalDirectory(folder), "*.json").Length;
+    public static int CountOnDisk(string folder) => Entries(JournalDirectory(folder)).Count;
+
+    /// <summary>Entrées du journal sur le disque (« 000001.json »…), sans les copies en conflit d'un stockage en ligne.</summary>
+    private static List<string> Entries(string dir) =>
+        Directory.GetFiles(dir, "??????.json").Where(f => Path.GetFileNameWithoutExtension(f).All(char.IsAsciiDigit)).Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// Copies en conflit du journal laissées par un stockage en ligne (0.26.0) : deux administrateurs ont modifié la liste
+    /// d'accès sur deux postes avant d'être synchronisés ; le fournisseur garde l'une sous le vrai nom et renomme l'autre.
+    /// </summary>
+    public static IReadOnlyList<string> ProviderCopies(string folder)
+    {
+        var dir = JournalDirectory(folder);
+        return Directory.Exists(dir)
+            ? Directory.GetFiles(dir).Where(f => Files.CloudStorage.IsProviderCopy(Path.GetFileName(f), out _)).Order(StringComparer.Ordinal).ToList()
+            : [];
+    }
+
+    /// <summary>Range les copies en conflit du journal dans <c>.algosafe\journal-ecarte\&lt;date&gt;</c> ; renvoie leur nombre.</summary>
+    public static int SetAsideProviderCopies(string folder)
+    {
+        var copies = ProviderCopies(folder);
+        if (copies.Count == 0) return 0;
+        var aside = Path.Combine(folder, MetaDirectory, "journal-ecarte", DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-conflit");
+        Directory.CreateDirectory(aside);
+        foreach (var c in copies) File.Move(c, Path.Combine(aside, Path.GetFileName(c)), overwrite: true);
+        return copies.Count;
+    }
+
+    /// <summary>Empreinte de la dernière entrée sur le disque : différente de celle en mémoire si un fournisseur l'a remplacée.</summary>
+    public static byte[]? LastHashOnDisk(string folder)
+    {
+        var files = Entries(JournalDirectory(folder));
+        return files.Count == 0 ? null : Crypto.Primitives.Sha256(Files.ShareLimits.ReadAllBytes(files[^1], Files.ShareLimits.ChainEntry));
+    }
 
     /// <summary>Crée le journal avec sa première entrée.</summary>
     public static FolderJournal Create(string folder, FolderKeyRecord genesis)
@@ -70,7 +104,7 @@ public sealed class FolderJournal
     {
         var dir = journalDirectory ?? JournalDirectory(folder);
         if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(T("Ce dossier n'est pas un dossier Algosafe.", "This folder is not an Algosafe folder."));
-        var files = Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).ToList();
+        var files = Entries(dir);
         if (files.Count == 0) throw new InvalidDataException(T("Journal de clé vide.", "Empty key journal."));
         var entries = new List<FolderKeyRecord>();
         for (int i = 0; i < files.Count; i++)

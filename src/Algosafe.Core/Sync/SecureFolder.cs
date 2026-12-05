@@ -372,12 +372,48 @@ public sealed class SecureFolder : IDisposable
     public List<RemoteDirectory> ListDirectories(List<string>? errors = null) => Scan(errors).Dirs;
 
     /// <summary>Parcourt tout le dossier : sous-dossiers (parents d'abord) et fichiers.</summary>
+    /// <summary>Copies en conflit d'un stockage en ligne trouvées au dernier <see cref="Scan"/> (0.26.0).</summary>
+    public IReadOnlyList<string> ProviderCopies { get; private set; } = [];
+
+    /// <summary>
+    /// Range les copies en conflit d'un stockage en ligne : chacune devient la version précédente la plus récente de son
+    /// fichier (rien n'est perdu, « Versions précédentes » la rend), ou prend le vrai nom si le fichier n'existe plus que
+    /// sous forme de copie. Seul un membre qui peut écrire le fait. Renvoie les noms réels des fichiers concernés.
+    /// </summary>
+    public IReadOnlyList<string> AdoptProviderCopies()
+    {
+        if (!CanWrite || ProviderCopies.Count == 0) return [];
+        var done = new List<string>();
+        foreach (var copy in ProviderCopies)
+        {
+            if (!File.Exists(copy)) continue;
+            try
+            {
+                var (rel, parent) = DirectoryOf(copy);
+                var e = Read(copy, rel, parent);
+                var canonical = Locate(e.FileId);
+                if (canonical is not null && File.Exists(canonical)) ArchiveVersion(e.FileId, copy);
+                else
+                {
+                    var dest = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(copy)!, $"{e.FileId}.sec");
+                    File.Move(copy, dest);
+                    lock (_indexGate) _files[e.FileId] = dest;
+                }
+                done.Add(e.Name);
+            }
+            catch (Exception ex) when (IsReadError(ex)) { }
+        }
+        ProviderCopies = [];
+        return done;
+    }
+
     public (List<RemoteDirectory> Dirs, List<RemoteEntry> Files) Scan(List<string>? errors = null)
     {
         var dirs = new List<RemoteDirectory>();
         var files = new List<RemoteEntry>();
         var fileIndex = new Dictionary<Guid, string>();
         var unreadable = new HashSet<Guid>();
+        var copies = new List<string>();
         var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
         queue.Enqueue((Path, "", null));
         while (queue.Count > 0)
@@ -386,6 +422,13 @@ public sealed class SecureFolder : IDisposable
             foreach (var fi in new DirectoryInfo(phys).EnumerateFiles("*.sec"))
             {
                 var sec = fi.FullName;
+                // Copie en conflit d'un stockage en ligne (« <id> (1).sec ») : le vrai nom reste la version courante ;
+                // la copie est rangée ensuite dans les versions précédentes (AdoptProviderCopies).
+                if (!Guid.TryParse(System.IO.Path.GetFileNameWithoutExtension(fi.Name), out _))
+                {
+                    if (Algosafe.Core.Files.CloudStorage.IsProviderCopy(fi.Name, out _)) copies.Add(sec);
+                    continue;
+                }
                 try
                 {
                     var e = Read(fi, rel, parentId);
@@ -423,6 +466,7 @@ public sealed class SecureFolder : IDisposable
             _dirs = dirs.ToDictionary(d => d.DirId);
             _unreadable = unreadable;
         }
+        ProviderCopies = copies;
         return (dirs, files);
     }
 

@@ -72,6 +72,21 @@ qui ont Algosafe et accès au dossier.
   `…\Algosafe\liens\<identifiant>` est réécrit (ou retiré), un `desktop.ini` d'Algosafe modifié est remis, et un
   `desktop.ini` remplacé par un autre qui déclare un gestionnaire de l'Explorateur est signalé par une bulle.
 
+### Dossier sur un stockage en ligne (kDrive, Google Drive, OneDrive…)
+
+Un dossier Algosafe peut se trouver dans le dossier synchronisé par l'application d'un fournisseur : kDrive, Google
+Drive, OneDrive, iCloud Drive, Proton Drive, Nextcloud, Dropbox. À la création (« Créer un dossier sécurisé… ») ou à
+l'ajout (« Ajouter un dossier existant… »), le bouton **« Stockage en ligne… »** propose ceux trouvés sur le poste. Le
+fournisseur ne voit que des fichiers chiffrés aux noms illisibles ; pour partager, donnez l'accès au dossier chez le
+fournisseur puis ajoutez ou invitez la personne dans Algosafe.
+
+- Les fichiers techniques d'Algosafe (`.algosafe`) restent toujours disponibles sur l'appareil.
+- Si deux postes modifient le même fichier avant d'être synchronisés, le fournisseur crée une copie en conflit :
+  Algosafe garde la version au vrai nom et range l'autre dans les **versions précédentes** du fichier, avec un avis.
+- Si deux administrateurs modifient la liste d'accès en même temps, une seule modification est gardée (avis) :
+  vérifiez la liste dans « Partager… » et refaites l'autre si besoin. Évitez de retirer quelqu'un sur deux postes à la
+  fois.
+
 ### Ajouter un dossier depuis l'Explorateur
 
 Clic droit sur un dossier du partage (ou dans le vide d'un dossier ouvert), puis « Ajouter à Algosafe… ». Sous

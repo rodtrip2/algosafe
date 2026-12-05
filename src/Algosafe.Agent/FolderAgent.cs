@@ -879,7 +879,19 @@ internal sealed class FolderAgent : IDisposable
     /// </summary>
     private void RefreshIfJournalChanged()
     {
-        if (_folder is null || FolderJournal.CountOnDisk(_link.SharePath) == _folder.Journal.Entries.Count) return;
+        if (_folder is null) return;
+        bool replaced = false;
+        if (FolderJournal.CountOnDisk(_link.SharePath) == _folder.Journal.Entries.Count)
+        {
+            // Stockage en ligne : même nombre d'entrées, mais la dernière a pu être remplacée par celle d'un autre poste.
+            var onDisk = FolderJournal.LastHashOnDisk(_link.SharePath);
+            if (onDisk is null || onDisk.AsSpan().SequenceEqual(_folder.Journal.Current.Hash())) return;
+            replaced = _folder.Journal.Current.AuthorSid == _folder.MySid;
+        }
+        if (replaced)
+            Notify?.Invoke(T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
+                T($"{Name} : un autre administrateur a modifié la liste d'accès en même temps que vous, sur un autre poste ; sa modification a été gardée. Vérifiez la liste dans « Partager… » et refaites la vôtre si besoin.",
+                  $"{Name}: another administrator changed the access list at the same time as you, on another PC; their change was kept. Check the list in \"Share…\" and redo yours if needed."));
         var old = _folder;
         _log("Liste d'accès modifiée : réouverture du dossier.");
         OpenFolder();
@@ -1072,6 +1084,7 @@ internal sealed class FolderAgent : IDisposable
                 WatchShare();
                 _log("Partage de nouveau joignable.");
             }
+            SetAsideJournalCopies();
             RefreshIfJournalChanged();
             _folder!.RequireAccess();
             _accessLost = false;
@@ -1084,6 +1097,7 @@ internal sealed class FolderAgent : IDisposable
             WatchShareShortcut();
             TidyShareView();
             var actions = _engine!.Reconcile();
+            AdoptProviderCopies();
             _engine.SaveState(_statePath);
             RememberCurrentVersions();
             JournalRepairNeeded = false;
@@ -1247,6 +1261,59 @@ internal sealed class FolderAgent : IDisposable
             }
             catch (IOException ex) { _log("Réponse d'invitation différée : " + ex.Message); }
         }
+    }
+
+    private bool _keptOnDevice;
+
+    /// <summary>Fournisseur du stockage en ligne qui synchronise le dossier du partage (null pour un partage réseau).</summary>
+    public string? CloudProvider { get; private set; }
+
+    /// <summary>
+    /// Stockage en ligne (0.26.0) : les fichiers techniques restent disponibles hors ligne (épinglés une fois par démarrage),
+    /// et les copies en conflit du journal laissées par le fournisseur sont mises de côté (une seule modification gardée).
+    /// </summary>
+    private void SetAsideJournalCopies()
+    {
+        if (!_keptOnDevice)
+        {
+            _keptOnDevice = true;
+            try
+            {
+                if (Algosafe.Core.Files.CloudStorage.ProviderOf(_link.SharePath) is { } root)
+                {
+                    CloudProvider = root.Provider;
+                    var n = Algosafe.Core.Files.CloudStorage.KeepOnDevice(Path.Combine(_link.SharePath, FolderJournal.MetaDirectory));
+                    _log($"Stockage en ligne {root.Provider} : {n} élément(s) technique(s) gardé(s) sur l'appareil.");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Stockage en ligne : " + ex.Message); }
+        }
+        try
+        {
+            var n = FolderJournal.SetAsideProviderCopies(_link.SharePath);
+            if (n == 0) return;
+            _log($"{n} copie(s) en conflit du journal mise(s) de côté (stockage en ligne).");
+            Notify?.Invoke(T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
+                T($"{Name} : la liste d'accès a été modifiée en même temps sur deux postes ; une seule modification a été gardée. Vérifiez la liste dans « Partager… ».",
+                  $"{Name}: the access list was changed at the same time on two PCs; only one change was kept. Check the list in \"Share…\"."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Copies en conflit du journal : " + ex.Message); }
+    }
+
+    /// <summary>Copies en conflit des fichiers (stockage en ligne) rangées dans les versions précédentes, avec un avis.</summary>
+    private void AdoptProviderCopies()
+    {
+        if (_folder is null) return;
+        try
+        {
+            var names = _folder.AdoptProviderCopies();
+            if (names.Count == 0) return;
+            _log($"Copies en conflit du fournisseur rangées dans les versions précédentes : {string.Join(", ", names)}");
+            Notify?.Invoke(T("Modification simultanée", "Simultaneous change"),
+                T($"{Name} : {string.Join(", ", names.Take(3))}{(names.Count > 3 ? "…" : "")} modifié(s) en même temps sur deux postes. L'autre version est dans « Versions précédentes ».",
+                  $"{Name}: {string.Join(", ", names.Take(3))}{(names.Count > 3 ? "…" : "")} changed at the same time on two PCs. The other version is under \"Previous versions\"."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Copies en conflit : " + ex.Message); }
     }
 
     private DateOnly _domainWarned;
