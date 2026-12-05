@@ -149,6 +149,9 @@ public static class PcIdentity
         }
     }
 
+    /// <summary>Fiche publique de l'identité sans domaine de ce poste (null s'il n'y en a pas ou si le mode est désactivé).</summary>
+    public static IdentityRecord? OwnPublic => OffDomainAllowed ? PcIdentityFile.Load(DefaultFile)?.Public : null;
+
     /// <summary>Protection actuelle de l'identité sans domaine de ce poste (null s'il n'y en a pas).</summary>
     public static string? CurrentProtection => PcIdentityFile.Load(DefaultFile)?.Local.Protection;
 

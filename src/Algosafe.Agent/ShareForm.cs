@@ -20,11 +20,15 @@ internal sealed class ShareForm : Form
     private readonly Button _remove = new() { Text = T("Retirer", "Remove"), AutoSize = true };
     private readonly Button _expiry = new() { Text = T("Date de fin…", "End date…"), AutoSize = true };
     private readonly Button _transfer = new() { Text = T("Transmettre la propriété…", "Transfer ownership…"), AutoSize = true };
+    private readonly Button _invite = new() { Text = T("Inviter par message…", "Invite by message…"), AutoSize = true };
+    private readonly Button _import = new() { Text = T("Importer une réponse…", "Import an answer…"), AutoSize = true };
+    private readonly string _folderName;
     private FolderKeyRecord? _current;
 
     public ShareForm(string folderName, FolderAccess access, string mySid, Action changed)
     {
         _access = access;
+        _folderName = folderName;
         _mySid = mySid;
         _changed = changed;
         Text = T($"Partager « {folderName} » — Algosafe", $"Share \"{folderName}\" — Algosafe");
@@ -41,7 +45,7 @@ internal sealed class ShareForm : Form
         // Les boutons passent à la ligne si la fenêtre est étroite, au lieu d'être coupés.
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight, WrapContents = true };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([_add, _role, _expiry, _remove, _transfer, close]);
+        buttons.Controls.AddRange([_add, _invite, _import, _role, _expiry, _remove, _transfer, close]);
         Controls.Add(_list);
         Controls.Add(buttons);
         Controls.Add(_header);
@@ -51,6 +55,8 @@ internal sealed class ShareForm : Form
         _remove.Click += (_, _) => Guarded(RemoveMember);
         _expiry.Click += (_, _) => Guarded(ChangeExpiry);
         _transfer.Click += (_, _) => Guarded(Transfer);
+        _invite.Click += (_, _) => Guarded(Invite);
+        _import.Click += (_, _) => Guarded(ImportAnswer);
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         _header.SizeChanged += (_, _) => FitHeader();
         _list.Resize += (_, _) => FitColumns();
@@ -105,6 +111,9 @@ internal sealed class ShareForm : Form
         bool admin = MyRole?.IsAdmin() == true;
         var s = Selected;
         _add.Enabled = admin;
+        // Invitation à distance d'une personne sans domaine (0.25.0), sauf si l'organisation n'autorise que son domaine.
+        _invite.Visible = _import.Visible = _access.DomainRule is null;
+        _invite.Enabled = _import.Enabled = admin;
         _role.Enabled = admin && s is not null && s.Role != Role.Owner;
         _remove.Enabled = admin && s is not null && s.Role != Role.Owner;
         _expiry.Enabled = admin && s is not null && !s.Role.IsAdmin();
@@ -118,6 +127,28 @@ internal sealed class ShareForm : Form
         _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint, dlg.Expires);
         Done(T($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToDisplay()}", $"{NameOf(dlg.Sid!)} was added as {dlg.Role.ToDisplay()}")
             + (dlg.Expires is { } end ? T($", jusqu'au {end.LocalDateTime:dd/MM/yyyy} (accès retiré automatiquement ensuite).", $", until {end.LocalDateTime:dd/MM/yyyy} (access removed automatically afterwards).") : "."));
+    }
+
+    private void Invite()
+    {
+        using var dlg = new InviteDialog(_folderName, (person, role, location) =>
+            _access.Invite(People.Name(_mySid), role, _folderName, location, DateTimeOffset.UtcNow));
+        dlg.ShowDialog(this);
+    }
+
+    /// <summary>Réponse renvoyée par e-mail : vérifiée avec le code gardé sur ce poste, puis la personne est ajoutée.</summary>
+    private void ImportAnswer()
+    {
+        using var open = new OpenFileDialog { Filter = T("Réponse Algosafe", "Algosafe answer") + $" (*{Algosafe.Core.Invitations.InvitationRules.ResponseExtension})|*{Algosafe.Core.Invitations.InvitationRules.ResponseExtension}|*.*|*.*" };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+        var response = AgentInvitations.ReadResponse(open.FileName);
+        var pending = AgentInvitations.Store.Find(response.InvitationId, DateTimeOffset.UtcNow)
+            ?? throw new InvalidOperationException(T("Aucune invitation en attente sur ce poste ne correspond à cette réponse (expirée, déjà utilisée, ou créée sur un autre poste).",
+                "No invitation waiting on this PC matches this answer (expired, already used, or created on another PC)."));
+        _access.AcceptInvitation(pending.Invitation, pending.Code, response, DateTimeOffset.UtcNow);
+        AgentInvitations.Store.Remove(pending.Invitation.Id);
+        Done(T($"{response.Identity.Name} ({pending.Person}) a été ajouté(e) comme {pending.Invitation.Role.ToDisplay()}.",
+               $"{response.Identity.Name} ({pending.Person}) was added as {pending.Invitation.Role.ToDisplay()}."));
     }
 
     private void ChangeExpiry()
@@ -185,7 +216,7 @@ internal sealed class ShareForm : Form
     {
         try { action(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
-                                       or ArgumentException or System.Security.Cryptography.CryptographicException)
+                                       or ArgumentException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
         {
             Program.Log($"[Partager] {ex}");
             MessageBox.Show(this, ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);

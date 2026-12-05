@@ -11,6 +11,9 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
 {
     public FolderKeyRecord Current => loadJournal().Current;
 
+    /// <summary>Journal relu du partage (première entrée : empreinte épinglée par les invités).</summary>
+    public FolderJournal Journal => loadJournal();
+
     /// <summary>
     /// Appelé juste avant d'écrire une entrée qui crée une nouvelle version de clé (retrait, passage en lecteur…) : l'agent
     /// retient alors les versions de fichiers présentes, pour pouvoir les rechiffrer ensuite (Sync.KnownVersions).
@@ -78,6 +81,34 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
             throw new UnauthorizedAccessException(T("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire. Ne l'ajoutez pas et prévenez le responsable de service.", "The fingerprint does not match this person's key in the directory. Do not add them, and tell the department manager."));
         if (Current.Member(sid) is not null) return SetRole(sid, role); // déjà membre : changement de rôle
         return Change((journal, ring, key) => FolderKeys.AddMember(journal.Current, ring, sid, role, publicKey, protector, key, expires));
+    }
+
+    /// <summary>
+    /// Invitation à distance (0.25.0) d'une personne sans domaine : administrateur seulement, refusée quand la liste des
+    /// services n'autorise que les comptes du domaine. Le code est à envoyer par un autre canal que le fichier.
+    /// </summary>
+    public (Invitations.Invitation Invitation, string Code) Invite(string inviterName, Role role, string folderName, string? location, DateTimeOffset now)
+    {
+        if (DomainRule is not null)
+            throw new UnauthorizedAccessException(T("Votre organisation n'autorise que les comptes de son domaine dans les dossiers de ses services : pas d'invitation de personnes sans domaine.",
+                "Your organisation only allows accounts of its domain in its departments' folders: people without a domain cannot be invited."));
+        var journal = loadJournal();
+        var me = journal.Current.Member(protector.CurrentUserSid);
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent inviter.", "Only the folder's administrators can invite."));
+        return Invitations.InvitationRules.Create(journal.Current.FolderId, journal.Entries[0].Hash(), protector.CurrentUserSid, me.SigningPublicKey,
+            inviterName, role, folderName, location, now);
+    }
+
+    /// <summary>
+    /// Accepte la réponse à une invitation de ce dossier : vérifiée avec le code, la fiche de l'invité est publiée dans
+    /// l'annuaire puis ajoutée avec le rôle prévu (son empreinte complète vient de la réponse authentifiée).
+    /// </summary>
+    public FolderKeyRecord AcceptInvitation(Invitations.Invitation invitation, string code, Invitations.InvitationResponse response, DateTimeOffset now)
+    {
+        if (invitation.FolderId != Current.FolderId) throw new InvalidDataException(T("Cette invitation concerne un autre dossier.", "This invitation belongs to another folder."));
+        var identity = Invitations.InvitationRules.Accept(invitation, code, response, now);
+        identities.PublishOffDomain(identity);
+        return Add(identity.Sid, invitation.Role, Fingerprint(identity.PublicKey));
     }
 
     /// <summary>Fixe, change ou retire (null) la date de fin d'accès d'un membre.</summary>
