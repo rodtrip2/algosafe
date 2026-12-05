@@ -34,6 +34,39 @@ public class UpdateTests
     }
 
     [Fact]
+    public void OldVersionsArePrunedKeepingTheLatestAndThePrevious()
+    {
+        using var pub = SigningKey.Generate();
+        var updates = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(updates, "notes")); // autre dossier : jamais touché
+        Directory.CreateDirectory(Path.Combine(updates, "0.1.0.envoi")); // reste d'un dépôt interrompu
+        foreach (var v in new[] { "0.2.0", "0.2.1", "0.10.0" })
+            Publisher.Publish(updates, v, Files(TestData.TempDir(), "agent " + v), "", pub);
+        Assert.False(Directory.Exists(Path.Combine(updates, "0.2.0")));
+        Assert.False(Directory.Exists(Path.Combine(updates, "0.1.0.envoi")));
+        Assert.True(Directory.Exists(Path.Combine(updates, "0.2.1"))); // la précédente reste (numéros comparés, pas le texte)
+        Assert.True(Directory.Exists(Path.Combine(updates, "0.10.0")));
+        Assert.True(Directory.Exists(Path.Combine(updates, "notes")));
+
+        // Les agents installent toujours la dernière, et l'anti-retour arrière tient.
+        var m = Updater.Check(updates, pub.PublicKey, new Version(0, 2, 1));
+        Assert.Equal("0.10.0", m!.Version);
+        Assert.Null(Updater.Check(updates, pub.PublicKey, new Version(0, 10, 0)));
+        Assert.Empty(Publisher.Prune(updates)); // rien de plus à effacer
+        Assert.Equal(new[] { "0.2.1" }, Publisher.Prune(updates, keep: 1));
+        Assert.NotNull(Updater.Check(updates, pub.PublicKey, new Version(0, 2, 1)));
+    }
+
+    [Fact]
+    public void PruneWithoutLatestDoesNothing()
+    {
+        var updates = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(updates, "0.1.0"));
+        Assert.Empty(Publisher.Prune(updates));
+        Assert.True(Directory.Exists(Path.Combine(updates, "0.1.0")));
+    }
+
+    [Fact]
     public void ForeignKeyIsRefused()
     {
         using var pub = SigningKey.Generate();
