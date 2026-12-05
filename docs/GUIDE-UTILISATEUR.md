@@ -60,9 +60,12 @@ qui ont Algosafe et accès au dossier.
   (`desktop.ini` et `target.lnk`) ; ils désignent `%LOCALAPPDATA%\Algosafe\liens\<identifiant du dossier>`, que chaque
   agent fait pointer vers sa propre copie du poste. Les fichiers chiffrés ne changent pas.
 - Sans Algosafe (ou sans accès au dossier), l'ouverture affiche « emplacement indisponible ».
-- Si le partage est désigné par son adresse IP (`\\192.168…`), Windows le classe « Internet » et demande confirmation à
-  chaque ouverture : l'agent ajoute alors ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré
-  à la désinstallation). Si l'organisation impose les zones par stratégie de groupe, utilisez plutôt le nom du serveur.
+- Si le partage est désigné par son adresse IP (`\\192.168…`), un nom à points ou un lecteur réseau relié à l'un des
+  deux, Windows le classe « Internet » et demande confirmation à chaque ouverture (« L'ouverture de ces fichiers peut
+  endommager l'ordinateur »). Dès que le dossier du partage est transparent (par ce poste ou un autre), l'agent ajoute
+  ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré à la désinstallation), puis vérifie la
+  zone que Windows lui donne. Si elle reste « Internet » (zones imposées par l'organisation), une bulle le signale :
+  utilisez alors le nom court du serveur, ou demandez au service informatique de l'ajouter aux sites intranet.
 - Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
 - Ces deux fichiers sont sur le partage : quelqu'un qui peut y écrire pourrait les modifier pour que le dossier mène
   ailleurs. Chaque agent les vérifie à chaque passage, option cochée ou non : un `target.lnk` qui ne mène pas à

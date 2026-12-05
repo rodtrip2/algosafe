@@ -225,28 +225,140 @@ internal static partial class ShareRedirect
 
     /// <summary>
     /// Un partage désigné par son adresse IP (ou un nom à points) est classé « Internet » par Windows, qui demande alors
-    /// confirmation à chaque ouverture du raccourci de dossier. On ajoute ce seul serveur aux sites intranet du compte
-    /// (réglage par utilisateur). Sans effet si l'organisation impose les zones par stratégie de groupe.
+    /// confirmation à chaque ouverture du raccourci de dossier (« L'ouverture de ces fichiers peut endommager
+    /// l'ordinateur »). On ajoute ce seul serveur aux sites intranet du compte (réglage par utilisateur). Sans effet si
+    /// l'organisation impose les zones par stratégie de groupe : <see cref="CheckIntranet"/> le détecte.
+    /// Un chemin par lettre de lecteur réseau (Z:\…) est ramené à son chemin \\serveur\partage.
     /// </summary>
     public static string? EnsureIntranet(string sharePath)
     {
-        if (ServerOf(sharePath) is not { } host) return null;
-        if (IPAddress.TryParse(host, out var ip))
+        if (ServerOf(ToUnc(sharePath)) is not { } host) return null;
+        string? added = null;
+        if (IPAddress.TryParse(host.Trim('[', ']'), out var ip))
         {
             if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return null;
             using var k = Registry.CurrentUser.CreateSubKey($@"{ZoneMap}\Ranges\{OwnRange}{host}");
-            if (k.GetValue(":Range") as string == host && k.GetValue("file") is int z && z == 1) return null;
-            k.SetValue(":Range", host);
-            k.SetValue("file", 1, RegistryValueKind.DWord);
-            return host;
+            if (!(k.GetValue(":Range") as string == host && k.GetValue("file") is int z && z == 1))
+            {
+                k.SetValue(":Range", host);
+                k.SetValue("file", 1, RegistryValueKind.DWord);
+                added = host;
+            }
         }
-        if (!host.Contains('.')) return null; // nom court : déjà intranet
-        using (var existing = Registry.CurrentUser.OpenSubKey($@"{ZoneMap}\Domains\{host}"))
-            if (existing?.GetValue("file") is int) return null;
-        using var d = Registry.CurrentUser.CreateSubKey($@"{ZoneMap}\Domains\{host}");
-        d.SetValue("file", 1, RegistryValueKind.DWord);
-        d.SetValue("AjouteParAlgosafe", 1, RegistryValueKind.DWord);
-        return host;
+        else
+        {
+            if (!host.Contains('.')) return null; // nom court : déjà intranet
+            using (var existing = Registry.CurrentUser.OpenSubKey($@"{ZoneMap}\Domains\{host}"))
+                if (existing?.GetValue("file") is int) return null;
+            using var d = Registry.CurrentUser.CreateSubKey($@"{ZoneMap}\Domains\{host}");
+            d.SetValue("file", 1, RegistryValueKind.DWord);
+            d.SetValue("AjouteParAlgosafe", 1, RegistryValueKind.DWord);
+            added = host;
+        }
+        if (added is not null) RefreshInternetSettings();
+        return added;
+    }
+
+    /// <summary>
+    /// Ajoute le serveur aux sites intranet si besoin, puis vérifie la zone que Windows lui donne vraiment. Renvoie un
+    /// avertissement pour l'utilisateur si le serveur reste en zone Internet ou sites sensibles (zones imposées par
+    /// l'organisation, par exemple), sinon null.
+    /// </summary>
+    public static string? CheckIntranet(string sharePath, Action<string> log)
+    {
+        var unc = ToUnc(sharePath);
+        if (ServerOf(unc) is not { } host) return null;
+        try
+        {
+            if (EnsureIntranet(sharePath) is { } added)
+            {
+                log($"Serveur {added} ajouté aux sites intranet de ce compte (ouverture sans avertissement de Windows).");
+                // Le gestionnaire de zones garde en mémoire, dans ce programme, les zones lues au premier appel : la
+                // zone réelle se vérifie au démarrage suivant. Une stratégie qui ignore les sites du compte se voit tout de suite.
+                return ZonesImposed() ? Warning(host, 3) : null;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { log($"Sites intranet : {ex.Message}"); }
+        var zone = ZoneOf(unc);
+        if (zone is not (3 or 4)) return null;
+        log($"Le serveur {host} reste classé en zone {(zone == 3 ? "Internet" : "sites sensibles")} par Windows (zones imposées par l'organisation ?).");
+        return Warning(host, zone);
+    }
+
+    private static string Warning(string host, int zone) =>
+        Algosafe.Core.Text.Lang.T(
+            $"Windows classe le serveur {host} en zone {(zone == 3 ? "Internet" : "sites sensibles")} : il demandera confirmation à chaque ouverture du dossier. "
+            + "Ouvrez le partage par le nom court du serveur, ou demandez à votre service informatique d'ajouter ce serveur aux sites intranet.",
+            $"Windows puts the server {host} in the {(zone == 3 ? "Internet" : "Restricted sites")} zone: it will ask for confirmation each time the folder is opened. "
+            + "Open the share by the server's short name, or ask your IT department to add this server to the intranet sites.");
+
+    /// <summary>
+    /// Les sites intranet du compte sont-ils ignorés ? Stratégie « zones de la machine seulement » (Security_HKLM_only),
+    /// ou liste des sites imposée par stratégie de groupe (ZoneMapKey).
+    /// </summary>
+    internal static bool ZonesImposed()
+    {
+        const string policies = @"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings";
+        try
+        {
+            using (var m = Registry.LocalMachine.OpenSubKey(policies))
+                if (m?.GetValue("Security_HKLM_only") is int only && only != 0) return true;
+            foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
+                using (var k = root.OpenSubKey(policies + @"\ZoneMapKey"))
+                    if (k is not null && k.ValueCount > 0) return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return false;
+    }
+
+    /// <summary>Zone de sécurité que Windows donne à un chemin (0 poste, 1 intranet, 2 approuvés, 3 Internet, 4 sensibles ; -1 inconnu).</summary>
+    internal static int ZoneOf(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return -1;
+        try
+        {
+            if (CoInternetCreateSecurityManager(IntPtr.Zero, out var manager, 0) != 0 || manager is null) return -1;
+            try { return manager.MapUrlToZone(path, out var zone, 0) == 0 ? zone : -1; }
+            finally { Marshal.FinalReleaseComObject(manager); }
+        }
+        catch (Exception ex) when (ex is COMException or DllNotFoundException or EntryPointNotFoundException) { return -1; }
+    }
+
+    /// <summary>Chemin \\serveur\partage\… d'un chemin sur lecteur réseau (Z:\…) ; tout autre chemin est rendu tel quel.</summary>
+    internal static string ToUnc(string path)
+    {
+        if (path.Length < 2 || path[1] != ':' || !char.IsAsciiLetter(path[0]) || !OperatingSystem.IsWindows()) return path;
+        var size = 1024;
+        var remote = new StringBuilder(size);
+        if (WNetGetConnectionW(path[..2], remote, ref size) != 0) return path;
+        var rest = path.Length > 2 ? path[2..].TrimStart('\\') : "";
+        return rest.Length == 0 ? remote.ToString() : remote.ToString().TrimEnd('\\') + "\\" + rest;
+    }
+
+    /// <summary>Prévient les programmes ouverts (dont l'Explorateur) que les zones ont changé : pas besoin de rouvrir la session.</summary>
+    private static void RefreshInternetSettings()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try { InternetSetOptionW(IntPtr.Zero, 39 /* SETTINGS_CHANGED */, IntPtr.Zero, 0); InternetSetOptionW(IntPtr.Zero, 37 /* REFRESH */, IntPtr.Zero, 0); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+    }
+
+    [DllImport("urlmon.dll")]
+    private static extern int CoInternetCreateSecurityManager(IntPtr provider, out IInternetSecurityManager manager, int reserved);
+
+    [DllImport("wininet.dll", SetLastError = true)]
+    private static extern bool InternetSetOptionW(IntPtr handle, int option, IntPtr buffer, int length);
+
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
+    private static extern int WNetGetConnectionW(string localName, StringBuilder remoteName, ref int length);
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("79EAC9EE-BAF9-11CE-8C82-00AA004BA90B")]
+    private interface IInternetSecurityManager
+    {
+        void SetSecuritySite(IntPtr site);
+        void GetSecuritySite(out IntPtr site);
+        [PreserveSig] int MapUrlToZone([MarshalAs(UnmanagedType.LPWStr)] string url, out int zone, int flags);
     }
 
     /// <summary>Désinstallation : retire les sites intranet ajoutés par Algosafe.</summary>
@@ -288,7 +400,6 @@ internal static partial class ShareRedirect
         {
             if (!Directory.Exists(link.SharePath)) return;
             if (!ApplyToShare(link.SharePath, id)) log($"Dossier transparent ({link.LocalName}) : le dossier du partage a déjà son propre desktop.ini, laissé tel quel.");
-            if (EnsureIntranet(link.SharePath) is { } host) log($"Serveur {host} ajouté aux sites intranet de ce compte (ouverture sans avertissement de Windows).");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { log($"Dossier transparent ({link.SharePath}) : {ex.Message}"); }
