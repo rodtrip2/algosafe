@@ -227,6 +227,10 @@ Une fois par jour (et par le menu « Rechercher une mise à jour »), l'agent co
 - **Sans réglages du parc** (particulier, petite structure), chacun valide pour son propre poste : la version
   annoncée est vérifiée puis installée sur ce poste uniquement.
 
+En déposant une version, l'installateur efface du partage les plus anciennes : seules la nouvelle et la précédente
+restent dans `algosafe\mises-a-jour` (les agents n'utilisent que la dernière). Chaque poste efface aussi ses copies
+locales des versions téléchargées une fois la mise à jour installée.
+
 Une version inférieure ou égale à celle installée est toujours refusée. Aucune donnée n'est envoyée à GitHub : l'agent
 lit seulement la page publique des versions.
 

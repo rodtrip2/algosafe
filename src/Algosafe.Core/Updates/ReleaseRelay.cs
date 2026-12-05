@@ -168,7 +168,8 @@ public static class ReleaseRelay
     /// </summary>
     /// <param name="editor">Clés de l'éditeur épinglées : la preuve de l'éditeur est alors exigée.</param>
     /// <param name="proof">Manifeste de la CI et signature de l'éditeur, déposés à côté pour que chaque agent les vérifie.</param>
-    public static void Deploy(string stagedDir, UpdateManifest manifest, Func<byte[], bool> trusted, string updatesDir,
+    /// <returns>Les anciennes versions effacées du partage (<see cref="Publisher.Prune"/>).</returns>
+    public static IReadOnlyList<string> Deploy(string stagedDir, UpdateManifest manifest, Func<byte[], bool> trusted, string updatesDir,
         EditorKeys? editor = null, EditorProof? proof = null)
     {
         if (Updater.Problem(manifest, trusted) is { } problem) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + problem);
@@ -197,6 +198,7 @@ public static class ReleaseRelay
         var tmp = Path.Combine(updatesDir, Publisher.LatestFile + ".tmp");
         File.WriteAllBytes(tmp, manifest.ToJson());
         File.Move(tmp, Path.Combine(updatesDir, Publisher.LatestFile), overwrite: true);
+        return Publisher.Prune(updatesDir);
     }
 
     /// <summary>
