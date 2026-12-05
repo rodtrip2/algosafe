@@ -345,6 +345,27 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   réglages du parc (installateur) — renommés « …mis-de-cote-date », tous les postes les perdent ; et effacer votre clé de
   signature, **sans retour** (une nouvelle est créée ; un autre administrateur devra vous rajouter aux dossiers que vous
   administriez). Confirmation : taper REINITIALISER. L'agent redémarre ensuite.
+### Partages communs entre deux organisations (groupement)
+
+Pour des dossiers communs à deux organisations (par exemple deux hôpitaux d'un même groupement), on n'unit pas leurs
+listes des services : on crée une **troisième liste, celle du groupement**, à la racine du partage commun.
+
+1. Sur le partage commun, la personne qui sera responsable des services du groupement clique sur « Créer la liste
+   des services » (en lui donnant le nom du groupement). **Avec un responsable commun**, c'est lui. **Sans responsable
+   commun**, les deux organisations désignent l'un de leurs responsables pour tenir ce rôle, et l'autre devient
+   responsable d'un service ou d'un pôle du groupement.
+2. On y crée les services communs (ou un pôle par organisation) avec leurs responsables, qui gardent leur clé de
+   récupération habituelle : seul leur `.pub.json` est donné.
+3. Chaque poste concerné vérifie l'empreinte de cette liste une fois (lue de vive voix), comme pour sa propre liste.
+   Un poste suit ainsi deux listes : celle de son organisation pour ses dossiers, celle du groupement pour les dossiers
+   du partage commun (chaque dossier prend la liste la plus proche dans ses dossiers parents).
+4. Les membres des dossiers communs s'ajoutent avec « Partager… » comme d'habitude. Si les deux organisations ne sont
+   pas dans le même domaine (ni dans des domaines approuvés), les personnes de l'autre organisation utilisent une
+   identité sans domaine.
+
+Les dossiers communs sont récupérables par les responsables désignés dans la liste du groupement, jamais par ceux de
+la liste propre de chaque organisation. Aucune liste n'est modifiée : rien ne change pour les dossiers existants.
+
 ## 3. Cadres : utiliser une clé de récupération
 
 Une clé de récupération sert quand plus personne ne peut ouvrir un dossier : membre absent longtemps, compte

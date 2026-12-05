@@ -331,6 +331,26 @@ department's manager and members, and their own role.
   "…mis-de-cote-date", so every PC loses them; and erase your signing key, **with no way back** (a new one is created;
   another administrator will have to add you again to the folders you administered). Confirmation: type REINITIALISER.
   The agent then restarts.
+### Shared folders between two organisations (group)
+
+For folders shared by two organisations (for instance two hospitals in the same group), their department lists are not
+merged: a **third list, the group's**, is created at the root of the common share.
+
+1. On the common share, the person who will be the group's departments manager clicks "Create the department list"
+   (giving it the group's name). **With a common manager**, that is them. **Without a common manager**, the two
+   organisations appoint one of their managers to hold this role, and the other becomes manager of a department or
+   pole of the group.
+2. The common departments (or one pole per organisation) are created there with their managers, who keep their usual
+   recovery key: only their `.pub.json` is handed over.
+3. Each PC involved checks this list's fingerprint once (read aloud), as for its own list. A PC then follows two lists:
+   its organisation's for its folders, the group's for the folders on the common share (each folder uses the nearest
+   list among its parent folders).
+4. Members of the common folders are added with "Share…" as usual. If the two organisations are not in the same domain
+   (nor in trusted domains), people from the other organisation use a no-domain identity.
+
+Common folders can be recovered by the managers named in the group's list, never by those of each organisation's own
+list. No list is changed: nothing changes for existing folders.
+
 ## 3. Managers: using a recovery key
 
 A recovery key is for when nobody can open a folder any more: a member away for a long time, an account
