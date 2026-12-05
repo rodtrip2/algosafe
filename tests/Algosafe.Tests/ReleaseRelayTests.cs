@@ -49,7 +49,10 @@ public class ReleaseRelayTests
 
         var updates = TestData.TempDir();
         Assert.Throws<InvalidDataException>(() => ReleaseRelay.Deploy(staged, ReleaseRelay.Endorse(manifest!, stranger, "Inconnu"), trusted, updates));
-        ReleaseRelay.Deploy(staged, endorsed, trusted, updates);
+        Directory.CreateDirectory(Path.Combine(updates, "0.1.0")); // versions déposées avant
+        Directory.CreateDirectory(Path.Combine(updates, "0.2.0"));
+        Assert.Equal(new[] { "0.1.0" }, ReleaseRelay.Deploy(staged, endorsed, trusted, updates)); // la précédente (0.2.0) reste
+        Assert.True(Directory.Exists(Path.Combine(updates, "0.2.0")));
         Assert.Throws<InvalidOperationException>(() => ReleaseRelay.Deploy(staged, endorsed, trusted, updates)); // déjà déployée
 
         // Un agent du partage : version signée par un responsable admis, fichiers vérifiés puis installés.
