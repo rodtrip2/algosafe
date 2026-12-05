@@ -24,6 +24,10 @@ public sealed record FolderLink(string SharePath, string LocalName)
     /// effacé 2 minutes après sa fermeture ; « disponible hors ligne » garde une copie chiffrée des .sec à la place.
     /// </summary>
     public bool Paranoid { get; set; }
+    /// <summary>Liste des services retenue (et épinglée) à l'ajout du dossier, si elle n'est pas juste à côté de lui (0.19.3).</summary>
+    public string? Services { get; set; }
+    /// <summary>Annuaire retenu à l'ajout du dossier, s'il n'est pas juste à côté de lui (0.19.3).</summary>
+    public string? Directory { get; set; }
 
     /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -102,6 +106,8 @@ internal sealed class FolderAgent : IDisposable
     private readonly FileSystemWatcher _localWatcher;
     private readonly object _syncLock = new();
     private readonly string _servicesPath;
+    /// <summary>Faux si la liste a été trouvée par recherche (dossier parent, autre dossier relié) : elle n'est alors suivie que déjà épinglée.</summary>
+    private readonly bool _servicesChosen;
     private ServiceDirectory? _services;
     private string? _servicesWarning;
     private SecureFolder? _folder;
@@ -420,7 +426,7 @@ internal sealed class FolderAgent : IDisposable
         string? problem = null;
         if (current.Service is not null)
         {
-            if (_services is null) problem = T("Pas de liste des services à côté de ce dossier.", "No department list next to this folder.");
+            if (_services is null) problem = T("Liste des services introuvable, ou pas encore vérifiée sur ce poste (saisissez son empreinte dans « Réglages… »).", "Department list not found, or not yet checked on this PC (enter its fingerprint in \"Settings…\").");
             else
             {
                 others = _services.Current.Services.Select(s => s.Name).Where(n => !string.Equals(n, current.Service, StringComparison.OrdinalIgnoreCase))
@@ -446,7 +452,7 @@ internal sealed class FolderAgent : IDisposable
             if (current.Service is null) throw new InvalidOperationException(T("Dossier personnel : il n'est rattaché à aucun service.", "Personal folder: it belongs to no department."));
             if (current.Member(_folder.MySid)?.Role != Role.Owner) throw new UnauthorizedAccessException(T("Seul le propriétaire change le service du dossier.", "Only the owner changes the folder's department."));
             LoadServices();
-            if (_services is null) throw new InvalidOperationException(T("Pas de liste des services à côté de ce dossier.", "No department list next to this folder."));
+            if (_services is null) throw new InvalidOperationException(T("Liste des services introuvable, ou pas encore vérifiée sur ce poste (saisissez son empreinte dans « Réglages… »).", "Department list not found, or not yet checked on this PC (enter its fingerprint in \"Settings…\")."));
             var list = _services.Current;
             var expected = list.RecoveryFor(service) ?? throw new ArgumentException(T($"Service inconnu : {service}.", $"Unknown department: {service}."));
             if (list.Sequence <= (current.ServiceListSequence ?? 0))
@@ -558,12 +564,11 @@ internal sealed class FolderAgent : IDisposable
         _config = config;
         _log = msg => log($"[{link.LocalName}] {msg}");
         LocalPath = Path.Combine(config.Root, link.LocalName);
-        _identities = new IdentityStore(config.Directory
-            ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ".algosafe-annuaire"));
+        _identities = ShareLayout.Identities(config, link.SharePath);
         _protector = protector ?? PcIdentity.For(_identities);
         _ = Task.Run(() => People.Learn(_identities));
-        _servicesPath = config.Services
-            ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link.SharePath))!, ServiceDirectory.DefaultName);
+        _servicesPath = ShareLayout.ServicesPath(config, link.SharePath);
+        _servicesChosen = ShareLayout.ServicesPathChosen(config, link.SharePath, _servicesPath);
         _view = new CloudFilesView(LocalPath, () => _folder is { CanWrite: false }, _log) { NoContentIndex = () => Paranoid };
 
         try { OpenFolder(); }
@@ -846,6 +851,9 @@ internal sealed class FolderAgent : IDisposable
     private void LoadServices()
     {
         if (!ServiceDirectory.Exists(_servicesPath)) { _services = null; return; }
+        // Une liste trouvée plus haut dans le partage n'est jamais épinglée sans empreinte en arrière-plan : n'importe qui
+        // peut en déposer une. Elle sert dès que ce poste l'a vérifiée (fenêtres de l'agent, Réglages).
+        if (!_servicesChosen && !ServiceDirectory.IsPinned(_servicesPath, PinStore.Default())) { _services = null; return; }
         _services = ServiceDirectory.LoadPinned(_servicesPath, PinStore.Default());
         People.SetShared("services:" + _servicesPath, _services.Current.SharedAccounts());
     }

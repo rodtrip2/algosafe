@@ -957,7 +957,7 @@ public static class Program
     private static string ServicesPath(Args a, string? folder = null)
     {
         if (a.Option("services") is { } explicitPath) return explicitPath;
-        if (folder is not null) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
+        if (folder is not null) return FolderServicesPath(folder);
         if (a.Option("annuaire") is { } dir) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, ServiceDirectory.DefaultName);
         throw new ArgumentException(T("Précisez --services <dossier de la liste des services>.", "Specify --services <department list folder>."));
     }
@@ -1221,13 +1221,29 @@ public static class Program
         return new IdentityProtector(DpapiNgProtector.Create(), store, null);
     }
 
-    private static IdentityStore Identities(Args a, string folder) =>
-        new(a.Option("annuaire") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ".algosafe-annuaire"));
+    private static IdentityStore Identities(Args a, string folder)
+    {
+        if (a.Option("annuaire") is { } explicitPath) return new(explicitPath);
+        var services = a.Option("services") ?? FolderServicesPath(folder);
+        return new(ShareLocator.Directory(folder, ServiceDirectory.Exists(services) ? services : null, [])
+                   ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, TechnicalFolders.Directory));
+    }
+
+    /// <summary>
+    /// Liste des services d'un dossier : à côté de lui (comme avant la 0.19.3), sinon la plus proche des dossiers parents
+    /// déjà épinglée sur ce poste (une liste trouvée plus haut n'est jamais épinglée sans son empreinte).
+    /// </summary>
+    private static string FolderServicesPath(string folder)
+    {
+        var beside = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
+        if (ServiceDirectory.Exists(beside)) return beside;
+        return ShareLocator.Up(folder, ServiceDirectory.DefaultName, p => ServiceDirectory.Exists(p) && ServiceDirectory.IsPinned(p, PinStore.Default())).FirstOrDefault() ?? beside;
+    }
 
     private static FolderJournal LoadJournal(string folder)
     {
         // La liste des services, si elle est à côté du dossier, sert à vérifier les changements de clés de récupération.
-        var servicesPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, ServiceDirectory.DefaultName);
+        var servicesPath = FolderServicesPath(folder);
         var services = ServiceDirectory.Exists(servicesPath) ? ServiceDirectory.LoadPinned(servicesPath, PinStore.Default()) : null;
         return SecureFolder.LoadJournal(folder, PinStore.Default(), services is null ? null : services.At);
     }

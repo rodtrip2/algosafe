@@ -250,7 +250,7 @@ internal static class Program
                         throw new InvalidOperationException(T($"Un dossier local « {name} » existe déjà.", $"A local folder \"{name}\" already exists."));
                     // Vérifie tout de suite que le compte peut ouvrir le dossier.
                     Guid folderId;
-                    var shareIdentities = new IdentityStore(config.Directory ?? Path.Combine(Path.GetDirectoryName(share)!, ".algosafe-annuaire"));
+                    var shareIdentities = ShareLayout.Identities(config, share);
                     using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, PcIdentity.For(shareIdentities), shareIdentities, PinStore.Default()))
                     {
                         Console.WriteLine(T($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).", $"Access checked ({(test.CanWrite ? "read and write" : "read only")})."));
@@ -1290,7 +1290,11 @@ internal sealed partial class TrayApp : IDisposable
         }
         try
         {
-            using var form = new ServicesForm(ShareLayout.ServicesPath(_config, a.Link.SharePath), a.Identities, a.MySid, owner => RecoverFiles(owner));
+            var path = ShareLayout.ServicesPath(_config, a.Link.SharePath);
+            // Liste trouvée plus haut dans le partage : son empreinte d'abord (la fenêtre l'épinglerait sinon sans vérification).
+            if (!ShareLayout.ServicesPathChosen(_config, a.Link.SharePath, path) && Algosafe.Core.Services.ServiceDirectory.Exists(path)
+                && !Algosafe.Core.Services.ServiceDirectory.IsPinned(path, PinStore.Default()) && !ServicesFingerprintDialog.Ask(path)) return;
+            using var form = new ServicesForm(path, a.Identities, a.MySid, owner => RecoverFiles(owner));
             form.ShowDialog();
             Task.Run(() => _agents.ForEach(x => x.SyncNow())); // nouvelles clés de récupération appliquées par les administrateurs
         }
