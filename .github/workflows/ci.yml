@@ -25,7 +25,7 @@ jobs:
         env:
           ALGOSAFE_CAPTURES: ${{ runner.temp }}/captures
       # Captures des fenêtres de l'agent faites par les tests (aperçu sans Windows).
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: captures-fenetres
@@ -40,7 +40,7 @@ jobs:
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
           Copy-Item essais/essai-sans-domaine.ps1 publish/
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: algosafe-win-x64
           path: |
