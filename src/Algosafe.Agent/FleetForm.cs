@@ -808,11 +808,26 @@ internal sealed class InstallKitDialog : SimpleDialog
             && MessageBox.Show(this, T("Ce dossier contient déjà un programme d'installation. Le remplacer ?", "This folder already contains an installation program. Replace it?"),
                                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
         Directory.CreateDirectory(target);
-        File.Copy(Environment.ProcessPath!, Path.Combine(target, Installer.AgentExe), overwrite: true);
         var cli = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, Installer.CliExe);
         var withCli = File.Exists(cli) && Installer.FileVersion(cli) == new Version(Program.Version);
-        if (withCli) File.Copy(cli, Path.Combine(target, Installer.CliExe), overwrite: true);
-        else File.Delete(Path.Combine(target, Installer.CliExe)); // une ancienne version ne doit pas rester à côté
+        // Copie avec barre de progression sur un fil à part : vers une clé USB, elle peut prendre une minute ou plus.
+        var copies = new List<(string From, string To)> { (Environment.ProcessPath!, Path.Combine(target, Installer.AgentExe)) };
+        if (withCli) copies.Add((cli, Path.Combine(target, Installer.CliExe)));
+        WorkProgressForm.Run(this, T("Création du programme d'installation", "Creating the installation program"),
+            T($"Copie du programme dans {target}…", $"Copying the program to {target}…"), f =>
+            {
+                var sizes = copies.Select(c => new FileInfo(c.From).Length).ToList();
+                var counter = new Core.Text.ProgressCounter(f.Display, sizes.Sum(), items: 0);
+                for (int i = 0; i < copies.Count; i++)
+                {
+                    counter.Begin(0, Path.GetFileName(copies[i].To), sizes[i], sizes[i]);
+                    Core.Text.ProgressCopy.CopyFile(copies[i].From, copies[i].To, counter.Add);
+                    counter.End();
+                }
+                counter.Finish(0);
+                return true;
+            });
+        if (!withCli) File.Delete(Path.Combine(target, Installer.CliExe)); // une ancienne version ne doit pas rester à côté
         File.WriteAllText(Path.Combine(target, ScriptName), Script(), new System.Text.UTF8Encoding(false));
         Program.Log($"Programme d'installation des postes créé : {target} (agent {Program.Version}, parc {_fleet.Fingerprint[..16]}…, " +
                     (_services is null ? "sans liste des services)." : $"liste des services {Convert.ToHexString(_services.Versions[0].Hash())[..16]}…)."));
@@ -845,6 +860,8 @@ internal sealed class InstallKitDialog : SimpleDialog
             T($"rem Genere le {when:dd/MM/yyyy HH:mm} par {author}, agent {version}. Aucun secret dans ce dossier.", $"rem Generated on {when:yyyy-MM-dd HH:mm} by {author}, agent {version}. No secret in this folder."),
             "setlocal",
             "set \"LOG=%TEMP%\\algosafe-installation.txt\"",
+            // Sans ce message, la fenêtre noire reste vide pendant la copie du programme et l'installation semble plantée.
+            T("echo Installation d'Algosafe en cours, merci de patienter : cela peut prendre une minute...", "echo Installing Algosafe, please wait: this can take a minute..."),
             $"\"%~dp0{Installer.AgentExe}\" {args} > \"%LOG%\" 2>&1",
             "if errorlevel 1 goto echec",
             T("echo Algosafe est installe : son icone est pres de l'horloge.", "echo Algosafe is installed: its icon is next to the clock."),

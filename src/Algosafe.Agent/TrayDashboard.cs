@@ -202,7 +202,7 @@ internal sealed partial class TrayApp
                 Theme.Card(T("Sauvegarde", "Backup"), tile,
                     Theme.Label(_app._config.Backup is null ? T("Aucun disque réglé", "No disk set") : last is null ? T("Pas encore faite", "Not done yet") : $"{last.Value.ToLocalTime():dd/MM HH:mm}", font: Theme.Bold),
                     _app._config.Backup is null ? Theme.Link(T("Choisir un disque…", "Choose a disk…"), () => _app.ShowSettings("backup"))
-                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => Task.Run(() => _app._backup.RunNow())),
+                        : Theme.Link(T("Sauvegarder maintenant", "Back up now"), () => _app.BackupNow()),
                     Theme.Link(T("Restaurer…", "Restore…"), () => RestoreBackupDialog.Run(this, _app._config, () => Agents.FirstOrDefault()?.Protector))),
                 Theme.Card(T("Version", "Version"), tile,
                     Theme.Label(Program.ShortVersion, font: Theme.Bold),

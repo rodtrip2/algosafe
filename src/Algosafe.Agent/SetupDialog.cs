@@ -233,7 +233,13 @@ internal sealed class SetupDialog : SimpleDialog
                     + $"démarrage automatique {(Startup.AutoStartEnabled ? "oui" : "non")}.");
         if (_install)
         {
-            var rc = Installer.Install(force: false, Report.Add, services, fingerprint, desktopShortcut: _desktop.Checked);
+            // Copie du programme sur un fil à part, avec une barre de progression : sans elle, la fenêtre figée pendant la
+            // copie (plus de 100 Mo, parfois depuis une clé USB) faisait croire à un plantage (Roddy, 04/12).
+            var desktop = _desktop.Checked;
+            var rc = WorkProgressForm.Run(this, T("Installation d'Algosafe", "Installing Algosafe"), null,
+                f => Installer.Install(force: false, line => { lock (Report) Report.Add(line); }, services, fingerprint, desktopShortcut: desktop,
+                                       progress: f.Display, step: f.Display.Step),
+                sta: true); // raccourcis créés par COM : fil STA
             if (rc != 0) throw new InvalidOperationException(string.Join("\n", Report));
         }
         return true;

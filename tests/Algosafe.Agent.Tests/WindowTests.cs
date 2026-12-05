@@ -268,6 +268,65 @@ public class WindowTests
     private static IEnumerable<T> FindAll<T>(Control root) where T : Control =>
         root.Controls.Cast<Control>().SelectMany(c => (c is T t ? new[] { t } : Array.Empty<T>()).Concat(FindAll<T>(c)));
 
+    [Fact]
+    public void ProgressWindowShowsBytesTimeLeftAndAStallNotice()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            using var form = new WorkProgressForm("Chiffrement de « Compta »", "Chaque fichier est chiffré, relu pour vérification, puis son original en clair est effacé du partage.", canStop: true);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(0, 0);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            Assert.Equal(ProgressBarStyle.Marquee, form.Display.Bar.Style); // rien reçu : la barre défile, elle ne reste pas figée
+            Capture(form, "progression-debut");
+
+            var big = new Algosafe.Core.Text.WorkProgress(450, 1000, 11, 340, @"Comptes rendus\2026\réunion.mp4", 300L << 20, 1L << 30);
+            form.Display.Report(big);
+            form.Display.Refresh();
+            Assert.Equal(ProgressBarStyle.Continuous, form.Display.Bar.Style);
+            Assert.Equal(450, form.Display.Bar.Value);
+            Assert.StartsWith("45 % · ", form.Display.Summary.Text);
+            Assert.Contains("340", form.Display.Summary.Text);
+            Assert.StartsWith(Algosafe.Core.Text.ProgressText.Item(big), form.Display.Item.Text); // « réunion.mp4 (29 % de 1,00 Go) »
+            Assert.Contains("29 %", form.Display.Item.Text);
+            Capture(form, "progression-gros-fichier");
+
+            // La hauteur ne change pas d'un fichier à l'autre, même avec un chemin très long.
+            var height = form.Height;
+            form.Display.Report(new Algosafe.Core.Text.WorkProgress(460, 1000, 12, 340, string.Join("\\", Enumerable.Repeat("un dossier au nom très long", 12)) + "\\x.docx", 10, 100));
+            form.Display.Refresh();
+            Application.DoEvents();
+            Assert.Equal(height, form.Height);
+
+            form.Display.Step("Copie du programme sur ce PC…");
+            form.Display.Refresh();
+            Assert.True(form.Display.Heading.Visible);
+            Assert.Equal(ProgressBarStyle.Marquee, form.Display.Bar.Style);
+            form.Close();
+        });
+    }
+
+    [Fact]
+    public void WorkRunsOffTheInterfaceThreadAndItsErrorIsRethrown()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            int ui = Environment.CurrentManagedThreadId;
+            var worker = WorkProgressForm.Run(null, "Essai", null, f =>
+            {
+                f.Display.Report(new Algosafe.Core.Text.WorkProgress(1, 2));
+                return Environment.CurrentManagedThreadId;
+            });
+            Assert.NotEqual(ui, worker);
+            var ex = Assert.Throws<IOException>(() => WorkProgressForm.Run<int>(null, "Essai", null, _ => throw new IOException("disque plein")));
+            Assert.Equal("disque plein", ex.Message);
+        });
+    }
+
     private static void Capture(Form form, string name)
     {
         var target = Environment.GetEnvironmentVariable("ALGOSAFE_CAPTURES");

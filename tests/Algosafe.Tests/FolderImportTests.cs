@@ -1,3 +1,4 @@
+using Algosafe.Core.Text;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Sync;
 
@@ -91,7 +92,7 @@ public class FolderImportTests
         using var _o = owner;
         using var _f = folder;
         using var cancel = new CancellationTokenSource();
-        var progress = new SyncProgress(p => { if (p.Done == 1) cancel.Cancel(); });
+        var progress = new SyncProgress(p => { if (p.Item == 1) cancel.Cancel(); });
         var result = FolderImport.Run(folder, progress, cancel.Token);
         Assert.Equal(1, result.Encrypted);
         Assert.Equal(2, result.NotDone);
@@ -119,8 +120,8 @@ public class FolderImportTests
     }
 
     /// <summary>Rappel synchrone (<see cref="Progress{T}"/> passe par le contexte et arriverait trop tard).</summary>
-    private sealed class SyncProgress(Action<(int Done, int Total, string Path)> report) : IProgress<(int Done, int Total, string Path)>
+    private sealed class SyncProgress(Action<WorkProgress> report) : IProgress<WorkProgress>
     {
-        public void Report((int Done, int Total, string Path) value) => report(value);
+        public void Report(WorkProgress value) => report(value);
     }
 }

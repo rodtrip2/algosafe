@@ -15,6 +15,8 @@ internal sealed class UpdateProgressForm : Form
     private readonly Label _detail = new() { Dock = DockStyle.Top, Height = 44, Padding = new Padding(0, 6, 0, 0), ForeColor = Theme.Muted };
     private readonly Button _close = new() { Text = T("Masquer", "Hide"), AutoSize = true, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
     private bool _finished;
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly Core.Text.RemainingTime _eta = new();
 
     public UpdateProgressForm(string version)
     {
@@ -48,8 +50,9 @@ internal sealed class UpdateProgressForm : Form
     {
         _bar.Style = ProgressBarStyle.Continuous;
         _bar.Value = total <= 0 ? 0 : (int)Math.Clamp(done * 1000 / total, 0, 1000);
-        _detail.Text = T($"{Mo(done)} sur {Mo(total)} Mo reçus. Vous pouvez masquer cette fenêtre : l'installation continue.",
-                         $"{Mo(done)} of {Mo(total)} MB received. You can hide this window: the installation goes on.");
+        var left = Core.Text.ProgressText.Remaining(_eta.Update(done, total, _clock.Elapsed));
+        _detail.Text = T($"{Mo(done)} sur {Mo(total)} Mo reçus, {left}. Vous pouvez masquer cette fenêtre : l'installation continue.",
+                         $"{Mo(done)} of {Mo(total)} MB received, {left}. You can hide this window: the installation goes on.");
     }
 
     /// <summary>Fin : réussite (barre pleine) ou échec (message), bouton « Fermer ».</summary>

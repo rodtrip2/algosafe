@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using Algosafe.Core.Keys;
+using Algosafe.Core.Text;
 using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Core.Sync;
@@ -75,8 +76,9 @@ public static class FolderDecryption
     /// et figure dans <see cref="Result.Failed"/> : rien n'est alors finalisé, on peut relancer. Un arrêt demandé par
     /// <paramref name="cancel"/> prend effet entre deux fichiers.
     /// </summary>
+    /// <param name="progress">Avancement en octets déchiffrés, signalé aussi pendant un gros fichier.</param>
     /// <exception cref="UnauthorizedAccessException">L'utilisateur n'est pas administrateur du dossier.</exception>
-    public static Result Run(SecureFolder folder, IProgress<(int Done, int Total, string Path)>? progress = null, CancellationToken cancel = default)
+    public static Result Run(SecureFolder folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         if (folder.Journal.Current.Member(folder.MySid) is not { } me || !me.Role.IsAdmin())
             throw new UnauthorizedAccessException(T("Seuls le propriétaire et les co-administrateurs du dossier peuvent retirer son chiffrement.",
@@ -97,15 +99,16 @@ public static class FolderDecryption
             failed.AddRange(errors.Select(e => (e, T("illisible", "unreadable"))));
             foreach (var d in dirs) Directory.CreateDirectory(StagedPath(staging, d.Path));
             MovePlainFiles(folder, staging);
+            var counter = new ProgressCounter(progress, files.Sum(Weight), files.Count);
             for (int i = 0; i < files.Count; i++)
             {
                 var e = files[i];
-                progress?.Report((i, files.Count, e.Name));
+                counter.Begin(i, e.Name, e.Length, Weight(e));
                 if (cancel.IsCancellationRequested)
                     return new Result(decrypted, bytes, failed, files.Count - i, Finished: false);
                 try
                 {
-                    DecryptOne(folder, staging, e);
+                    DecryptOne(folder, staging, e, counter.Add);
                     decrypted++;
                     bytes += e.Length;
                 }
@@ -114,8 +117,9 @@ public static class FolderDecryption
                 {
                     failed.Add((e.Name, ex.Message));
                 }
+                counter.End();
             }
-            progress?.Report((files.Count, files.Count, ""));
+            counter.Finish(files.Count);
             if (failed.Count > 0) return new Result(decrypted, bytes, failed, 0, Finished: false);
             var (leftDirs, leftFiles) = folder.Scan();
             if (leftFiles.Count > 0) continue;
@@ -128,7 +132,10 @@ public static class FolderDecryption
     private static string StagedPath(string staging, string logical) =>
         logical.Length == 0 ? staging : Path.Combine(staging, logical.Replace('/', Path.DirectorySeparatorChar));
 
-    private static void DecryptOne(SecureFolder folder, string staging, RemoteEntry e)
+    /// <summary>Poids d'un fichier dans la barre : sa taille, plus un forfait pour l'ouverture et le déplacement sur le partage.</summary>
+    private static long Weight(RemoteEntry e) => e.Length + FolderImport.PerFileCost;
+
+    private static void DecryptOne(SecureFolder folder, string staging, RemoteEntry e, Action<long>? progress = null)
     {
         var sec = folder.Locate(e.FileId) ?? throw new FileNotFoundException(T("Fichier absent du partage.", "File missing from the share."));
         var tag = SecureFolder.TagOf(sec);
@@ -139,7 +146,7 @@ public static class FolderDecryption
         {
             RemoteEntry written;
             using (var output = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                written = folder.DecryptTo(e.FileId, output);
+                written = folder.DecryptTo(e.FileId, progress is null ? output : new ProgressWriteStream(output, progress));
             File.SetLastWriteTimeUtc(tmp, written.Modified.UtcDateTime);
             // Remplacé sur le partage pendant le déchiffrement : la version en clair serait déjà dépassée.
             if (!File.Exists(sec) || SecureFolder.TagOf(sec) != tag)
