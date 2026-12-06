@@ -147,6 +147,14 @@ public sealed record FleetRecord(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<FleetPerson>? People { get; init; }
 
+    /// <summary>
+    /// Licence exigée (0.30.0) : nom du titulaire. Un poste qui suit ce parc sans licence valide de ce titulaire passe en
+    /// lecture seule (retirer le fichier de licence ne lève donc plus le blocage). Absente du JSON quand rien n'est exigé :
+    /// les versions déjà signées gardent les mêmes octets ; un agent plus ancien refuse une version qui l'utilise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequiredLicence { get; init; }
+
     /// <summary>Vue de <see cref="People"/> jamais nulle (exclue du JSON signé).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<FleetPerson> PeopleList => People ?? [];
@@ -217,6 +225,13 @@ public static class FleetRules
         if (!settings.IsEmpty) others.Add(new FleetPerson(person, settings));
         return Next(current, settings.IsEmpty ? $"Réglages individuels retirés : {name}" : $"Réglages individuels de {name} : {settings.DescribeIn(false)}", key, sid,
             c => c with { People = others.Count == 0 ? null : others });
+    }
+
+    /// <summary>Exige une licence de ce titulaire sur les postes du parc ; null ou vide : plus rien n'est exigé.</summary>
+    public static FleetRecord SetRequiredLicence(FleetRecord current, string? licensee, SigningKey key, string sid)
+    {
+        var name = string.IsNullOrWhiteSpace(licensee) ? null : licensee.Trim();
+        return Next(current, name is null ? "Licence plus exigée" : $"Licence exigée : {name}", key, sid, c => c with { RequiredLicence = name });
     }
 
     public static FleetRecord AddInstaller(FleetRecord current, FleetInstaller installer, SigningKey key, string sid)
@@ -316,6 +331,8 @@ public static class FleetRules
             T("Rattachement : empreinte complète attendue.", "Attachment: full fingerprint expected."));
         Require(r.Installers.Select(i => i.Sid).Distinct().Count() == r.Installers.Count, "Installateur en double.");
         Require(r.Exceptions.Select(e => e.Label.ToUpperInvariant()).Distinct().Count() == r.Exceptions.Count, "Exception en double.");
+        Require(r.RequiredLicence is null || (r.RequiredLicence.Length is > 0 and <= 120 && r.RequiredLicence == r.RequiredLicence.Trim()),
+            T("Licence exigée : nom du titulaire invalide.", "Required licence: invalid licensee name."));
         Require(r.People is null || r.People.Count > 0, T("Liste de réglages individuels vide.", "Empty list of individual settings."));
         Require(r.PeopleList.Select(p => p.Sid).Distinct().Count() == r.PeopleList.Count, T("Réglages individuels en double.", "Duplicate individual settings."));
         Require(r.PeopleList.All(p => !string.IsNullOrWhiteSpace(p.Sid) && !p.Settings.IsEmpty), T("Réglages individuels invalides.", "Invalid individual settings."));

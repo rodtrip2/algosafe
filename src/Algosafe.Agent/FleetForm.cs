@@ -55,7 +55,8 @@ internal sealed class FleetForm : SectionForm
                 fp, Theme.Row(Theme.Link(T("Copier", "Copy"), () => { Clipboard.SetText(fp.Text); SetStatus(T("Empreinte copiée.", "Fingerprint copied.")); }))),
             Theme.Card(T("Installer des postes", "Install PCs"), width + S(28),
                 Theme.Label(T("Un dossier prêt à l'emploi (partage ou clé USB) : l'agent et un script qui l'installe relié à ce parc.", "A ready-to-use folder (share or USB drive): the agent and a script that installs it linked to this fleet."), Theme.Muted, maxWidth: width),
-                Theme.Row(Theme.Button(T("Créer le programme d'installation des postes…", "Create the installation program for the PCs…"), CreateInstallKit, primary: true))));
+                Theme.Row(Theme.Button(T("Créer le programme d'installation des postes…", "Create the installation program for the PCs…"), CreateInstallKit, primary: true))),
+            LicenceCard(width));
         AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Parc", "Fleet"), () => general));
 
         AddSection(new Section("settings", Theme.Icon.Settings, T("Réglages", "Settings"), T("Réglages pour tout le parc", "Settings for the whole fleet"), () => _settings)
@@ -114,6 +115,33 @@ internal sealed class FleetForm : SectionForm
 
         Show(fleet.Current);
         Select(0);
+    }
+
+    /// <summary>
+    /// Licence exigée (0.30.0) : titulaire signé dans les réglages du parc. Un poste du parc sans licence valide de ce
+    /// titulaire passe en lecture seule : retirer le fichier de licence ne lève plus le blocage.
+    /// </summary>
+    private Control LicenceCard(int width)
+    {
+        var name = new TextBox { Width = width, MaxLength = 120, Text = _fleet.Current.RequiredLicence ?? LicenceService.Last.Licence.Terms?.Licensee ?? "" };
+        var state = Theme.Label(_fleet.Current.RequiredLicence is { } r ? T($"Exigée : « {r} ».", $"Required: \"{r}\".") : T("Aucune licence exigée.", "No licence required."), maxWidth: width);
+        return Theme.Card(T("Licence exigée", "Required licence"), width + S(28), state,
+            Theme.Label(T("Titulaire, tel qu'écrit dans la licence. Les postes de ce parc sans licence valide de ce titulaire passent en lecture seule.",
+                          "Licensee, as written in the licence. PCs of this fleet without a valid licence for this licensee become read-only."), Theme.Muted, maxWidth: width),
+            name,
+            Theme.Row(
+                Theme.Button(T("Exiger cette licence", "Require this licence"), () =>
+                {
+                    if (string.IsNullOrWhiteSpace(name.Text)) { SetStatus(T("Indiquez le titulaire.", "Enter the licensee."), error: true); return; }
+                    if (!ConfirmForOldAgents(_fleet.Current.Settings, _fleet.Current.Settings, firstRequiredLicence: _fleet.Current.RequiredLicence is null)) return;
+                    Sign(T("Licence exigée sur les postes du parc.", "Licence required on the fleet's PCs."), (r, k, sid) => FleetRules.SetRequiredLicence(r, name.Text, k, sid));
+                    state.Text = T($"Exigée : « {name.Text.Trim()} ».", $"Required: \"{name.Text.Trim()}\".");
+                }),
+                Theme.Button(T("Ne plus exiger", "Stop requiring"), () =>
+                {
+                    Sign(T("Licence plus exigée.", "Licence no longer required."), (r, k, sid) => FleetRules.SetRequiredLicence(r, null, k, sid));
+                    state.Text = T("Aucune licence exigée.", "No licence required.");
+                })));
     }
 
     private static FlowLayoutPanel Stack(params Control[] content)
@@ -220,11 +248,12 @@ internal sealed class FleetForm : SectionForm
     /// Imposer le démarrage automatique ajoute un champ que les agents antérieurs à 0.4.0 ne connaissent pas : ils refuseraient
     /// cette version des réglages du parc (et donc les mises à jour validées par l'installateur). On prévient s'il en reste.
     /// </summary>
-    private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before, bool firstIndividual = false)
+    private bool ConfirmForOldAgents(FleetSettings next, FleetSettings? before, bool firstIndividual = false, bool firstRequiredLicence = false)
     {
         // Réglage nouvellement imposé qu'un agent plus ancien ne comprend pas : il refuserait toute la version du parc.
         var needed = new List<(Version Min, string Name)>();
         if (firstIndividual) needed.Add((new Version(0, 17), T("Réglages individuels", "Individual settings")));
+        if (firstRequiredLicence) needed.Add((new Version(0, 30), T("Licence exigée", "Required licence")));
         if (next.AutoStart is not null && before?.AutoStart is null) needed.Add((new Version(0, 4), T("Démarrage à l'ouverture de session", "Start at sign-in")));
         if (next.PersonalFolders is not null && before?.PersonalFolders is null) needed.Add((new Version(0, 5), T("Dossier personnel", "Personal folder")));
         if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));

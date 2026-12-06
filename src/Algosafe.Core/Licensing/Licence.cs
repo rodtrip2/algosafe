@@ -31,6 +31,8 @@ public sealed record LicenceTerms(
     public const string Android = "android";
 
     public bool IsFree => Kind == Free;
+    /// <summary>Même titulaire (casse et espaces de bord ignorés), pour la licence exigée par un parc.</summary>
+    public bool IsFor(string licensee) => string.Equals(Licensee.Trim(), licensee.Trim(), StringComparison.OrdinalIgnoreCase);
     public bool Covers(string app) => Apps.Contains(app);
     public bool ExpiredOn(DateOnly day) => Expires is { } end && day > end;
 

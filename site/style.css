@@ -102,3 +102,12 @@ footer { border-top: 1px solid var(--border); margin-top: 64px; }
 }
 
 .tabs a.lang { border: 1px solid var(--border); }
+
+/* Formulaire de demande de licence */
+.form { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 0.95rem; }
+.form label.inline { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+.form fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: flex; gap: 16px; }
+.form legend { font-weight: 600; font-size: 0.95rem; padding: 0 4px; }
+.form input:not([type=checkbox]), .form select, .form textarea { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.form button { font: inherit; cursor: pointer; border: 0; }

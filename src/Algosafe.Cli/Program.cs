@@ -106,6 +106,8 @@ public static class Program
           algosafe parc installateur ajouter --sid <SID ou K-...> --empreinte <hex lu par la personne>
           algosafe parc installateur retirer --sid <SID ou K-...>
           algosafe parc postes                           Postes qui suivent ce parc et autres parcs repérés (fiches de présence)
+          algosafe parc licence (--titulaire <nom> | --aucune)
+                                                         Exige une licence de ce titulaire (sinon lecture seule ; agents 0.30.0 ou plus)
           algosafe parc rattacher --vers <dossier .algosafe-parc> --empreinte <hex donné par son installateur>
                                                          Les postes de ce parc passent à l'autre parc (plus de modification ensuite)
           algosafe parc reprendre --depuis <dossier .algosafe-parc>
@@ -216,6 +218,8 @@ public static class Program
           algosafe parc installateur ajouter --sid <SID or K-...> --empreinte <hex read by the person>
           algosafe parc installateur retirer --sid <SID or K-...>
           algosafe parc postes                           PCs that follow this fleet and other fleets found (presence records)
+          algosafe parc licence (--titulaire <name> | --aucune)
+                                                         Requires a licence for this licensee (otherwise read-only; agents 0.30.0 or later)
           algosafe parc rattacher --vers <.algosafe-parc folder> --empreinte <hex given by its installer>
                                                          The PCs of this fleet move to the other fleet (no more changes afterwards)
           algosafe parc reprendre --depuis <.algosafe-parc folder>
@@ -334,6 +338,9 @@ public static class Program
                     return EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r,
                         FleetRules.InstallerFromStore(FleetIdentities(a), a.Require("sid"), a.Require("sid"), a.Require("empreinte")), k, me));
                 case ("parc", "postes"): return FleetPosts(a);
+                case ("parc", "licence"):
+                    return EditFleet(a, (r, k, me) => FleetRules.SetRequiredLicence(r, a.Option("titulaire") is { } t ? t
+                        : a.Flag("aucune") ? null : throw new ArgumentException(T("Option manquante : --titulaire <nom> ou --aucune.", "Missing option: --titulaire <name> or --aucune.")), k, me));
                 case ("parc", "rattacher"):
                 {
                     var target = FleetDirectory.Load(a.Require("vers"));
@@ -1417,7 +1424,7 @@ internal sealed class Args
     private readonly List<(string Name, string Value)> _options = [];
     private readonly HashSet<string> _flags = [];
     /// <summary>Options sans valeur.</summary>
-    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi"];
+    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi", "aucune"];
 
     public Args(string[] args)
     {
