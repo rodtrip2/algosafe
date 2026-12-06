@@ -23,6 +23,24 @@ public static class RecoveryKeyFiles
         return (baseName + ".pub.json", baseName + ".prive.json", code);
     }
 
+    /// <summary>
+    /// Passe la clé <paramref name="privatePath"/> (<c>.prive.json</c>) en post-quantique, même code papier : réécrit la
+    /// clé privée et la clé publique voisine (<c>.pub.json</c>), l'ancienne clé privée gardée en <c>.prive.ancienne.json</c>.
+    /// Renvoie le chemin de la nouvelle clé publique.
+    /// </summary>
+    public static string Upgrade(string privatePath, string code)
+    {
+        var file = ReadPrivate(privatePath);
+        var (pub, priv) = RecoveryKeys.Upgrade(file, code);
+        var baseName = privatePath.EndsWith(".prive.json", StringComparison.OrdinalIgnoreCase) ? privatePath[..^".prive.json".Length] : Path.ChangeExtension(privatePath, null);
+        File.Copy(privatePath, baseName + ".prive.ancienne.json", overwrite: true);
+        var tmp = privatePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(priv, Json.Options));
+        File.Move(tmp, privatePath, overwrite: true);
+        File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, Json.Options));
+        return baseName + ".pub.json";
+    }
+
     /// <summary>Lit une clé publique de récupération (<c>.pub.json</c>).</summary>
     public static RecoveryPublicKey ReadPublic(string path)
     {

@@ -27,7 +27,8 @@ public sealed class FolderJournal
 
     /// <summary>
     /// Version de clé en dessous de laquelle des fichiers restent lisibles par quelqu'un qui n'a plus accès : membre
-    /// retiré ou devenu lecteur, ou clé de récupération remplacée (changement de cadre). 0 : aucun accès retiré. Les fichiers chiffrés
+    /// retiré ou devenu lecteur, ou clé de récupération remplacée (changement de cadre, passage en post-quantique), ou
+    /// enveloppe d'un membre devenue post-quantique (l'ancienne, classique, reste dans le journal). 0 : aucun accès retiré. Les fichiers chiffrés
     /// avec une version inférieure sont à rechiffrer (<see cref="Sync.SecureFolder.ReencryptOldFiles"/>).
     /// </summary>
     public uint RevokedBelow()
@@ -41,7 +42,11 @@ public sealed class FolderJournal
             // Membre retiré, ou qui a perdu le droit d'écrire (sa clé d'alors ne doit plus servir à signer des fichiers acceptés).
             bool memberLost = prev.Members.Any(m => next.Member(m.Sid) is not { } n || (m.Role.CanWrite() && !n.Role.CanWrite()));
             bool recoveryLost = prev.Recovery.Any(r => !next.Recovery.Any(x => x.PublicKey.AsSpan().SequenceEqual(r.PublicKey)));
-            if (memberLost || recoveryLost) below = next.KeyVersion;
+            // Migration post-quantique : l'ancienne enveloppe classique du membre reste dans le journal ; les fichiers
+            // chiffrés avant doivent passer à la nouvelle clé pour profiter de la protection post-quantique.
+            bool postQuantum = prev.Members.Any(m => !Crypto.PostQuantum.IsEnvelope(m.Envelope)
+                && next.Member(m.Sid) is { } n && Crypto.PostQuantum.IsEnvelope(n.Envelope));
+            if (memberLost || recoveryLost || postQuantum) below = next.KeyVersion;
         }
         return below;
     }

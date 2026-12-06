@@ -1088,6 +1088,7 @@ internal sealed class FolderAgent : IDisposable
             ApplyServiceList();
             RemoveExpiredMembers();
             RemoveOutOfDomainMembers();
+            UpgradeToPostQuantum();
             AcceptInvitationAnswers();
             WarnOwnExpiry();
             ApplyAcl();
@@ -1226,6 +1227,36 @@ internal sealed class FolderAgent : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _log("Retrait des accès temporaires différé : " + ex.Message);
+        }
+    }
+
+    private DateTimeOffset _lastPostQuantumCheck = DateTimeOffset.MinValue;
+    private int _postQuantumCheckedFor = -1;
+
+    /// <summary>
+    /// Agent d'un administrateur : dès qu'un membre a une clé post-quantique (réglage du parc, identité sans domaine
+    /// hybride), nouvelle version de clé pour que son enveloppe le soit aussi ; les fichiers existants sont ensuite
+    /// rechiffrés (<see cref="ReencryptAfterRemoval"/>). Vérifié à chaque changement du journal, et au plus une fois
+    /// par heure sinon (lecture des fiches de l'annuaire).
+    /// </summary>
+    private void UpgradeToPostQuantum()
+    {
+        if (_folder is null || !IsAdmin || !_folder.CanWrite) return;
+        int count = _folder.Journal.Entries.Count;
+        var now = DateTimeOffset.UtcNow;
+        if (count == _postQuantumCheckedFor && now - _lastPostQuantumCheck < TimeSpan.FromHours(1)) return;
+        _postQuantumCheckedFor = count;
+        _lastPostQuantumCheck = now;
+        try
+        {
+            var who = FolderKeys.PostQuantumUpgradable(_folder.Journal.Current, _protector).Select(m => Who(m.Sid)).ToList();
+            if (who.Count == 0 || Access().UpgradeToPostQuantum() is not { } record) return;
+            _log($"Protection post-quantique : nouvelle version de clé {record.KeyVersion} pour {string.Join(", ", who)} ; les fichiers vont être rechiffrés.");
+            RefreshIfJournalChanged();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _log("Passage en post-quantique différé : " + ex.Message);
         }
     }
 
@@ -1714,7 +1745,8 @@ internal sealed class FolderAgent : IDisposable
     public int ReencryptPending { get; private set; }
 
     /// <summary>
-    /// Agent d'un administrateur : après le retrait d'un membre ou le remplacement d'une clé de récupération, les
+    /// Agent d'un administrateur : après le retrait d'un membre, le remplacement d'une clé de récupération ou le passage
+    /// en post-quantique, les
     /// fichiers existants sont rechiffrés avec la nouvelle clé, 256 Mo au plus par passage, pour qu'une personne qui n'a
     /// plus accès ne puisse pas les lire avec les anciennes clés (si elle garde des droits NTFS sur le partage).
     /// </summary>
@@ -1726,7 +1758,7 @@ internal sealed class FolderAgent : IDisposable
         var below = _folder.Journal.RevokedBelow();
         if (below == 0) { _reencryptedFor = count; ReencryptPending = 0; return; }
         var r = _folder.ReencryptOldFiles(below, 256L * 1024 * 1024);
-        if (r.Done > 0) _log($"Rechiffrement après un retrait : {r.Done} élément(s) rechiffré(s), {r.Remaining} restant(s).");
+        if (r.Done > 0) _log($"Rechiffrement (retrait ou passage en post-quantique) : {r.Done} élément(s) rechiffré(s), {r.Remaining} restant(s).");
         foreach (var e in r.Errors.Where(_reencryptErrors.Add)) _log("Rechiffrement impossible : " + e);
         ReencryptPending = r.Remaining;
         if (r.Remaining == 0) _reencryptedFor = count;

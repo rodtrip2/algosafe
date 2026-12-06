@@ -395,15 +395,32 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
         var inner = (domain ?? throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine.", "This PC is not in a domain: cannot encrypt for a domain account.")))
             .Protect(sid, secret);
         // Membre du domaine qui a une clé post-quantique signée dans sa fiche : enveloppe imbriquée.
+        return DomainPostQuantumPublicKey(sid, memberSigningKey) is { } pq ? DomainPostQuantum.Wrap(sid, pq, inner) : inner;
+    }
+
+    public bool ProtectsPostQuantum(string sid, byte[]? memberSigningKey)
+    {
+        try
+        {
+            if (!OffDomainIdentity.IsKeyId(sid)) return domain is not null && DomainPostQuantumPublicKey(sid, memberSigningKey) is not null;
+            if (own is not null && own.Id == sid) return own.IsHybrid;
+            var record = directory?.Find(sid);
+            return record is not null && record.Sid == sid && PostQuantum.IsKemPublicKey(OffDomainIdentity.Verify(record));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException
+                                       or System.Security.Cryptography.CryptographicException) { return false; }
+    }
+
+    /// <summary>Clé post-quantique vérifiée d'un compte du domaine, lue dans sa fiche de l'annuaire ; null s'il n'en a pas.</summary>
+    private byte[]? DomainPostQuantumPublicKey(string sid, byte[]? memberSigningKey)
+    {
         IdentityRecord? fiche = null;
         try { fiche = directory?.Find(sid); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { }
         // Fiche d'une autre clé de signature que celle de la liste d'accès (fiche falsifiée) : enveloppe DPAPI-NG seule,
         // pour qu'une fausse clé post-quantique ne rende pas le dossier illisible pour le vrai membre.
         if (memberSigningKey is not null && fiche is not null && !fiche.PublicKey.AsSpan().SequenceEqual(memberSigningKey)) fiche = null;
-        return fiche is not null && fiche.Sid == sid && DomainPostQuantum.VerifiedPublicKey(fiche) is { } pq
-            ? DomainPostQuantum.Wrap(sid, pq, inner)
-            : inner;
+        return fiche is not null && fiche.Sid == sid ? DomainPostQuantum.VerifiedPublicKey(fiche) : null;
     }
 
     public byte[]? TryUnprotect(byte[] blob)

@@ -129,6 +129,22 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     }
 
     /// <summary>
+    /// Migration post-quantique (agent d'un administrateur) : nouvelle version de clé dès qu'un membre peut recevoir une
+    /// enveloppe post-quantique. Null s'il n'y a rien à faire.
+    /// </summary>
+    public FolderKeyRecord? UpgradeToPostQuantum()
+    {
+        if (FolderKeys.PostQuantumUpgradable(Current, protector).Count == 0) return null;
+        return Change((journal, ring, key) =>
+        {
+            var (record, newRing) = FolderKeys.UpgradeToPostQuantum(journal.Current, ring, protector, key)
+                ?? throw new IOException(T("Clé déjà renouvelée par un autre administrateur.", "Key already renewed by another administrator."));
+            newRing.Dispose();
+            return record;
+        });
+    }
+
+    /// <summary>
     /// Retire les membres hors du domaine imposé (agent d'un administrateur du domaine) : ceux ajoutés après la pose de la
     /// règle, et tous les autres une fois le préavis passé. Null s'il n'y a rien à retirer.
     /// </summary>

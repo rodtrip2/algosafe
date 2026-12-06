@@ -262,6 +262,34 @@ un poste du parc sans licence valide de ce titulaire passe en lecture seule. Ce 
 ou plus : un agent plus ancien refuserait la version du parc qui l'utilise. Le dernier blocage est gardé sur le poste
 (il s'applique dès le démarrage, même partage injoignable). Demande de licence : page « Licence » du site.
 
+### Protection post-quantique (facultative, 0.31.0)
+
+Pour des fichiers qui doivent rester confidentiels après 2030, l'ANSSI recommande d'ajouter aux algorithmes actuels un
+algorithme post-quantique (approche hybride). Algosafe le fait quand l'installateur coche **Protection post-quantique**
+dans les réglages du parc (`algosafe parc regler --post-quantique oui`). Vérifiez d'abord, dans la fenêtre du parc, que
+tous les postes ont un agent 0.31.0 ou plus récent : un agent antérieur refuse ces réglages.
+
+Une fois la case cochée :
+
+1. **Chaque compte du domaine** reçoit une clé post-quantique, gardée sur son poste ; l'agent affiche une seule fois un
+   code papier de 48 chiffres qui la retrouve sur un autre poste. Sa fiche de l'annuaire porte la clé publique, signée.
+2. **L'agent de chaque administrateur de dossier** renouvelle la clé du dossier dès qu'un membre a sa clé post-quantique
+   (au plus tard dans l'heure), puis rechiffre les fichiers existants, 256 Mo par passage. Rien à faire à la main.
+3. **Chaque détenteur d'une clé de récupération** la passe en post-quantique, sur un poste de confiance, sans changer de
+   code papier : `algosafe recuperation post-quantique --prive <cle>.prive.json`. Il recopie ensuite le nouveau
+   `.prive.json` partout où l'ancien était gardé. Le responsable des services note la nouvelle clé publique dans la liste
+   (`algosafe services cadre` ou `services pole-responsable`, même personne ; l'empreinte change, vérifiez-la de vive
+   voix) ; les agents des administrateurs renouvellent alors la clé des dossiers concernés. Même chose pour la clé de
+   dernier recours (`services dernier-recours`). Un dossier personnel passe en post-quantique avec « Nouveau code
+   personnel ».
+4. Les **nouvelles identités sans domaine** et les nouvelles clés de signature sont hybrides ; leurs fichiers sont
+   écrits au format `.sec` 2. Les anciens fichiers restent lisibles.
+
+Limites actuelles : les identités sans domaine et les clés de signature déjà créées restent classiques (ECDSA et ECDH
+P-256) ; les protections par puce TPM ou clé de sécurité, les avis de récupération (RSA-PSS) et les signatures de
+publication et de licence (ES256) aussi. Ces algorithmes restent conformes au guide de l'ANSSI ; leur remplacement est
+prévu dans une version suivante.
+
 ### Désinstaller
 
 Paramètres Windows › Applications › Applications installées › **Algosafe** › Désinstaller, ou menu de l'icône

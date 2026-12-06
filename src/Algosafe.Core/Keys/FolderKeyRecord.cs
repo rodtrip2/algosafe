@@ -287,6 +287,28 @@ public static class FolderKeys
     }
 
     /// <summary>
+    /// Membres dont l'enveloppe actuelle n'est pas post-quantique alors qu'elle pourrait l'être (clé hybride publiée
+    /// depuis : réglage « post-quantique » du parc, identité sans domaine hybride).
+    /// </summary>
+    public static IReadOnlyList<MemberEntry> PostQuantumUpgradable(FolderKeyRecord current, IMemberKeyProtector protector) =>
+        current.Members.Where(m => !Crypto.PostQuantum.IsEnvelope(m.Envelope) && protector.ProtectsPostQuantum(m.Sid, m.SigningPublicKey)).ToList();
+
+    /// <summary>Nombre de membres et de clés de récupération déjà protégés en post-quantique, sur le total.</summary>
+    public static (int Done, int Total) PostQuantumCoverage(FolderKeyRecord current) =>
+        (current.Members.Count(m => Crypto.PostQuantum.IsEnvelope(m.Envelope)) + current.Recovery.Count(r => Recovery.RecoveryKeys.IsHybrid(r.PublicKey)),
+         current.Members.Count + current.Recovery.Count);
+
+    /// <summary>
+    /// Migration post-quantique (agent d'un administrateur) : si au moins un membre peut désormais recevoir une enveloppe
+    /// post-quantique, nouvelle version de clé pour les mêmes membres. Les anciennes entrées du journal gardent leurs
+    /// enveloppes classiques : <see cref="FolderJournal.RevokedBelow"/> compte cette version pour que les fichiers
+    /// existants soient rechiffrés avec la nouvelle clé. Null s'il n'y a rien à améliorer.
+    /// </summary>
+    public static (FolderKeyRecord Record, FolderKeyRing Ring)? UpgradeToPostQuantum(FolderKeyRecord current, FolderKeyRing ring,
+        IMemberKeyProtector protector, SigningKey author) =>
+        PostQuantumUpgradable(current, protector).Count == 0 ? null : Rotate(current, ring, current.Members, protector, author);
+
+    /// <summary>
     /// Change les clés de récupération (nouveau cadre, nouveau service, nouveau code personnel) : nouvelle version
     /// de clé, pour qu'une clé de récupération retirée n'ouvre pas les fichiers écrits ensuite.
     /// </summary>
