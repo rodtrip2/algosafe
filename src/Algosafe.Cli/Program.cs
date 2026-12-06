@@ -44,6 +44,10 @@ public static class Program
           algosafe dossier inviter <dossier> --personne <nom> --role lecteur|redacteur|coadmin --fichier <invitation> [--lieu <où trouver le stockage>]
           algosafe dossier accepter-reponse <dossier> --fichier <réponse>
           algosafe invitation ouvrir --fichier <invitation> --code <code> (--reponse <fichier> | --deposer <dossier partagé>)
+          algosafe licence verifier <fichier> [--application windows|android]
+                                                         Vérifie une licence signée par l'éditeur (hors ligne)
+          algosafe licence installer <fichier>           Copie la licence sur ce poste (%LOCALAPPDATA%\Algosafe\licences)
+          algosafe licence etat [--dossier <dossier>]... Licence trouvée sur ce poste et dans les dossiers donnés
           algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
@@ -148,6 +152,10 @@ public static class Program
           algosafe dossier inviter <folder> --personne <name> --role lecteur|redacteur|coadmin --fichier <invitation> [--lieu <where to find the storage>]
           algosafe dossier accepter-reponse <folder> --fichier <answer>
           algosafe invitation ouvrir --fichier <invitation> --code <code> (--reponse <file> | --deposer <shared folder>)
+          algosafe licence verifier <file> [--application windows|android]
+                                                         Checks a licence signed by the publisher (offline)
+          algosafe licence installer <file>              Copies the licence to this PC (%LOCALAPPDATA%\Algosafe\licences)
+          algosafe licence etat [--dossier <folder>]...  Licence found on this PC and in the given folders
                                                          (lecteur = reader, redacteur = editor, coadmin = co-administrator)
           algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
           algosafe dossier retirer <folder> --sid <SID>
@@ -254,6 +262,9 @@ public static class Program
                 case ("dossier", "inviter"): return Invite(a);
                 case ("dossier", "accepter-reponse"): return AcceptAnswer(a);
                 case ("invitation", "ouvrir"): return OpenInvitation(a);
+                case ("licence", "verifier"): return CheckLicence(a);
+                case ("licence", "installer"): return InstallLicence(a);
+                case ("licence", "etat"): return LicenceState(a);
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
@@ -600,6 +611,33 @@ public static class Program
         FolderAccessFor(a, folder).AcceptInvitation(pending.Invitation, pending.Code, response, DateTimeOffset.UtcNow);
         store.Remove(pending.Invitation.Id);
         Console.WriteLine(T($"{response.Identity.Name} ({response.Identity.Sid}) ajouté(e) : {pending.Invitation.Role.ToDisplay()}.", $"{response.Identity.Name} ({response.Identity.Sid}) added: {pending.Invitation.Role.ToDisplay()}."));
+        return 0;
+    }
+
+    private static int CheckLicence(Args a)
+    {
+        var path = a.RequirePositional(2, T("fichier de licence", "licence file"));
+        var status = Algosafe.Core.Licensing.Licences.Check(EditorKeys.Pinned, ShareLimits.ReadAllBytes(path, 64 * 1024),
+            a.Option("application") ?? Algosafe.Core.Licensing.LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), path);
+        Console.WriteLine(status.Describe());
+        if (status.Terms is { } t && !status.Valid) Console.WriteLine(T("Conditions lues (non garanties) : ", "Terms read (not guaranteed): ") + t.Describe());
+        return status.Valid ? 0 : 1;
+    }
+
+    private static int InstallLicence(Args a)
+    {
+        var target = Algosafe.Core.Licensing.Licences.Install(a.RequirePositional(2, T("fichier de licence", "licence file")), EditorKeys.Pinned,
+            Algosafe.Core.Licensing.LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today));
+        Console.WriteLine(T($"Licence installée : {target}", $"Licence installed: {target}"));
+        return 0;
+    }
+
+    private static int LicenceState(Args a)
+    {
+        var status = Algosafe.Core.Licensing.Licences.Find(EditorKeys.Pinned, Algosafe.Core.Licensing.LicenceTerms.Windows,
+            DateOnly.FromDateTime(DateTime.Today), a.Options("dossier"));
+        Console.WriteLine(status.Describe());
+        if (status.Path is { } p) Console.WriteLine(T($"Fichier : {p}", $"File: {p}"));
         return 0;
     }
 

@@ -11,6 +11,9 @@ dépôt public séparé qui contient seulement ces fichiers (`index.html`, `app.
 - **Joindre** : avec un jeton GitHub « fine-grained » limité à `Actions : Read and write` sur ce dépôt, la page lance le
   workflow `signature-editeur.yml`, qui vérifie la signature contre les clés épinglées puis la joint à la version.
   Sans jeton, le fichier se télécharge et se joint à la main depuis la page Releases.
+- **Émettre une licence** : titulaire, gratuite ou payante, nombre de postes (indicatif), date de fin, applications
+  (Windows, Android). La YubiKey signe `SHA-256("ALGS-licence-webauthn-v1" ‖ 0 ‖ conditions)` ; le fichier
+  `<titulaire>.algosafe-licence` se télécharge (vérifié par `src/Algosafe.Core/Licensing/Licence.cs`).
 
 Le format est vérifié par l'agent dans `src/Algosafe.Core/Updates/EditorSignature.cs`. Toute modification de cette page
 doit être recopiée dans le dépôt de la page (même protections que ce dépôt : règles sur `main`, 2FA).

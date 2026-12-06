@@ -1,0 +1,51 @@
+using Algosafe.Core.Fleet;
+using Algosafe.Core.Licensing;
+using Algosafe.Core.Sync;
+using Algosafe.Core.Updates;
+using static Algosafe.Core.Text.Lang;
+
+namespace Algosafe.Agent;
+
+/// <summary>
+/// Licence de ce poste et place dans son nombre de postes. Sans licence (ou licence expirée), Algosafe pour Windows reste
+/// complet : rien n'est bloqué. Avec une licence valide qui prévoit un nombre de postes, un nouveau poste au-delà de ce
+/// nombre passe en lecture seule dans tous les dossiers (<see cref="SecureFolder.WriteBlocked"/>).
+/// </summary>
+internal static class LicenceService
+{
+    public static (LicenceStatus Licence, SeatStatus Seats) Last { get; private set; } = (LicenceStatus.None, SeatStatus.Unlimited);
+
+    /// <summary>Où chercher : dossier local, dossiers de la liste des services et du parc, dossiers parents des partages.</summary>
+    public static List<string?> Places(AgentConfig c, FleetDirectory? fleet)
+    {
+        static string? Dir(string? file) => string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file);
+        var places = new List<string?> { Dir(c.Services), Dir(c.LastServices), Dir(c.Fleet), Dir(c.LastFleet) };
+        places.AddRange(FleetService.Parents(c, fleet));
+        return places;
+    }
+
+    public static (LicenceStatus Licence, SeatStatus Seats) Check(AgentConfig c, FleetDirectory? fleet, Action<string>? log = null)
+    {
+        LicenceStatus licence;
+        SeatStatus seats = SeatStatus.Unlimited;
+        try
+        {
+            licence = Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), Places(c, fleet));
+            if (licence.Valid)
+                seats = Seats.Check(licence.Terms, Presence.IdFor(FleetService.CurrentSid(c), Environment.MachineName),
+                    FleetService.Parents(c, fleet), DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            return Last; // partage injoignable : on garde le dernier état connu
+        }
+        var blocked = seats.Blocked
+            ? T($"Le nombre de postes de la licence ({seats.Allowed}) est atteint : ce poste est en lecture seule. Demandez à votre installateur de libérer une place ou d'étendre la licence.",
+                $"The licence's number of seats ({seats.Allowed}) has been reached: this device is read-only. Ask your installer to free a seat or extend the licence.")
+            : null;
+        if (blocked != SecureFolder.WriteBlocked)
+            log?.Invoke(blocked is null ? "[Licence] Écriture permise sur ce poste." : "[Licence] " + blocked);
+        SecureFolder.WriteBlocked = blocked;
+        return Last = (licence, seats);
+    }
+}
