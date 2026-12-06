@@ -43,7 +43,7 @@ public class PostQuantumIdentityTests
     {
         var (alice, aliceLocal, _) = Hybrid("Alice");
         var (_, bobLocal, _) = Hybrid("Bob");
-        var (_, legacyLocal, _) = OffDomainIdentity.Create("Léa", _pc, TestData.FastArgon);
+        var (_, legacyLocal, _) = OffDomainIdentity.Create("Léa", _pc, TestData.FastArgon, hybrid: false);
         var secret = RandomNumberGenerator.GetBytes(32);
         var blob = OffDomainIdentity.Wrap(alice.Sid, alice.AgreementPublicKey!, secret);
         Assert.True(PostQuantum.IsEnvelope(blob));
@@ -68,7 +68,7 @@ public class PostQuantumIdentityTests
     public void MixedKindsInARecordAreRefused()
     {
         var (hybrid, _, _) = Hybrid("Alice");
-        var (legacy, _, _) = OffDomainIdentity.Create("Bob", _pc, TestData.FastArgon);
+        var (legacy, _, _) = OffDomainIdentity.Create("Bob", _pc, TestData.FastArgon, hybrid: false);
         // Clé d'échange d'une autre sorte : refusée même avant la signature.
         Assert.Throws<InvalidDataException>(() => OffDomainIdentity.Verify(hybrid with { AgreementPublicKey = legacy.AgreementPublicKey }));
         Assert.Throws<InvalidDataException>(() => OffDomainIdentity.Verify(legacy with { AgreementPublicKey = hybrid.AgreementPublicKey }));
@@ -79,7 +79,7 @@ public class PostQuantumIdentityTests
     {
         var store = new IdentityStore(TestData.TempDir());
         var (alice, aliceLocal, _) = Hybrid("Alice");
-        var (bob, bobLocal, _) = OffDomainIdentity.Create("Bob", _pc, TestData.FastArgon);
+        var (bob, bobLocal, _) = OffDomainIdentity.Create("Bob", _pc, TestData.FastArgon, hybrid: false);
         store.PublishOffDomain(alice);
         store.PublishOffDomain(bob);
 
