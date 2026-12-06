@@ -24,7 +24,7 @@ public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modif
 public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] AuthorFingerprint, FileMetadata Metadata);
 
 /// <summary>
-/// Format de fichier chiffré Algosafe (.sec), version 1.
+/// Format de fichier chiffré Algosafe (.sec), versions 1 et 2.
 ///
 /// Structure (entiers en gros-boutiste) :
 /// <code>
@@ -42,6 +42,12 @@ public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] Auth
 ///      blocs                             (chacun : chiffré + tag 16)
 ///      signature de l'auteur        64   (ECDSA P-256 sur l'empreinte de l'en-tête et du corps)
 /// </code>
+/// <para>
+/// Version 2 (auteur à clé de signature hybride post-quantique, voir <see cref="Crypto.PostQuantum"/>) : même structure,
+/// mais empreinte de l'auteur sur 48 octets (SHA-384) à 100, taille des métadonnées à 148, métadonnées à 152 ;
+/// empreintes de l'en-tête et du corps en SHA-384 ; signature hybride ECDSA P-384 + ML-DSA-87 à la fin. La version
+/// suit la clé de l'auteur : une clé P-256 écrit la version 1, une clé hybride la version 2.
+/// </para>
 /// Chaque bloc est authentifié avec l'empreinte de l'en-tête, son numéro et un indicateur de
 /// dernier bloc : on ne peut ni modifier l'en-tête, ni réordonner, ni tronquer sans être détecté.
 /// <para>
@@ -55,9 +61,35 @@ public static class EncryptedFile
 {
     public const int ChunkSize = 64 * 1024;
     public const ushort FormatVersion = 1;
+    public const ushort HybridFormatVersion = 2;
+    /// <summary>Taille de la signature d'un fichier de version 1 (ECDSA P-256).</summary>
     public const int SignatureSize = SigningKey.SignatureSize;
     private static readonly byte[] Magic = "ALGS"u8.ToArray();
-    private const int FixedHeaderSize = 136;
+    private const int MinFixedSize = 136;
+
+    /// <summary>Disposition propre à chaque version du format.</summary>
+    private sealed record Layout(ushort Version, int FingerprintSize, HashAlgorithmName Hash, int SignatureSize, byte[] SignatureDomain)
+    {
+        public int MetaLengthOffset => 100 + FingerprintSize;
+        public int FixedSize => MetaLengthOffset + 4;
+        public byte[] HashOf(byte[] data) => Version == 1 ? SHA256.HashData(data) : SHA384.HashData(data);
+    }
+
+    private static readonly Layout V1 = new(FormatVersion, 32, HashAlgorithmName.SHA256, SigningKey.SignatureSize, "ALGS-signature-v1"u8.ToArray());
+    private static readonly Layout V2 = new(HybridFormatVersion, 48, HashAlgorithmName.SHA384, PostQuantum.SignatureSize, "ALGS-signature-v2"u8.ToArray());
+
+    private static Layout LayoutFor(ushort version) => version switch
+    {
+        FormatVersion => V1,
+        HybridFormatVersion => V2,
+        _ => throw new InvalidDataException(T($"Version de format non prise en charge : {version}.", $"Unsupported format version: {version}.")),
+    };
+
+    /// <summary>Version du format écrite pour un auteur donné.</summary>
+    public static ushort FormatVersionFor(SigningKey author) => author.IsHybrid ? HybridFormatVersion : FormatVersion;
+
+    /// <summary>Taille de la signature finale d'un fichier écrit par <paramref name="author"/>.</summary>
+    public static int SignatureSizeFor(SigningKey author) => LayoutFor(FormatVersionFor(author)).SignatureSize;
     private const int NamePadding = 256;
     private const uint MetadataIndex = uint.MaxValue;
 
@@ -67,12 +99,13 @@ public static class EncryptedFile
         byte[] folderKey, uint folderKeyVersion, SigningKey author, Guid? fileId = null)
     {
         var id = fileId ?? Guid.NewGuid();
+        var layout = LayoutFor(FormatVersionFor(author));
         var fek = Primitives.RandomKey();
         try
         {
-            var header = new byte[FixedHeaderSize];
+            var header = new byte[layout.FixedSize];
             Magic.CopyTo(header, 0);
-            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), FormatVersion);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), layout.Version);
             id.TryWriteBytes(header.AsSpan(8, 16), bigEndian: true, out _);
             BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(24), folderKeyVersion);
             BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(28), ChunkSize);
@@ -82,13 +115,13 @@ public static class EncryptedFile
             wrappedFek.CopyTo(header, 40);
             author.Fingerprint.CopyTo(header, 100);
 
-            var encMeta = SealMetadata(fek, header, metadata);
-            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(132), (uint)encMeta.Length);
+            var encMeta = SealMetadata(fek, header, layout, metadata);
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(layout.MetaLengthOffset), (uint)encMeta.Length);
             var fullHeader = Primitives.Concat(header, encMeta);
-            var headerHash = Primitives.Sha256(fullHeader);
+            var headerHash = layout.HashOf(fullHeader);
             output.Write(fullHeader);
 
-            using var bodyHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var bodyHash = IncrementalHash.CreateHash(layout.Hash);
             using var aes = new AesGcm(fek, Primitives.TagSize);
             var noncePrefix = header.AsSpan(32, 8).ToArray();
             var current = new byte[ChunkSize];
@@ -110,7 +143,7 @@ public static class EncryptedFile
                 index = checked(index + 1);
             }
 
-            output.Write(author.Sign(SignedData(headerHash, bodyHash.GetHashAndReset())));
+            output.Write(author.Sign(SignedData(layout, headerHash, bodyHash.GetHashAndReset())));
             return id;
         }
         finally { CryptographicOperations.ZeroMemory(fek); }
@@ -122,14 +155,27 @@ public static class EncryptedFile
     /// </summary>
     public static string VersionTag(Stream input)
     {
-        var fixedPart = new byte[FixedHeaderSize];
-        input.ReadExactly(fixedPart);
-        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException(T("Ce n'est pas un fichier Algosafe.", "This is not an Algosafe file."));
-        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
+        var (fixedPart, layout) = ReadFixed(input);
+        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(layout.MetaLengthOffset));
         if (metaLen > 64 * 1024) throw new InvalidDataException(T("Métadonnées trop grandes.", "Metadata too large."));
         var encMeta = new byte[metaLen];
         input.ReadExactly(encMeta);
+        // Identifiant de version (32 octets dans les deux formats, pas une garantie d'intégrité) : SHA-256.
         return Convert.ToHexString(Primitives.Sha256(Primitives.Concat(fixedPart, encMeta)));
+    }
+
+    /// <summary>Lit la partie fixe de l'en-tête, dont la taille dépend de la version du format.</summary>
+    private static (byte[] Fixed, Layout Layout) ReadFixed(Stream input)
+    {
+        var start = new byte[MinFixedSize];
+        input.ReadExactly(start);
+        if (!start.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException(T("Ce n'est pas un fichier Algosafe.", "This is not an Algosafe file."));
+        var layout = LayoutFor(BinaryPrimitives.ReadUInt16BigEndian(start.AsSpan(4)));
+        if (layout.FixedSize == MinFixedSize) return (start, layout);
+        var fixedPart = new byte[layout.FixedSize];
+        start.CopyTo(fixedPart, 0);
+        input.ReadExactly(fixedPart.AsSpan(MinFixedSize));
+        return (fixedPart, layout);
     }
 
     /// <summary>Lit l'en-tête et déchiffre les métadonnées (nom réel) sans toucher au contenu.</summary>
@@ -149,20 +195,20 @@ public static class EncryptedFile
         Func<byte[], byte[]?> authorPublicKey)
     {
         if (!input.CanSeek) throw new ArgumentException(T("Le flux d'entrée doit permettre le déplacement.", "The input stream must be seekable."), nameof(input));
-        var (header, info, fek) = ReadHeader(input, folderKeyForVersion);
+        var (header, info, fek, layout) = ReadHeaderAndLayout(input, folderKeyForVersion);
         try
         {
             long bodyStart = input.Position;
-            long bodyLength = input.Length - bodyStart - SignatureSize;
+            long bodyLength = input.Length - bodyStart - layout.SignatureSize;
             if (bodyLength < Primitives.TagSize) throw new InvalidDataException(T("Fichier tronqué.", "Truncated file."));
-            var headerHash = Primitives.Sha256(header);
+            var headerHash = layout.HashOf(header);
 
             // 1er passage : signature de l'auteur, avant de livrer le moindre octet en clair.
             var pub = authorPublicKey(info.AuthorFingerprint)
                 ?? throw new UnauthorizedAccessException(T("Auteur inconnu ou sans droit d'écriture dans ce dossier.", "Unknown author, or author without write access to this folder."));
             if (!SigningPublicKey.FingerprintOf(pub).AsSpan().SequenceEqual(info.AuthorFingerprint))
                 throw new UnauthorizedAccessException(T("La clé publique fournie ne correspond pas à l'auteur.", "The public key given does not match the author."));
-            using (var bodyHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using (var bodyHash = IncrementalHash.CreateHash(layout.Hash))
             {
                 var buffer = new byte[81920];
                 long remaining = bodyLength;
@@ -173,9 +219,9 @@ public static class EncryptedFile
                     bodyHash.AppendData(buffer, 0, n);
                     remaining -= n;
                 }
-                var signature = new byte[SignatureSize];
+                var signature = new byte[layout.SignatureSize];
                 input.ReadExactly(signature);
-                if (!SigningPublicKey.Verify(pub, SignedData(headerHash, bodyHash.GetHashAndReset()), signature))
+                if (!SigningPublicKey.Verify(pub, SignedData(layout, headerHash, bodyHash.GetHashAndReset()), signature))
                     throw new CryptographicException(T("Signature de l'auteur invalide : fichier modifié ou falsifié.", "Invalid author signature: file modified or forged."));
             }
 
@@ -210,16 +256,18 @@ public static class EncryptedFile
 
     private static (byte[] Header, FileInfoSec Info, byte[] Fek) ReadHeader(Stream input, Func<uint, byte[]?> folderKeyForVersion)
     {
-        var fixedPart = new byte[FixedHeaderSize];
-        input.ReadExactly(fixedPart);
-        if (!fixedPart.AsSpan(0, 4).SequenceEqual(Magic)) throw new InvalidDataException(T("Ce n'est pas un fichier Algosafe.", "This is not an Algosafe file."));
-        var version = BinaryPrimitives.ReadUInt16BigEndian(fixedPart.AsSpan(4));
-        if (version != FormatVersion) throw new InvalidDataException(T($"Version de format non prise en charge : {version}.", $"Unsupported format version: {version}."));
+        var (header, info, fek, _) = ReadHeaderAndLayout(input, folderKeyForVersion);
+        return (header, info, fek);
+    }
+
+    private static (byte[] Header, FileInfoSec Info, byte[] Fek, Layout Layout) ReadHeaderAndLayout(Stream input, Func<uint, byte[]?> folderKeyForVersion)
+    {
+        var (fixedPart, layout) = ReadFixed(input);
         if (BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(28)) != ChunkSize)
             throw new InvalidDataException(T("Taille de bloc non prise en charge.", "Unsupported block size."));
         var fileId = new Guid(fixedPart.AsSpan(8, 16), bigEndian: true);
         var keyVersion = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(24));
-        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(132));
+        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(layout.MetaLengthOffset));
         if (metaLen > 64 * 1024) throw new InvalidDataException(T("Métadonnées trop grandes.", "Metadata too large."));
         var encMeta = new byte[metaLen];
         input.ReadExactly(encMeta);
@@ -227,14 +275,14 @@ public static class EncryptedFile
         var folderKey = folderKeyForVersion(keyVersion)
             ?? throw new UnauthorizedAccessException(T($"Clé de dossier version {keyVersion} indisponible.", $"Folder key version {keyVersion} unavailable."));
         var fek = Primitives.Open(folderKey, fixedPart.AsSpan(40, 60), fixedPart.AsSpan(0, 40));
-        var metadata = OpenMetadata(fek, fixedPart, encMeta);
-        var info = new FileInfoSec(fileId, keyVersion, fixedPart.AsSpan(100, 32).ToArray(), metadata);
-        return (Primitives.Concat(fixedPart, encMeta), info, fek);
+        var metadata = OpenMetadata(fek, fixedPart, layout, encMeta);
+        var info = new FileInfoSec(fileId, keyVersion, fixedPart.AsSpan(100, layout.FingerprintSize).ToArray(), metadata);
+        return (Primitives.Concat(fixedPart, encMeta), info, fek, layout);
     }
 
     private const byte LocationMarker = 1, ReencryptedMarker = 2, RevisionMarker = 3;
 
-    private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, FileMetadata m)
+    private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, Layout layout, FileMetadata m)
     {
         var name = Encoding.UTF8.GetBytes(m.Name);
         if (name.Length > ushort.MaxValue) throw new ArgumentException(T("Nom de fichier trop long.", "File name too long."));
@@ -273,18 +321,18 @@ public static class EncryptedFile
         var ct = new byte[padded + Primitives.TagSize];
         using var aes = new AesGcm(fek, Primitives.TagSize);
         aes.Encrypt(ChunkNonce(fixedHeader.AsSpan(32, 8).ToArray(), MetadataIndex), plain,
-            ct.AsSpan(0, padded), ct.AsSpan(padded), MetadataAad(fixedHeader));
+            ct.AsSpan(0, padded), ct.AsSpan(padded), MetadataAad(fixedHeader, layout));
         return ct;
     }
 
-    private static FileMetadata OpenMetadata(byte[] fek, byte[] fixedHeader, byte[] encMeta)
+    private static FileMetadata OpenMetadata(byte[] fek, byte[] fixedHeader, Layout layout, byte[] encMeta)
     {
         if (encMeta.Length < Primitives.TagSize + 18) throw new InvalidDataException(T("Métadonnées tronquées.", "Truncated metadata."));
         int len = encMeta.Length - Primitives.TagSize;
         var plain = new byte[len];
         using var aes = new AesGcm(fek, Primitives.TagSize);
         aes.Decrypt(ChunkNonce(fixedHeader.AsSpan(32, 8).ToArray(), MetadataIndex), encMeta.AsSpan(0, len),
-            encMeta.AsSpan(len), plain, MetadataAad(fixedHeader));
+            encMeta.AsSpan(len), plain, MetadataAad(fixedHeader, layout));
         var length = BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(0));
         var modified = DateTimeOffset.FromUnixTimeMilliseconds(BinaryPrimitives.ReadInt64BigEndian(plain.AsSpan(8)));
         int nameLen = BinaryPrimitives.ReadUInt16BigEndian(plain.AsSpan(16));
@@ -309,15 +357,16 @@ public static class EncryptedFile
     }
 
     // Les métadonnées sont liées à la partie fixe de l'en-tête, hors champ « taille » (écrit après).
-    private static byte[] MetadataAad(byte[] fixedHeader) => Primitives.Concat(fixedHeader.AsSpan(0, 132).ToArray(), "meta"u8.ToArray());
+    private static byte[] MetadataAad(byte[] fixedHeader, Layout layout) =>
+        Primitives.Concat(fixedHeader.AsSpan(0, layout.MetaLengthOffset).ToArray(), "meta"u8.ToArray());
 
     private static byte[] ChunkNonce(byte[] prefix, uint index) => Primitives.Concat(prefix, Primitives.UInt32BE(index));
 
     private static byte[] ChunkAad(byte[] headerHash, uint index, bool isFinal) =>
         Primitives.Concat(headerHash, Primitives.UInt32BE(index), [isFinal ? (byte)1 : (byte)0]);
 
-    private static byte[] SignedData(byte[] headerHash, byte[] bodyHash) =>
-        Primitives.Concat("ALGS-signature-v1"u8.ToArray(), headerHash, bodyHash);
+    private static byte[] SignedData(Layout layout, byte[] headerHash, byte[] bodyHash) =>
+        Primitives.Concat(layout.SignatureDomain, headerHash, bodyHash);
 
     private static int ReadFull(Stream s, byte[] buffer)
     {
