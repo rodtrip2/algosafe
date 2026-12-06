@@ -330,9 +330,9 @@ public static class FolderKeys
     }
 
     /// <summary>Déverrouille avec une clé de récupération déjà ouverte par son code papier.</summary>
-    public static FolderKeyRing UnlockWithRecovery(FolderKeyRecord record, RSA recoveryPrivateKey)
+    public static FolderKeyRing UnlockWithRecovery(FolderKeyRecord record, RecoveryKey recoveryPrivateKey)
     {
-        var pub = recoveryPrivateKey.ExportSubjectPublicKeyInfo();
+        var pub = recoveryPrivateKey.PublicKey;
         var entry = record.Recovery.FirstOrDefault(r => r.PublicKey.AsSpan().SequenceEqual(pub))
             ?? throw new UnauthorizedAccessException(T("Cette clé de récupération ne concerne pas ce dossier.", "This recovery key is not for this folder."));
         return Unlock(record, RecoveryKeys.Unwrap(recoveryPrivateKey, entry.Envelope));
@@ -434,7 +434,7 @@ public static class FolderKeys
     /// Vérifie que les enveloppes sont cohérentes avec la clé connue (utile après déverrouillage) :
     /// l'enveloppe de récupération ouvre bien la même clé que celle des membres.
     /// </summary>
-    public static bool RecoveryMatches(FolderKeyRecord record, RSA recoveryPrivateKey, FolderKeyRing ring)
+    public static bool RecoveryMatches(FolderKeyRecord record, RecoveryKey recoveryPrivateKey, FolderKeyRing ring)
     {
         using var other = UnlockWithRecovery(record, recoveryPrivateKey);
         return CryptographicOperations.FixedTimeEquals(other.Current, ring.Current);

@@ -36,11 +36,11 @@ internal static class RecoveryFiles
 }
 
 /// <summary>Dossier ouvert par une clé de récupération (ou un code personnel) : à libérer après usage.</summary>
-internal sealed class OpenedForRecovery(string share, SecureFolder folder, RSA key, string label, string? reason) : IDisposable
+internal sealed class OpenedForRecovery(string share, SecureFolder folder, RecoveryKey key, string label, string? reason) : IDisposable
 {
     public string Share { get; } = share;
     public SecureFolder Folder { get; } = folder;
-    public RSA Key { get; } = key;
+    public RecoveryKey Key { get; } = key;
     public string Label { get; } = label;
     public string? Reason { get; } = reason;
     public void Dispose() { Folder.Dispose(); Key.Dispose(); }
@@ -103,7 +103,7 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
             var services = ShareLayout.Services(_config, share);
             var journal = SecureFolder.LoadJournal(share, PinStore.Default(), services is null ? null : services.At);
             var priv = personal ? PersonalFolder.LoadPrivate(share) : RecoveryKeyFiles.ReadPrivate(_keyFile.Text.Trim());
-            RSA key;
+            RecoveryKey key;
             try { key = RecoveryKeys.Open(priv, _code.Text); }
             catch (CryptographicException) { throw new ArgumentException(T("Code papier incorrect pour cette clé.", "Wrong paper code for this key.")); }
             try

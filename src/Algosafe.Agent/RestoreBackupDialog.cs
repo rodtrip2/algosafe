@@ -190,7 +190,7 @@ internal sealed class RestoreBackupDialog : SimpleDialog
                 f.Display.Step(T($"Restauration de « {name} » ({index + 1} sur {chosen.Count})…", $"Restoring \"{name}\" ({index + 1} of {chosen.Count})…"));
                 var target = Path.Combine(dest, Safe(name));
                 for (int i = 2; Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any(); i++) target = Path.Combine(dest, Safe($"{name} ({i})"));
-                RSA? personal = null;
+                RecoveryKey? personal = null;
                 try
                 {
                     if (snap.Personal && code.Trim().Length > 0)

@@ -52,13 +52,13 @@ public static class RecoveryNotices
 
     public static string DirectoryOf(string folder) => Path.Combine(folder, FolderJournal.MetaDirectory, DirectoryName);
 
-    public static RecoveryNotice Create(Guid folderId, RSA recoveryKey, string label, string target, string? reason,
+    public static RecoveryNotice Create(Guid folderId, RecoveryKey recoveryKey, string label, string target, string? reason,
         string? machine = null, string? account = null)
     {
-        var notice = new RecoveryNotice(CurrentFormat, Guid.NewGuid(), folderId, label, recoveryKey.ExportSubjectPublicKeyInfo(),
+        var notice = new RecoveryNotice(CurrentFormat, Guid.NewGuid(), folderId, label, recoveryKey.PublicKey,
             DateTimeOffset.UtcNow, machine ?? Environment.MachineName, account ?? $@"{Environment.UserDomainName}\{Environment.UserName}",
             target, string.IsNullOrWhiteSpace(reason) ? null : reason.Trim());
-        return notice with { Signature = recoveryKey.SignData(notice.SignedBytes(), HashAlgorithmName.SHA256, RSASignaturePadding.Pss) };
+        return notice with { Signature = recoveryKey.Rsa.SignData(notice.SignedBytes(), HashAlgorithmName.SHA256, RSASignaturePadding.Pss) };
     }
 
     /// <summary>Dépose l'avis dans le dossier ; ne remplace jamais un avis existant.</summary>
@@ -86,10 +86,10 @@ public static class RecoveryNotices
         try
         {
             using var rsa = RSA.Create();
-            rsa.ImportSubjectPublicKeyInfo(n.RecoveryPublicKey, out _);
+            rsa.ImportSubjectPublicKeyInfo(RecoveryKeys.RsaPublicKey(n.RecoveryPublicKey), out _);
             return rsa.VerifyData(n.SignedBytes(), n.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss) ? null : T("signature invalide", "invalid signature");
         }
-        catch (CryptographicException) { return T("signature invalide", "invalid signature"); }
+        catch (Exception e) when (e is CryptographicException or InvalidDataException) { return T("signature invalide", "invalid signature"); }
     }
 
     /// <summary>Tous les avis du dossier, du plus ancien au plus récent.</summary>

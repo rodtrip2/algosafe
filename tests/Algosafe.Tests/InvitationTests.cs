@@ -40,7 +40,7 @@ public class InvitationTests
     public void TheInviteeJoinsWithTheRightCodeAndTheFolderIsPinned()
     {
         var s = NewFolder();
-        var (alice, aliceLocal, _) = OffDomainIdentity.Create("Alice Martin", _alicePc, TestData.FastArgon);
+        var (alice, aliceLocal, _) = OffDomainIdentity.Create("Alice Martin", _alicePc, TestData.FastArgon, TestData.Hybrid);
 
         var (invitation, code) = s.Access.Invite("CORP\\claire", Role.Writer, "Comptabilité", "kDrive > Partagés > Compta", Now);
         Assert.Equal(Now + InvitationRules.Validity, invitation.Expires);
@@ -67,7 +67,7 @@ public class InvitationTests
     public void WrongCodeTamperingAndExpiryAreRefused()
     {
         var s = NewFolder();
-        var (alice, _, _) = OffDomainIdentity.Create("Alice", _alicePc, TestData.FastArgon);
+        var (alice, _, _) = OffDomainIdentity.Create("Alice", _alicePc, TestData.FastArgon, TestData.Hybrid);
         var (mallory, _, _) = OffDomainIdentity.Create("Mallory", new FakeLocalProtection("m", 0x22), TestData.FastArgon);
         var (invitation, code) = s.Access.Invite("claire", Role.Reader, "Compta", null, Now);
         var other = InvitationRules.NewCode();

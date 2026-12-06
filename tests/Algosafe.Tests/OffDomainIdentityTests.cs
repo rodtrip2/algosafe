@@ -19,7 +19,7 @@ public class OffDomainIdentityTests
     private readonly User _claire = new("S-1-5-21-1-1-1-1001");
 
     private static (IdentityRecord Public, LocalIdentity Local, string Code) NewIdentity(string name, ILocalKeyProtection protection) =>
-        OffDomainIdentity.Create(name, protection, TestData.FastArgon);
+        OffDomainIdentity.Create(name, protection, TestData.FastArgon, TestData.Hybrid);
 
     [Fact]
     public void OwnIdentityCanProtectForItselfWithoutTheDirectory()

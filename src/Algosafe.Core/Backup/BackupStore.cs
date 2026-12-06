@@ -213,7 +213,7 @@ public static class BackupStore
     /// courant (<paramref name="protector"/>) ou par le code personnel (<paramref name="personalCode"/>).
     /// </summary>
     /// <param name="progress">Avancement en octets restaurés, signalé aussi pendant un gros fichier.</param>
-    public static int Restore(string disk, Snapshot snapshot, string destination, IMemberKeyProtector? protector = null, RSA? personalCode = null,
+    public static int Restore(string disk, Snapshot snapshot, string destination, IMemberKeyProtector? protector = null, RecoveryKey? personalCode = null,
         IProgress<WorkProgress>? progress = null)
     {
         var root = FolderRoot(disk, snapshot.FolderId);
@@ -360,13 +360,13 @@ public static class BackupStore
         return key;
     }
 
-    private static byte[] OpenPersonalKey(string root, IMemberKeyProtector? protector, RSA? personalCode)
+    private static byte[] OpenPersonalKey(string root, IMemberKeyProtector? protector, RecoveryKey? personalCode)
     {
         var path = Path.Combine(root, KeyFileName);
         var file = JsonSerializer.Deserialize<BackupKeyFile>(File.ReadAllBytes(path), Json.Options) ?? throw new InvalidDataException(T("Clé de sauvegarde illisible.", "Unreadable backup key."));
         if (personalCode is not null)
         {
-            var pub = personalCode.ExportSubjectPublicKeyInfo();
+            var pub = personalCode.PublicKey;
             var e = file.Envelopes.FirstOrDefault(x => x.RecoveryPublicKey is not null && x.RecoveryPublicKey.AsSpan().SequenceEqual(pub))
                 ?? throw new UnauthorizedAccessException(T("Ce code personnel n'ouvre pas cette sauvegarde (code remplacé depuis ?).", "This personal code does not open this backup (code replaced since?)."));
             return RecoveryKeys.Unwrap(personalCode, e.Envelope);

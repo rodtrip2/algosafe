@@ -794,7 +794,7 @@ public static class Program
         var journal = LoadJournal(path);
 
         FolderKeyRing ring;
-        RSA? recoveryKey = null;
+        RecoveryKey? recoveryKey = null;
         string? recoveryLabel = null;
         var recoveryPath = a.Option("recuperation");
         if (recoveryPath is not null)
@@ -1295,7 +1295,7 @@ public static class Program
             if (latest is null) { Console.WriteLine(T($"{id} : aucun instantané.", $"{id}: no snapshot.")); continue; }
             var (disk, snap) = latest.Value;
             var target = Path.Combine(dest, id.ToString());
-            RSA? code = null;
+            RecoveryKey? code = null;
             if (snap.Personal && a.Option("code") is "personnel")
             {
                 var priv = JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(BackupStore.PersonalPrivateCopy(disk, id)), JsonOptions)!;

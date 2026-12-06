@@ -143,6 +143,51 @@ public static class PostQuantum
         }
     }
 
+    /// <summary>Enveloppe hybride : « ALGE » 1, longueur du chiffré KEM (2), chiffré KEM, AES-256-GCM du secret.</summary>
+    internal static readonly byte[] EnvelopeMagic = "ALGE"u8.ToArray();
+
+    public static bool IsEnvelope(ReadOnlySpan<byte> blob) => blob.StartsWith(EnvelopeMagic);
+
+    /// <summary>
+    /// Chiffre <paramref name="secret"/> (une clé de dossier…) pour une clé publique hybride : encapsulation, puis
+    /// AES-256-GCM avec la clé obtenue. <paramref name="context"/> lie l'enveloppe à son usage et à son destinataire.
+    /// </summary>
+    public static byte[] Seal(byte[] recipientPublicKey, string context, ReadOnlySpan<byte> secret)
+    {
+        var (ciphertext, key) = Encapsulate(recipientPublicKey, context);
+        try
+        {
+            var sealedSecret = Primitives.Seal(key, secret, EnvelopeAad(context));
+            var blob = new byte[EnvelopeMagic.Length + 1 + 2 + ciphertext.Length + sealedSecret.Length];
+            EnvelopeMagic.CopyTo(blob, 0);
+            blob[EnvelopeMagic.Length] = Version;
+            BinaryPrimitives.WriteUInt16BigEndian(blob.AsSpan(EnvelopeMagic.Length + 1), (ushort)ciphertext.Length);
+            ciphertext.CopyTo(blob, EnvelopeMagic.Length + 3);
+            sealedSecret.CopyTo(blob, EnvelopeMagic.Length + 3 + ciphertext.Length);
+            return blob;
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    /// <summary>Ouvre une enveloppe de <see cref="Seal"/> ; null si elle est destinée à une autre clé, à un autre usage, ou altérée.</summary>
+    public static byte[]? TryOpen(ReadOnlySpan<byte> privateKey, byte[] blob, string context)
+    {
+        if (!IsEnvelope(blob) || blob.Length < EnvelopeMagic.Length + 3 || blob[EnvelopeMagic.Length] != Version) return null;
+        int len = BinaryPrimitives.ReadUInt16BigEndian(blob.AsSpan(EnvelopeMagic.Length + 1));
+        int start = EnvelopeMagic.Length + 3;
+        if (blob.Length < start + len + Primitives.NonceSize + Primitives.TagSize) return null;
+        byte[]? key = null;
+        try
+        {
+            key = Decapsulate(privateKey, blob.AsSpan(start, len).ToArray(), context);
+            return Primitives.Open(key, blob.AsSpan(start + len), EnvelopeAad(context));
+        }
+        catch (CryptographicException) { return null; }
+        finally { if (key is not null) CryptographicOperations.ZeroMemory(key); }
+    }
+
+    private static byte[] EnvelopeAad(string context) => Primitives.Concat(EnvelopeMagic, Encoding.UTF8.GetBytes(context));
+
     // ML-KEM rejette implicitement un chiffré altéré (secret pseudo-aléatoire) : la clé obtenue est alors fausse et
     // l'AES-GCM qui suit échoue. Le contexte, les chiffrés et la clé publique entrent dans la dérivation.
     private static byte[] Combine(byte[] ss1, byte[] ss2, byte[] ciphertext, byte[] recipientPublicKey, string context)

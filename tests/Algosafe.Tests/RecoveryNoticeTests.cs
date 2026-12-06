@@ -40,7 +40,8 @@ public class RecoveryNoticeTests
         var notice = RecoveryNotices.Create(journal.Current.FolderId, rsa, "Responsable de service", "a.txt", null);
         RecoveryNotices.Write(dir, notice with { NoticeId = Guid.NewGuid(), Target = "autre.txt" });
         // Clé étrangère au dossier.
-        using var other = RSA.Create(2048);
+        var otherKey = RecoveryKeys.Generate("Inconnu", TestData.FastArgon);
+        using var other = RecoveryKeys.Open(otherKey.Private, otherKey.Code);
         RecoveryNotices.Write(dir, RecoveryNotices.Create(journal.Current.FolderId, other, "Inconnu", "a.txt", null));
         // Avis d'un autre dossier.
         RecoveryNotices.Write(dir, RecoveryNotices.Create(Guid.NewGuid(), rsa, "Responsable de service", "a.txt", null));
