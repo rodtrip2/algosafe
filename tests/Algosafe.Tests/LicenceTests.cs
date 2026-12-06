@@ -88,6 +88,32 @@ public class LicenceTests
     }
 
     [Fact]
+    public void PublishPutsTheLicenceOnTheShareOnce()
+    {
+        using var key = new FakeKey();
+        using var other = new FakeKey();
+        var dir = Directory.CreateTempSubdirectory("partage").FullName;
+        var src = Path.Combine(dir, "recue.algosafe-licence");
+        File.WriteAllBytes(src, key.Sign(Terms().ToJson()));
+        var share = Directory.CreateDirectory(Path.Combine(dir, "partage")).FullName;
+        var first = Licences.Publish(src, share, key.Keys, LicenceTerms.Windows, Today);
+        Assert.Equal(Path.Combine(share, LicenceFile.SharedName), first);
+        Assert.Equal(first, Licences.Publish(src, share, key.Keys, LicenceTerms.Windows, Today));
+        // Une autre licence ne remplace pas la première.
+        var src2 = Path.Combine(dir, "autre.algosafe-licence");
+        File.WriteAllBytes(src2, key.Sign(Terms(LicenceTerms.Paid).ToJson()));
+        var second = Licences.Publish(src2, share, key.Keys, LicenceTerms.Windows, Today);
+        Assert.NotEqual(first, second);
+        Assert.True(File.Exists(first) && File.Exists(second));
+        Assert.True(Licences.Find(key.Keys, LicenceTerms.Windows, Today, [share]).Valid);
+        // Licence non signée par l'éditeur : refusée, rien d'écrit.
+        var bad = Path.Combine(dir, "fausse.algosafe-licence");
+        File.WriteAllBytes(bad, other.Sign(Terms().ToJson()));
+        Assert.Throws<InvalidDataException>(() => Licences.Publish(bad, share, key.Keys, LicenceTerms.Windows, Today));
+        Assert.Equal(2, Directory.GetFiles(share).Length);
+    }
+
+    [Fact]
     public void FindPrefersAValidLicenceAndIgnoresJunk()
     {
         using var key = new FakeKey();

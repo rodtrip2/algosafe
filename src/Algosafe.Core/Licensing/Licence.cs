@@ -263,5 +263,48 @@ public static class Licences
         return target;
     }
 
+    /// <summary>
+    /// Dépose une licence valide dans un dossier partagé (racine du partage, dossier du parc ou de la liste des services) :
+    /// tous les postes qui suivent ce dossier la trouvent seuls (0.35.0). Nom <see cref="LicenceFile.SharedName"/>, ou
+    /// <c>licence-&lt;numéro&gt;</c> si une autre licence y est déjà. Renvoie le chemin écrit (ou déjà présent, à l'identique).
+    /// </summary>
+    public static string Publish(string sourcePath, string folder, EditorKeys? keys, string app, DateOnly today)
+    {
+        var bytes = Files.ShareLimits.ReadAllBytes(sourcePath, 64 * 1024);
+        var status = Check(keys, bytes, app, today, sourcePath);
+        if (!status.Valid) throw new InvalidDataException(T("Licence refusée : ", "Licence refused: ") + status.Problem);
+        var target = System.IO.Path.Combine(folder, LicenceFile.SharedName);
+        if (File.Exists(target))
+        {
+            if (File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
+            target = System.IO.Path.Combine(folder, "licence-" + (Safe(status.Terms!.Id) is { Length: > 0 } id ? id : Guid.NewGuid().ToString("N")) + LicenceFile.Extension);
+            if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
+        }
+        var tmp = target + ".tmp";
+        File.WriteAllBytes(tmp, bytes);
+        File.Move(tmp, target, overwrite: true);
+        return target;
+    }
+
+    /// <summary>
+    /// Garde sur ce poste une copie d'une licence valide trouvée sur le partage (0.35.0) : elle reste reconnue partage
+    /// injoignable (sinon un parc qui exige une licence passerait en lecture seule hors réseau). Rien si elle y est déjà.
+    /// </summary>
+    public static void KeepLocalCopy(LicenceStatus status)
+    {
+        if (!status.Valid || status.Path is null || status.Terms!.Id is not { Length: > 0 } id) return;
+        var local = System.IO.Path.GetFullPath(LocalFolder).TrimEnd('\\', '/');
+        if (string.Equals(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(status.Path))?.TrimEnd('\\', '/'), local, StringComparison.OrdinalIgnoreCase)) return;
+        var target = System.IO.Path.Combine(LocalFolder, Safe(id) + LicenceFile.Extension);
+        try
+        {
+            var bytes = Files.ShareLimits.ReadAllBytes(status.Path, 64 * 1024);
+            if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return;
+            Directory.CreateDirectory(LocalFolder);
+            File.WriteAllBytes(target, bytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     private static string Safe(string s) => new(s.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(64).ToArray());
 }
