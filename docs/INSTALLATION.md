@@ -149,6 +149,32 @@ papier rend l'identité.
 Pour retirer l'agent : `algosafe-agent desinstaller`. L'identité, les clés, la liste des dossiers et le
 partage sont conservés ; réinstaller retrouve tout.
 
+### 5 ter. Plusieurs comptes sur un PC, plusieurs PC pour un compte
+
+- **Plusieurs comptes Windows sur un même PC** : chaque compte installe Algosafe pour lui (programme, réglages et
+  dossiers locaux dans son profil). Deux comptes ne peuvent pas choisir le même dossier local : un dossier qui appartient
+  à un autre compte, situé dans le profil d'un autre compte ou dans un dossier synchronisé (OneDrive…) est refusé
+  (0.32.0). Hors domaine, chaque compte a sa propre identité, sauf s'il la retrouve avec le même code papier.
+- **Un même compte sur plusieurs PC** : l'accès aux dossiers suit le compte (domaine : rien à faire ; hors domaine :
+  code papier une fois par PC). Quand la même personne ouvre un fichier sur deux PC à la fois, chaque PC prévient
+  (« ouvert par vous, sur un autre poste ») : les marques « ouvert » portent un repère anonyme du poste depuis 0.32.0
+  (les agents plus anciens ne voient pas ces marques).
+- **Dossiers et préférences qui suivent la personne** (0.32.0) : chaque poste enregistre la liste de ses dossiers reliés
+  et les préférences personnelles (icônes, langue, démarrage automatique, icône du Bureau, durée des copies en clair,
+  dossier du partage transparent) dans l'annuaire, fichier `<SID>.reglages`, chiffré pour la personne seule et signé de
+  sa clé. Sur un nouveau poste, « Retrouver mes dossiers et réglages… » (menu de l'icône) les propose ; la fenêtre
+  s'ouvre d'elle-même au premier démarrage d'un poste sans dossier quand l'annuaire est connu (identité retrouvée par
+  code papier) ou dès le premier dossier relié. Restent propres à chaque poste : le dossier local, le disque de
+  sauvegarde, les empreintes épinglées (liste des services, parc) et la protection de l'identité (TPM, clé de sécurité).
+  Compte du domaine avec clé post-quantique : saisir d'abord son code papier sur le nouveau poste.
+- **Installation pour tous les comptes** (facultative, administrateur, 0.32.0) : dans une invite de commandes
+  « Exécuter en tant qu'administrateur », `algosafe-agent installer --tous-les-comptes` (avec, au besoin, les mêmes
+  options que pour un poste : `--services … --empreinte …`, `--parc … --parc-empreinte …`, `--sans-domaine`,
+  `--demarrage-auto`, `--bureau`). Le programme va dans `%ProgramFiles%\Algosafe` ; à sa prochaine ouverture de session,
+  chaque compte reçoit Algosafe dans son profil, avec ces options, et garde ensuite ses propres réglages et mises à jour
+  automatiques. Un compte qui désinstalle Algosafe n'est plus réinstallé. Retrait : `algosafe-agent desinstaller
+  --tous-les-comptes` (ou « Algosafe (tous les comptes) » dans Applications installées) ; les comptes gardent leur copie.
+
 ## 6. Installateur et mises à jour
 
 ### Le rôle d'installateur

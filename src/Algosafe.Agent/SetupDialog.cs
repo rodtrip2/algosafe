@@ -168,6 +168,11 @@ internal sealed class SetupDialog : SimpleDialog
         if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()
             && !string.Equals(path, Path.GetFullPath(new AgentConfig().Root).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException(T("Ce dossier contient déjà des fichiers : choisissez un dossier vide ou un nouveau dossier.", "This folder already contains files: choose an empty or new folder."));
+        if (LocalRootGuard.Problem(path) is { } problem) throw new ArgumentException(problem);
+        // Créé tout de suite à son nom : un autre compte du PC ne pourra plus le choisir.
+        try { Directory.CreateDirectory(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { throw new ArgumentException(T($"Impossible de créer ce dossier : {e.Message}", $"Cannot create this folder: {e.Message}")); }
         return path;
     }
 

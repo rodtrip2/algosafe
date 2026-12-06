@@ -46,6 +46,7 @@ internal static class Installer
             return 1;
         }
 
+        if (MachineInstall.Refused) MachineInstall.Refused = false; // réinstallé exprès par ce compte
         step?.Invoke(T("Arrêt de l'agent déjà lancé…", "Stopping the running agent…"));
         StopOtherAgents(say);
         Directory.CreateDirectory(InstallDir);
@@ -129,6 +130,12 @@ internal static class Installer
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { say(T("Entrée du volet de navigation : ", "Navigation pane entry: ") + ex.Message); }
         Startup.RemoveShortcuts(say);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+        if (MachineInstall.Installed)
+        {
+            MachineInstall.Refused = true; // installé pour tous les comptes : ne pas le réinstaller à la prochaine session
+            say(T("Algosafe est aussi installé pour tous les comptes de ce PC : il ne sera plus réinstallé pour vous à l'ouverture de session.",
+                  "Algosafe is also installed for all accounts of this PC: it will no longer be reinstalled for you at sign-in."));
+        }
         if (!IsInstalledCopy && Directory.Exists(InstallDir))
         {
             foreach (var f in Directory.GetFiles(InstallDir))
