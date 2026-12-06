@@ -409,7 +409,7 @@ internal sealed class FleetForm : SectionForm
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect, _postQuantum;
     private readonly ComboBox? _sharedAccount;
 
     /// <param name="managerOnly">
@@ -430,6 +430,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
         _folderIcon = Box(free, FolderIcon.Variants.Select(v => v.Name).ToArray());
         _folderIcon.Width = 320;
         _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        _postQuantum = Box(free, T("Oui", "Yes"), T("Non", "No"));
         if (managerOnly)
         {
             Row(T("Disponible hors ligne :", "Available offline:"), _offline);
@@ -448,6 +449,12 @@ internal sealed class SettingsEditor : TableLayoutPanel
         Row(T("Dossier personnel :", "Personal folder:"), _personal);
         Row(T("Icône des dossiers :", "Folder icon:"), _folderIcon);
         Row(T("Dossier du partage transparent :", "Transparent share folder:"), _shareRedirect);
+        Row(T("Protection post-quantique :", "Post-quantum protection:"), _postQuantum);
+        new ToolTip().SetToolTip(_postQuantum, T(
+            "Oui : chaque compte du domaine reçoit une clé post-quantique (code papier à garder) et les nouvelles clés sont hybrides.\n" +
+            "Les agents de version antérieure à 0.31.0 refusent ces réglages : mettez-les à jour avant.",
+            "Yes: every domain account gets a post-quantum key (paper code to keep) and new keys are hybrid.\n" +
+            "Agents older than 0.31.0 refuse these settings: update them first."));
         if (forException)
         {
             // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
@@ -483,6 +490,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             AutoStart = Bool(_autoStart), PersonalFolders = Bool(_personal),
             FolderIcon = _folderIcon.SelectedIndex > 0 ? FolderIcon.Variants[_folderIcon.SelectedIndex - 1].Id : null,
             ShareRedirect = Bool(_shareRedirect),
+            PostQuantum = Bool(_postQuantum),
             SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
         };
         set
@@ -496,6 +504,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _personal.SelectedIndex = Index(value.PersonalFolders);
             _folderIcon.SelectedIndex = value.FolderIcon is { } fi ? FolderIcon.Variants.ToList().FindIndex(v => v.Id == fi) + 1 : 0;
             _shareRedirect.SelectedIndex = Index(value.ShareRedirect);
+            _postQuantum.SelectedIndex = Index(value.PostQuantum);
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }

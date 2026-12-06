@@ -113,14 +113,15 @@ public static class OffDomainIdentity
     /// Crée une identité : les clés privées sont protégées sur ce poste, et une copie de secours chiffrée par un code papier
     /// (affiché une seule fois) part dans la fiche publique, pour retrouver l'identité sur un autre poste.
     /// </summary>
-    /// <param name="hybrid">Identité post-quantique (signature et échange hybrides).</param>
+    /// <param name="hybrid">Identité post-quantique (signature et échange hybrides) ; par défaut selon <see cref="PostQuantumPolicy"/>.</param>
     public static (IdentityRecord Public, LocalIdentity Local, string Code) Create(string name, ILocalKeyProtection protection,
-        Argon2Parameters? argon2 = null, bool hybrid = false)
+        Argon2Parameters? argon2 = null, bool? hybrid = null)
     {
         name = CheckName(name);
-        using var signing = hybrid ? SigningKey.GenerateHybrid() : SigningKey.Generate();
+        bool pq = hybrid ?? PostQuantumPolicy.NewKeysHybrid;
+        using var signing = pq ? SigningKey.GenerateHybrid() : SigningKey.Generate();
         byte[] agreementPublic, agreementPrivate;
-        if (hybrid) (agreementPublic, agreementPrivate) = PostQuantum.GenerateKemKeyPair();
+        if (pq) (agreementPublic, agreementPrivate) = PostQuantum.GenerateKemKeyPair();
         else
         {
             using var agreement = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
@@ -363,10 +364,24 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
     /// <summary>Protecteur du domaine (null sur un poste sans domaine).</summary>
     public IMemberKeyProtector? Domain => domain;
 
+    /// <summary>
+    /// Clé privée post-quantique du compte du domaine courant (voir <see cref="DomainPostQuantum"/>), si ce poste l'a :
+    /// elle retire l'enveloppe extérieure des enveloppes imbriquées.
+    /// </summary>
+    public byte[]? DomainPostQuantumKey { get => _postQuantumSource?.Invoke() ?? _postQuantumKey; init => _postQuantumKey = value; }
+
+    /// <summary>Source de <see cref="DomainPostQuantumKey"/> relue à chaque usage (clé créée ou retrouvée pendant que l'agent tourne).</summary>
+    public Func<byte[]?>? DomainPostQuantumKeySource { init => _postQuantumSource = value; }
+
+    private readonly byte[]? _postQuantumKey;
+    private readonly Func<byte[]?>? _postQuantumSource;
+
     public string CurrentUserSid => own?.Id ?? domain?.CurrentUserSid
         ?? throw new InvalidOperationException(T("Aucune identité sur ce poste : créez-la d'abord.", "No identity on this PC: create it first."));
 
-    public byte[] Protect(string sid, ReadOnlySpan<byte> secret)
+    public byte[] Protect(string sid, ReadOnlySpan<byte> secret) => Protect(sid, secret, null);
+
+    public byte[] Protect(string sid, ReadOnlySpan<byte> secret, byte[]? memberSigningKey)
     {
         if (OffDomainIdentity.IsKeyId(sid))
         {
@@ -377,10 +392,26 @@ public sealed class IdentityProtector(IMemberKeyProtector? domain, IdentityStore
             if (record.Sid != sid) throw new InvalidDataException(T("Fiche de l'annuaire rangée sous un autre identifiant.", "Directory record stored under another identifier."));
             return OffDomainIdentity.Wrap(sid, OffDomainIdentity.Verify(record), secret);
         }
-        return (domain ?? throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine.", "This PC is not in a domain: cannot encrypt for a domain account.")))
+        var inner = (domain ?? throw new InvalidOperationException(T("Ce poste n'est pas dans un domaine : impossible de chiffrer pour un compte du domaine.", "This PC is not in a domain: cannot encrypt for a domain account.")))
             .Protect(sid, secret);
+        // Membre du domaine qui a une clé post-quantique signée dans sa fiche : enveloppe imbriquée.
+        IdentityRecord? fiche = null;
+        try { fiche = directory?.Find(sid); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { }
+        // Fiche d'une autre clé de signature que celle de la liste d'accès (fiche falsifiée) : enveloppe DPAPI-NG seule,
+        // pour qu'une fausse clé post-quantique ne rende pas le dossier illisible pour le vrai membre.
+        if (memberSigningKey is not null && fiche is not null && !fiche.PublicKey.AsSpan().SequenceEqual(memberSigningKey)) fiche = null;
+        return fiche is not null && fiche.Sid == sid && DomainPostQuantum.VerifiedPublicKey(fiche) is { } pq
+            ? DomainPostQuantum.Wrap(sid, pq, inner)
+            : inner;
     }
 
-    public byte[]? TryUnprotect(byte[] blob) =>
-        OffDomainIdentity.IsEnvelope(blob) ? (own is null ? null : OffDomainIdentity.TryUnwrap(own, blob)) : domain?.TryUnprotect(blob);
+    public byte[]? TryUnprotect(byte[] blob)
+    {
+        if (!OffDomainIdentity.IsEnvelope(blob)) return domain?.TryUnprotect(blob);
+        if (own is not null) return OffDomainIdentity.TryUnwrap(own, blob);
+        if (domain is null || DomainPostQuantumKey is null) return null;
+        var inner = DomainPostQuantum.Unwrap(domain.CurrentUserSid, DomainPostQuantumKey, blob);
+        return inner is null ? null : domain.TryUnprotect(inner);
+    }
 }

@@ -1307,6 +1307,7 @@ internal sealed partial class TrayApp : IDisposable
                 _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — lecture seule", "Algosafe — read-only"), blockedNow, ToolTipIcon.Warning), null);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
+            if (s.PostQuantum == true) _ui.Post(_ => PostQuantumService.Ensure(_config, _log), null);
             RefreshFolderIcons();
             RefreshShareRedirect();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();

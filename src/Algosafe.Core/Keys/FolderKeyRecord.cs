@@ -129,7 +129,7 @@ public static class FolderKeys
         if (recovery.Count == 0) throw new ArgumentException(T("Au moins une clé de récupération est obligatoire.", "At least one recovery key is required."));
         var key = Primitives.RandomKey();
         var sid = protector.CurrentUserSid;
-        var owner = new MemberEntry(sid, Role.Owner, ownerKey.PublicKey, protector.Protect(sid, key));
+        var owner = new MemberEntry(sid, Role.Owner, ownerKey.PublicKey, protector.Protect(sid, key, ownerKey.PublicKey));
         var record = new FolderKeyRecord(FormatFor([owner]), Guid.NewGuid(), service, 1, 1, [owner],
             WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), key), [], null, sid, DateTimeOffset.UtcNow);
         return (Sign(record, ownerKey), new FolderKeyRing(new() { [1] = key }, 1));
@@ -149,7 +149,7 @@ public static class FolderKeys
         if (role == Role.Owner) throw new ArgumentException(T("Utilisez TransferOwnership pour changer de propriétaire.", "Use TransferOwnership to change the owner."));
         if (expires is not null && role.IsAdmin()) throw new ArgumentException(T("Un administrateur ne peut pas avoir d'accès temporaire.", "An administrator cannot have temporary access."));
         if (current.Member(sid) is not null) return SetRole(current, sid, role, protector, author);
-        var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current)) { Expires = expires };
+        var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current, memberSigningPublicKey)) { Expires = expires };
         return Next(current, author, protector, current.Members.Append(entry).ToList(), current.Recovery, current.History, current.KeyVersion);
     }
 
@@ -243,7 +243,7 @@ public static class FolderKeys
     {
         if (current.Members.Any(p => !members.Any(m => m.Sid == p.Sid)))
             throw new InvalidOperationException(T("Retrait d'un membre sans nouvelle version de clé.", "Member removed without a new key version."));
-        var wrapped = members.Select(m => m.Envelope.Length == 0 ? m with { Envelope = protector.Protect(m.Sid, ring.Current) } : m).ToList();
+        var wrapped = members.Select(m => m.Envelope.Length == 0 ? m with { Envelope = protector.Protect(m.Sid, ring.Current, m.SigningPublicKey) } : m).ToList();
         return Next(current, author, protector, wrapped, current.Recovery, current.History, current.KeyVersion);
     }
 
@@ -280,7 +280,7 @@ public static class FolderKeys
         var newKey = Primitives.RandomKey();
         var history = current.History.Append(new HistoryEntry(current.KeyVersion,
             Primitives.Seal(newKey, ring.Current, HistoryAad(current.FolderId, current.KeyVersion)))).ToList();
-        var rewrapped = members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey) }).ToList();
+        var rewrapped = members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey, m.SigningPublicKey) }).ToList();
         var recovery = WrapRecovery(current.Recovery.Select(r => (r.Label, r.PublicKey)), newKey);
         var record = Next(current, author, protector, rewrapped, recovery, history, newVersion);
         return (record, Unlock(record, newKey));
@@ -305,7 +305,7 @@ public static class FolderKeys
         {
             Service = service, ServiceListSequence = serviceListSequence ?? current.ServiceListSequence,
             Sequence = current.Sequence + 1, KeyVersion = newVersion,
-            Members = current.Members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey) }).ToList(),
+            Members = current.Members.Select(m => m with { Envelope = protector.Protect(m.Sid, newKey, m.SigningPublicKey) }).ToList(),
             Recovery = WrapRecovery(recovery.Select(r => (r.Label, r.PublicKey)), newKey),
             History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
         };

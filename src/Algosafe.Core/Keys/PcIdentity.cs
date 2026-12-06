@@ -49,9 +49,14 @@ public static class PcIdentity
     public static string DefaultFile { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "identite-sans-domaine.json");
 
+    /// <summary>%LOCALAPPDATA%\Algosafe\cle-post-quantique.json : clé post-quantique du compte du domaine (jamais sur le partage).</summary>
+    public static string PostQuantumFile { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "cle-post-quantique.json");
+
     private static readonly object Gate = new();
     private static OpenedIdentity? _own;
     private static PcIdentityFile? _file;
+    private static byte[]? _postQuantum;
 
     /// <summary>Identité sans domaine présente et mode sans domaine autorisé.</summary>
     public static bool HasOffDomainIdentity => OffDomainAllowed && File.Exists(DefaultFile);
@@ -90,7 +95,7 @@ public static class PcIdentity
     }
 
     /// <summary>Oublie l'identité ouverte (réglage changé) : elle sera relue au prochain usage.</summary>
-    public static void Forget() { lock (Gate) { _own = null; _file = null; } }
+    public static void Forget() { lock (Gate) { _own = null; _file = null; _postQuantum = null; } }
 
     private static int? ReadSetting(Microsoft.Win32.RegistryKey root, string path)
     {
@@ -134,7 +139,47 @@ public static class PcIdentity
     {
         var own = Own();
         if (own is not null) return _file!.ProtectorFor(store, own);
-        return new IdentityProtector(DpapiNgProtector.Create(), store, null);
+        var domain = DpapiNgProtector.Create();
+        var sid = domain.CurrentUserSid;
+        return new IdentityProtector(domain, store, null) { DomainPostQuantumKeySource = () => DomainPostQuantumKey(sid) };
+    }
+
+    /// <summary>Fichier de clé post-quantique du compte du domaine sur ce poste, s'il existe et est bien le sien.</summary>
+    public static LocalPostQuantumKey? LoadPostQuantum(string sid)
+    {
+        try
+        {
+            if (!File.Exists(PostQuantumFile)) return null;
+            var local = JsonSerializer.Deserialize<LocalPostQuantumKey>(File.ReadAllText(PostQuantumFile), Json.Options);
+            return local is not null && local.Sid == sid ? local : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    /// <summary>Clé privée post-quantique du compte du domaine (ouverte une fois par processus), ou null.</summary>
+    public static byte[]? DomainPostQuantumKey(string sid)
+    {
+        lock (Gate)
+        {
+            if (_postQuantum is not null) return _postQuantum;
+            if (LoadPostQuantum(sid) is not { } local) return null;
+            try { _postQuantum = DomainPostQuantum.Open(local, Protection(local.Protection)); }
+            catch (Exception e) when (e is UnauthorizedAccessException or InvalidDataException or NotSupportedException or System.Security.Cryptography.CryptographicException) { return null; }
+            return _postQuantum;
+        }
+    }
+
+    /// <summary>Enregistre la clé post-quantique créée ou retrouvée pour le compte du domaine.</summary>
+    public static void SavePostQuantum(LocalPostQuantumKey local)
+    {
+        lock (Gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PostQuantumFile)!);
+            var tmp = PostQuantumFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(local, Json.Options));
+            File.Move(tmp, PostQuantumFile, overwrite: true);
+            _postQuantum = null;
+        }
     }
 
     /// <summary>Enregistre une identité créée ou retrouvée sur ce poste.</summary>

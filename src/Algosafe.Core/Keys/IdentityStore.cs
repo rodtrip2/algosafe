@@ -97,13 +97,32 @@ public sealed class IdentityStore(string directory)
         return File.Exists(path) ? JsonSerializer.Deserialize<IdentityRecord>(Files.ShareLimits.ReadAllText(path, Files.ShareLimits.IdentityRecord), Json.Options) : null;
     }
 
+    /// <summary>
+    /// Ajoute à la fiche d'un compte du domaine sa clé post-quantique (voir <see cref="DomainPostQuantum"/>) : la clé de
+    /// signature et la clé privée protégée restent celles de la fiche en place, la clé ajoutée doit être signée par elle.
+    /// </summary>
+    public void PublishPostQuantum(IdentityRecord record)
+    {
+        var existing = Find(record.Sid) ?? throw new InvalidOperationException(T($"Aucune fiche pour {record.Sid}.", $"No record for {record.Sid}."));
+        if (!existing.PublicKey.AsSpan().SequenceEqual(record.PublicKey) || !existing.ProtectedPrivateKey.AsSpan().SequenceEqual(record.ProtectedPrivateKey))
+            throw new InvalidOperationException(T("La fiche a changé entre-temps : recommencez.", "The record changed in the meantime: try again."));
+        if (DomainPostQuantum.VerifiedPublicKey(record) is null)
+            throw new InvalidDataException(T("Clé post-quantique non signée par la clé de signature de la fiche.", "Post-quantum key not signed by the record's signing key."));
+        var path = PathFor(record.Sid);
+        var json = JsonSerializer.Serialize(record, Json.Options);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, path, overwrite: true);
+        OwnGuard?.Created(record.Sid, path, record, json);
+    }
+
     /// <summary>Crée la clé de signature du compte courant (erreur si elle existe déjà).</summary>
     public IdentityRecord Create(IMemberKeyProtector protector)
     {
         var sid = protector.CurrentUserSid;
         if (OffDomainIdentity.IsKeyId(sid)) throw new InvalidOperationException(T("Une identité sans domaine se crée avec OffDomainIdentity.Create.", "A no-domain identity is created with OffDomainIdentity.Create."));
         if (File.Exists(PathFor(sid))) throw new InvalidOperationException(T($"Une identité existe déjà pour {sid}.", $"An identity already exists for {sid}."));
-        using var key = SigningKey.Generate();
+        using var key = PostQuantumPolicy.NewKeysHybrid ? SigningKey.GenerateHybrid() : SigningKey.Generate();
         var pkcs8 = key.ExportPrivate();
         var record = new IdentityRecord(sid, key.PublicKey, protector.Protect(sid, pkcs8));
         Array.Clear(pkcs8);
