@@ -14,6 +14,10 @@ dépôt public séparé qui contient seulement ces fichiers (`index.html`, `app.
 - **Émettre une licence** : titulaire, gratuite ou payante, nombre de postes (indicatif), date de fin, applications
   (Windows, Android). La YubiKey signe `SHA-256("ALGS-licence-webauthn-v1" ‖ 0 ‖ conditions)` ; le fichier
   `<titulaire>.algosafe-licence` se télécharge (vérifié par `src/Algosafe.Core/Licensing/Licence.cs`).
+- **Demandes de licence** : coller l'e-mail reçu (bloc « DEMANDE DE LICENCE ALGOSAFE », produit par Algosafe ou par
+  le site, format de `src/Algosafe.Core/Licensing/LicenceRequest.cs`). Liste gardée dans le navigateur (`localStorage`,
+  export/import JSON) : à traiter, acceptée, refusée. « Accepter » préremplit « Émettre une licence » ; une fois signée,
+  la demande passe en « Acceptée » et un lien prépare l'e-mail de réponse (joindre le fichier à la main).
 
 Le format est vérifié par l'agent dans `src/Algosafe.Core/Updates/EditorSignature.cs`. Toute modification de cette page
 doit être recopiée dans le dépôt de la page (même protections que ce dépôt : règles sur `main`, 2FA).

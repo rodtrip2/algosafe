@@ -192,6 +192,167 @@ function download() {
   a.click();
 }
 
+// ---------- Demandes de licence (format : src/Algosafe.Core/Licensing/LicenceRequest.cs) ----------
+
+const REQ_BEGIN = "-----DEBUT DEMANDE DE LICENCE ALGOSAFE-----";
+const REQ_END = "-----FIN DEMANDE DE LICENCE ALGOSAFE-----";
+const STATUS = { particulier: "Particulier", entreprise: "Entreprise", "organisme-public": "Organisme public", association: "Association ou ONG", autre: "Autre" };
+const STATE = { new: "À traiter", accepted: "Acceptée", refused: "Refusée" };
+let answering = null;   // demande acceptée en cours de signature
+
+function requests() { try { return JSON.parse(localStorage.getItem("algosafe-demandes") || "[]"); } catch (e) { return []; } }
+function saveRequests(list) { try { localStorage.setItem("algosafe-demandes", JSON.stringify(list)); } catch (e) { alertBox("Impossible d'enregistrer la liste dans ce navigateur : " + e.message); } }
+
+/** Toutes les demandes trouvées dans un texte collé (plusieurs e-mails possibles). */
+function parseRequests(text) {
+  const found = [];
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf(REQ_BEGIN, at);
+    if (start < 0) break;
+    const stop = text.indexOf(REQ_END, start + REQ_BEGIN.length);
+    if (stop < 0) break;
+    at = stop + REQ_END.length;
+    const b = text.slice(start + REQ_BEGIN.length, stop).replace(/[^A-Za-z0-9_-]/g, "");
+    let r;
+    try { r = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64u(b))); }
+    catch (e) { throw new Error("bloc illisible (abîmé par la messagerie ?)"); }
+    if (r.type !== "algosafe-demande-licence" || r.format !== 1) throw new Error("ce n'est pas une demande de licence Algosafe");
+    if (!r.id || !r.licensee || !r.email) throw new Error("demande incomplète");
+    found.push(r);
+  }
+  if (!found.length) throw new Error("aucun bloc « DEMANDE DE LICENCE ALGOSAFE » dans le texte");
+  return found;
+}
+
+function addRequests() {
+  let found;
+  try { found = parseRequests($("req-paste").value); } catch (e) { return alertBox("Demande refusée : " + e.message); }
+  const list = requests();
+  let added = 0;
+  for (const r of found) {
+    if (list.some((x) => x.request.id === r.id)) continue;
+    list.unshift({ request: r, state: "new", received: new Date().toISOString().slice(0, 10) });
+    added++;
+  }
+  saveRequests(list);
+  $("req-paste").value = "";
+  $("req-msg").textContent = added ? added + " demande(s) ajoutée(s)." : "Déjà dans la liste.";
+  showRequests();
+}
+
+function setState(id, state, extra) {
+  const list = requests();
+  const item = list.find((x) => x.request.id === id);
+  if (!item) return;
+  Object.assign(item, { state, decided: state === "new" ? null : new Date().toISOString().slice(0, 10) }, extra || {});
+  saveRequests(list);
+  showRequests();
+}
+
+function mailto(r, subject, body) {
+  return "mailto:" + encodeURIComponent(r.email) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body.join("\r\n"));
+}
+
+function replyLink(r, text, subject, body) {
+  const a = el("a", text, "button");
+  a.href = mailto(r, subject, body);
+  return a;
+}
+
+function accept(item) {
+  const r = item.request;
+  answering = r.id;
+  $("lic-name").value = r.licensee;
+  $("lic-kind").value = r.kind === "payante" ? "payante" : "gratuite";
+  $("lic-seats").value = String(r.seats || 0);
+  $("lic-end").value = "";
+  $("lic-windows").checked = !!r.windows;
+  $("lic-android").checked = !!r.android;
+  $("lic-note").value = (STATUS[r.status] || r.status) + " — demande du " + r.date;
+  const from = $("lic-from");
+  from.hidden = false;
+  from.textContent = "Préremplie depuis la demande de " + r.licensee + " (" + r.email + "). Vérifiez, puis signez : la demande passera en « Acceptée ».";
+  $("licence").scrollIntoView({ behavior: "smooth" });
+}
+
+function showRequests() {
+  const box = $("req-list");
+  box.replaceChildren();
+  const all = $("req-all").checked;
+  const list = requests().filter((x) => all || x.state === "new");
+  if (!list.length) { box.append(el("p", all ? "Aucune demande." : "Aucune demande à traiter.", "muted")); return; }
+  for (const item of list) {
+    const r = item.request;
+    const card = el("div", null, "request " + item.state);
+    card.append(el("h3", r.licensee + " — " + (STATE[item.state] || item.state) + (item.decided ? " le " + item.decided : "")));
+    card.append(el("p", (STATUS[r.status] || r.status) + " · " + r.seats + " poste(s) · " + [r.windows ? "Windows" : "", r.android ? "Android" : ""].filter(Boolean).join(" + ")
+      + " · licence " + r.kind + " demandée"));
+    card.append(el("p", (r.contact ? r.contact + " · " : "") + r.email, "small"));
+    card.append(el("p", "Demande du " + r.date + " (" + (r.source || "?") + ")" + (item.licenceId ? " · licence " + item.licenceId.slice(0, 8) : ""), "muted small"));
+    if (r.message) card.append(el("p", r.message, "message"));
+    const b = (text, fn, cls) => { const x = el("button", text, cls); x.onclick = fn; card.append(x); };
+    if (item.state === "new") {
+      b("Accepter et préparer la licence", () => accept(item), "primary");
+      b("Refuser", () => setState(r.id, "refused"));
+    } else {
+      b("Remettre à traiter", () => setState(r.id, "new"));
+    }
+    if (item.state === "refused")
+      card.append(replyLink(r, "Répondre (refus)", "Votre demande de licence Algosafe",
+        ["Bonjour,", "", "Je ne peux pas donner suite à votre demande de licence Algosafe pour « " + r.licensee + " ».", "", "Cordialement,"]));
+    if (item.state === "accepted")
+      card.append(replyLink(r, "Envoyer la licence par e-mail", "Votre licence Algosafe",
+        ["Bonjour,", "", "Voici votre licence Algosafe pour « " + r.licensee + " » (fichier joint, .algosafe-licence).",
+         "Dans Algosafe : Réglages, Général, Licence, « Ajouter une licence… ». Pour tout un établissement, posez le fichier à la racine du partage.",
+         "", "Cordialement,", "", "(Pensez à joindre le fichier téléchargé depuis la page de signature.)"]));
+    b("Supprimer", () => {
+      if (!confirmDelete(card)) return;
+      saveRequests(requests().filter((x) => x.request.id !== r.id));
+      showRequests();
+    });
+    box.append(card);
+  }
+}
+
+// Pas de boîte de dialogue du navigateur : un second clic confirme.
+function confirmDelete(card) {
+  if (card.dataset.confirm) return true;
+  card.dataset.confirm = "1";
+  card.append(el("p", "Cliquez de nouveau sur « Supprimer » pour confirmer.", "warn small"));
+  return false;
+}
+
+function exportRequests() {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(requests(), null, 2)], { type: "application/json" }));
+  a.download = "demandes-licence-" + new Date().toISOString().slice(0, 10) + ".json";
+  a.click();
+}
+
+async function importRequests(ev) {
+  const f = ev.target.files[0];
+  ev.target.value = "";
+  if (!f) return;
+  try {
+    const incoming = JSON.parse(await f.text());
+    if (!Array.isArray(incoming)) throw new Error("fichier inattendu");
+    const list = requests();
+    let added = 0;
+    for (const item of incoming) {
+      if (!item?.request?.id || item.request.type !== "algosafe-demande-licence") continue;
+      if (list.some((x) => x.request.id === item.request.id)) continue;
+      list.push({ request: item.request, state: STATE[item.state] ? item.state : "new", received: item.received || null, decided: item.decided || null, licenceId: item.licenceId || null });
+      added++;
+    }
+    saveRequests(list);
+    $("req-msg").textContent = added + " demande(s) importée(s).";
+    showRequests();
+  } catch (e) {
+    alertBox("Import impossible : " + e.message);
+  }
+}
+
 // ---------- Licences (format vérifié par src/Algosafe.Core/Licensing/Licence.cs) ----------
 
 async function issueLicence() {
@@ -243,7 +404,13 @@ async function issueLicence() {
     const isPinned = pinned.some((k) => k.credentialId === id);
     $("lic-msg").textContent = "Licence signée et téléchargée (" + terms.kind + ", " + (seats ? seats + " poste(s)" : "postes sans limite") + ", "
       + (terms.expires ? "jusqu'au " + terms.expires : "sans fin") + ")."
-      + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée, la licence sera refusée.");
+      + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée, la licence sera refusée.")
+      + (answering ? " Demande passée en « Acceptée » : envoyez la licence depuis la liste des demandes." : "");
+    if (answering) {
+      setState(answering, "accepted", { licenceId: terms.id });
+      answering = null;
+      $("lic-from").hidden = true;
+    }
   } catch (e) {
     alertBox("Signature annulée ou refusée : " + e.message);
   }
@@ -266,6 +433,10 @@ function alertBox(msg) {
 $("btn-register").onclick = register;
 $("btn-sign").onclick = sign;
 $("btn-licence").onclick = issueLicence;
+$("btn-req-add").onclick = addRequests;
+$("req-all").onchange = showRequests;
+$("btn-req-export").onclick = exportRequests;
+$("req-import").onchange = importRequests;
 $("btn-send").onclick = send;
 $("btn-download").onclick = download;
 $("btn-copy").onclick = () => navigator.clipboard.writeText($("reg-json").value);
@@ -274,3 +445,4 @@ $("btn-forget").onclick = () => { set("algosafe-jeton", null); showToken(); };
 showToken();
 loadPinned();
 loadReleases();
+showRequests();

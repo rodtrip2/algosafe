@@ -160,10 +160,22 @@ internal sealed class SettingsForm : SectionForm
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Fail(T("Licence", "Licence"), ex); }
         });
 
+        var requestLicence = Theme.Button(T("Demander une licence…", "Request a licence…"), () =>
+        {
+            using var dialog = new LicenceRequestDialog();
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            SetStatus(dialog.MailOpened
+                ? T("E-mail de demande préparé dans votre messagerie : envoyez-le. Il est aussi copié dans le presse-papiers.",
+                    "Request email prepared in your mail app: send it. It is also copied to the clipboard.")
+                : T($"Aucune messagerie ne s'est ouverte : la demande est copiée dans le presse-papiers, collez-la dans un e-mail à {LicenceRequest.Address}.",
+                    $"No mail app opened: the request is copied to the clipboard, paste it into an email to {LicenceRequest.Address}."));
+        });
+
         return Stack(
             Theme.Card(T("Licence", "Licence"), CardWidth,
                 licenceText,
                 addLicence,
+                requestLicence,
                 Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Pour tout un établissement, posez le fichier de licence à la racine du partage ou à côté de la liste des services. Si la licence prévoit un nombre de postes, un nouveau poste au-delà passe en lecture seule.",
                        "Optional: Algosafe for Windows stays complete and free without a licence. For a whole organisation, put the licence file at the root of the share or next to the departments list. If the licence sets a number of seats, a new device beyond it becomes read-only."))),
             Theme.Card(T("Langue", "Language"), CardWidth, language),

@@ -22,3 +22,12 @@ textarea, code, .mono { font-family: ui-monospace, Consolas, monospace; font-siz
 table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: .9rem; }
 th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 a { color: var(--accent); }
+.request { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.request.accepted { border-color: var(--ok); }
+.request.refused { opacity: .7; }
+.request h3 { font-size: 1rem; margin: 0 0 4px; }
+.request p { margin: 2px 0; }
+.request .message { white-space: pre-wrap; }
+.request a.button { display: inline-block; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); margin: 4px 4px 4px 0; text-decoration: none; }
+label.filebtn { display: inline-block; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); margin: 4px 0; cursor: pointer; }
+label.filebtn input { display: none; }
