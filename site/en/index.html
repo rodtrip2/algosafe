@@ -62,9 +62,24 @@
     </div>
   </section>
 
+  <section id="whats-new">
+    <h2>What's new</h2>
+    <p class="muted">The latest versions (up to 0.35) added:</p>
+    <div class="grid">
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div><h3>Post-quantum protection</h3><p>A fleet setting: each key combines a classical algorithm with a post-quantum one (ML-KEM-1024, ML-DSA-87), as recommended by ANSSI, the French cybersecurity agency. Folders move to post-quantum on their own.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="13" rx="3"/><path d="M12 15v7M10 6h4"/></svg></div><h3>Versions signed with a security key</h3><p>Each version is signed by the publisher with their YubiKey. Algosafe refuses any update that does not carry that signature.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5M8.5 14v4"/><rect x="17" y="8" width="5" height="12" rx="1"/></svg></div><h3>Several accounts, several PCs</h3><p>"Recover my folders and settings" on a new PC. Optional installation for all accounts of a PC.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></div><h3>Cloud storage and invitations</h3><p>Folders on kDrive, Google Drive, OneDrive, Nextcloud or WebDAV: the provider only sees encrypted files. Invite people remotely with a file and a one-time code.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></div><h3>Android app</h3><p>Being tested: open and edit your folders from a phone, over WebDAV or the network share.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg></div><h3>Licences</h3><p>Windows stays complete and free. A licence is requested from Settings, shows what it allows and spreads to every PC through the share.</p></div>
+    </div>
+    <p class="small muted" style="margin-top:12px">Also: off-domain mode without Active Directory, an installer role that configures every PC,
+      removing encryption from a folder. Details in the <a href="https://github.com/rodtrip2/algosafe/releases">release notes</a>.</p>
+  </section>
+
   <section>
     <h2>Who it is for</h2>
-    <p>For any organization that keeps sensitive documents on a Windows share and wants them to stay protected, even
+    <p>For any organization that keeps sensitive documents on a Windows share or in cloud storage and wants them to stay protected, even
       when the server's permissions are set wrong:</p>
     <ul class="clean">
       <li>companies and firms (legal, accounting, human resources);</li>
@@ -86,6 +101,15 @@
     <details><summary>And without a network?</summary>
       <p>A folder can be kept "available offline" on the PC, for 7 days by default. Changes are sent when the
         network comes back.</p></details>
+    <details><summary>What about quantum computers?</summary>
+      <p>The installer can tick "Post-quantum protection" in the fleet settings: keys then combine a current algorithm
+        with a post-quantum one, following the ANSSI guide. Older files stay readable.</p></details>
+    <details><summary>I use several PCs (or several accounts): what do I do?</summary>
+      <p>Install Algosafe on each PC, then choose "Recover my folders and settings…": your folders and preferences come
+        back. Each Windows account on a PC has its own installation.</p></details>
+    <details><summary>Do I need a licence?</summary>
+      <p>Not for Windows: Algosafe is complete and free. A licence is for writing from the Android app, showing
+        "Registered" and setting a number of PCs for a fleet. See the <a href="licence.html">Licence</a> page.</p></details>
     <details><summary>How do I uninstall it?</summary>
       <p>Windows Settings, Installed apps, Algosafe, Uninstall. Your folders stay on the share and your
         identity is kept.</p></details>
