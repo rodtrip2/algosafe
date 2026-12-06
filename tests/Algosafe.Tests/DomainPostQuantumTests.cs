@@ -110,6 +110,71 @@ public class DomainPostQuantumTests
     }
 
     [Fact]
+    public void MigrationRenewsTheKeyThenAsksForReencryption()
+    {
+        var store = NewStore();
+        var claire = Domain(store, "S-1-5-21-1-1-1-1001");
+        var marc = Domain(store, "S-1-5-21-1-1-1-1002");
+        var (record, ring) = FolderKeys.Create(claire.Protector, claire.User.Key, [TestData.Recovery.Public], "Cardiologie");
+        var journal = FolderJournal.Create(TestData.TempDir(), record);
+        journal.Append(FolderKeys.AddMember(journal.Current, ring, marc.User.Sid, Role.Writer, marc.User.Key.PublicKey, claire.Protector, claire.User.Key));
+        Assert.Empty(FolderKeys.PostQuantumUpgradable(journal.Current, claire.Protector));
+        Assert.Null(FolderKeys.UpgradeToPostQuantum(journal.Current, ring, claire.Protector, claire.User.Key));
+        Assert.Equal(0u, journal.RevokedBelow());
+
+        // Marc reçoit sa clé post-quantique (réglage du parc) : l'agent de Claire renouvelle la clé du dossier.
+        marc = WithPostQuantum(store, marc, out _, out _);
+        Assert.Equal([marc.User.Sid], FolderKeys.PostQuantumUpgradable(journal.Current, claire.Protector).Select(m => m.Sid));
+        var (next, newRing) = FolderKeys.UpgradeToPostQuantum(journal.Current, ring, claire.Protector, claire.User.Key)!.Value;
+        journal.Append(next);
+        Assert.Equal(record.KeyVersion + 1, next.KeyVersion);
+        Assert.True(PostQuantum.IsEnvelope(next.Member(marc.User.Sid)!.Envelope));
+        Assert.Equal(Role.Writer, next.Member(marc.User.Sid)!.Role);
+        Assert.Equal(next.KeyVersion, journal.RevokedBelow()); // fichiers existants à rechiffrer
+        Assert.Empty(FolderKeys.PostQuantumUpgradable(next, claire.Protector));
+        var (done, total) = FolderKeys.PostQuantumCoverage(next);
+        Assert.Equal(3, total);
+        Assert.Equal(Algosafe.Core.Recovery.RecoveryKeys.IsHybrid(TestData.Recovery.Public.PublicKey) ? 2 : 1, done);
+
+        using var marcRing = FolderKeys.Unlock(journal.Current, marc.Protector);
+        Assert.Equal(newRing.Current, marcRing.Current);
+        Assert.Equal(ring.Current, marcRing.ForVersion(record.KeyVersion)); // anciennes versions toujours lisibles
+        newRing.Dispose();
+    }
+
+    [Fact]
+    public void RecoveryKeyUpgradeKeepsTheCodeAndOldEnvelopes()
+    {
+        var (pub, priv, code) = Algosafe.Core.Recovery.RecoveryKeys.Generate("Cadre", TestData.FastArgon, hybrid: false);
+        var secret = new byte[32]; secret[0] = 42;
+        var oldEnvelope = Algosafe.Core.Recovery.RecoveryKeys.Wrap(pub.PublicKey, secret);
+
+        var (newPub, newPriv) = Algosafe.Core.Recovery.RecoveryKeys.Upgrade(priv, code);
+        Assert.True(Algosafe.Core.Recovery.RecoveryKeys.IsHybrid(newPub.PublicKey));
+        Assert.Equal(pub.PublicKey, Algosafe.Core.Recovery.RecoveryKeys.RsaPublicKey(newPub.PublicKey)); // même clé RSA (avis signés)
+        Assert.Equal(48, newPub.Fingerprint.Length);
+        var newEnvelope = Algosafe.Core.Recovery.RecoveryKeys.Wrap(newPub.PublicKey, secret);
+        Assert.True(PostQuantum.IsEnvelope(newEnvelope));
+
+        using var opened = Algosafe.Core.Recovery.RecoveryKeys.Open(newPriv, code);
+        Assert.Equal(secret, opened.Unwrap(oldEnvelope));
+        Assert.Equal(secret, opened.Unwrap(newEnvelope));
+        Assert.Throws<UnauthorizedAccessException>(() => Algosafe.Core.Recovery.RecoveryKeys.Upgrade(priv, "0".PadLeft(48, '0') == code ? "1".PadLeft(48, '1') : "0".PadLeft(48, '0')));
+        Assert.Throws<InvalidOperationException>(() => Algosafe.Core.Recovery.RecoveryKeys.Upgrade(newPriv, code));
+
+        // Fichiers : la clé privée est réécrite à sa place, la clé publique à côté, l'ancienne gardée.
+        var dir = TestData.TempDir();
+        var path = Path.Combine(dir, "Cadre.prive.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(priv, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
+        var pubPath = Algosafe.Core.Recovery.RecoveryKeyFiles.Upgrade(path, code);
+        Assert.Equal(Path.Combine(dir, "Cadre.pub.json"), pubPath);
+        Assert.True(Algosafe.Core.Recovery.RecoveryKeys.IsHybrid(Algosafe.Core.Recovery.RecoveryKeyFiles.ReadPublic(pubPath).PublicKey));
+        Assert.True(File.Exists(Path.Combine(dir, "Cadre.prive.ancienne.json")));
+        using var reopened = Algosafe.Core.Recovery.RecoveryKeys.Open(Algosafe.Core.Recovery.RecoveryKeyFiles.ReadPrivate(path), code);
+        Assert.True(reopened.IsHybrid);
+    }
+
+    [Fact]
     public void FleetSettingIsOptionalStrictAndDescribed()
     {
         Assert.DoesNotContain("postQuantum", System.Text.Json.JsonSerializer.Serialize(FleetSettings.None,

@@ -31,8 +31,12 @@ public static class Program
                                                          Publie votre fiche dans l'annuaire d'un partage (fait aussi à l'ouverture d'un dossier)
           algosafe identite sans-domaine protection compte-windows|tpm|cle-de-securite [--certificat <empreinte>]
                                                          Change ce qui protège vos clés sur ce poste
+          algosafe identite post-quantique creer|restaurer --annuaire <dossier> [--code <code>]
+                                                         Clé post-quantique de votre compte du domaine (code papier)
           algosafe recuperation creer --nom <nom> --sortie <dossier>
                                                          Crée une clé de récupération et affiche son code papier
+          algosafe recuperation post-quantique --prive <fichier.prive.json> [--code <code>]
+                                                         Passe une clé de récupération en post-quantique (même code papier)
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
           algosafe dossier creer <dossier> --recuperation <x.pub.json> [...] [--service <nom>]   (sans liste des services)
           algosafe dossier creer <dossier> --personnel       Dossier personnel : aucun service, code papier personnel
@@ -68,6 +72,8 @@ public static class Program
           algosafe dossier en-clair <dossier> [--chiffrer oui]
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
           algosafe dossier rechiffrer <dossier>          Rechiffre avec la clé actuelle après un retrait
+          algosafe dossier post-quantique <dossier>      Renouvelle la clé pour les membres qui ont une clé post-quantique,
+                                                         puis rechiffre (fait aussi par l'agent d'un administrateur)
           algosafe dossier activite <dossier> [--jours 30]
                                                          Journal d'activité signé (qui a fait quoi)
           algosafe dossier verifier <dossier>            Vérifie toutes les signatures (fichiers, versions, corbeille,
@@ -141,8 +147,12 @@ public static class Program
                                                          Publishes your record in a share's directory (also done when a folder is opened)
           algosafe identite sans-domaine protection compte-windows|tpm|cle-de-securite [--certificat <thumbprint>]
                                                          Changes what protects your keys on this PC
+          algosafe identite post-quantique creer|restaurer --annuaire <folder> [--code <code>]
+                                                         Post-quantum key of your domain account (paper code)
           algosafe recuperation creer --nom <name> --sortie <folder>
                                                          Creates a recovery key and shows its paper code
+          algosafe recuperation post-quantique --prive <file.prive.json> [--code <code>]
+                                                         Upgrades a recovery key to post-quantum (same paper code)
           algosafe dossier creer <folder> [--service <name>]  Recovery keys taken from the department list
           algosafe dossier creer <folder> --recuperation <x.pub.json> [...] [--service <name>]   (without a department list)
           algosafe dossier creer <folder> --personnel    Personal folder: no department, personal paper code
@@ -179,6 +189,8 @@ public static class Program
           algosafe dossier en-clair <folder> [--chiffrer oui]
                                                          Files left unencrypted on the share (and encrypt them)
           algosafe dossier rechiffrer <folder>           Re-encrypts with the current key after a removal
+          algosafe dossier post-quantique <folder>       Renews the key for members who have a post-quantum key,
+                                                         then re-encrypts (also done by an administrator's agent)
           algosafe dossier activite <folder> [--jours 30]
                                                          Signed activity log (who did what)
           algosafe dossier verifier <folder>             Checks every signature (files, versions, recycle bin,
@@ -255,11 +267,14 @@ public static class Program
             {
                 case ("identite", "creer"): return CreateIdentity(a);
                 case ("identite", "afficher"): return ShowIdentity(a);
+                case ("identite", "post-quantique") when a.Positional(2) == "creer": return CreateDomainPostQuantum(a);
+                case ("identite", "post-quantique") when a.Positional(2) == "restaurer": return RestoreDomainPostQuantum(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "creer": return CreateOffDomainIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "restaurer": return RestoreOffDomainIdentity(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "protection": return ChangeOffDomainProtection(a);
                 case ("identite", "sans-domaine") when a.Positional(2) == "publier": return PublishOffDomainIdentity(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
+                case ("recuperation", "post-quantique"): return UpgradeRecovery(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
                 case ("dossier", "ajouter"): return AddMember(a);
@@ -276,6 +291,7 @@ public static class Program
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
                 case ("dossier", "rechiffrer"): return Reencrypt(a);
+                case ("dossier", "post-quantique"): return UpgradeFolderPostQuantum(a);
                 case ("dossier", "activite"): return ShowActivity(a);
                 case ("dossier", "verifier"): return VerifyFolder(a);
                 case ("corbeille", "lister" or "restaurer" or "vider"): return Trash(a);
@@ -407,6 +423,60 @@ public static class Program
         return 0;
     }
 
+    /// <summary>Clé post-quantique du compte du domaine (comme l'agent quand le parc l'impose) ; code papier affiché une fois.</summary>
+    private static int CreateDomainPostQuantum(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("Commande réservée à Windows.", "Windows-only command."));
+        var (store, protector, record) = DomainAccount(a);
+        var local = PcIdentity.LoadPostQuantum(record.Sid);
+        if (DomainPostQuantum.VerifiedPublicKey(record) is { } published)
+        {
+            Console.WriteLine(local is not null && local.PublicKey.AsSpan().SequenceEqual(published)
+                ? T("Ce compte a déjà sa clé post-quantique sur ce poste.", "This account already has its post-quantum key on this PC.")
+                : T("La fiche porte déjà une clé post-quantique : retrouvez-la avec « identite post-quantique restaurer ».", "The record already carries a post-quantum key: recover it with \"identite post-quantique restaurer\"."));
+            return local is not null && local.PublicKey.AsSpan().SequenceEqual(published) ? 0 : 1;
+        }
+        using var signing = store.OpenOwn(protector);
+        if (local?.Backup is not null)
+        {
+            store.PublishPostQuantum(DomainPostQuantum.Attach(record, signing, local));
+            Console.WriteLine(T("Clé post-quantique de ce poste publiée dans l'annuaire.", "This PC's post-quantum key published in the directory."));
+            return 0;
+        }
+        var (updated, created, code) = DomainPostQuantum.Create(record, signing, new WindowsAccountKeyProtection());
+        PcIdentity.SavePostQuantum(created);
+        store.PublishPostQuantum(updated);
+        Console.WriteLine(T($"Clé post-quantique créée pour {record.Sid} et publiée.", $"Post-quantum key created for {record.Sid} and published."));
+        Console.WriteLine();
+        Console.WriteLine(T("  CODE PAPIER : ", "  PAPER CODE: ") + code);
+        Console.WriteLine();
+        Console.WriteLine(T("Recopiez ce code sur papier : il retrouve cette clé sur un autre poste. Il ne sera plus jamais affiché.", "Write this code down on paper: it recovers this key on another PC. It will never be shown again."));
+        return 0;
+    }
+
+    private static int RestoreDomainPostQuantum(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("Commande réservée à Windows.", "Windows-only command."));
+        var (_, _, record) = DomainAccount(a);
+        if (DomainPostQuantum.VerifiedPublicKey(record) is null) throw new InvalidOperationException(T("Cette fiche n'a pas de clé post-quantique.", "This record has no post-quantum key."));
+        var code = a.Option("code");
+        if (code is null) { Console.Write(T("Code papier post-quantique : ", "Post-quantum paper code: ")); code = Console.ReadLine() ?? ""; }
+        PcIdentity.SavePostQuantum(DomainPostQuantum.Restore(record, code, new WindowsAccountKeyProtection()));
+        Console.WriteLine(T("Clé post-quantique retrouvée sur ce poste.", "Post-quantum key recovered on this PC."));
+        return 0;
+    }
+
+    private static (IdentityStore Store, IMemberKeyProtector Protector, IdentityRecord Record) DomainAccount(Args a)
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("Commande réservée à Windows.", "Windows-only command."));
+        if (PcIdentity.Own() is not null) throw new InvalidOperationException(T("Identité sans domaine : elle est hybride dès sa création quand le parc l'impose ; rien à faire ici.", "No-domain identity: it is hybrid from creation when the fleet requires it; nothing to do here."));
+        var store = new IdentityStore(a.Require("annuaire"));
+        var protector = Protector(a, explicitStore: store);
+        var record = store.Find(protector.CurrentUserSid)
+            ?? throw new InvalidOperationException(T("Aucune clé de signature pour ce compte dans cet annuaire (algosafe identite creer).", "No signing key for this account in this directory (algosafe identite creer)."));
+        return (store, protector, record);
+    }
+
     private static int CreateOffDomainIdentity(Args a)
     {
         if (!OperatingSystem.IsWindows()) throw new InvalidOperationException(T("L'identité sans domaine est protégée par le compte Windows : commande réservée à Windows.", "The no-domain identity is protected by the Windows account: Windows-only command."));
@@ -485,6 +555,30 @@ public static class Program
         Console.WriteLine(T("  CODE PAPIER : ", "  PAPER CODE: ") + code);
         Console.WriteLine();
         Console.WriteLine(T("Recopiez ce code sur papier et remettez-le au détenteur. Il ne sera plus jamais affiché.", "Write this code down on paper and hand it to the holder. It will never be shown again."));
+        return 0;
+    }
+
+    private static int UpgradeRecovery(Args a)
+    {
+        var path = a.Require("prive");
+        var code = a.Option("code");
+        if (code is null)
+        {
+            Console.Write(T("Code papier de cette clé : ", "Paper code of this key: "));
+            code = Console.ReadLine() ?? "";
+        }
+        var pubPath = RecoveryKeyFiles.Upgrade(path, code);
+        var pub = RecoveryKeyFiles.ReadPublic(pubPath);
+        Console.WriteLine(T("Clé de récupération passée en post-quantique ; le code papier ne change pas.", "Recovery key upgraded to post-quantum; the paper code does not change."));
+        Console.WriteLine(T($"  nouvelle clé publique : {pubPath}", $"  new public key: {pubPath}"));
+        Console.WriteLine(T($"  empreinte : {Convert.ToHexString(pub.Fingerprint)}", $"  fingerprint: {Convert.ToHexString(pub.Fingerprint)}"));
+        Console.WriteLine();
+        Console.WriteLine(T("Ensuite : le responsable des services note cette nouvelle clé dans la liste des services (« algosafe services cadre » ou",
+                            "Next: the departments manager records this new key in the department list (\"algosafe services cadre\" or"));
+        Console.WriteLine(T("« services pole-responsable », même personne), puis les agents des administrateurs renouvellent la clé des dossiers.",
+                            "\"services pole-responsable\", same person), then the administrators' agents renew the folders' key."));
+        Console.WriteLine(T("Recopiez aussi le nouveau .prive.json partout où l'ancien était gardé (disques de sauvegarde, copie de secours).",
+                            "Also copy the new .prive.json wherever the old one was kept (backup disks, safe copy)."));
         return 0;
     }
 
@@ -903,6 +997,21 @@ public static class Program
         foreach (var e in r.Errors) Console.WriteLine(T($"non rechiffré : {e}", $"not re-encrypted: {e}"));
         Console.WriteLine(T($"{r.Done} élément(s) rechiffré(s) avec la clé v{journal.Current.KeyVersion} ; {r.Remaining} restant(s).", $"{r.Done} item(s) re-encrypted with key v{journal.Current.KeyVersion}; {r.Remaining} remaining."));
         return r.Remaining == 0 ? 0 : 1;
+    }
+
+    /// <summary>Migration post-quantique d'un dossier (administrateur) : nouvelle version de clé si utile, puis rechiffrement.</summary>
+    private static int UpgradeFolderPostQuantum(Args a)
+    {
+        var path = a.RequirePositional(2, T("dossier", "folder"));
+        var access = FolderAccessFor(a, path);
+        var protector = Protector(a, path);
+        var who = FolderKeys.PostQuantumUpgradable(access.Current, protector).Select(m => m.Sid).ToList();
+        if (access.UpgradeToPostQuantum() is { } record)
+            Console.WriteLine(T($"Nouvelle version de clé {record.KeyVersion} : enveloppe post-quantique pour {string.Join(", ", who)}.", $"New key version {record.KeyVersion}: post-quantum envelope for {string.Join(", ", who)}."));
+        else Console.WriteLine(T("Aucun membre de plus ne peut recevoir une enveloppe post-quantique.", "No further member can receive a post-quantum envelope."));
+        var (done, total) = FolderKeys.PostQuantumCoverage(LoadJournal(path).Current);
+        Console.WriteLine(T($"Protection post-quantique : {done} enveloppe(s) sur {total} (membres et clés de récupération).", $"Post-quantum protection: {done} envelope(s) out of {total} (members and recovery keys)."));
+        return Reencrypt(a);
     }
 
     private static int Versions(Args a)

@@ -266,6 +266,32 @@ fleet without a valid licence for that licensee becomes read-only. This signed s
 older agent would refuse the fleet version that uses it. The last block is kept on the PC (it applies from start-up,
 even with the share unreachable). Licence requests: "Licence" page of the website.
 
+### Post-quantum protection (optional, 0.31.0)
+
+For files that must stay confidential after 2030, ANSSI recommends adding a post-quantum algorithm to the current ones
+(hybrid approach). Algosafe does so when the installer ticks **Post-quantum protection** in the fleet settings
+(`algosafe parc regler --post-quantique oui`). First check in the fleet window that every PC runs agent 0.31.0 or
+later: an older agent refuses these settings.
+
+Once the box is ticked:
+
+1. **Each domain account** gets a post-quantum key, kept on its PC; the agent shows once a 48-digit paper code that
+   restores it on another PC. Its directory record carries the signed public key.
+2. **Each folder administrator's agent** renews the folder key as soon as a member has a post-quantum key (within the
+   hour), then re-encrypts existing files, 256 MB per pass. Nothing to do by hand.
+3. **Each recovery key holder** upgrades it to post-quantum, on a trusted PC, keeping the same paper code:
+   `algosafe recuperation post-quantique --prive <key>.prive.json`. They then copy the new `.prive.json` wherever the old
+   one was kept. The departments manager records the new public key in the list (`algosafe services cadre` or
+   `services pole-responsable`, same person; the fingerprint changes, check it in person); the administrators' agents
+   then renew the key of the folders concerned. Same for the last-resort key (`services dernier-recours`). A personal
+   folder becomes post-quantum with "New personal code".
+4. **New no-domain identities** and new signing keys are hybrid; their files are written in `.sec` format 2. Old files
+   stay readable.
+
+Current limits: no-domain identities and signing keys created earlier stay classical (ECDSA and ECDH P-256); so do the
+TPM and security key protections, recovery notices (RSA-PSS) and publishing and licence signatures (ES256). These
+algorithms remain compliant with the ANSSI guide; replacing them is planned for a later version.
+
 ### Uninstalling
 
 Windows Settings › Apps › Installed apps › **Algosafe** › Uninstall, or icon menu

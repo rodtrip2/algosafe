@@ -164,6 +164,36 @@ public static class RecoveryKeys
         }
     }
 
+    /// <summary>
+    /// Passe une clé de récupération existante en post-quantique en gardant son code papier et sa clé RSA : elle ouvre
+    /// toujours les anciennes enveloppes, et la nouvelle clé publique (« ALGR ») sert aux enveloppes suivantes. La
+    /// liste des services doit ensuite noter la nouvelle clé publique (empreinte nouvelle, à vérifier de nouveau).
+    /// </summary>
+    public static (RecoveryPublicKey Public, RecoveryPrivateFile Private) Upgrade(RecoveryPrivateFile file, string code)
+    {
+        if (IsHybrid(file.PublicKey)) throw new InvalidOperationException(T("Cette clé de récupération est déjà post-quantique.", "This recovery key is already post-quantum."));
+        using var opened = Open(file, code);
+        var digits = NormalizeCode(code);
+        var pkcs8 = opened.Rsa.ExportPkcs8PrivateKey();
+        var (kemPublic, kemPrivate) = PostQuantum.GenerateKemKeyPair();
+        var publicKey = EncodeHybridPublic(opened.Rsa.ExportSubjectPublicKeyInfo(), kemPublic);
+        var privateKey = Join(HybridPrivateMagic, pkcs8, kemPrivate);
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var kek = DeriveKey(digits, salt, file.Argon2);
+        try
+        {
+            var encrypted = Primitives.Seal(kek, privateKey, Aad(file.Label, publicKey));
+            return (new RecoveryPublicKey(file.Label, publicKey), new RecoveryPrivateFile(file.Label, publicKey, salt, file.Argon2, encrypted));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pkcs8);
+            CryptographicOperations.ZeroMemory(kemPrivate);
+            CryptographicOperations.ZeroMemory(privateKey);
+            CryptographicOperations.ZeroMemory(kek);
+        }
+    }
+
     /// <summary>Emballe un secret pour une clé de récupération : enveloppe hybride si la clé l'est, sinon RSA-OAEP-SHA256.</summary>
     public static byte[] Wrap(byte[] publicKey, ReadOnlySpan<byte> secret)
     {

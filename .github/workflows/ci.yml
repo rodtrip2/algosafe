@@ -44,6 +44,7 @@ jobs:
           dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
           Copy-Item essais/essai-global.ps1 publish/
           Copy-Item essais/essai-sans-domaine.ps1 publish/
+          Copy-Item essais/essai-post-quantique.ps1 publish/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: algosafe-win-x64
@@ -52,6 +53,7 @@ jobs:
             publish/algosafe-agent.exe
             publish/essai-global.ps1
             publish/essai-sans-domaine.ps1
+            publish/essai-post-quantique.ps1
           if-no-files-found: error
 
   # Seule cette étape, lancée uniquement sur un tag v*, peut écrire (publier la version).

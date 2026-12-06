@@ -19,6 +19,13 @@ public interface IMemberKeyProtector
     /// </summary>
     byte[] Protect(string sid, ReadOnlySpan<byte> secret, byte[]? memberSigningKey) => Protect(sid, secret);
 
+    /// <summary>
+    /// Vrai si <see cref="Protect(string, ReadOnlySpan{byte}, byte[])"/> ferait aujourd'hui pour ce membre une enveloppe
+    /// post-quantique (clé hybride publiée et vérifiée) : l'agent d'un administrateur s'en sert pour savoir quand
+    /// renouveler la clé du dossier (<see cref="FolderKeys.UpgradeToPostQuantum"/>).
+    /// </summary>
+    bool ProtectsPostQuantum(string sid, byte[]? memberSigningKey) => false;
+
     /// <summary>Déchiffre si l'enveloppe est destinée au compte courant, sinon renvoie null.</summary>
     byte[]? TryUnprotect(byte[] blob);
 }

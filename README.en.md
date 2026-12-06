@@ -40,6 +40,7 @@ Guide for users, folder administrators and managers (including the recovery proc
 | Integrity | every file version is signed by its author (ECDSA P-256); every change to the access list is signed by an administrator and chained to the previous one |
 | Signing key | on the share, protected by DPAPI-NG for the user's account only (follows the user from one PC to another) |
 | Recovery | RSA-OAEP 3072 envelopes; private key encrypted with a 48-digit paper code (Argon2id) |
+| Post-quantum (0.31.0, fleet setting "Post-quantum protection", off by default) | hybrid keys following the ANSSI guide (March 2026): ECDH P-384 + ML-KEM-1024 exchange combined with HKDF-SHA384, ECDSA P-384 + ML-DSA-87 signature, SHA-384 fingerprints. Domain account: hybrid envelope around the DPAPI-NG envelope (it takes the account **and** its post-quantum key, kept on the PC, backed up by a paper code). New no-domain identities and recovery keys become hybrid; files by a hybrid author use `.sec` format 2. Migration: an administrator's agent renews the folder key as soon as a member has a post-quantum key, then re-encrypts existing files; a recovery key is upgraded without changing its code (`algosafe recuperation post-quantique`). Old files stay readable |
 
 ## Layout of a folder on the share
 
