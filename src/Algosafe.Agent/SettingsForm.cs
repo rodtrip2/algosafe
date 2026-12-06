@@ -132,7 +132,9 @@ internal sealed class SettingsForm : SectionForm
         Preview();
 
         // Recherche hors du fil de l'interface : un partage injoignable ne doit pas figer la fenêtre.
+        // Largeur fixe : le texte arrive après coup (recherche en tâche de fond) et ne doit pas rester à la largeur du texte d'attente.
         var licenceText = Theme.Label(T("Recherche de la licence…", "Looking for the licence…"), maxWidth: TextWidth);
+        licenceText.MinimumSize = new Size(TextWidth, 0);
         _ = Task.Run(() =>
         {
             FleetDirectory? fleet = null;
@@ -142,10 +144,15 @@ internal sealed class SettingsForm : SectionForm
         }).ContinueWith(t =>
         {
             var (licence, seats) = t.Result;
-            var text = licence.Describe() + (seats.Describe() is { Length: > 0 } s ? "\n" + s : "");
+            var text = string.Join("\n", licence.Details()) + (seats.Describe() is { Length: > 0 } s ? "\n" + s : "");
+            void Show()
+            {
+                licenceText.Text = text;
+                for (Control? c = licenceText.Parent; c is not null; c = c.Parent) c.PerformLayout();
+            }
             if (licenceText.IsDisposed) return;
-            if (licenceText.IsHandleCreated) licenceText.BeginInvoke(() => licenceText.Text = text);
-            else licenceText.HandleCreated += (_, _) => licenceText.Text = text;
+            if (licenceText.IsHandleCreated) licenceText.BeginInvoke(Show);
+            else licenceText.HandleCreated += (_, _) => Show();
         }, TaskScheduler.Default);
         var addLicence = Theme.Button(T("Ajouter une licence…", "Add a licence…"), () =>
         {

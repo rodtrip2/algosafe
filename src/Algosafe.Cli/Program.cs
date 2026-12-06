@@ -727,8 +727,7 @@ public static class Program
         var path = a.RequirePositional(2, T("fichier de licence", "licence file"));
         var status = Algosafe.Core.Licensing.Licences.Check(EditorKeys.Pinned, ShareLimits.ReadAllBytes(path, 64 * 1024),
             a.Option("application") ?? Algosafe.Core.Licensing.LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), path);
-        Console.WriteLine(status.Describe());
-        if (status.Terms is { } t && !status.Valid) Console.WriteLine(T("Conditions lues (non garanties) : ", "Terms read (not guaranteed): ") + t.Describe());
+        foreach (var line in status.Details()) Console.WriteLine(line);
         return status.Valid ? 0 : 1;
     }
 
@@ -744,8 +743,7 @@ public static class Program
     {
         var status = Algosafe.Core.Licensing.Licences.Find(EditorKeys.Pinned, Algosafe.Core.Licensing.LicenceTerms.Windows,
             DateOnly.FromDateTime(DateTime.Today), a.Options("dossier"));
-        Console.WriteLine(status.Describe());
-        if (status.Path is { } p) Console.WriteLine(T($"Fichier : {p}", $"File: {p}"));
+        foreach (var line in status.Details()) Console.WriteLine(line);
         return 0;
     }
 

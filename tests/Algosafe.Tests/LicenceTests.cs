@@ -44,6 +44,21 @@ public class LicenceTests
         Assert.Equal(20, status.Terms.Seats);
         Assert.Null(status.Terms.Expires);
         Assert.StartsWith("Enregistré", status.Describe().Replace("Registered", "Enregistré"));
+        Assert.Equal("YubiKey", status.SignedBy);
+        var details = string.Join("\n", status.Details());
+        Assert.Contains("YubiKey", details);
+        Assert.Contains("20", details);
+        Assert.Contains("Android", details);
+    }
+
+    [Fact]
+    public void ForeignKeyNamesNoSigner()
+    {
+        using var key = new FakeKey();
+        using var other = new FakeKey();
+        var status = Licences.Check(key.Keys, other.Sign(Terms().ToJson()), LicenceTerms.Windows, Today);
+        Assert.False(status.Valid);
+        Assert.Null(status.SignedBy);
     }
 
     [Fact]
