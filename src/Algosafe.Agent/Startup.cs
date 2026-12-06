@@ -33,6 +33,9 @@ internal static class Startup
     private static bool? Fleet => Core.Fleet.FleetCache.Read().AutoStart;
     private static bool? User => ReadBool(Registry.CurrentUser, UserKey);
 
+    /// <summary>Choix de l'utilisateur seul (null : jamais réglé), pour les réglages personnels qui suivent la personne.</summary>
+    public static bool? UserAutoStart => User;
+
     /// <summary>L'agent doit-il démarrer à l'ouverture de session ?</summary>
     public static bool AutoStartEnabled => Policy ?? Fleet ?? User ?? true;
 

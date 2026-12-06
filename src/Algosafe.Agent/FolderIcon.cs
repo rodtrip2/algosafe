@@ -51,7 +51,7 @@ internal static class FolderIcon
     /// <summary>La variante appliquée : celle du parc, sinon celle de l'utilisateur, sinon A.</summary>
     public static string Variant => ImposedVariant ?? UserVariant ?? DefaultVariant;
 
-    private static bool IsKnown(string v) => Algosafe.Core.Fleet.FleetSettings.FolderIcons.Contains(v);
+    internal static bool IsKnown(string v) => Algosafe.Core.Fleet.FleetSettings.FolderIcons.Contains(v);
 
     /// <summary>Une variante, telle qu'intégrée au programme (aperçu dans les réglages, essais).</summary>
     public static Stream? OpenVariant(string id) => Assembly.GetExecutingAssembly().GetManifestResourceStream($"algosafe-dossier-{id}.ico");
