@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demander une licence — Algosafe</title>
+<meta name="description" content="Demander une licence Algosafe pour une organisation.">
+<link rel="stylesheet" href="style.css">
+<link rel="alternate" hreflang="fr" href="licence.html">
+<link rel="alternate" hreflang="en" href="en/licence.html">
+<script>
+  // Navigateur dans une autre langue que le français (et aucun choix enregistré) : version anglaise.
+  (function () {
+    var choice = null;
+    try { choice = localStorage.getItem("algosafe-lang"); } catch (e) {}
+    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || "fr";
+    if (choice === "en" || (!choice && !/^fr\b/i.test(nav))) location.replace("en/licence.html" + location.hash);
+  })();
+</script>
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><img src="icone.svg" width="28" height="28" alt="">Algosafe</a>
+    <nav class="tabs" aria-label="Navigation principale"><a href="index.html">Accueil</a><a href="securite.html">Sécurité</a><a href="https://github.com/rodtrip2/algosafe/blob/main/docs/GUIDE-UTILISATEUR.md">Documentation</a><a href="licence.html" aria-current="page">Licence</a><a href="telechargements.html" class="cta">Téléchargements</a><a href="en/licence.html" class="lang" hreflang="en" lang="en" data-lang="en">English</a></nav>
+  </div>
+</header>
+<main>
+
+  <div class="hero">
+    <h1>Demander une licence</h1>
+    <p class="lead">Algosafe pour Windows est libre et gratuit. Une licence sert à <strong>écrire depuis l'application Android</strong>
+      (pour une organisation), à afficher « Enregistré » dans Algosafe, et à fixer un nombre de postes pour un parc.</p>
+  </div>
+
+  <section>
+    <h2>Comment ça se passe</h2>
+    <ol class="steps">
+      <li><h3>Vous remplissez le formulaire</h3><p>Votre messagerie s'ouvre avec la demande prête : rien n'est envoyé sans vous.</p></li>
+      <li><h3>L'éditeur vous répond</h3><p>Conditions et prix si la licence est payante. Une licence gratuite peut être accordée, par exemple à un établissement public.</p></li>
+      <li><h3>Vous recevez le fichier</h3><p>Un fichier <code>.algosafe-licence</code>, signé par la clé de sécurité de l'éditeur et vérifié hors ligne.</p></li>
+      <li><h3>Vous le posez sur le partage</h3><p>À la racine du partage ou à côté de la liste des services : tous les postes et téléphones le trouvent.</p></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Votre demande</h2>
+    <form id="licence-form" class="card form" data-contact="" data-subject="Demande de licence Algosafe">
+      <label>Organisation ou titulaire de la licence <input name="titulaire" required maxlength="120"></label>
+      <label>Votre nom <input name="nom" required maxlength="80"></label>
+      <label>Votre adresse e-mail <input name="email" type="email" required maxlength="120"></label>
+      <label>Nombre de postes et de téléphones (environ) <input name="postes" type="number" min="1" value="10"></label>
+      <fieldset><legend>Applications</legend>
+        <label class="inline"><input type="checkbox" name="windows" checked> Windows</label>
+        <label class="inline"><input type="checkbox" name="android" checked> Android</label>
+      </fieldset>
+      <label>Type de demande
+        <select name="type"><option value="payante">Licence payante</option><option value="gratuite">Licence gratuite (expliquez pourquoi ci-dessous)</option></select></label>
+      <label>Message (facultatif) <textarea name="message" rows="4" maxlength="2000"></textarea></label>
+      <div class="buttons"><button class="btn primary" type="submit">Préparer l'e-mail de demande</button></div>
+      <p class="muted small" id="licence-state">Aucune donnée n'est envoyée par ce site : le formulaire prépare seulement un e-mail dans votre messagerie.</p>
+    </form>
+  </section>
+
+  <section>
+    <h2>Particuliers sur Android</h2>
+    <p>Sans licence d'organisation, l'application Android propose un abonnement annuel avec essai gratuit, directement dans Google Play.</p>
+  </section>
+
+</main>
+<footer>
+  <div class="footer-inner">
+    <span>Algosafe · logiciel libre, licence <a href="https://github.com/rodtrip2/algosafe/blob/main/LICENSE">EUPL 1.2</a></span>
+    <a href="https://github.com/rodtrip2/algosafe">Code source</a>
+    <a href="securite.html#signature">Code signing policy</a>
+    <a href="securite.html#confidentialite">Confidentialité</a>
+    <a href="https://github.com/rodtrip2/algosafe/security/policy">Signaler une faille</a>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

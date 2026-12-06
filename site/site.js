@@ -10,6 +10,24 @@
     });
   });
 
+  // Licence request: prepares an email in the visitor's mail app (mailto), nothing is sent by the site.
+  var form = document.getElementById("licence-form");
+  if (form) form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = form.elements, state = document.getElementById("licence-state");
+    var to = form.getAttribute("data-contact");
+    if (!to) { state.textContent = en ? "Requests are not open yet: please come back soon." : "Les demandes ne sont pas encore ouvertes : revenez bientôt."; return; }
+    var apps = [f.windows.checked ? "Windows" : "", f.android.checked ? "Android" : ""].filter(Boolean).join(", ");
+    var lines = en
+      ? ["Licensee: " + f.titulaire.value, "Name: " + f.nom.value, "Email: " + f.email.value, "Seats: " + f.postes.value,
+         "Applications: " + apps, "Type: " + (f.type.value === "gratuite" ? "free" : "paid"), "", f.message.value]
+      : ["Titulaire : " + f.titulaire.value, "Nom : " + f.nom.value, "E-mail : " + f.email.value, "Postes : " + f.postes.value,
+         "Applications : " + apps, "Type : " + f.type.value, "", f.message.value];
+    location.href = "mailto:" + encodeURIComponent(to) + "?subject=" + encodeURIComponent(form.getAttribute("data-subject") + " — " + f.titulaire.value)
+      + "&body=" + encodeURIComponent(lines.join("\n"));
+    state.textContent = en ? "Your mail app should open with the request: send it from there." : "Votre messagerie doit s'ouvrir avec la demande : envoyez-la depuis là.";
+  });
+
   // Number, date and sizes of the latest version, read from GitHub's public releases page.
   // Without an answer, the download links still work.
   if (!document.querySelector("[data-version], [data-date], [data-size]")) return;

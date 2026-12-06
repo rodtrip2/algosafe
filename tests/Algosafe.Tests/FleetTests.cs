@@ -34,6 +34,23 @@ public class FleetTests
     }
 
     [Fact]
+    public void RequiredLicenceIsSignedAndAbsentFromOldBytes()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-720");
+        using var other = new User("S-1-5-21-7-7-7-721");
+        var (fleet, pins) = NewFleet(inst);
+        Assert.DoesNotContain("requiredLicence", System.Text.Encoding.UTF8.GetString(fleet.Current.ToJson()));
+        fleet.Append(FleetRules.SetRequiredLicence(fleet.Current, "  Établissement d'essai ", inst.Key, inst.Sid));
+        Assert.Equal("Établissement d'essai", FleetDirectory.LoadPinned(fleet.Path, pins)!.Current.RequiredLicence);
+        // Seul un installateur peut l'exiger ou la retirer.
+        Assert.Throws<UnauthorizedAccessException>(() => FleetRules.SetRequiredLicence(fleet.Current, null, other.Key, other.Sid));
+        fleet.Append(FleetRules.SetRequiredLicence(fleet.Current, null, inst.Key, inst.Sid));
+        var after = FleetDirectory.LoadPinned(fleet.Path, pins)!.Current;
+        Assert.Null(after.RequiredLicence);
+        Assert.DoesNotContain("requiredLicence", System.Text.Encoding.UTF8.GetString(after.ToJson()));
+    }
+
+    [Fact]
     public void IndividualSettingsComeAfterGroupsAndLeaveOldBytesUntouched()
     {
         using var inst = new User("S-1-5-21-7-7-7-710");

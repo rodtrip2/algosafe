@@ -1300,7 +1300,11 @@ internal sealed partial class TrayApp : IDisposable
         {
             bool offDomainBefore = PcIdentity.OffDomainAllowed;
             var othersBefore = Algosafe.Agent.FleetService.OtherFleets.Select(f => f.Fingerprint).ToHashSet();
+            Algosafe.Agent.LicenceService.Restore();
+            var blockedBefore = Algosafe.Core.Sync.SecureFolder.WriteBlocked;
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
+            if (Algosafe.Core.Sync.SecureFolder.WriteBlocked is { } blockedNow && blockedNow != blockedBefore)
+                _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — lecture seule", "Algosafe — read-only"), blockedNow, ToolTipIcon.Warning), null);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
             RefreshFolderIcons();

@@ -260,6 +260,12 @@ licence…" or `algosafe licence installer <file>`. The number of seats counts: 
 device beyond the number becomes read-only in all folders. A seat is freed after 90 days without a record. The count is
 approximate (one person on two devices counts twice). Check: `algosafe licence verifier <file>`.
 
+So that nobody can lift the block by removing the licence file, the installer can **require the licence** in the fleet
+settings (Manage the fleet > General > "Required licence", or `algosafe parc licence --titulaire <name>`): a PC of the
+fleet without a valid licence for that licensee becomes read-only. This signed setting needs agents 0.30.0 or later: an
+older agent would refuse the fleet version that uses it. The last block is kept on the PC (it applies from start-up,
+even with the share unreachable). Licence requests: "Licence" page of the website.
+
 ### Uninstalling
 
 Windows Settings › Apps › Installed apps › **Algosafe** › Uninstall, or icon menu

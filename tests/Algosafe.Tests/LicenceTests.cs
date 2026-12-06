@@ -91,6 +91,13 @@ public class LicenceTests
     }
 
     [Fact]
+    public void LicenseeMatchIgnoresCaseAndSpaces()
+    {
+        Assert.True(Terms().IsFor("  établissement D'ESSAI "));
+        Assert.False(Terms().IsFor("Autre établissement"));
+    }
+
+    [Fact]
     public void TermsRoundTripAndRejectUnknownValues()
     {
         var t = Terms(LicenceTerms.Paid, new DateOnly(2027, 12, 31));

@@ -256,6 +256,12 @@ place libre est admis et le reste (même au renouvellement de la licence) ; un n
 en lecture seule dans tous les dossiers. Une place se libère après 90 jours sans fiche. Le compte est approximatif (une
 personne sur deux postes compte deux fois). Vérification : `algosafe licence verifier <fichier>`.
 
+Pour qu'on ne puisse pas lever le blocage en retirant le fichier de licence, l'installateur peut **exiger la licence**
+dans les réglages du parc (Gérer le parc > Général > « Licence exigée », ou `algosafe parc licence --titulaire <nom>`) :
+un poste du parc sans licence valide de ce titulaire passe en lecture seule. Ce réglage signé demande des agents 0.30.0
+ou plus : un agent plus ancien refuserait la version du parc qui l'utilise. Le dernier blocage est gardé sur le poste
+(il s'applique dès le démarrage, même partage injoignable). Demande de licence : page « Licence » du site.
+
 ### Désinstaller
 
 Paramètres Windows › Applications › Applications installées › **Algosafe** › Désinstaller, ou menu de l'icône
