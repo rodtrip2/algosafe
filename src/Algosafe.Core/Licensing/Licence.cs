@@ -157,7 +157,7 @@ public sealed record LicenceStatus(string? Path, LicenceTerms? Terms, string? Pr
 }
 
 /// <summary>
-/// Vérifie les licences et les cherche aux endroits connus. Rien n'est bloqué sur Windows : la licence est seulement
+/// Vérifie les licences et les cherche aux endroits connus. Sans licence, rien n'est bloqué sur Windows ; le nombre de postes est appliqué par <see cref="Seats"/>. La licence est
 /// affichée. L'application Android s'en sert pour permettre l'écriture (avec ou sans abonnement).
 /// </summary>
 public static class Licences

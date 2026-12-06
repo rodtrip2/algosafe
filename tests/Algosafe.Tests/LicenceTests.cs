@@ -102,3 +102,57 @@ public class LicenceTests
         Assert.Throws<InvalidDataException>(() => LicenceTerms.Parse("""{"format":2}"""u8));
     }
 }
+
+public class SeatTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 10, 0, 0, TimeSpan.Zero);
+
+    private static LicenceTerms Terms(int seats, string licensee = "Établissement d'essai") =>
+        new(Guid.NewGuid().ToString(), licensee, LicenceTerms.Paid, seats, new DateOnly(2026, 12, 1), null, [LicenceTerms.Windows], "");
+
+    private static void Seen(string parent, string id, DateTimeOffset when)
+    {
+        File.Delete(Path.Combine(parent, Algosafe.Core.Fleet.Presence.DirectoryName, id + ".json")); // Publish ne réécrit pas une fiche récente
+        Algosafe.Core.Fleet.Presence.Publish(parent, new Algosafe.Core.Fleet.PresenceRecord(1, id, "0.29.0", null, [], when));
+    }
+
+    [Fact]
+    public void NewDeviceBeyondTheSeatsIsBlockedAndAdmittedOnesStay()
+    {
+        var root = Directory.CreateTempSubdirectory("places").FullName;
+        var admissions = Path.Combine(root, "places.txt");
+        try
+        {
+            Seen(root, "POSTE-A", Now);
+            Seen(root, "POSTE-B", Now);
+            Seen(root, "VIEUX", Now.AddDays(-120)); // plus compté
+            var terms = Terms(3);
+            Assert.True(Seats.Check(terms, "POSTE-C", [root], Now, admissions).Admitted); // 2 autres < 3
+            Seen(root, "POSTE-C", Now);
+            var d = Seats.Check(terms, "POSTE-D", [root], Now, admissions);
+            Assert.True(d.Blocked);
+            Assert.Equal(4, d.Active);
+            Assert.Contains("lecture seule", d.Describe().Replace("read-only", "lecture seule"));
+            // Un poste admis le reste, même au renouvellement (nouvelle licence, même titulaire).
+            Assert.True(Seats.Check(Terms(3), "POSTE-C", [root], Now, admissions).Admitted);
+            // Une place libérée (poste parti depuis 90 jours) admet le nouveau poste.
+            Seen(root, "POSTE-A", Now.AddDays(-91));
+            Assert.True(Seats.Check(terms, "POSTE-D", [root], Now, admissions).Admitted);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void NoLicenceOrUnlimitedSeatsNeverBlocks()
+    {
+        var root = Directory.CreateTempSubdirectory("places").FullName;
+        try
+        {
+            for (var i = 0; i < 5; i++) Seen(root, "P" + i, Now);
+            Assert.True(Seats.Check(null, "X", [root], Now, Path.Combine(root, "a.txt")).Admitted);
+            Assert.True(Seats.Check(Terms(0), "X", [root], Now, Path.Combine(root, "a.txt")).Admitted);
+            Assert.Equal("", Seats.Check(Terms(0), "X", [root], Now, Path.Combine(root, "a.txt")).Describe());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+}

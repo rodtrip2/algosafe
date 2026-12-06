@@ -248,10 +248,13 @@ Chaque agent vérifie toutes les heures le dossier `algosafe\mises-a-jour`, inst
 
 Algosafe pour Windows est complet et gratuit sans licence. Une licence, signée par l'éditeur avec sa clé de sécurité
 (fichier `*.algosafe-licence`, vérifié hors ligne), affiche seulement « Enregistré : <titulaire> » dans Réglages >
-Général ; sans licence, « Non enregistré ». Rien n'est bloqué. La même licence, si elle couvre Android, permet d'écrire
+Général ; sans licence, « Non enregistré » et rien n'est bloqué. La même licence, si elle couvre Android, permet d'écrire
 depuis l'application Android. Pour tout l'établissement, posez le fichier à la racine du partage ou à côté de la liste
 des services ; sur un seul poste : « Ajouter une licence… » ou `algosafe licence installer <fichier>`. Le nombre de
-postes est indicatif. Vérification : `algosafe licence verifier <fichier>`.
+postes compte : chaque poste dépose déjà une fiche de présence anonyme (`.algosafe-postes`) ; un poste qui trouve une
+place libre est admis et le reste (même au renouvellement de la licence) ; un nouveau poste au-delà du nombre prévu passe
+en lecture seule dans tous les dossiers. Une place se libère après 90 jours sans fiche. Le compte est approximatif (une
+personne sur deux postes compte deux fois). Vérification : `algosafe licence verifier <fichier>`.
 
 ### Désinstaller
 

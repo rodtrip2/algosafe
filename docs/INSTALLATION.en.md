@@ -253,10 +253,12 @@ Every hour, each agent checks the `algosafe\mises-a-jour` folder, installs the n
 
 Algosafe for Windows is complete and free without a licence. A licence, signed by the publisher with their security key
 (`*.algosafe-licence` file, checked offline), only shows "Registered: <licensee>" in Settings > General; without one,
-"Not registered". Nothing is blocked. The same licence, if it covers Android, allows writing from the Android app. For a
+"Not registered". Without a licence, nothing is blocked. The same licence, if it covers Android, allows writing from the Android app. For a
 whole organisation, put the file at the root of the share or next to the departments list; on a single PC: "Add a
-licence…" or `algosafe licence installer <file>`. The number of seats is informative. Check: `algosafe licence
-verifier <file>`.
+licence…" or `algosafe licence installer <file>`. The number of seats counts: each device already drops an anonymous presence record
+(`.algosafe-postes`); a device that finds a free seat is admitted and stays so (even when the licence is renewed); a new
+device beyond the number becomes read-only in all folders. A seat is freed after 90 days without a record. The count is
+approximate (one person on two devices counts twice). Check: `algosafe licence verifier <file>`.
 
 ### Uninstalling
 

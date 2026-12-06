@@ -1,3 +1,4 @@
+using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Licensing;
 using Algosafe.Core.Updates;
@@ -132,9 +133,16 @@ internal sealed class SettingsForm : SectionForm
 
         // Recherche hors du fil de l'interface : un partage injoignable ne doit pas figer la fenêtre.
         var licenceText = Theme.Label(T("Recherche de la licence…", "Looking for the licence…"), maxWidth: TextWidth);
-        _ = Task.Run(() => Licence()).ContinueWith(t =>
+        _ = Task.Run(() =>
         {
-            var text = t.Result.Describe();
+            FleetDirectory? fleet = null;
+            try { fleet = FleetService.Load(_config); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+            return LicenceService.Check(_config, fleet);
+        }).ContinueWith(t =>
+        {
+            var (licence, seats) = t.Result;
+            var text = licence.Describe() + (seats.Describe() is { Length: > 0 } s ? "\n" + s : "");
             if (licenceText.IsDisposed) return;
             if (licenceText.IsHandleCreated) licenceText.BeginInvoke(() => licenceText.Text = text);
             else licenceText.HandleCreated += (_, _) => licenceText.Text = text;
@@ -156,24 +164,14 @@ internal sealed class SettingsForm : SectionForm
             Theme.Card(T("Licence", "Licence"), CardWidth,
                 licenceText,
                 addLicence,
-                Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Pour tout un établissement, posez le fichier de licence à la racine du partage ou à côté de la liste des services.",
-                       "Optional: Algosafe for Windows stays complete and free without a licence. For a whole organisation, put the licence file at the root of the share or next to the departments list."))),
+                Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Pour tout un établissement, posez le fichier de licence à la racine du partage ou à côté de la liste des services. Si la licence prévoit un nombre de postes, un nouveau poste au-delà passe en lecture seule.",
+                       "Optional: Algosafe for Windows stays complete and free without a licence. For a whole organisation, put the licence file at the root of the share or next to the departments list. If the licence sets a number of seats, a new device beyond it becomes read-only."))),
             Theme.Card(T("Langue", "Language"), CardWidth, language),
             Theme.Card(T("Démarrage", "Start-up"), CardWidth, autoStart, desktop),
             Theme.Card(T("Icône près de l'horloge", "Icon next to the clock"), CardWidth,
                 Labeled(T("Icône :", "Icon:"), tray, trayPreview),
                 Labeled(T("En cas de problème :", "When there is a problem:"), alert, alertPreview),
                 Note(T("Algosafe change d'icône quand un dossier demande votre attention (partage injoignable, conflit, fichier en clair…).", "Algosafe changes its icon when a folder needs your attention (share unreachable, conflict, unencrypted file…)."))));
-    }
-
-    /// <summary>Licence de ce poste : dossier local, puis dossiers de la liste des services, du parc et racines des partages reliés.</summary>
-    private LicenceStatus Licence()
-    {
-        static string? Dir(string? file) => string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file);
-        var places = new List<string?> { Dir(_config.Services), Dir(_config.LastServices), Dir(_config.Fleet), Dir(_config.LastFleet) };
-        places.AddRange(_config.Folders.Select(f => Path.GetDirectoryName(f.SharePath)));
-        try { return Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), places); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return new(null, null, ex.Message); }
     }
 
     private FlowLayoutPanel Labeled(string label, params Control[] content)
