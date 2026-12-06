@@ -190,7 +190,13 @@ public sealed class SecureFolder : IDisposable
         throw new InvalidDataException(T("écrit avec une ancienne clé par une personne qui n'a plus le droit d'écrire dans ce dossier : refusé",
                                          "written with an old key by someone who is no longer allowed to write in this folder: refused"));
     }
-    public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true && AccessEnd is null;
+    public bool CanWrite => _me is not null && Journal.Current.Member(MySid)?.Role.CanWrite() == true && AccessEnd is null && WriteBlocked is null;
+
+    /// <summary>
+    /// Raison pour laquelle ce poste ne peut écrire dans aucun dossier (nombre de postes de la licence atteint), ou null.
+    /// Réglé par l'agent ou l'application ; le poste se comporte alors comme un lecteur.
+    /// </summary>
+    public static string? WriteBlocked { get; set; }
 
     /// <summary>Date de fin de mon accès temporaire si elle est passée (null sinon).</summary>
     public DateTimeOffset? AccessEnd => Journal.Current.Member(MySid)?.Expires is { } end && end <= DateTimeOffset.UtcNow ? end : null;
@@ -1591,6 +1597,7 @@ public sealed class SecureFolder : IDisposable
 
     private void RequireWrite()
     {
+        if (WriteBlocked is { } why) throw new UnauthorizedAccessException(why);
         if (!CanWrite) throw new UnauthorizedAccessException(T("Vous n'avez pas le droit d'écrire dans ce dossier.", "You are not allowed to write in this folder."));
     }
 

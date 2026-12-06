@@ -32,6 +32,22 @@
     </div>
   </section>
 
+  <section id="licence">
+    <h2>Émettre une licence</h2>
+    <p class="muted">Fichier <code>.algosafe-licence</code> signé par votre clé, vérifié hors ligne par Algosafe (Windows : simple mention « enregistré » ; Android : écriture permise).
+      Pour tout un établissement, il se pose à la racine du partage ou à côté de la liste des services.</p>
+    <label>Titulaire (personne ou établissement) <input id="lic-name" maxlength="120"></label>
+    <label>Type
+      <select id="lic-kind"><option value="gratuite">Gratuite (offerte)</option><option value="payante">Payante</option></select></label>
+    <label>Nombre de postes (0 = sans limite, indicatif) <input id="lic-seats" type="number" min="0" value="0"></label>
+    <label>Date de fin (vide = sans fin) <input id="lic-end" type="date"></label>
+    <label class="inline"><input id="lic-windows" type="checkbox" checked> Windows</label>
+    <label class="inline"><input id="lic-android" type="checkbox" checked> Android</label>
+    <label>Note (facultative) <input id="lic-note" maxlength="200"></label>
+    <button id="btn-licence" class="primary">Signer la licence avec ma clé de sécurité</button>
+    <p id="lic-msg" class="muted"></p>
+  </section>
+
   <section id="enregistrer">
     <h2>Enregistrer une clé de sécurité</h2>
     <p>À faire une fois par clé (principale, puis secours). La clé doit avoir un code PIN FIDO2 (application Yubico Authenticator).</p>

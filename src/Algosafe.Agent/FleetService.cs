@@ -111,6 +111,7 @@ internal static class FleetService
                 c.Save();
             }
             PublishPresence(c, fleet, log);
+            LicenceService.Check(c, fleet, log);
             People.SetShared("parc", fleet?.Current.SharedAccounts() ?? []);
             var sid = CurrentSid(c);
             // Réglages des responsables de service (0.17.0) d'abord, puis ceux de l'installateur, qui ont le dernier mot.
