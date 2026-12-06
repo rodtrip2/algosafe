@@ -9,6 +9,7 @@ public class SetupTests
         if (!OperatingSystem.IsWindows()) return;
         var fresh = Path.Combine(Path.GetTempPath(), "algosafe-racine-" + Guid.NewGuid().ToString("N")[..8]);
         Assert.Equal(fresh.TrimEnd('\\'), SetupDialog.CheckRoot(fresh + "\\"));
+        Assert.True(Directory.Exists(fresh)); // créé tout de suite : un autre compte du PC ne peut plus le prendre
 
         Assert.Throws<ArgumentException>(() => SetupDialog.CheckRoot(@"\\serveur\partage\Algosafe"));
         Assert.Throws<ArgumentException>(() => SetupDialog.CheckRoot(@"Algosafe"));

@@ -149,6 +149,17 @@ papier rend l'identité.
 Pour retirer l'agent : `algosafe-agent desinstaller`. L'identité, les clés, la liste des dossiers et le
 partage sont conservés ; réinstaller retrouve tout.
 
+### 5 ter. Plusieurs comptes sur un PC, plusieurs PC pour un compte
+
+- **Plusieurs comptes Windows sur un même PC** : chaque compte installe Algosafe pour lui (programme, réglages et
+  dossiers locaux dans son profil). Deux comptes ne peuvent pas choisir le même dossier local : un dossier qui appartient
+  à un autre compte, situé dans le profil d'un autre compte ou dans un dossier synchronisé (OneDrive…) est refusé
+  (0.32.0). Hors domaine, chaque compte a sa propre identité, sauf s'il la retrouve avec le même code papier.
+- **Un même compte sur plusieurs PC** : l'accès aux dossiers suit le compte (domaine : rien à faire ; hors domaine :
+  code papier une fois par PC). Quand la même personne ouvre un fichier sur deux PC à la fois, chaque PC prévient
+  (« ouvert par vous, sur un autre poste ») : les marques « ouvert » portent un repère anonyme du poste depuis 0.32.0
+  (les agents plus anciens ne voient pas ces marques).
+
 ## 6. Installateur et mises à jour
 
 ### Le rôle d'installateur

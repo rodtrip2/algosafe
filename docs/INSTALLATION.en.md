@@ -155,6 +155,16 @@ code gives the identity back.
 To remove the agent: `algosafe-agent desinstaller`. The identity, the keys, the list of folders and the
 share are kept; reinstalling finds everything again.
 
+### 5b. Several accounts on one PC, several PCs for one account
+
+- **Several Windows accounts on the same PC**: each account installs Algosafe for itself (program, settings and local
+  folders in its profile). Two accounts cannot pick the same local folder: a folder owned by another account, located in
+  another account's profile or inside a synced folder (OneDrive…) is refused (0.32.0). Outside a domain, each account has
+  its own identity, unless it recovers it with the same paper code.
+- **The same account on several PCs**: access to folders follows the account (domain: nothing to do; outside a domain:
+  paper code once per PC). When the same person opens a file on two PCs at once, each PC warns ("open by you, on another
+  PC"): "open" marks carry an anonymous PC tag since 0.32.0 (older agents do not see these marks).
+
 ## 6. Installer and updates
 
 ### The installer role

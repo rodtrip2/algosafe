@@ -451,6 +451,9 @@ internal sealed partial class TrayApp : IDisposable
             }
         }
         log($"Agent démarré, {_agents.Count} dossier(s) ouvert(s) sur {config.Folders.Count}.");
+        // Dossier local partagé avec un autre compte du PC (choisi avant 0.32.0, ou changé à la main) : prévenir.
+        var rootProblem = LocalRootGuard.Problem(config.Root);
+        if (rootProblem is not null) log($"Dossier local {config.Root} : {rootProblem}");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
         _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
@@ -469,6 +472,10 @@ internal sealed partial class TrayApp : IDisposable
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
             MessageBox.Show(T("Ces dossiers n'ont pas pu être ouverts :\n\n", "These folders could not be opened:\n\n") + string.Join("\n", failed) + T("\n\nDétail dans le journal (menu de l'icône).", "\n\nDetails in the log (icon menu)."),
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        if (rootProblem is not null)
+            MessageBox.Show(T($"Dossier local d'Algosafe ({config.Root}) :\n\n{rootProblem}\n\nChangez-le dans Réglages, Dossiers et Explorateur, après avoir détaché vos dossiers.",
+                              $"Algosafe local folder ({config.Root}):\n\n{rootProblem}\n\nChange it in Settings, Folders and Explorer, after detaching your folders."),
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
