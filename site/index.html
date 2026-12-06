@@ -71,9 +71,24 @@
     </div>
   </section>
 
+  <section id="nouveautes">
+    <h2>Nouveautés</h2>
+    <p class="muted">Les dernières versions (jusqu'à 0.35) ont ajouté :</p>
+    <div class="grid">
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div><h3>Protection post-quantique</h3><p>Option des réglages du parc : chaque clé combine un algorithme classique et un algorithme post-quantique (ML-KEM-1024, ML-DSA-87), comme le recommande l'ANSSI. Les dossiers passent en post-quantique d'eux-mêmes.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="13" rx="3"/><path d="M12 15v7M10 6h4"/></svg></div><h3>Versions signées par clé de sécurité</h3><p>Chaque version est signée par l'éditeur avec sa YubiKey. Algosafe refuse toute mise à jour qui ne porte pas cette signature.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5M8.5 14v4"/><rect x="17" y="8" width="5" height="12" rx="1"/></svg></div><h3>Plusieurs comptes, plusieurs PC</h3><p>« Retrouver mes dossiers et réglages » sur un nouveau poste. Installation possible pour tous les comptes d'un PC.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></div><h3>Stockages en ligne et invitations</h3><p>Dossiers sur kDrive, Google Drive, OneDrive, Nextcloud ou WebDAV : le fournisseur ne voit que des fichiers chiffrés. Invitez à distance par fichier et code à usage unique.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></div><h3>Application Android</h3><p>En essai : ouvrir et modifier vos dossiers depuis un téléphone, par WebDAV ou par le partage réseau.</p></div>
+      <div class="card"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg></div><h3>Licences</h3><p>Windows reste complet et gratuit. Une licence se demande depuis les Réglages, détaille ses autorisations et se diffuse à tous les postes par le partage.</p></div>
+    </div>
+    <p class="small muted" style="margin-top:12px">Aussi : mode sans domaine Active Directory, rôle d'installateur qui règle tout le parc,
+      retrait du chiffrement d'un dossier. Détail dans les <a href="https://github.com/rodtrip2/algosafe/releases">notes de version</a>.</p>
+  </section>
+
   <section>
     <h2>Pour qui</h2>
-    <p>Pour toute structure qui range des documents sensibles sur un partage Windows et veut qu'ils restent protégés, même
+    <p>Pour toute structure qui range des documents sensibles sur un partage Windows ou un stockage en ligne et veut qu'ils restent protégés, même
       quand les droits du serveur sont mal réglés :</p>
     <ul class="clean">
       <li>entreprises et cabinets (juridique, comptable, ressources humaines) ;</li>
@@ -95,6 +110,15 @@
     <details><summary>Et sans réseau ?</summary>
       <p>Un dossier peut être gardé « disponible hors ligne » sur le poste, 7 jours par défaut. Les modifications partent au
         retour du réseau.</p></details>
+    <details><summary>Et face aux ordinateurs quantiques ?</summary>
+      <p>L'installateur peut cocher « Protection post-quantique » dans les réglages du parc : les clés combinent alors un
+        algorithme actuel et un algorithme post-quantique, selon le guide de l'ANSSI. Les anciens fichiers restent lisibles.</p></details>
+    <details><summary>J'utilise plusieurs PC (ou plusieurs comptes) : comment faire ?</summary>
+      <p>Installez Algosafe sur chaque PC, puis choisissez « Retrouver mes dossiers et réglages… » : vos dossiers et vos
+        préférences reviennent. Chaque compte Windows d'un même PC a sa propre installation.</p></details>
+    <details><summary>Faut-il une licence ?</summary>
+      <p>Non pour Windows : Algosafe est complet et gratuit. Une licence sert à écrire depuis l'application Android, à
+        afficher « Enregistré » et à fixer un nombre de postes pour un parc. Voir la page <a href="licence.html">Licence</a>.</p></details>
     <details><summary>Comment le désinstaller ?</summary>
       <p>Paramètres de Windows, Applications installées, Algosafe, Désinstaller. Vos dossiers restent sur le partage et votre
         identité est gardée.</p></details>

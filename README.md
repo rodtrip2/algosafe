@@ -15,6 +15,9 @@ Ce dépôt contient :
   (nom, taille, date) ; leur contenu n'est déchiffré qu'à l'ouverture, puis effacé du disque une heure
   après la dernière utilisation. Les modifications repartent chiffrées sur le partage.
 
+Le « partage » peut être un dossier réseau (serveur, NAS), un stockage en ligne (kDrive, Google Drive, OneDrive,
+Nextcloud…) ou un serveur WebDAV. Une application Android, dans un dépôt séparé, est en cours d'essai.
+
 L'agent et l'outil suivent la langue d'affichage de Windows (français ou anglais). Pour en forcer une :
 `ALGOSAFE_LANGUE=fr` ou `en`, ou « Réglages… » dans l'agent. Les noms des commandes et options restent en français.
 
@@ -25,6 +28,35 @@ Déploiement pas à pas (clés de récupération, liste des services, installati
 
 Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont la procédure de récupération) :
 [docs/GUIDE-UTILISATEUR.md](docs/GUIDE-UTILISATEUR.md).
+
+## Nouveautés récentes (0.18 à 0.35)
+
+- **Chiffrement post-quantique hybride** (0.31) : case « Protection post-quantique » des réglages du parc, coupée par
+  défaut. Échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 + ML-DSA-87, selon le guide de l'ANSSI (mars 2026).
+  L'agent d'un administrateur fait passer les dossiers en post-quantique de lui-même ; les anciens fichiers restent
+  lisibles. Voir [Principes](#principes) et le [guide d'installation](docs/INSTALLATION.md).
+- **Versions signées par la clé de sécurité de l'éditeur** (0.16, clés épinglées depuis 0.33) : chaque version est
+  signée avec une YubiKey (WebAuthn). Deux clés, principale et de secours, sont épinglées dans l'agent, qui n'installe
+  aucune mise à jour sans cette signature. Voir [Mises à jour signées](#mises-à-jour-signées).
+- **Plusieurs comptes et plusieurs PC** (0.32) : « Retrouver mes dossiers et réglages… » relie sur un nouveau poste les
+  dossiers des autres postes et reprend les préférences ; installation facultative pour tous les comptes d'un PC ; la
+  même personne connectée sur deux PC est prévenue quand elle ouvre un fichier déjà ouvert ailleurs. Voir
+  [Plusieurs comptes et plusieurs PC](#plusieurs-comptes-et-plusieurs-pc).
+- **Licences** (0.29 à 0.35) : Algosafe pour Windows reste complet et gratuit sans licence. Une licence signée par
+  l'éditeur se demande depuis Réglages > Général > Licence, affiche le détail de ses autorisations et se propage à
+  tous les postes par le partage. Voir [Licences](#licences).
+- **Application Android** (en essai) et **stockages en ligne** (0.25 à 0.28) : invitations à distance par fichier et
+  code à usage unique, dossiers dans un stockage en ligne ou par WebDAV, accès SMB direct pour le téléphone. Voir
+  [Invitations, stockages en ligne et Android](#invitations-stockages-en-ligne-et-android).
+- **Mode sans domaine** et **rôle d'installateur** avec les **réglages du parc** : voir
+  [Sans domaine Active Directory](#sans-domaine-active-directory) et
+  [Installateur et réglages du parc](#installateur-et-réglages-du-parc).
+- Aussi : retrait du chiffrement d'un dossier (0.18) ; dossier du partage qui ne montre que les fichiers, avec un avis
+  « Fichiers chiffrés par Algosafe » (0.19) ; barres de progression des traitements longs (0.19) ; liste des services et
+  rôles conservés, réinitialisation des réglages et fenêtre « Mes clés… » (0.20 à 0.22) ; nom de l'organisation signé
+  dans la liste des services (0.23) ; organisation réservée aux comptes de son domaine (0.24).
+
+Le détail de chaque version est sur la [page des versions](https://github.com/rodtrip2/algosafe/releases).
 
 ## Principes
 
@@ -58,7 +90,11 @@ Comptabilite\
 
 - `src/Algosafe.Core` : bibliothèque (format `.sec`, journal de clé, DPAPI-NG, récupération).
 - `src/Algosafe.Cli` : outil `algosafe` pour essayer le tout sur un vrai partage.
+- `src/Algosafe.Agent` : l'agent (API Cloud Files, icône près de l'horloge, fenêtres).
+- `src/Algosafe.Remote.Smb` : accès direct à un partage SMB 2/3 sans Windows (pour l'application Android).
 - `tests/Algosafe.Tests` : tests automatiques (DPAPI-NG y est simulé).
+- `essais/` : scripts d'essai sous Windows (essai global, sans domaine à deux comptes, post-quantique).
+- `outils/page-signature/` : page web de l'éditeur pour signer les versions et les licences avec sa clé de sécurité.
 
 ## Compiler et tester
 
@@ -280,6 +316,52 @@ personnel et le compte de l'utilisateur, **pas** pour la clé de dernier recours
 seul l'utilisateur ou son code rouvrent la copie. L'agent rappelle de brancher le disque après 3 jours
 sans sauvegarde.
 
+## Invitations, stockages en ligne et Android
+
+- **Invitation à distance** (0.25) : « Partager… », « Inviter par message » crée un fichier `.algosafe-invitation` à
+  envoyer par e-mail et un code (5 groupes de 5 caractères) à donner par un autre moyen (SMS, appel). La personne
+  ouvre l'invitation avec le code et répond ; l'agent d'un administrateur l'ajoute alors comme membre sans domaine.
+  Valable 7 jours, une seule fois. Pas d'invitation dans les dossiers de service d'une organisation qui n'accepte que
+  les comptes de son domaine.
+- **Stockage en ligne** (0.26) : un dossier Algosafe peut se trouver dans le dossier synchronisé par kDrive, Google
+  Drive, OneDrive, iCloud Drive, Proton Drive, Nextcloud ou Dropbox (bouton « Stockage en ligne… »). Le fournisseur ne
+  voit que des fichiers chiffrés. Ses copies en conflit deviennent des versions précédentes, et deux modifications
+  simultanées de la liste d'accès sont réunies automatiquement (un retrait est toujours refait).
+- **WebDAV sans application** (0.27) : kDrive, Nextcloud, ownCloud, pCloud, NAS… avec un mot de passe d'application,
+  protégé par le compte Windows. Algosafe garde une copie chiffrée sur le poste et la synchronise.
+- **Application Android** (en essai, dépôt séparé) : identité sans domaine propre au téléphone (clé protégée par le
+  magasin de clés Android, code papier), stockage WebDAV ou partage réseau SMB (`Algosafe.Remote.Smb`), ouverture des
+  invitations, lecture et écriture des dossiers (chiffré et signé sur le téléphone). La lecture est toujours possible ;
+  l'écriture demande une licence qui couvre Android ou un abonnement annuel Google Play.
+
+## Plusieurs comptes et plusieurs PC
+
+- **Plusieurs comptes Windows sur un PC** : chaque compte installe Algosafe dans son profil. Deux comptes ne peuvent pas
+  choisir le même dossier local (0.32). Facultatif, par un administrateur : `algosafe-agent installer
+  --tous-les-comptes` copie le programme dans `%ProgramFiles%\Algosafe` ; chaque compte reçoit ensuite Algosafe à sa
+  prochaine session, avec les options de l'administrateur, et garde ses propres réglages et mises à jour.
+- **Un compte sur plusieurs PC** : l'accès aux dossiers suit le compte (domaine : rien à faire ; sans domaine : code
+  papier une fois par PC). Chaque poste enregistre ses dossiers reliés et ses préférences dans l'annuaire
+  (`<SID>.reglages`, chiffré pour la personne seule et signé de sa clé). Sur un nouveau poste, « Retrouver mes dossiers
+  et réglages… » les propose. Les marques « ouvert » portent un repère anonyme du poste : la même personne ouverte
+  sur deux PC est prévenue.
+
+## Licences
+
+Algosafe pour Windows est complet et gratuit sans licence. Une licence (fichier `*.algosafe-licence`) est signée par
+l'éditeur avec sa clé de sécurité et vérifiée hors ligne : gratuite ou payante, nombre de postes, date de fin,
+applications couvertes (Windows, Android).
+
+- **Demande** (0.34) : Réglages > Général > Licence > « Demander une licence… », la page « Licence » du site ou
+  `algosafe licence demander`. Algosafe prépare un e-mail dans la messagerie de la personne : rien n'est envoyé par
+  Algosafe.
+- **Affichage** (0.35) : Réglages > Général > Licence montre le titulaire, le détail des autorisations et la clé de
+  l'éditeur qui l'a signée.
+- **Propagation** (0.35) : « Ajouter une licence… » propose de la déposer sur le partage ; tous les postes qui le suivent
+  la trouvent seuls et en gardent une copie locale pour hors réseau.
+- **Nombre de postes** : au-delà du nombre prévu, un nouveau poste passe en lecture seule. L'installateur peut aussi
+  exiger la licence dans les réglages du parc (0.30) : un poste sans licence valide passe alors en lecture seule.
+
 ## Mises à jour signées
 
 Deux sources, toutes deux signées avant d'arriver aux agents :
@@ -291,8 +373,8 @@ Deux sources, toutes deux signées avant d'arriver aux agents :
   `algosafe\mises-a-jour`. Sans réglages du parc, chacun valide pour son poste seulement.
 
 **Signature de l'éditeur avec sa clé de sécurité (YubiKey).** Les clés de sécurité de l'éditeur (une principale, une de
-secours) sont épinglées dans l'agent à la compilation (`src/Algosafe.Agent/editeur-webauthn.json`). Dès qu'une clé y
-figure, une version GitHub n'est annoncée que si elle porte `signature-editeur.json`, et les agents du partage
+secours) sont épinglées dans l'agent à la compilation (`src/Algosafe.Agent/editeur-webauthn.json`), depuis la version
+0.33.0. Une version GitHub n'est annoncée que si elle porte `signature-editeur.json`, et les agents du partage
 n'installent une version validée par un installateur que si le manifeste de la CI (`manifeste-ci.json`) et cette
 signature sont déposés à côté. Un compte GitHub volé ou une action de la CI compromise ne suffit donc plus.
 
@@ -418,21 +500,25 @@ voir [SECURITY.md](SECURITY.md).
 
 ## Code signing policy (politique de signature du code)
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/).
+Les exécutables ne portent pas encore de signature Authenticode : la mise en place d'un certificat de signature de code
+est prévue. Windows SmartScreen peut donc afficher un avertissement au premier lancement. En attendant :
 
 - Les exécutables `algosafe.exe` et `algosafe-agent.exe` sont construits uniquement par la CI GitHub de ce
-  dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est signé.
+  dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est publié.
+- Chaque version est signée par l'éditeur avec sa clé de sécurité (empreintes SHA-256 du `manifeste.json` de la CI) ;
+  les agents n'installent une mise à jour qu'avec cette signature (voir [Mises à jour signées](#mises-à-jour-signées)).
 - Committers and reviewers (auteurs et relecteurs) : [rodtrip2](https://github.com/rodtrip2). Toute modification
   passe par une pull request relue et fusionnée par le propriétaire.
-- Approvers : chaque demande de signature est approuvée à la main par [rodtrip2](https://github.com/rodtrip2).
+- Approvers : chaque version est signée à la main par [rodtrip2](https://github.com/rodtrip2).
 
 ## Confidentialité
 
 Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé
 choisi par l'organisation, sur le poste de l'utilisateur et sur son disque de sauvegarde. Seule exception, en
 lecture : une fois par jour, l'agent d'un installateur (ou de chaque personne, sans installateur) consulte la page
-publique des versions sur GitHub pour annoncer les nouvelles versions, sans rien y envoyer. Les rapports de
+publique des versions sur GitHub pour annoncer les nouvelles versions, sans rien y envoyer. Un dossier placé sur un
+stockage en ligne ou un serveur WebDAV n'y envoie que des fichiers déjà chiffrés, chez le fournisseur choisi par la
+personne. Une demande de licence est un e-mail préparé dans sa messagerie, qu'elle envoie elle-même. Les rapports de
 diagnostic sont créés sur le Bureau, sans noms de fichiers ni contenus, et ne sont envoyés à personne
 automatiquement.
 
