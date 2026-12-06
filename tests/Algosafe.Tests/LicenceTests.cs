@@ -112,7 +112,8 @@ public class SeatTests
 
     private static void Seen(string parent, string id, DateTimeOffset when)
     {
-        File.Delete(Path.Combine(parent, Algosafe.Core.Fleet.Presence.DirectoryName, id + ".json")); // Publish ne réécrit pas une fiche récente
+        var file = Path.Combine(parent, Algosafe.Core.Fleet.Presence.DirectoryName, id + ".json");
+        if (File.Exists(file)) File.Delete(file); // Publish ne réécrit pas une fiche récente
         Algosafe.Core.Fleet.Presence.Publish(parent, new Algosafe.Core.Fleet.PresenceRecord(1, id, "0.29.0", null, [], when));
     }
 
