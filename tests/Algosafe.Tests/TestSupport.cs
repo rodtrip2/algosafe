@@ -25,7 +25,7 @@ public static class TestData
 
     // Lazy : les tests tournent en parallèle, deux générations simultanées donnaient deux clés différentes (essai instable).
     private static readonly Lazy<(RecoveryPublicKey, RecoveryPrivateFile, string)> _recovery =
-        new(() => RecoveryKeys.Generate("Responsable de service", FastArgon), LazyThreadSafetyMode.ExecutionAndPublication);
+        new(() => RecoveryKeys.Generate("Responsable de service", FastArgon, Hybrid), LazyThreadSafetyMode.ExecutionAndPublication);
 
     /// <summary>Clé de récupération partagée par les tests (la génération RSA 3072 est lente).</summary>
     public static (RecoveryPublicKey Public, RecoveryPrivateFile Private, string Code) Recovery => _recovery.Value;

@@ -119,7 +119,7 @@ public static class KeyInventory
         }
         foreach (var (path, key) in privates)
         {
-            var fp = Convert.ToHexString(Crypto.Primitives.Sha256(key.PublicKey));
+            var fp = Convert.ToHexString(new RecoveryPublicKey(key.Label, key.PublicKey).Fingerprint);
             if (!seen.Add(fp)) continue;
             keys.Add(RecoveryEntry(key.Label, key.PublicKey, [T("aucun rôle dans la liste des services de ce poste", "no role in this PC's department list")], path, null));
         }

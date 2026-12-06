@@ -39,19 +39,49 @@ public sealed record PaperBackup(byte[] Salt, Argon2Parameters Argon2, byte[] En
 public sealed record LocalIdentity(string Id, string Name, byte[] SigningPublicKey, byte[] AgreementPublicKey,
     string Protection, byte[] ProtectedSigningKey, byte[] ProtectedAgreementKey);
 
-/// <summary>Identité sans domaine ouverte : clé de signature et clé d'échange (ECDH P-256).</summary>
-public sealed class OpenedIdentity(string id, string name, SigningKey signing, ECDiffieHellman agreement) : IDisposable
+/// <summary>
+/// Identité sans domaine ouverte : clé de signature et clé d'échange, soit ECDH P-256 (identités créées jusqu'ici),
+/// soit hybride ECDH P-384 + ML-KEM-1024 (post-quantique, voir <see cref="PostQuantum"/>).
+/// </summary>
+public sealed class OpenedIdentity : IDisposable
 {
-    public string Id { get; } = id;
-    public string Name { get; } = name;
-    public SigningKey Signing { get; } = signing;
-    public ECDiffieHellman Agreement { get; } = agreement;
-    public byte[] AgreementPublicKey { get; } = agreement.ExportSubjectPublicKeyInfo();
+    private readonly byte[]? _hybridAgreement;
+
+    internal OpenedIdentity(string id, string name, SigningKey signing, ECDiffieHellman agreement)
+    {
+        Id = id; Name = name; Signing = signing; Agreement = agreement;
+        AgreementPublicKey = agreement.ExportSubjectPublicKeyInfo();
+    }
+
+    internal OpenedIdentity(string id, string name, SigningKey signing, byte[] hybridAgreementPrivate)
+    {
+        Id = id; Name = name; Signing = signing;
+        _hybridAgreement = (byte[])hybridAgreementPrivate.Clone();
+        AgreementPublicKey = PostQuantum.KemPublicKeyOf(hybridAgreementPrivate);
+    }
+
+    public string Id { get; }
+    public string Name { get; }
+    public SigningKey Signing { get; }
+
+    /// <summary>Clé d'échange ECDH P-256 ; null pour une identité hybride.</summary>
+    public ECDiffieHellman? Agreement { get; }
+
+    public byte[] AgreementPublicKey { get; }
+
+    /// <summary>Vrai pour une identité post-quantique (signature et échange hybrides).</summary>
+    public bool IsHybrid => _hybridAgreement is not null;
+
+    internal byte[] ExportAgreementPrivate() => _hybridAgreement is { } h ? (byte[])h.Clone() : Agreement!.ExportPkcs8PrivateKey();
+
+    internal byte[]? TryUnwrapHybrid(byte[] blob, string context) =>
+        _hybridAgreement is null ? null : PostQuantum.TryOpen(_hybridAgreement, blob, context);
 
     public void Dispose()
     {
         Signing.Dispose();
-        Agreement.Dispose();
+        Agreement?.Dispose();
+        if (_hybridAgreement is not null) CryptographicOperations.ZeroMemory(_hybridAgreement);
     }
 }
 
@@ -59,6 +89,10 @@ public sealed class OpenedIdentity(string id, string name, SigningKey signing, E
 /// Identité Algosafe d'une personne hors domaine : sa clé de signature (ECDSA P-256) et une clé d'échange (ECDH P-256)
 /// signée par la première. Son identifiant (« K- » + empreinte de la clé de signature) remplace le SID dans les listes
 /// d'accès ; la clé de dossier lui est remise chiffrée pour sa clé publique (ECDH éphémère, HKDF-SHA256, AES-256-GCM).
+/// <para>
+/// Identité hybride (post-quantique) : signature ECDSA P-384 + ML-DSA-87 et échange ECDH P-384 + ML-KEM-1024 ; ses
+/// enveloppes sont celles de <see cref="PostQuantum.Seal"/>. Les deux sortes cohabitent dans un même dossier.
+/// </para>
 /// </summary>
 public static class OffDomainIdentity
 {
@@ -79,16 +113,22 @@ public static class OffDomainIdentity
     /// Crée une identité : les clés privées sont protégées sur ce poste, et une copie de secours chiffrée par un code papier
     /// (affiché une seule fois) part dans la fiche publique, pour retrouver l'identité sur un autre poste.
     /// </summary>
+    /// <param name="hybrid">Identité post-quantique (signature et échange hybrides).</param>
     public static (IdentityRecord Public, LocalIdentity Local, string Code) Create(string name, ILocalKeyProtection protection,
-        Argon2Parameters? argon2 = null)
+        Argon2Parameters? argon2 = null, bool hybrid = false)
     {
         name = CheckName(name);
-        using var signing = SigningKey.Generate();
-        using var agreement = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        using var signing = hybrid ? SigningKey.GenerateHybrid() : SigningKey.Generate();
+        byte[] agreementPublic, agreementPrivate;
+        if (hybrid) (agreementPublic, agreementPrivate) = PostQuantum.GenerateKemKeyPair();
+        else
+        {
+            using var agreement = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            agreementPublic = agreement.ExportSubjectPublicKeyInfo();
+            agreementPrivate = agreement.ExportPkcs8PrivateKey();
+        }
         var id = IdFor(signing.PublicKey);
-        var agreementPublic = agreement.ExportSubjectPublicKeyInfo();
         var signingPrivate = signing.ExportPrivate();
-        var agreementPrivate = agreement.ExportPkcs8PrivateKey();
         var digits = RecoveryKeys.NewCode();
         try
         {
@@ -165,7 +205,7 @@ public static class OffDomainIdentity
     {
         using var opened = Open(local, from);
         var signingPrivate = opened.Signing.ExportPrivate();
-        var agreementPrivate = opened.Agreement.ExportPkcs8PrivateKey();
+        var agreementPrivate = opened.ExportAgreementPrivate();
         try { return local with { Protection = to.Kind, ProtectedSigningKey = to.Protect(signingPrivate), ProtectedAgreementKey = to.Protect(agreementPrivate) }; }
         finally
         {
@@ -186,17 +226,31 @@ public static class OffDomainIdentity
             throw new InvalidDataException(T("Fiche sans domaine incomplète.", "Incomplete no-domain record."));
         if (!SigningPublicKey.Verify(record.PublicKey, AgreementSignedBytes(record.Sid, record.Name, record.AgreementPublicKey), record.AgreementSignature))
             throw new InvalidDataException(T("La clé d'échange de cette fiche n'est pas signée par sa clé de signature.", "This record's exchange key is not signed by its signing key."));
+        // Une identité hybride a ses deux clés hybrides, une ancienne ses deux clés P-256 : pas de mélange.
+        bool hybridSigning = SigningPublicKey.IsHybrid(record.PublicKey);
+        if (PostQuantum.IsKemPublicKey(record.AgreementPublicKey))
+        {
+            if (!hybridSigning) throw new InvalidDataException(T("Clé d'échange inattendue.", "Unexpected exchange key."));
+            try { PostQuantum.Encapsulate(record.AgreementPublicKey, "verification"); }
+            catch (CryptographicException) { throw new InvalidDataException(T("Clé d'échange inattendue.", "Unexpected exchange key.")); }
+            return record.AgreementPublicKey;
+        }
+        if (hybridSigning) throw new InvalidDataException(T("Clé d'échange inattendue.", "Unexpected exchange key."));
         using var check = ECDiffieHellman.Create();
         check.ImportSubjectPublicKeyInfo(record.AgreementPublicKey, out _);
         if (check.KeySize != 256) throw new InvalidDataException(T("Clé d'échange inattendue.", "Unexpected exchange key."));
         return record.AgreementPublicKey;
     }
 
-    public static bool IsEnvelope(byte[] blob) => blob.AsSpan().StartsWith(EnvelopeMagic);
+    public static bool IsEnvelope(byte[] blob) => blob.AsSpan().StartsWith(EnvelopeMagic) || PostQuantum.IsEnvelope(blob);
+
+    /// <summary>Usage noté dans une enveloppe hybride de membre : elle ne vaut que pour ce destinataire.</summary>
+    internal static string MemberContext(string recipientId) => "membre/" + recipientId;
 
     /// <summary>Chiffre un secret (clé de dossier) pour la clé d'échange d'une personne sans domaine.</summary>
     public static byte[] Wrap(string recipientId, byte[] agreementPublicKey, ReadOnlySpan<byte> secret)
     {
+        if (PostQuantum.IsKemPublicKey(agreementPublicKey)) return PostQuantum.Seal(agreementPublicKey, MemberContext(recipientId), secret);
         using var recipient = ECDiffieHellman.Create();
         recipient.ImportSubjectPublicKeyInfo(agreementPublicKey, out _);
         using var ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
@@ -218,7 +272,8 @@ public static class OffDomainIdentity
     /// <summary>Ouvre une enveloppe destinée à cette identité ; null si elle est destinée à quelqu'un d'autre ou altérée.</summary>
     public static byte[]? TryUnwrap(OpenedIdentity me, byte[] blob)
     {
-        if (!IsEnvelope(blob) || blob.Length < EnvelopeMagic.Length + 2) return null;
+        if (PostQuantum.IsEnvelope(blob)) return me.TryUnwrapHybrid(blob, MemberContext(me.Id));
+        if (me.Agreement is null || !blob.AsSpan().StartsWith(EnvelopeMagic) || blob.Length < EnvelopeMagic.Length + 2) return null;
         int len = BinaryPrimitives.ReadUInt16BigEndian(blob.AsSpan(EnvelopeMagic.Length));
         int start = EnvelopeMagic.Length + 2;
         if (blob.Length < start + len + Primitives.NonceSize + Primitives.TagSize) return null;
@@ -275,6 +330,11 @@ public static class OffDomainIdentity
     private static OpenedIdentity Open(string id, string name, byte[] signingPrivate, byte[] agreementPrivate)
     {
         var signing = SigningKey.ImportPrivate(signingPrivate);
+        if (agreementPrivate.AsSpan().StartsWith(PostQuantum.KemPrivateMagic))
+        {
+            try { return new OpenedIdentity(id, name, signing, agreementPrivate); }
+            catch { signing.Dispose(); throw; }
+        }
         var agreement = ECDiffieHellman.Create();
         try { agreement.ImportPkcs8PrivateKey(agreementPrivate, out _); }
         catch { signing.Dispose(); agreement.Dispose(); throw; }

@@ -46,7 +46,7 @@ public class ServiceWindowSupportTests
         Assert.Equal("Responsable : cardio", key.Label);
         var file = System.Text.Json.JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(priv), new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase })!;
         using var rsa = RecoveryKeys.Open(file, code);
-        Assert.Equal(key.PublicKey, rsa.ExportSubjectPublicKeyInfo());
+        Assert.Equal(key.PublicKey, rsa.PublicKey);
         // Jamais d'écrasement d'une clé existante (le code papier de l'ancienne serait perdu).
         Assert.Throws<IOException>(() => RecoveryKeyFiles.Create("Responsable : cardio", dir, TestData.FastArgon));
         File.WriteAllText(Path.Combine(dir, "x.pub.json"), "pas du json");
