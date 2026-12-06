@@ -40,6 +40,8 @@ public static class Primitives
 
     public static byte[] Sha256(ReadOnlySpan<byte> data) => SHA256.HashData(data);
 
+    public static byte[] Sha384(ReadOnlySpan<byte> data) => SHA384.HashData(data);
+
     public static byte[] Concat(params byte[][] parts)
     {
         var result = new byte[parts.Sum(p => p.Length)];
