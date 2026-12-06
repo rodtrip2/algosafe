@@ -42,5 +42,10 @@ internal static class TestLanguage
 {
     /// <summary>Les tests vérifient les messages en français, quelle que soit la langue de la machine de CI.</summary>
     [System.Runtime.CompilerServices.ModuleInitializer]
-    internal static void French() => Algosafe.Core.Text.Lang.Set(false);
+    internal static void French()
+    {
+        Algosafe.Core.Text.Lang.Set(false);
+        // Réglage du parc « postQuantum » simulé : indépendant du poste qui lance les essais.
+        PostQuantumPolicy.Source = () => TestData.Hybrid;
+    }
 }

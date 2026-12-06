@@ -17,7 +17,7 @@ public static class RecoveryKeyFiles
         var baseName = Path.Combine(directory, SafeFileName(name.Trim()));
         if (File.Exists(baseName + ".pub.json") || File.Exists(baseName + ".prive.json"))
             throw new IOException(T($"Une clé « {name} » existe déjà à cet emplacement : choisissez un autre nom ou un autre dossier.", $"A key \"{name}\" already exists in this location: choose another name or folder."));
-        var (pub, priv, code) = RecoveryKeys.Generate(name.Trim(), argon2);
+        var (pub, priv, code) = RecoveryKeys.Generate(name.Trim(), argon2, Keys.PostQuantumPolicy.NewKeysHybrid);
         File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, Json.Options));
         File.WriteAllText(baseName + ".prive.json", JsonSerializer.Serialize(priv, Json.Options));
         return (baseName + ".pub.json", baseName + ".prive.json", code);

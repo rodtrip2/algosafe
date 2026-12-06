@@ -18,7 +18,7 @@ public static class PersonalFolder
 
     /// <summary>Nouvelle clé personnelle ; le code papier n'est montré qu'une fois.</summary>
     public static (RecoveryPublicKey Public, RecoveryPrivateFile Private, string Code) NewKey(string owner, Argon2Parameters? argon2 = null) =>
-        RecoveryKeys.Generate($"Code personnel de {owner}", argon2);
+        RecoveryKeys.Generate($"Code personnel de {owner}", argon2, Keys.PostQuantumPolicy.NewKeysHybrid);
 
     public static void SavePrivate(string folder, RecoveryPrivateFile file)
     {

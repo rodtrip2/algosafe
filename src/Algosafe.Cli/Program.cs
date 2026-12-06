@@ -99,7 +99,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       Ce poste suit les réglages (et les versions validées par l'installateur)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre]
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
           algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
           algosafe parc personne --sid <SID ou K-...> [mêmes options] | parc personne --sid <…> --retirer oui   (réglages individuels)
@@ -210,7 +210,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       This PC follows the settings (and the versions approved by the installer)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre]
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
                                                          (oui = yes, non = no, libre = left to each person)
           algosafe parc exception <name> --personnes <SID or K-...>[,...] [same options] | parc exception <name> --retirer oui
@@ -474,7 +474,7 @@ public static class Program
         var name = a.Require("nom");
         var dir = a.Require("sortie");
         Directory.CreateDirectory(dir);
-        var (pub, priv, code) = RecoveryKeys.Generate(name);
+        var (pub, priv, code) = RecoveryKeys.Generate(name, hybrid: PostQuantumPolicy.NewKeysHybrid);
         var baseName = Path.Combine(dir, SafeFileName(name));
         File.WriteAllText(baseName + ".pub.json", JsonSerializer.Serialize(pub, JsonOptions));
         File.WriteAllText(baseName + ".prive.json", JsonSerializer.Serialize(priv, JsonOptions));
@@ -1088,6 +1088,7 @@ public static class Program
                 var v => throw new ArgumentException(T($"--icone-dossier : « {v} » (attendu : a, b, c, d ou libre).", $"--icone-dossier: \"{v}\" (expected: a, b, c, d or libre).")),
             },
             ShareRedirect = Choice(a.Option("partage-transparent"), current.ShareRedirect, "oui", "non"),
+            PostQuantum = Choice(a.Option("post-quantique"), current.PostQuantum, "oui", "non"),
             SharedAccount = a.Option("compte-partage") switch
             {
                 null => current.SharedAccount,
@@ -1367,7 +1368,8 @@ public static class Program
                                                 "(ou retrouvez-la avec « identite sans-domaine restaurer »).",
                                                 "This PC is not in a domain: first create your identity with \"algosafe identite sans-domaine creer --nom <name>\" " +
                                                 "(or recover it with \"identite sans-domaine restaurer\")."));
-        return new IdentityProtector(DpapiNgProtector.Create(), store, null);
+        var domain = DpapiNgProtector.Create();
+        return new IdentityProtector(domain, store, null) { DomainPostQuantumKey = PcIdentity.DomainPostQuantumKey(domain.CurrentUserSid) };
     }
 
     private static IdentityStore Identities(Args a, string folder)

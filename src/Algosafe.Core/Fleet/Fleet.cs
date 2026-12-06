@@ -51,6 +51,14 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? ShareRedirect { get; init; }
 
+    /// <summary>
+    /// Protection post-quantique (0.31.0) : chaque compte du domaine reçoit une clé d'échange hybride ECDH P-384 +
+    /// ML-KEM-1024 (code papier à garder), et les nouvelles clés (signature, identités sans domaine, récupération) sont
+    /// hybrides. Absent du JSON quand ce n'est pas imposé ; un agent plus ancien refuse une version qui l'impose.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PostQuantum { get; init; }
+
     /// <summary>Variantes d'icône de dossier connues.</summary>
     public static readonly IReadOnlyList<string> FolderIcons = ["a", "b", "c", "d"];
 
@@ -61,13 +69,13 @@ public sealed record FleetSettings(
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon, ShareRedirect = over.ShareRedirect ?? ShareRedirect };
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon, ShareRedirect = over.ShareRedirect ?? ShareRedirect, PostQuantum = over.PostQuantum ?? PostQuantum };
 
     public bool IsEmpty => this == None;
 
     /// <summary>
     /// Le plus strict des deux, réglage par réglage (personne membre de deux services qui ne disent pas la même chose) :
-    /// hors ligne interdit, durée la plus courte, mode parano imposé, dossier personnel interdit, démarrage automatique.
+    /// hors ligne interdit, durée la plus courte, mode parano imposé, dossier personnel interdit, démarrage automatique, protection post-quantique.
     /// Pour les autres réglages, le premier qui en impose un.
     /// </summary>
     public static FleetSettings Strictest(FleetSettings a, FleetSettings b) => new(
@@ -80,6 +88,7 @@ public sealed record FleetSettings(
         AutoStart = a.AutoStart is null || b.AutoStart is null ? a.AutoStart ?? b.AutoStart : a.AutoStart.Value || b.AutoStart.Value,
         PersonalFolders = a.PersonalFolders is null || b.PersonalFolders is null ? a.PersonalFolders ?? b.PersonalFolders : a.PersonalFolders.Value && b.PersonalFolders.Value,
         SharedAccount = a.SharedAccount ?? b.SharedAccount, FolderIcon = a.FolderIcon ?? b.FolderIcon, ShareRedirect = a.ShareRedirect ?? b.ShareRedirect,
+        PostQuantum = a.PostQuantum is null || b.PostQuantum is null ? a.PostQuantum ?? b.PostQuantum : a.PostQuantum.Value || b.PostQuantum.Value,
     };
 
     /// <summary>Description lisible (journal, fenêtre, outil en ligne de commande).</summary>
@@ -99,6 +108,7 @@ public sealed record FleetSettings(
         if (PersonalFolders is { } pf) parts.Add(pf ? T("dossier personnel autorisé", "personal folder allowed") : T("dossier personnel interdit", "personal folder forbidden"));
         if (FolderIcon is { } fi) parts.Add(T($"icône des dossiers {fi.ToUpperInvariant()}", $"folder icon {fi.ToUpperInvariant()}"));
         if (ShareRedirect is { } sr) parts.Add(sr ? T("dossier du partage transparent oui", "transparent share folder on") : T("dossier du partage transparent non", "transparent share folder off"));
+        if (PostQuantum is { } pq) parts.Add(pq ? T("protection post-quantique oui", "post-quantum protection on") : T("protection post-quantique non", "post-quantum protection off"));
         if (SharedAccount is { } sh) parts.Add(sh ? T("compte partagé", "shared account") : T("compte individuel", "individual account"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }
