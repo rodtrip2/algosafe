@@ -171,6 +171,13 @@ share are kept; reinstalling finds everything again.
   no folder when the directory is known (identity recovered with the paper code) or as soon as the first folder is
   linked. Stay specific to each PC: the local folder, the backup disk, pinned fingerprints (service list, fleet) and the
   identity protection (TPM, security key). Domain account with a post-quantum key: enter its paper code on the new PC first.
+- **Installation for all accounts** (optional, administrator, 0.32.0): in a command prompt opened with "Run as
+  administrator", `algosafe-agent installer --tous-les-comptes` (with, if needed, the same options as for one PC:
+  `--services … --empreinte …`, `--parc … --parc-empreinte …`, `--sans-domaine`, `--demarrage-auto`, `--bureau`). The
+  program goes to `%ProgramFiles%\Algosafe`; at its next sign-in, each account gets Algosafe in its profile, with these
+  options, and then keeps its own settings and automatic updates. An account that uninstalls Algosafe is not reinstalled.
+  Removal: `algosafe-agent desinstaller --tous-les-comptes` (or "Algosafe (all accounts)" in Installed apps); accounts
+  keep their copy.
 
 ## 6. Installer and updates
 

@@ -17,6 +17,9 @@ namespace Algosafe.Agent;
 ///                            [--dossier-local <chemin>] [--sans-domaine oui|non] [--demarrage-auto oui|non] [--bureau oui] [--forcer]
 ///                                                   installe dans %LOCALAPPDATA%\Algosafe\programme et lance à l'ouverture de session
 ///   algosafe-agent desinstaller                     retire le programme et le lancement automatique (garde identité, clés et partage)
+///   algosafe-agent installer --tous-les-comptes [--services … --empreinte …] [--parc … --parc-empreinte …] [--sans-domaine …] [--demarrage-auto …] [--bureau oui]
+///                                                   (administrateur) chaque compte du PC reçoit Algosafe à sa prochaine session
+///   algosafe-agent desinstaller --tous-les-comptes  (administrateur) retire cette installation (les comptes gardent la leur)
 ///   algosafe-agent ajouter "\\serveur\partage\Cardio" [nom local] [--hors-ligne]
 ///   algosafe-agent retirer "nom local"
 ///   algosafe-agent hors-ligne "nom local" oui|non [--jours 7|14|30|illimite]
@@ -53,6 +56,7 @@ internal static class Program
         if (fromShortcut) args = [];
         if (args is [ExplorerMenu.Command, var fromExplorer]) return FromExplorer(fromExplorer);
         if (args is [ExplorerMenu.RemoveCommand, var toDecrypt]) return FromExplorer(ExplorerMenu.RemovePrefix + toDecrypt);
+        if (args is [MachineInstall.SessionArgument]) return MachineInstall.Session(RunCommand, Log);
         if (args.Length > 0) return RunCommand(args);
         if (setup) return RunSetup();
 
@@ -334,6 +338,10 @@ internal static class Program
                     Console.WriteLine(T($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}", $"Report created (names, paths, SIDs and codes masked): {zip}"));
                     return 0;
                 }
+                case "installer" when args.Contains(MachineInstall.Option):
+                    return MachineInstall.Install(args, Console.WriteLine);
+                case "desinstaller" when args.Contains(MachineInstall.Option):
+                    return MachineInstall.Uninstall(Console.WriteLine);
                 case "installer":
                 {
                     if (OptionValue(args, "--dossier-local") is { } root)

@@ -167,6 +167,13 @@ partage sont conservés ; réinstaller retrouve tout.
   code papier) ou dès le premier dossier relié. Restent propres à chaque poste : le dossier local, le disque de
   sauvegarde, les empreintes épinglées (liste des services, parc) et la protection de l'identité (TPM, clé de sécurité).
   Compte du domaine avec clé post-quantique : saisir d'abord son code papier sur le nouveau poste.
+- **Installation pour tous les comptes** (facultative, administrateur, 0.32.0) : dans une invite de commandes
+  « Exécuter en tant qu'administrateur », `algosafe-agent installer --tous-les-comptes` (avec, au besoin, les mêmes
+  options que pour un poste : `--services … --empreinte …`, `--parc … --parc-empreinte …`, `--sans-domaine`,
+  `--demarrage-auto`, `--bureau`). Le programme va dans `%ProgramFiles%\Algosafe` ; à sa prochaine ouverture de session,
+  chaque compte reçoit Algosafe dans son profil, avec ces options, et garde ensuite ses propres réglages et mises à jour
+  automatiques. Un compte qui désinstalle Algosafe n'est plus réinstallé. Retrait : `algosafe-agent desinstaller
+  --tous-les-comptes` (ou « Algosafe (tous les comptes) » dans Applications installées) ; les comptes gardent leur copie.
 
 ## 6. Installateur et mises à jour
 
