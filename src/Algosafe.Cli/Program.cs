@@ -52,6 +52,9 @@ public static class Program
                                                          Vérifie une licence signée par l'éditeur (hors ligne)
           algosafe licence installer <fichier>           Copie la licence sur ce poste (%LOCALAPPDATA%\Algosafe\licences)
           algosafe licence etat [--dossier <dossier>]... Licence trouvée sur ce poste et dans les dossiers donnés
+          algosafe licence demander --titulaire <nom> --email <adresse> --statut particulier|entreprise|organisme-public|association|autre
+              --postes <n> [--nom <contact>] [--applications windows,android] [--type gratuite|payante] [--message <texte>]
+                                                         Affiche l'e-mail de demande de licence à envoyer à support@algosafe.fr
           algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
@@ -168,6 +171,9 @@ public static class Program
                                                          Checks a licence signed by the publisher (offline)
           algosafe licence installer <file>              Copies the licence to this PC (%LOCALAPPDATA%\Algosafe\licences)
           algosafe licence etat [--dossier <folder>]...  Licence found on this PC and in the given folders
+          algosafe licence demander --titulaire <name> --email <address> --statut particulier|entreprise|organisme-public|association|autre
+              --postes <n> [--nom <contact>] [--applications windows,android] [--type gratuite|payante] [--message <text>]
+                                                         Prints the licence request email to send to support@algosafe.fr
                                                          (lecteur = reader, redacteur = editor, coadmin = co-administrator)
           algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
           algosafe dossier retirer <folder> --sid <SID>
@@ -284,6 +290,7 @@ public static class Program
                 case ("licence", "verifier"): return CheckLicence(a);
                 case ("licence", "installer"): return InstallLicence(a);
                 case ("licence", "etat"): return LicenceState(a);
+                case ("licence", "demander"): return RequestLicence(a);
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
@@ -739,6 +746,21 @@ public static class Program
             DateOnly.FromDateTime(DateTime.Today), a.Options("dossier"));
         Console.WriteLine(status.Describe());
         if (status.Path is { } p) Console.WriteLine(T($"Fichier : {p}", $"File: {p}"));
+        return 0;
+    }
+
+    private static int RequestLicence(Args a)
+    {
+        var apps = (a.Option("applications") ?? "windows").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (apps.Any(x => x is not ("windows" or "android"))) throw new ArgumentException(T("--applications : windows, android ou windows,android.", "--applications: windows, android or windows,android."));
+        if (!int.TryParse(a.Require("postes"), out var seats)) throw new ArgumentException(T("--postes : nombre attendu.", "--postes: number expected."));
+        var request = Algosafe.Core.Licensing.LicenceRequest.Create(a.Require("titulaire"), a.Option("nom") ?? "", a.Require("email"), a.Require("statut"), seats,
+            apps.Contains("windows"), apps.Contains("android"), a.Option("type") ?? Algosafe.Core.Licensing.LicenceTerms.Free, a.Option("message") ?? "",
+            "Windows (ligne de commande) " + (typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "?"), DateOnly.FromDateTime(DateTime.Today));
+        Console.WriteLine(T($"À : {Algosafe.Core.Licensing.LicenceRequest.Address}", $"To: {Algosafe.Core.Licensing.LicenceRequest.Address}"));
+        Console.WriteLine(T("Objet : ", "Subject: ") + request.EmailSubject());
+        Console.WriteLine();
+        Console.WriteLine(request.EmailBody());
         return 0;
     }
 

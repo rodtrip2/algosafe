@@ -286,7 +286,14 @@ Pour qu'on ne puisse pas lever le blocage en retirant le fichier de licence, l'i
 dans les réglages du parc (Gérer le parc > Général > « Licence exigée », ou `algosafe parc licence --titulaire <nom>`) :
 un poste du parc sans licence valide de ce titulaire passe en lecture seule. Ce réglage signé demande des agents 0.30.0
 ou plus : un agent plus ancien refuserait la version du parc qui l'utilise. Le dernier blocage est gardé sur le poste
-(il s'applique dès le démarrage, même partage injoignable). Demande de licence : page « Licence » du site.
+(il s'applique dès le démarrage, même partage injoignable).
+
+Demande de licence (0.34.0) : Réglages > Général > Licence > « Demander une licence… » (ou la page « Licence » du site,
+ou `algosafe licence demander`). Titulaire, statut (particulier, entreprise, organisme public, association), nombre de
+postes et de téléphones, Windows et/ou Android, gratuite ou payante, message. Algosafe prépare un e-mail vers
+support@algosafe.fr dans la messagerie de la personne (et le copie dans le presse-papiers) : rien n'est envoyé par
+Algosafe. L'e-mail contient un bloc « DEMANDE DE LICENCE ALGOSAFE » que l'éditeur colle dans la section « Demandes »
+de sa page de signature ; « Accepter » préremplit la licence à signer, qu'il renvoie par e-mail.
 
 ### Protection post-quantique (facultative, 0.31.0)
 

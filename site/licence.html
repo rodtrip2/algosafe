@@ -50,7 +50,9 @@
       <label>Organisation ou titulaire de la licence <input name="titulaire" required maxlength="120"></label>
       <label>Votre nom <input name="nom" required maxlength="80"></label>
       <label>Votre adresse e-mail <input name="email" type="email" required maxlength="120"></label>
-      <label>Nombre de postes et de téléphones (environ) <input name="postes" type="number" min="1" value="10"></label>
+      <label>Statut
+        <select name="statut"><option value="particulier">Particulier</option><option value="entreprise">Entreprise</option><option value="organisme-public">Organisme public</option><option value="association">Association ou ONG</option><option value="autre">Autre</option></select></label>
+      <label>Nombre de postes et de téléphones (environ) <input name="postes" type="number" min="1" max="100000" value="10" required></label>
       <fieldset><legend>Applications</legend>
         <label class="inline"><input type="checkbox" name="windows" checked> Windows</label>
         <label class="inline"><input type="checkbox" name="android" checked> Android</label>

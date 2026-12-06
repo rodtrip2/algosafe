@@ -288,7 +288,14 @@ So that nobody can lift the block by removing the licence file, the installer ca
 settings (Manage the fleet > General > "Required licence", or `algosafe parc licence --titulaire <name>`): a PC of the
 fleet without a valid licence for that licensee becomes read-only. This signed setting needs agents 0.30.0 or later: an
 older agent would refuse the fleet version that uses it. The last block is kept on the PC (it applies from start-up,
-even with the share unreachable). Licence requests: "Licence" page of the website.
+even with the share unreachable).
+
+Licence request (0.34.0): Settings > General > Licence > "Request a licence…" (or the "Licence" page of the website, or
+`algosafe licence demander`). Licensee, status (individual, company, public body, non-profit), number of PCs and phones,
+Windows and/or Android, free or paid, message. Algosafe prepares an email to support@algosafe.fr in the person's mail
+app (and copies it to the clipboard): Algosafe itself sends nothing. The email holds an "ALGOSAFE LICENCE REQUEST"
+block that the publisher pastes into the "Requests" section of the signing page; "Accept" prefills the licence to sign,
+which is sent back by email.
 
 ### Post-quantum protection (optional, 0.31.0)
 

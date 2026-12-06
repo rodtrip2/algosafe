@@ -32,6 +32,19 @@
     </div>
   </section>
 
+  <section id="demandes">
+    <h2>Demandes de licence</h2>
+    <p class="muted">Collez ici l'e-mail reçu sur support@algosafe.fr (ou seulement le bloc « DEMANDE DE LICENCE ALGOSAFE »), envoyé depuis Algosafe ou depuis le site.
+      La liste reste dans ce navigateur : exportez-la de temps en temps.</p>
+    <textarea id="req-paste" rows="5" spellcheck="false" placeholder="-----DEBUT DEMANDE DE LICENCE ALGOSAFE----- …"></textarea>
+    <button id="btn-req-add" class="primary">Ajouter à la liste</button>
+    <label class="inline"><input id="req-all" type="checkbox"> Afficher aussi les demandes traitées</label>
+    <div id="req-list" class="list"></div>
+    <button id="btn-req-export">Exporter la liste</button>
+    <label class="filebtn">Importer une liste <input id="req-import" type="file" accept=".json,application/json"></label>
+    <p id="req-msg" class="muted small"></p>
+  </section>
+
   <section id="licence">
     <h2>Émettre une licence</h2>
     <p class="muted">Fichier <code>.algosafe-licence</code> signé par votre clé, vérifié hors ligne par Algosafe (Windows : simple mention « enregistré » ; Android : écriture permise).
@@ -45,6 +58,7 @@
     <label class="inline"><input id="lic-android" type="checkbox" checked> Android</label>
     <label>Note (facultative) <input id="lic-note" maxlength="200"></label>
     <button id="btn-licence" class="primary">Signer la licence avec ma clé de sécurité</button>
+    <p id="lic-from" class="muted small" hidden></p>
     <p id="lic-msg" class="muted"></p>
   </section>
 

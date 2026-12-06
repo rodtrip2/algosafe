@@ -41,7 +41,9 @@
       <label>Organisation or licensee <input name="titulaire" required maxlength="120"></label>
       <label>Your name <input name="nom" required maxlength="80"></label>
       <label>Your email address <input name="email" type="email" required maxlength="120"></label>
-      <label>Number of PCs and phones (roughly) <input name="postes" type="number" min="1" value="10"></label>
+      <label>Status
+        <select name="statut"><option value="particulier">Individual</option><option value="entreprise">Company</option><option value="organisme-public">Public body</option><option value="association">Non-profit or NGO</option><option value="autre">Other</option></select></label>
+      <label>Number of PCs and phones (roughly) <input name="postes" type="number" min="1" max="100000" value="10" required></label>
       <fieldset><legend>Applications</legend>
         <label class="inline"><input type="checkbox" name="windows" checked> Windows</label>
         <label class="inline"><input type="checkbox" name="android" checked> Android</label>
