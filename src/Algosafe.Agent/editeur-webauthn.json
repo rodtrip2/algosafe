@@ -1,5 +1,11 @@
 {
   "rpId": "signature.ricart-hamon.com",
   "origin": "https://signature.ricart-hamon.com",
-  "keys": []
+  "keys": [
+    {
+      "name": "YubiKey principale",
+      "credentialId": "Sy2P8MDEFjrgeMge349icKNH9pLSzFTrf1cf8sK9tocB4xDg7mt6_8PEA8XZoAEKs9B-o2UurctgC4tabq4f1w",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAER5m5gkhUGfPPK92L802PgdlX4CCageKfj27uNSadiEwFQgwxAu9jefu/kkhB1Ju9BxKFitXgOuo5KHpLIn8sxw=="
+    }
+  ]
 }
