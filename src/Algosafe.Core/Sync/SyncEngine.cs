@@ -365,14 +365,14 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var openHere = localFiles.Where(f => f.InUse && f.IsHydrated && f.FileId is not null).ToDictionary(f => f.FileId!.Value);
             if (folder.CanWrite)
             {
-                var mine = marks.Where(m => m.Sid == folder.MySid).ToDictionary(m => m.FileId);
+                var mine = marks.Where(folder.IsMine).ToDictionary(m => m.FileId);
                 foreach (var id in openHere.Keys)
                     if (!mine.TryGetValue(id, out var m) || now - m.At >= SecureFolder.OpenMarkLifetime / 2) folder.MarkOpen(id, now);
                 foreach (var id in mine.Keys.Where(id => !openHere.ContainsKey(id))) folder.ClearOpen(id);
                 foreach (var id in _markedOpen.Where(id => !openHere.ContainsKey(id) && !mine.ContainsKey(id))) folder.ClearOpen(id); // marque expirée laissée
                 _markedOpen = openHere.Keys.ToHashSet();
             }
-            var others = marks.Where(m => m.Sid != folder.MySid).GroupBy(m => m.FileId)
+            var others = marks.Where(m => !folder.IsMine(m)).GroupBy(m => m.FileId)
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<OpenMark>)g.OrderBy(m => m.At).ToList());
             OpenElsewhere = others;
             OpenedTogether = openHere.Where(kv => others.ContainsKey(kv.Key)).Select(kv => (kv.Value.Name, others[kv.Key])).ToList();

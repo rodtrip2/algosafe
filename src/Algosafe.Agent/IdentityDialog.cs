@@ -94,6 +94,7 @@ internal sealed class IdentityDialog : SimpleDialog
         var chosen = _records[_who.SelectedIndex];
         var restored = OffDomainIdentity.Restore(chosen, _code.Text, protection);
         _pending = new PcIdentityFile(restored, chosen);
+        _config.LastDirectory ??= _store.Directory; // pour y retrouver aussitôt les dossiers et réglages des autres postes
         Program.Log($"Identité sans domaine retrouvée avec le code papier : {chosen.Sid}.");
         return true;
     }

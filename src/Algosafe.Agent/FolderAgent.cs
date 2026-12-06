@@ -74,6 +74,11 @@ public sealed class AgentConfig
     public string? Backup { get; set; }
     /// <summary>Réglages du parc signés par les installateurs, s'ils ne sont pas à côté des dossiers.</summary>
     public string? Fleet { get; set; }
+    /// <summary>
+    /// Dossiers des autres postes de la personne déjà proposés sur ce poste (0.32.0), pour ne pas reposer la question à
+    /// chaque démarrage : liste triée des chemins du partage.
+    /// </summary>
+    public string? RoamingOffered { get; set; }
 
     public static string AppData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe");
     public static string ConfigPath => Path.Combine(AppData, "agent.json");
@@ -1018,9 +1023,9 @@ internal sealed class FolderAgent : IDisposable
                 // Hors du rappel de Windows : retrouver le nom du compte peut interroger l'annuaire.
                 if (!byAgent && engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
                     Task.Run(() => Notify?.Invoke(T("Fichier déjà ouvert ailleurs", "File already open elsewhere"),
-                        T($"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m.Sid)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
+                        T($"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
                         + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier.",
-                        $"This file is open by {string.Join(", ", others.Select(m => Who(m.Sid)))} since {others[0].At.ToLocalTime():HH:mm}. "
+                        $"This file is open by {string.Join(", ", others.Select(m => Who(m)))} since {others[0].At.ToLocalTime():HH:mm}. "
                         + "To avoid a conflict copy, wait until it is closed before editing it.")));
                 return length;
             }
@@ -1710,13 +1715,16 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Compte Windows (DOMAINE\nom) d'un SID, ou le SID s'il ne se résout pas (hors réseau).</summary>
     internal static string Who(string sid) => People.Name(sid);
 
+    /// <summary>Qui a ouvert le fichier : « vous (autre poste) » quand c'est ce même compte sur un autre PC.</summary>
+    private string Who(OpenMark m) => m.Sid == MySid ? T("vous, sur un autre poste", "you, on another PC") : Who(m.Sid);
+
     /// <summary>Fichiers ouverts sur d'autres postes : nom local, compte, depuis quand.</summary>
     public List<(string Name, string Who, DateTimeOffset Since)> OpenElsewhere()
     {
         var engine = _engine;
         if (engine is null) return [];
         return engine.OpenElsewhere.SelectMany(kv => kv.Value.Select(m =>
-                (_state.Items.TryGetValue(kv.Key, out var item) ? item.Name : "(fichier)", Who(m.Sid), m.At)))
+                (_state.Items.TryGetValue(kv.Key, out var item) ? item.Name : "(fichier)", Who(m), m.At)))
             .OrderBy(x => x.Item1, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
@@ -1727,13 +1735,13 @@ internal sealed class FolderAgent : IDisposable
         foreach (var (name, others) in _engine!.OpenedTogether)
             foreach (var m in others)
             {
-                var key = $"{m.FileId}|{m.Sid}";
+                var key = $"{m.FileId}|{m.Sid}|{m.Pc}";
                 current.Add(key);
                 if (!_togetherSeen.Contains(key))
                     Notify?.Invoke(T("Fichier ouvert sur un autre poste", "File open on another PC"),
-                        T($"« {name} » est aussi ouvert par {Who(m.Sid)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
+                        T($"« {name} » est aussi ouvert par {Who(m)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
                         + "votre version sera gardée en copie « (conflit …) » : rien n'est perdu, mais il faudra choisir.",
-                        $"\"{name}\" is also open by {Who(m.Sid)} (since {m.At.ToLocalTime():HH:mm}). If you both save it, "
+                        $"\"{name}\" is also open by {Who(m)} (since {m.At.ToLocalTime():HH:mm}). If you both save it, "
                         + "your version will be kept as a \"(conflit …)\" copy: nothing is lost, but you will have to choose."));
             }
         _togetherSeen = current;

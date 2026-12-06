@@ -155,6 +155,30 @@ code gives the identity back.
 To remove the agent: `algosafe-agent desinstaller`. The identity, the keys, the list of folders and the
 share are kept; reinstalling finds everything again.
 
+### 5b. Several accounts on one PC, several PCs for one account
+
+- **Several Windows accounts on the same PC**: each account installs Algosafe for itself (program, settings and local
+  folders in its profile). Two accounts cannot pick the same local folder: a folder owned by another account, located in
+  another account's profile or inside a synced folder (OneDrive…) is refused (0.32.0). Outside a domain, each account has
+  its own identity, unless it recovers it with the same paper code.
+- **The same account on several PCs**: access to folders follows the account (domain: nothing to do; outside a domain:
+  paper code once per PC). When the same person opens a file on two PCs at once, each PC warns ("open by you, on another
+  PC"): "open" marks carry an anonymous PC tag since 0.32.0 (older agents do not see these marks).
+- **Folders and preferences that follow the person** (0.32.0): each PC saves the list of its linked folders and the
+  personal preferences (icons, language, automatic startup, Desktop icon, plain copy lifetime, transparent share folder)
+  in the directory, file `<SID>.reglages`, encrypted for the person alone and signed with their key. On a new PC,
+  "Recover my folders and settings…" (icon menu) offers them; the window opens by itself at the first start of a PC with
+  no folder when the directory is known (identity recovered with the paper code) or as soon as the first folder is
+  linked. Stay specific to each PC: the local folder, the backup disk, pinned fingerprints (service list, fleet) and the
+  identity protection (TPM, security key). Domain account with a post-quantum key: enter its paper code on the new PC first.
+- **Installation for all accounts** (optional, administrator, 0.32.0): in a command prompt opened with "Run as
+  administrator", `algosafe-agent installer --tous-les-comptes` (with, if needed, the same options as for one PC:
+  `--services … --empreinte …`, `--parc … --parc-empreinte …`, `--sans-domaine`, `--demarrage-auto`, `--bureau`). The
+  program goes to `%ProgramFiles%\Algosafe`; at its next sign-in, each account gets Algosafe in its profile, with these
+  options, and then keeps its own settings and automatic updates. An account that uninstalls Algosafe is not reinstalled.
+  Removal: `algosafe-agent desinstaller --tous-les-comptes` (or "Algosafe (all accounts)" in Installed apps); accounts
+  keep their copy.
+
 ## 6. Installer and updates
 
 ### The installer role
