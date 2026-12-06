@@ -134,7 +134,13 @@ internal sealed class SettingsForm : SectionForm
         // Recherche hors du fil de l'interface : un partage injoignable ne doit pas figer la fenêtre.
         // Largeur fixe : le texte arrive après coup (recherche en tâche de fond) et ne doit pas rester à la largeur du texte d'attente.
         var licenceText = Theme.Label(T("Recherche de la licence…", "Looking for the licence…"), maxWidth: TextWidth);
-        licenceText.MinimumSize = new Size(TextWidth, 0);
+        // Taille calculée à la main : une étiquette « AutoSize » dont le texte change après l'affichage garde, dans cette
+        // carte, la hauteur d'une seule ligne (0.35.0 n'affichait que « Enregistré »).
+        licenceText.AutoSize = false;
+        licenceText.MinimumSize = licenceText.MaximumSize = Size.Empty;
+        void Fit() => licenceText.Size = new Size(TextWidth,
+            TextRenderer.MeasureText(licenceText.Text, licenceText.Font, new Size(TextWidth, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height + S(4));
+        Fit();
         _ = Task.Run(() =>
         {
             FleetDirectory? fleet = null;
@@ -148,6 +154,7 @@ internal sealed class SettingsForm : SectionForm
             void Show()
             {
                 licenceText.Text = text;
+                Fit();
                 for (Control? c = licenceText.Parent; c is not null; c = c.Parent) c.PerformLayout();
             }
             if (licenceText.IsDisposed) return;
