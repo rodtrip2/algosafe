@@ -122,6 +122,7 @@ internal sealed partial class TrayApp
             AddNavAction(Theme.Icon.Add, T("Ajouter un dossier…", "Add a folder…"), _app.AddExisting);
             AddNavAction(Theme.Icon.Folder, T("Créer un dossier sécurisé…", "Create a secure folder…"), _app.CreateNew);
             AddNavAction(Theme.Icon.Shield, T("Chiffrer un dossier existant…", "Encrypt an existing folder…"), PickAndEncrypt);
+            AddNavAction(Theme.Icon.Folder, T("Retrouver mes dossiers et réglages…", "Recover my folders and settings…"), _app.RecoverFolders);
             AddNavAction(Theme.Icon.Settings, T("Réglages…", "Settings…"), () => _app.ShowSettings(), bottom: true);
             AddNavAction(Theme.Icon.Fingerprint, T("Mon empreinte…", "My fingerprint…"), _app.ShowMyFingerprint, bottom: true);
             AddNavAction(Theme.Icon.Key, T("Mes clés…", "My keys…"), _app.ShowKeys, bottom: true);

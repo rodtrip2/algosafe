@@ -164,6 +164,13 @@ share are kept; reinstalling finds everything again.
 - **The same account on several PCs**: access to folders follows the account (domain: nothing to do; outside a domain:
   paper code once per PC). When the same person opens a file on two PCs at once, each PC warns ("open by you, on another
   PC"): "open" marks carry an anonymous PC tag since 0.32.0 (older agents do not see these marks).
+- **Folders and preferences that follow the person** (0.32.0): each PC saves the list of its linked folders and the
+  personal preferences (icons, language, automatic startup, Desktop icon, plain copy lifetime, transparent share folder)
+  in the directory, file `<SID>.reglages`, encrypted for the person alone and signed with their key. On a new PC,
+  "Recover my folders and settings…" (icon menu) offers them; the window opens by itself at the first start of a PC with
+  no folder when the directory is known (identity recovered with the paper code) or as soon as the first folder is
+  linked. Stay specific to each PC: the local folder, the backup disk, pinned fingerprints (service list, fleet) and the
+  identity protection (TPM, security key). Domain account with a post-quantum key: enter its paper code on the new PC first.
 
 ## 6. Installer and updates
 

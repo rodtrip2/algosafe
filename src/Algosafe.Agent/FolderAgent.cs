@@ -74,6 +74,11 @@ public sealed class AgentConfig
     public string? Backup { get; set; }
     /// <summary>Réglages du parc signés par les installateurs, s'ils ne sont pas à côté des dossiers.</summary>
     public string? Fleet { get; set; }
+    /// <summary>
+    /// Dossiers des autres postes de la personne déjà proposés sur ce poste (0.32.0), pour ne pas reposer la question à
+    /// chaque démarrage : liste triée des chemins du partage.
+    /// </summary>
+    public string? RoamingOffered { get; set; }
 
     public static string AppData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe");
     public static string ConfigPath => Path.Combine(AppData, "agent.json");

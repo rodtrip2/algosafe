@@ -159,6 +159,14 @@ partage sont conservés ; réinstaller retrouve tout.
   code papier une fois par PC). Quand la même personne ouvre un fichier sur deux PC à la fois, chaque PC prévient
   (« ouvert par vous, sur un autre poste ») : les marques « ouvert » portent un repère anonyme du poste depuis 0.32.0
   (les agents plus anciens ne voient pas ces marques).
+- **Dossiers et préférences qui suivent la personne** (0.32.0) : chaque poste enregistre la liste de ses dossiers reliés
+  et les préférences personnelles (icônes, langue, démarrage automatique, icône du Bureau, durée des copies en clair,
+  dossier du partage transparent) dans l'annuaire, fichier `<SID>.reglages`, chiffré pour la personne seule et signé de
+  sa clé. Sur un nouveau poste, « Retrouver mes dossiers et réglages… » (menu de l'icône) les propose ; la fenêtre
+  s'ouvre d'elle-même au premier démarrage d'un poste sans dossier quand l'annuaire est connu (identité retrouvée par
+  code papier) ou dès le premier dossier relié. Restent propres à chaque poste : le dossier local, le disque de
+  sauvegarde, les empreintes épinglées (liste des services, parc) et la protection de l'identité (TPM, clé de sécurité).
+  Compte du domaine avec clé post-quantique : saisir d'abord son code papier sur le nouveau poste.
 
 ## 6. Installateur et mises à jour
 

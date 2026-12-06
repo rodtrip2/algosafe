@@ -465,10 +465,12 @@ internal sealed partial class TrayApp : IDisposable
         NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
-        _fleetTimer = new System.Threading.Timer(_ => ApplyFleet(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
+        PublishSoon();
+        CheckRoaming(dialog: config.Folders.Count == 0);
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
             MessageBox.Show(T("Ces dossiers n'ont pas pu être ouverts :\n\n", "These folders could not be opened:\n\n") + string.Join("\n", failed) + T("\n\nDétail dans le journal (menu de l'icône).", "\n\nDetails in the log (icon menu)."),
@@ -499,8 +501,9 @@ internal sealed partial class TrayApp : IDisposable
     }
 
     /// <summary>Relie un dossier sans redémarrer l'agent.</summary>
-    private void AddLink(FolderLink link)
+    private void AddLink(FolderLink link, bool open = true)
     {
+        bool first = _config.Folders.Count == 0;
         _config.Folders.Add(link);
         SaveConfig();
         Program.EnableAutostart();
@@ -509,7 +512,9 @@ internal sealed partial class TrayApp : IDisposable
             var agent = StartAgent(link);
             _log($"[{link.LocalName}] Dossier relié.");
             Refresh();
-            System.Diagnostics.Process.Start(new ProcessStartInfo(agent.ExplorerPath) { UseShellExecute = true });
+            if (open) System.Diagnostics.Process.Start(new ProcessStartInfo(agent.ExplorerPath) { UseShellExecute = true });
+            // Premier dossier d'un nouveau poste : l'annuaire est maintenant connu, les autres dossiers de la personne aussi.
+            if (first && !_recovering) CheckRoaming(dialog: true);
         }
         catch (Exception ex)
         {
@@ -742,6 +747,7 @@ internal sealed partial class TrayApp : IDisposable
             Reset = ResetSettings,
         }, section);
         form.ShowDialog();
+        PublishSoon(); // préférences changées : elles suivent la personne sur ses autres postes
         if (_restartAfterReset)
         {
             UpdateService.Restart(); // l'agent repart de zéro : listes, parc et identité relus
@@ -859,6 +865,90 @@ internal sealed partial class TrayApp : IDisposable
     private void SaveConfig()
     {
         try { _config.Save(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réglages non enregistrés : " + ex.Message); }
+        PublishSoon();
+    }
+
+    // ---------- Réglages qui suivent la personne (0.32.0) ----------
+
+    private System.Threading.Timer? _roamingTimer;
+    private bool _recovering;
+
+    /// <summary>Publie, quelques secondes après le dernier changement, les dossiers et préférences de ce poste dans l'annuaire.</summary>
+    private void PublishSoon()
+    {
+        if (_disposed) return;
+        var timer = _roamingTimer ??= new System.Threading.Timer(_ =>
+        {
+            try { RoamingSettings.Publish(_config, _log); }
+            catch (Exception ex) { _log("Réglages personnels non enregistrés : " + ex.Message); } // liste modifiée pendant la lecture… : au prochain passage
+        });
+        try { timer.Change(TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// Dossiers de vos autres postes pas encore reliés ici : proposés une fois (fenêtre sur un nouveau poste, bulle sinon).
+    /// </summary>
+    private void CheckRoaming(bool dialog)
+    {
+        Task.Run(() =>
+        {
+            List<Core.Settings.PcSettings> pcs;
+            try { pcs = RoamingSettings.ReadAll(_config, _log); }
+            catch (Exception ex) { _log("Réglages personnels : " + ex.Message); return; }
+            var missing = RoamingSettings.Missing(_config, pcs);
+            if (missing.Count == 0) return;
+            var key = RoamingSettings.OfferKey(missing);
+            if (key == _config.RoamingOffered) return;
+            _ui.Post(_ =>
+            {
+                if (_disposed || _recovering) return;
+                _config.RoamingOffered = key;
+                SaveConfig();
+                if (dialog) RecoverFolders(pcs);
+                else _icon.ShowBalloonTip(15000, T("Dossiers de vos autres postes", "Folders from your other PCs"),
+                    T($"{missing.Count} dossier(s) relié(s) sur vos autres postes ne le sont pas sur celui-ci : menu de l'icône, « Retrouver mes dossiers et réglages… ».",
+                      $"{missing.Count} folder(s) linked on your other PCs are not linked on this one: icon menu, \"Recover my folders and settings…\"."), ToolTipIcon.Info);
+            }, null);
+        });
+    }
+
+    /// <summary>« Retrouver mes dossiers et réglages… » : relie les dossiers choisis et reprend les préférences.</summary>
+    internal void RecoverFolders() => RecoverFolders(null);
+
+    private void RecoverFolders(List<Core.Settings.PcSettings>? pcs)
+    {
+        if (_recovering) return;
+        _recovering = true;
+        try
+        {
+            pcs ??= RoamingSettings.ReadAll(_config, _log);
+            using var dlg = new RoamingDialog(_config, pcs);
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            bool restart = dlg.Preferences is { } prefs && RoamingSettings.ApplyPreferences(_config, prefs.Preferences, _log);
+            foreach (var link in dlg.Links) AddLink(link, open: false);
+            SaveConfig();
+            if (dlg.Preferences is not null) { RefreshFolderIcons(); RefreshShareRedirect(); }
+            _log($"Retrouvés depuis les autres postes : {dlg.Links.Count} dossier(s){(dlg.Preferences is null ? "" : ", préférences")}{(dlg.Failed.Count > 0 ? $", {dlg.Failed.Count} échec(s)" : "")}.");
+            var text = T($"{dlg.Links.Count} dossier(s) relié(s) sur ce poste.", $"{dlg.Links.Count} folder(s) linked on this PC.")
+                + (dlg.Preferences is null ? "" : T(" Préférences reprises.", " Preferences applied."))
+                + (dlg.Failed.Count == 0 ? "" : T("\n\nNon reliés :\n", "\n\nNot linked:\n") + string.Join("\n", dlg.Failed))
+                + (restart ? T("\n\nAlgosafe redémarre pour changer de langue.", "\n\nAlgosafe restarts to change language.") : "");
+            MessageBox.Show(text, "Algosafe", MessageBoxButtons.OK, dlg.Failed.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (restart)
+            {
+                UpdateService.Restart();
+                Dispose();
+                Application.Exit();
+                return;
+            }
+            Refresh();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            _log("Retrouver mes dossiers : " + ex);
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { _recovering = false; }
     }
 
     private SearchForm? _search;
@@ -971,6 +1061,7 @@ internal sealed partial class TrayApp : IDisposable
         if (_fleetRole == FleetRole.Installer) menu.Items.Add(T("Gérer le parc…", "Manage the fleet…"), null, (_, _) => ManageFleet());
         else if (_fleetRole == FleetRole.CanCreate) menu.Items.Add(T("Devenir installateur du parc…", "Become the fleet installer…"), null, (_, _) => CreateFleet());
         menu.Items.Add(T("Réglages…", "Settings…"), null, (_, _) => ShowSettings());
+        menu.Items.Add(T("Retrouver mes dossiers et réglages…", "Recover my folders and settings…"), null, (_, _) => RecoverFolders());
         menu.Items.Add(T("Synchroniser maintenant", "Sync now"), null, (_, _) => Task.Run(() => _agents.ForEach(a => a.SyncNow())));
         var last = BackupService.LastSuccess;
         menu.Items.Add(_config.Backup is null ? T("Sauvegarder maintenant (aucun disque réglé)", "Back up now (no disk set)")
@@ -1721,6 +1812,7 @@ internal sealed partial class TrayApp : IDisposable
         _updates.Dispose();
         _releases.Dispose();
         _fleetTimer.Dispose();
+        _roamingTimer?.Dispose();
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
