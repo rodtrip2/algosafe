@@ -35,6 +35,20 @@ internal static class LicenceService
         return places;
     }
 
+    /// <summary>
+    /// Dossier partagé où déposer la licence de l'établissement pour que tous les postes la trouvent : celui des réglages
+    /// du parc, sinon celui de la liste des services, sinon le dossier parent du premier partage relié. Null : aucun.
+    /// </summary>
+    public static string? SharedFolder(AgentConfig c)
+    {
+        foreach (var file in new[] { c.Fleet, c.LastFleet, c.Services, c.LastServices })
+            if (!string.IsNullOrEmpty(file) && Path.GetDirectoryName(file) is { Length: > 0 } dir && Directory.Exists(dir)) return dir;
+        FleetDirectory? fleet = null;
+        try { fleet = FleetService.Load(c); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+        return FleetService.Parents(c, fleet).FirstOrDefault(Directory.Exists);
+    }
+
     public static (LicenceStatus Licence, SeatStatus Seats) Check(AgentConfig c, FleetDirectory? fleet, Action<string>? log = null)
     {
         LicenceStatus licence;
@@ -42,6 +56,7 @@ internal static class LicenceService
         try
         {
             licence = Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), Places(c, fleet));
+            Licences.KeepLocalCopy(licence); // licence de l'établissement trouvée sur le partage : reconnue aussi hors réseau
             if (licence.Valid)
                 seats = Seats.Check(licence.Terms, Presence.IdFor(FleetService.CurrentSid(c), Environment.MachineName),
                     FleetService.Parents(c, fleet), DateTimeOffset.UtcNow);

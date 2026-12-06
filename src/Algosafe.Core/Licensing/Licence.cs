@@ -89,6 +89,27 @@ public sealed record LicenceTerms(
         var end = Expires is { } e ? T($"jusqu'au {e:dd/MM/yyyy}", $"until {e:yyyy-MM-dd}") : T("sans date de fin", "no end date");
         return $"{Licensee} — {kind}, {seats}, {end}";
     }
+
+    /// <summary>Ce que la licence autorise, une ligne par point (fenêtre Réglages).</summary>
+    public IReadOnlyList<string> Details()
+    {
+        var lines = new List<string>
+        {
+            T("Titulaire : ", "Licensee: ") + Licensee,
+            T("Type : ", "Type: ") + (IsFree ? T("gratuite", "free") : T("payante", "paid")),
+            T("Postes et téléphones : ", "PCs and phones: ") + (Seats == 0 ? T("sans limite", "unlimited") : Seats.ToString()),
+            T("Autorise : ", "Allows: ") + string.Join(T(" ; ", "; "), new[]
+            {
+                Covers(Windows) ? T("Algosafe pour Windows (mention « Enregistré »)", "Algosafe for Windows (\"Registered\")") : null,
+                Covers(Android) ? T("application Android (écriture dans les dossiers)", "Android app (writing in folders)") : null,
+            }.Where(x => x is not null).DefaultIfEmpty(string.Join(", ", Apps))),
+            T("Validité : ", "Valid: ") + T($"émise le {Issued:dd/MM/yyyy}, ", $"issued on {Issued:yyyy-MM-dd}, ")
+                + (Expires is { } e ? T($"jusqu'au {e:dd/MM/yyyy}", $"until {e:yyyy-MM-dd}") : T("sans date de fin", "no end date")),
+        };
+        if (Note.Length > 0) lines.Add(T("Note : ", "Note: ") + Note);
+        if (Id.Length > 0) lines.Add(T("Numéro : ", "Number: ") + Id);
+        return lines;
+    }
 }
 
 /// <summary>
@@ -145,7 +166,8 @@ public sealed record LicenceFile(byte[] RawTerms, byte[] CredentialId, byte[] Au
 }
 
 /// <summary>Résultat de la vérification d'une licence pour une application, à une date.</summary>
-public sealed record LicenceStatus(string? Path, LicenceTerms? Terms, string? Problem)
+/// <param name="SignedBy">Nom de la clé de l'éditeur qui a signé (« YubiKey principale »…), quand la signature est bonne.</param>
+public sealed record LicenceStatus(string? Path, LicenceTerms? Terms, string? Problem, string? SignedBy = null)
 {
     /// <summary>Licence signée par l'éditeur, en cours de validité et couvrant l'application.</summary>
     public bool Valid => Terms is not null && Problem is null;
@@ -156,6 +178,20 @@ public sealed record LicenceStatus(string? Path, LicenceTerms? Terms, string? Pr
     public string Describe() => Valid
         ? T("Enregistré : ", "Registered: ") + Terms!.Describe()
         : T("Non enregistré", "Not registered") + (Problem is null ? "" : $" ({Problem})");
+
+    /// <summary>Détail complet : état, autorisations, clé qui a signé, fichier.</summary>
+    public IReadOnlyList<string> Details()
+    {
+        var lines = new List<string> { Valid ? T("Enregistré", "Registered") : Describe() };
+        if (Terms is not null)
+        {
+            if (!Valid) lines.Add(T("Conditions lues (non garanties) :", "Terms read (not guaranteed):"));
+            lines.AddRange(Terms.Details());
+        }
+        if (SignedBy is not null) lines.Add(T($"Signée par : {SignedBy} (clé de l'éditeur)", $"Signed by: {SignedBy} (publisher key)"));
+        if (Path is not null) lines.Add(T("Fichier : ", "File: ") + Path);
+        return lines;
+    }
 }
 
 /// <summary>
@@ -184,9 +220,10 @@ public static class Licences
         if (EditorSignature.AssertionProblem(keys, LicenceFile.Challenge(file.RawTerms), file.CredentialId, file.AuthenticatorData,
                 file.ClientDataJson, file.Signature, T("la signature ne porte pas sur cette licence", "the signature is not for this licence")) is { } problem)
             return new(path, terms, problem);
-        if (!terms.Covers(app)) return new(path, terms, T("licence pour une autre application", "licence for another application"));
-        if (terms.ExpiredOn(today)) return new(path, terms, T($"licence expirée le {terms.Expires:dd/MM/yyyy}", $"licence expired on {terms.Expires:yyyy-MM-dd}"));
-        return new(path, terms, null);
+        var signer = keys.Keys.FirstOrDefault(k => k.CredentialId.AsSpan().SequenceEqual(file.CredentialId))?.Name;
+        if (!terms.Covers(app)) return new(path, terms, T("licence pour une autre application", "licence for another application"), signer);
+        if (terms.ExpiredOn(today)) return new(path, terms, T($"licence expirée le {terms.Expires:dd/MM/yyyy}", $"licence expired on {terms.Expires:yyyy-MM-dd}"), signer);
+        return new(path, terms, null, signer);
     }
 
     /// <summary>
@@ -224,6 +261,49 @@ public static class Licences
         var target = System.IO.Path.Combine(LocalFolder, (status.Terms!.Id is { Length: > 0 } id ? Safe(id) : "licence") + LicenceFile.Extension);
         File.WriteAllBytes(target, bytes);
         return target;
+    }
+
+    /// <summary>
+    /// Dépose une licence valide dans un dossier partagé (racine du partage, dossier du parc ou de la liste des services) :
+    /// tous les postes qui suivent ce dossier la trouvent seuls (0.35.0). Nom <see cref="LicenceFile.SharedName"/>, ou
+    /// <c>licence-&lt;numéro&gt;</c> si une autre licence y est déjà. Renvoie le chemin écrit (ou déjà présent, à l'identique).
+    /// </summary>
+    public static string Publish(string sourcePath, string folder, EditorKeys? keys, string app, DateOnly today)
+    {
+        var bytes = Files.ShareLimits.ReadAllBytes(sourcePath, 64 * 1024);
+        var status = Check(keys, bytes, app, today, sourcePath);
+        if (!status.Valid) throw new InvalidDataException(T("Licence refusée : ", "Licence refused: ") + status.Problem);
+        var target = System.IO.Path.Combine(folder, LicenceFile.SharedName);
+        if (File.Exists(target))
+        {
+            if (File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
+            target = System.IO.Path.Combine(folder, "licence-" + (Safe(status.Terms!.Id) is { Length: > 0 } id ? id : Guid.NewGuid().ToString("N")) + LicenceFile.Extension);
+            if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
+        }
+        var tmp = target + ".tmp";
+        File.WriteAllBytes(tmp, bytes);
+        File.Move(tmp, target, overwrite: true);
+        return target;
+    }
+
+    /// <summary>
+    /// Garde sur ce poste une copie d'une licence valide trouvée sur le partage (0.35.0) : elle reste reconnue partage
+    /// injoignable (sinon un parc qui exige une licence passerait en lecture seule hors réseau). Rien si elle y est déjà.
+    /// </summary>
+    public static void KeepLocalCopy(LicenceStatus status)
+    {
+        if (!status.Valid || status.Path is null || status.Terms!.Id is not { Length: > 0 } id) return;
+        var local = System.IO.Path.GetFullPath(LocalFolder).TrimEnd('\\', '/');
+        if (string.Equals(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(status.Path))?.TrimEnd('\\', '/'), local, StringComparison.OrdinalIgnoreCase)) return;
+        var target = System.IO.Path.Combine(LocalFolder, Safe(id) + LicenceFile.Extension);
+        try
+        {
+            var bytes = Files.ShareLimits.ReadAllBytes(status.Path, 64 * 1024);
+            if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return;
+            Directory.CreateDirectory(LocalFolder);
+            File.WriteAllBytes(target, bytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static string Safe(string s) => new(s.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(64).ToArray());

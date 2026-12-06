@@ -282,6 +282,11 @@ place libre est admis et le reste (même au renouvellement de la licence) ; un n
 en lecture seule dans tous les dossiers. Une place se libère après 90 jours sans fiche. Le compte est approximatif (une
 personne sur deux postes compte deux fois). Vérification : `algosafe licence verifier <fichier>`.
 
+Propagation (0.35.0) : « Ajouter une licence… » propose de la déposer sur le partage (dossier des réglages du parc, sinon
+de la liste des services, sinon dossier parent du partage) : tous les postes qui suivent ce partage la trouvent seuls,
+et chacun en garde une copie locale pour la reconnaître aussi hors réseau. Réglages > Général > Licence détaille ses
+autorisations et la clé de l'éditeur qui l'a signée.
+
 Pour qu'on ne puisse pas lever le blocage en retirant le fichier de licence, l'installateur peut **exiger la licence**
 dans les réglages du parc (Gérer le parc > Général > « Licence exigée », ou `algosafe parc licence --titulaire <nom>`) :
 un poste du parc sans licence valide de ce titulaire passe en lecture seule. Ce réglage signé demande des agents 0.30.0

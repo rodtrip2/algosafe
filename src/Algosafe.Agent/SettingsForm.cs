@@ -132,7 +132,9 @@ internal sealed class SettingsForm : SectionForm
         Preview();
 
         // Recherche hors du fil de l'interface : un partage injoignable ne doit pas figer la fenêtre.
+        // Largeur fixe : le texte arrive après coup (recherche en tâche de fond) et ne doit pas rester à la largeur du texte d'attente.
         var licenceText = Theme.Label(T("Recherche de la licence…", "Looking for the licence…"), maxWidth: TextWidth);
+        licenceText.MinimumSize = new Size(TextWidth, 0);
         _ = Task.Run(() =>
         {
             FleetDirectory? fleet = null;
@@ -142,10 +144,15 @@ internal sealed class SettingsForm : SectionForm
         }).ContinueWith(t =>
         {
             var (licence, seats) = t.Result;
-            var text = licence.Describe() + (seats.Describe() is { Length: > 0 } s ? "\n" + s : "");
+            var text = string.Join("\n", licence.Details()) + (seats.Describe() is { Length: > 0 } s ? "\n" + s : "");
+            void Show()
+            {
+                licenceText.Text = text;
+                for (Control? c = licenceText.Parent; c is not null; c = c.Parent) c.PerformLayout();
+            }
             if (licenceText.IsDisposed) return;
-            if (licenceText.IsHandleCreated) licenceText.BeginInvoke(() => licenceText.Text = text);
-            else licenceText.HandleCreated += (_, _) => licenceText.Text = text;
+            if (licenceText.IsHandleCreated) licenceText.BeginInvoke(Show);
+            else licenceText.HandleCreated += (_, _) => Show();
         }, TaskScheduler.Default);
         var addLicence = Theme.Button(T("Ajouter une licence…", "Add a licence…"), () =>
         {
@@ -153,9 +160,28 @@ internal sealed class SettingsForm : SectionForm
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             try
             {
-                Licences.Install(dialog.FileName, EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today));
+                var today = DateOnly.FromDateTime(DateTime.Today);
+                Licences.Install(dialog.FileName, EditorKeys.Pinned, LicenceTerms.Windows, today);
+                var said = T("Licence ajoutée sur ce poste.", "Licence added on this PC.");
+                // Licence d'établissement : déposée sur le partage, tous les postes qui le suivent la trouvent seuls.
+                if (LicenceService.SharedFolder(_config) is { } shared && MessageBox.Show(this,
+                        T($"Rendre cette licence disponible pour tous les postes de l'établissement ?\n\nElle sera déposée dans {shared} : chaque poste qui suit ce partage la trouvera et la gardera, sans rien faire.",
+                          $"Make this licence available to every PC of the organisation?\n\nIt will be put in {shared}: every PC that follows this share will find and keep it, with nothing to do."),
+                        T("Licence de l'établissement", "Organisation licence"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    try
+                    {
+                        var put = Licences.Publish(dialog.FileName, shared, EditorKeys.Pinned, LicenceTerms.Windows, today);
+                        said = T($"Licence ajoutée et déposée pour tout l'établissement : {put}.", $"Licence added and shared with the whole organisation: {put}.");
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        said = T($"Licence ajoutée sur ce poste seulement : impossible d'écrire dans {shared} ({ex.Message}). Demandez à votre installateur de l'y déposer.",
+                                 $"Licence added on this PC only: cannot write to {shared} ({ex.Message}). Ask your installer to put it there.");
+                    }
+                }
                 Render();
-                SetStatus(T("Licence ajoutée.", "Licence added."));
+                SetStatus(said);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Fail(T("Licence", "Licence"), ex); }
         });
@@ -176,8 +202,8 @@ internal sealed class SettingsForm : SectionForm
                 licenceText,
                 addLicence,
                 requestLicence,
-                Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Pour tout un établissement, posez le fichier de licence à la racine du partage ou à côté de la liste des services. Si la licence prévoit un nombre de postes, un nouveau poste au-delà passe en lecture seule.",
-                       "Optional: Algosafe for Windows stays complete and free without a licence. For a whole organisation, put the licence file at the root of the share or next to the departments list. If the licence sets a number of seats, a new device beyond it becomes read-only."))),
+                Note(T("Facultatif : Algosafe pour Windows reste complet et gratuit sans licence. Une licence d'établissement ajoutée ici peut être déposée sur le partage : tous les postes la trouvent alors seuls. Si la licence prévoit un nombre de postes, un nouveau poste au-delà passe en lecture seule.",
+                       "Optional: Algosafe for Windows stays complete and free without a licence. An organisation licence added here can be put on the share: every PC then finds it with nothing to do. If the licence sets a number of seats, a new device beyond it becomes read-only."))),
             Theme.Card(T("Langue", "Language"), CardWidth, language),
             Theme.Card(T("Démarrage", "Start-up"), CardWidth, autoStart, desktop),
             Theme.Card(T("Icône près de l'horloge", "Icon next to the clock"), CardWidth,

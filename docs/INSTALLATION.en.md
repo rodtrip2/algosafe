@@ -284,6 +284,11 @@ licence…" or `algosafe licence installer <file>`. The number of seats counts: 
 device beyond the number becomes read-only in all folders. A seat is freed after 90 days without a record. The count is
 approximate (one person on two devices counts twice). Check: `algosafe licence verifier <file>`.
 
+Propagation (0.35.0): "Add a licence…" offers to put it on the share (fleet settings folder, otherwise the departments
+list folder, otherwise the share's parent folder): every PC that follows this share finds it with nothing to do, and
+each keeps a local copy so it is recognised offline too. Settings > General > Licence details what it allows and the
+publisher key that signed it.
+
 So that nobody can lift the block by removing the licence file, the installer can **require the licence** in the fleet
 settings (Manage the fleet > General > "Required licence", or `algosafe parc licence --titulaire <name>`): a PC of the
 fleet without a valid licence for that licensee becomes read-only. This signed setting needs agents 0.30.0 or later: an
