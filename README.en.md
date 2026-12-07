@@ -22,7 +22,7 @@ The agent and the tool follow the Windows display language (French or English). 
 `ALGOSAFE_LANGUE=fr` or `en`, or choose it in the agent's "Settings…". Command and option names stay in
 French in both languages.
 
-Overview and download: [rodtrip2.github.io/algosafe](https://rodtrip2.github.io/algosafe/en/).
+Overview and download: [algosafe.fr](https://algosafe.fr/en/).
 
 Step-by-step deployment (recovery keys, department list, installing the PCs):
 [docs/INSTALLATION.en.md](docs/INSTALLATION.en.md).
@@ -63,13 +63,13 @@ Details of each version are on the [releases page](https://github.com/rodtrip2/a
 
 | Item | Choice |
 | --- | --- |
-| Content | AES-256-GCM in 64 KB blocks, one key (FEK) per file, every block authenticated (no modification, no truncation) |
+| Content | AES-256-GCM in 64 KiB blocks, a fresh key (FEK) every time the file is saved, every block authenticated (no modification, no truncation) |
 | Name on the share | `<UUID>.sec`; the real name, size and date are encrypted in the header (name padded to 256 bytes) |
 | Folder key | one envelope per member: DPAPI-NG (`SID=…`, the domain's KDS root key) for a domain account — an OR descriptor is limited to 8 SIDs, hence this choice — or ephemeral ECDH P-256 + HKDF-SHA256 + AES-256-GCM for a person without a domain |
 | No-domain identity | ECDSA P-256 signing key + signed ECDH P-256 exchange key; identifier `K-` + fingerprint of the signing key; private keys on the PC (Windows account, TPM chip or security key); backup copy in the directory, encrypted with a 48-digit paper code (Argon2id) |
 | Key versions | removing a member creates a new version; each version encrypts the previous one (chain), only the latest carries the envelopes |
 | Roles | owner, co-administrator, editor, reader. A co-administrator cannot remove the owner; the owner can transfer ownership |
-| Integrity | every file version is signed by its author (ECDSA P-256); every change to the access list is signed by an administrator and chained to the previous one |
+| Integrity | every file version is signed by its author (ECDSA P-256, or ECDSA P-384 + ML-DSA-87 for an author with a post-quantum key, `.sec` format 2) and carries a signed version number, increased at every save: a PC refuses a version older than the latest it has received (old version put back on the share); every change to the access list is signed by an administrator and chained to the previous one |
 | Signing key | on the share, protected by DPAPI-NG for the user's account only (follows the user from one PC to another) |
 | Recovery | RSA-OAEP 3072 envelopes; private key encrypted with a 48-digit paper code (Argon2id) |
 | Post-quantum (0.31.0, fleet setting "Post-quantum protection", off by default) | hybrid keys following the ANSSI guide (March 2026): ECDH P-384 + ML-KEM-1024 exchange combined with HKDF-SHA384, ECDSA P-384 + ML-DSA-87 signature, SHA-384 fingerprints. Domain account: hybrid envelope around the DPAPI-NG envelope (it takes the account **and** its post-quantum key, kept on the PC, backed up by a paper code). New no-domain identities and recovery keys become hybrid; files by a hybrid author use `.sec` format 2. Migration: an administrator's agent renews the folder key as soon as a member has a post-quantum key, then re-encrypts existing files; a recovery key is upgraded without changing its code (`algosafe recuperation post-quantique`). Old files stay readable |
@@ -429,6 +429,10 @@ fleet no longer accepts versions.
 
 ## Known limits of the prototype
 
+- Replay of an old version: the signed version number is only checked by PCs that have already received a newer
+  version of the file (a PC that discovers the folder accepts what it finds). Files written before this protection
+  have no number: they get one at their next modification. Subfolders (name and location) have none.
+
 - A removed member (or a manager whose recovery key is replaced) keeps the key of the old versions.
   An administrator's agent therefore re-encrypts afterwards, little by little (256 MB per pass), everything encrypted with
   these old keys: files, subfolder names, previous versions and recycle bin (or
@@ -437,8 +441,10 @@ fleet no longer accepts versions.
   them, and between the removal and the end of re-encryption the old files stay readable. If they drop a file encrypted with an old key
   version, the agents refuse it (new content written with an outdated key by someone who is no longer
   allowed to write) and report it in the log.
-- The department list is pinned on first opening on each PC (fingerprint shown by
-  `services creer`, to be checked at deployment). Without a department list next to the folders, a change
+- The department list is pinned with its fingerprint (shown by `services creer`): at installation
+  (`--services … --empreinte …`, or the setup wizard), or, in the agent's windows, at the first folder added or created
+  next to it (the fingerprint is then asked for). The command-line tools and PCs installed earlier still pin it on
+  first opening; "Settings…" lets you check the fingerprint afterwards. Without a department list next to the folders, a change
   of recovery keys is accepted if it is signed by an administrator and cites a version of the list;
   it is checked as soon as the list is available.
 - A member's public key is read from the share's directory when they are added: the
@@ -447,7 +453,24 @@ fleet no longer accepts versions.
 - The recovery notice is a transparency measure: the official tool never decrypts without
   having left it (or queued it on the PC), but a modified tool could skip it, and an account
   allowed to write on the share could delete a notice before an administrator's agent
-  has seen it. For a backup copy (USB drive), the notice is left in the copy itself.
+  has seen it. For a backup copy (USB drive), the notice is left in the copy itself. A recovery done offline on
+  another copy of the folder (server copy, old backup) warns nobody: a copy of the folder is as sensitive as the
+  recovery key, and the managers' written procedure (reason noted before any recovery) remains the safeguard.
+- Domain administrators: DPAPI-NG relies on the domain's KDS root key. A domain administrator (or an attacker who has
+  taken over that account) can derive the envelopes of every domain account and open every shared folder, without a
+  recovery notice. Accepted risk: that account can already install software on the PCs or read the users' sessions.
+  To be limited by protecting the domain's administration accounts. People without a domain (ECDH envelope, key
+  protected by their local Windows account, the TPM or a security key) are not affected. With post-quantum
+  protection, an account's DPAPI-NG envelope is itself encrypted for its post-quantum key, kept on its PC: the KDS
+  root key is no longer enough.
+- Post-quantum: even when the fleet requires it, the following remain classical for now: no-domain identities and
+  signing keys created earlier (ECDSA and ECDH P-256), protection by TPM chip or security key (RSA 2048), recovery
+  notices (RSA-PSS) and the signatures of releases and licences (ES256). These algorithms remain compliant with the
+  ANSSI guide; their replacement is planned (see the [installation guide](docs/INSTALLATION.en.md)).
+- Metadata readable on the share: names and content are encrypted, but anyone who can read the share can see the
+  members' SIDs and roles, the folder's department, the labels of the recovery keys (often the managers' names), the
+  "opened by" marks (file identifier, SID and time, never the name), and the number, size and dates of files and
+  versions. The activity log itself is encrypted.
 - Signed location: each file and each subfolder carries, encrypted and signed with its name, the identifier of the
   subfolder that contains it. An item moved by hand on the share (outside Algosafe) is refused: it does not appear
   elsewhere and is not taken as a deletion (the PC's copy is kept). A move made by Algosafe

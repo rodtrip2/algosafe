@@ -21,7 +21,7 @@ Nextcloud…) ou un serveur WebDAV. Une application Android, dans un dépôt sé
 L'agent et l'outil suivent la langue d'affichage de Windows (français ou anglais). Pour en forcer une :
 `ALGOSAFE_LANGUE=fr` ou `en`, ou « Réglages… » dans l'agent. Les noms des commandes et options restent en français.
 
-Présentation et téléchargement : [rodtrip2.github.io/algosafe](https://rodtrip2.github.io/algosafe/).
+Présentation et téléchargement : [algosafe.fr](https://algosafe.fr/).
 
 Déploiement pas à pas (clés de récupération, liste des services, installation des postes) :
 [docs/INSTALLATION.md](docs/INSTALLATION.md).
@@ -62,13 +62,13 @@ Le détail de chaque version est sur la [page des versions](https://github.com/r
 
 | Élément | Choix |
 | --- | --- |
-| Contenu | AES-256-GCM par blocs de 64 Ko, une clé (FEK) par fichier, chaque bloc authentifié (ni modification, ni troncature) |
+| Contenu | AES-256-GCM par blocs de 64 Kio, une clé (FEK) neuve à chaque enregistrement du fichier, chaque bloc authentifié (ni modification, ni troncature) |
 | Nom sur le partage | `<UUID>.sec` ; le nom réel, la taille et la date sont chiffrés dans l'en-tête (nom complété à 256 octets) |
 | Clé de dossier | une enveloppe par membre : DPAPI-NG (`SID=…`, clé racine KDS du domaine) pour un compte du domaine — un descripteur OR est limité à 8 SID, d'où ce choix — ou ECDH P-256 éphémère + HKDF-SHA256 + AES-256-GCM pour une personne sans domaine |
 | Identité sans domaine | clé de signature ECDSA P-256 + clé d'échange ECDH P-256 signée ; identifiant `K-` + empreinte de la clé de signature ; clés privées sur le poste (compte Windows, puce TPM ou clé de sécurité) ; copie de secours dans l'annuaire, chiffrée par un code papier de 48 chiffres (Argon2id) |
 | Versions de clé | retirer un membre crée une nouvelle version ; chaque version chiffre la précédente (chaîne), seule la dernière porte les enveloppes |
 | Rôles | propriétaire, co-administrateur, rédacteur, lecteur. Un co-administrateur ne peut pas retirer le propriétaire ; le propriétaire peut transmettre la propriété |
-| Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256) et porte un numéro de version signé, augmenté à chaque enregistrement : un poste refuse une version plus ancienne que la dernière qu'il a reçue (ancienne version remise sur le partage) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
+| Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256, ou ECDSA P-384 + ML-DSA-87 pour un auteur à clé post-quantique, fichiers `.sec` 2) et porte un numéro de version signé, augmenté à chaque enregistrement : un poste refuse une version plus ancienne que la dernière qu'il a reçue (ancienne version remise sur le partage) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
 | Clé de signature | sur le partage, protégée par DPAPI-NG pour le seul compte de l'utilisateur (suit l'utilisateur d'un poste à l'autre) |
 | Récupération | enveloppes RSA-OAEP 3072 ; clé privée chiffrée par un code papier de 48 chiffres (Argon2id) |
 | Post-quantique (0.31.0, réglage du parc « Protection post-quantique », coupé par défaut) | clés hybrides selon le guide de l'ANSSI (mars 2026) : échange ECDH P-384 + ML-KEM-1024 combinés par HKDF-SHA384, signature ECDSA P-384 + ML-DSA-87, empreintes SHA-384. Compte du domaine : enveloppe hybride autour de l'enveloppe DPAPI-NG (il faut le compte **et** sa clé post-quantique, gardée sur le poste, copie de secours par code papier). Les nouvelles identités sans domaine et clés de récupération deviennent hybrides ; les fichiers d'un auteur hybride sont au format `.sec` 2. Migration : l'agent d'un administrateur renouvelle la clé du dossier dès qu'un membre a sa clé post-quantique, puis rechiffre les fichiers existants ; une clé de récupération passe en post-quantique sans changer de code (`algosafe recuperation post-quantique`). Les anciens fichiers restent lisibles |
@@ -472,7 +472,12 @@ rattaché n'accepte plus de version.
   dossiers partagés, sans avis de récupération. Risque accepté : ce compte peut déjà installer un logiciel sur les
   postes ou lire la session des utilisateurs. À limiter par la protection des comptes d'administration du domaine. Les
   personnes sans domaine (enveloppe ECDH, clé protégée par leur compte Windows local, le TPM ou une clé de sécurité)
-  ne sont pas concernées.
+  ne sont pas concernées. Avec la protection post-quantique, l'enveloppe DPAPI-NG d'un compte est elle-même chiffrée
+  pour sa clé post-quantique, gardée sur son poste : la clé racine KDS ne suffit plus.
+- Post-quantique : même quand le parc l'impose, restent classiques pour l'instant les identités sans domaine et clés de
+  signature déjà créées (ECDSA et ECDH P-256), les protections par puce TPM ou clé de sécurité (RSA 2048), les avis de
+  récupération (RSA-PSS) et les signatures des versions et des licences (ES256). Ces algorithmes restent conformes au
+  guide de l'ANSSI ; leur remplacement est prévu (voir le [guide d'installation](docs/INSTALLATION.md)).
 - Métadonnées en clair sur le partage : les noms et le contenu sont chiffrés, mais restent lisibles par qui lit le
   partage les SID et rôles des membres, le service du dossier, les libellés des clés de récupération (souvent le nom
   des cadres), les marques « ouvert par » (identifiant du fichier, SID et heure, jamais le nom), le nombre, la taille
