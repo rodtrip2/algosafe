@@ -62,9 +62,9 @@ qui ont Algosafe et accès au dossier.
 - Sans Algosafe (ou sans accès au dossier), l'ouverture affiche « emplacement indisponible ».
 - Si le partage est désigné par son adresse IP (`\\192.168…`), un nom à points ou un lecteur réseau relié à l'un des
   deux, Windows le classe « Internet » et demande confirmation à chaque ouverture (« L'ouverture de ces fichiers peut
-  endommager l'ordinateur »). Dès que le dossier du partage est transparent (par ce poste ou un autre), l'agent ajoute
-  ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré à la désinstallation), puis vérifie la
-  zone que Windows lui donne. Si elle reste « Internet » (zones imposées par l'organisation), une bulle le signale :
+  endommager l'ordinateur »). Pour tout dossier relié, transparent ou non, l'agent ajoute
+  ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré à la désinstallation), et invite à rouvrir la session
+  (l'Explorateur garde les zones en mémoire), puis vérifie la zone que Windows lui donne. Si elle reste « Internet » (zones imposées par l'organisation), une bulle le signale :
   utilisez alors le nom court du serveur, ou demandez au service informatique de l'ajouter aux sites intranet.
 - Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
 - Ces deux fichiers sont sur le partage : quelqu'un qui peut y écrire pourrait les modifier pour que le dossier mène

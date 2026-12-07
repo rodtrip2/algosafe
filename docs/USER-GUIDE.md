@@ -62,9 +62,10 @@ PC turning it on is enough for everyone who has Algosafe and access to the folde
   encrypted files do not change.
 - Without Algosafe (or without access to the folder), opening it shows "location is not available".
 - If the share is reached by IP address (`\\192.168…`), a dotted name or a network drive mapped to either, Windows treats
-  it as "Internet" and asks for confirmation on every opening ("These files might be harmful to your computer"). As soon
-  as the share folder is transparent (made so by this PC or another), the agent adds that one server to the account's
-  intranet sites (a per-user setting, removed on uninstall), then checks the zone Windows gives it. If it stays
+  it as "Internet" and asks for confirmation on every opening ("These files might be harmful to your computer"). For every
+  linked folder, transparent or not, the agent adds that one server to the account's
+  intranet sites (a per-user setting, removed on uninstall), asks you to sign out and back in
+  (Explorer keeps zones in memory), then checks the zone Windows gives it. If it stays
   "Internet" (zones enforced by the organisation), a notification says so: use the server's short name, or ask IT to
   add it to the intranet sites.
 - Unticking the option removes those two files from the folders linked to this PC.

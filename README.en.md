@@ -15,6 +15,9 @@ This repository contains:
   (name, size, date); their content is decrypted only when opened, then erased from the disk one hour
   after last use. Changes go back to the share encrypted.
 
+The "share" can be a network folder (server, NAS), cloud storage (kDrive, Google Drive, OneDrive, Nextcloud…) or a
+WebDAV server. An Android app, in a separate repository, is being tested.
+
 The agent and the tool follow the Windows display language (French or English). To force one, set
 `ALGOSAFE_LANGUE=fr` or `en`, or choose it in the agent's "Settings…". Command and option names stay in
 French in both languages.
@@ -26,6 +29,35 @@ Step-by-step deployment (recovery keys, department list, installing the PCs):
 
 Guide for users, folder administrators and managers (including the recovery procedure):
 [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+
+## What's new (0.18 to 0.35)
+
+- **Hybrid post-quantum encryption** (0.31): "Post-quantum protection" box in the fleet settings, off by default.
+  ECDH P-384 + ML-KEM-1024 key exchange, ECDSA P-384 + ML-DSA-87 signatures, following the ANSSI guide (March 2026).
+  A folder administrator's agent moves folders to post-quantum on its own; older files stay readable. See
+  [Principles](#principles) and the [installation guide](docs/INSTALLATION.en.md).
+- **Versions signed with the publisher's security key** (0.16, keys pinned since 0.33): each version is signed with a
+  YubiKey (WebAuthn). Two keys, main and backup, are pinned in the agent, which installs no update without that
+  signature. See [Signed updates](#signed-updates).
+- **Several accounts and several PCs** (0.32): "Recover my folders and settings…" links, on a new PC, the folders of the
+  other PCs and brings back the preferences; optional installation for all accounts of a PC; the same person signed in
+  on two PCs is warned when opening a file already open on the other one. See
+  [Several accounts and several PCs](#several-accounts-and-several-pcs).
+- **Licences** (0.29 to 0.35): Algosafe for Windows stays complete and free without a licence. A licence signed by the
+  publisher is requested from Settings > General > Licence, shows the details of what it allows and spreads to every PC
+  through the share. See [Licences](#licences).
+- **Android app** (being tested) and **cloud storage** (0.25 to 0.28): remote invitations by file and one-time code,
+  folders in cloud storage or over WebDAV, direct SMB access for the phone. See
+  [Invitations, cloud storage and Android](#invitations-cloud-storage-and-android).
+- **Off-domain mode** and the **installer role** with **fleet settings**: see
+  [Without an Active Directory domain](#without-an-active-directory-domain) and
+  [Installer and fleet settings](#installer-and-fleet-settings).
+- Also: removing encryption from a folder (0.18); share folder that shows only the files, with an "Encrypted by
+  Algosafe" notice (0.19); progress bars for long operations (0.19); department list and roles kept, settings reset and
+  "My keys…" window (0.20 to 0.22); organization name signed in the department list (0.23); organization limited to
+  its own domain accounts (0.24).
+
+Details of each version are on the [releases page](https://github.com/rodtrip2/algosafe/releases).
 
 ## Principles
 
@@ -60,7 +92,10 @@ Accounting\
 - `src/Algosafe.Core`: library (`.sec` format, key journal, DPAPI-NG, recovery).
 - `src/Algosafe.Cli`: the `algosafe` tool, to try everything on a real share.
 - `src/Algosafe.Agent`: the agent (Cloud Files API, tray icon, windows).
+- `src/Algosafe.Remote.Smb`: direct access to an SMB 2/3 share without Windows (for the Android app).
 - `tests/Algosafe.Tests`: automated tests (DPAPI-NG is simulated there).
+- `essais/`: Windows test scripts (full test, off-domain with two accounts, post-quantum).
+- `outils/page-signature/`: the publisher's web page to sign versions and licences with their security key.
 
 ## Build and test
 
@@ -276,6 +311,49 @@ and the user's account, **not** for the last-resort key (by design):
 only the user or their code can reopen the copy. The agent reminds the user to plug in the drive after 3 days
 without a backup.
 
+## Invitations, cloud storage and Android
+
+- **Remote invitation** (0.25): "Share…", "Invite by message" creates an `.algosafe-invitation` file to send by email
+  and a code (5 groups of 5 characters) to give another way (text message, phone call). The person opens the
+  invitation with the code and replies; a folder administrator's agent then adds them as an off-domain member. Valid
+  7 days, once. No invitations in the department folders of an organization that accepts only its own domain accounts.
+- **Cloud storage** (0.26): an Algosafe folder can sit in the folder synced by kDrive, Google Drive, OneDrive, iCloud
+  Drive, Proton Drive, Nextcloud or Dropbox ("Online storage…" button). The provider sees only encrypted files. Its
+  conflict copies become previous versions, and two simultaneous changes to the access list are merged automatically
+  (a removal is always redone).
+- **WebDAV without an app** (0.27): kDrive, Nextcloud, ownCloud, pCloud, NAS… with an app password, protected by the
+  Windows account. Algosafe keeps an encrypted copy on the PC and syncs it.
+- **Android app** (being tested, separate repository): off-domain identity of its own (key protected by the Android
+  keystore, paper code), WebDAV storage or SMB network share (`Algosafe.Remote.Smb`), opening invitations, reading and
+  writing folders (encrypted and signed on the phone). Reading is always possible; writing needs a licence that covers
+  Android or a yearly Google Play subscription.
+
+## Several accounts and several PCs
+
+- **Several Windows accounts on one PC**: each account installs Algosafe in its profile. Two accounts cannot choose the
+  same local folder (0.32). Optional, by an administrator: `algosafe-agent installer --tous-les-comptes` copies the
+  program to `%ProgramFiles%\Algosafe`; each account then gets Algosafe at its next sign-in, with the administrator's
+  options, and keeps its own settings and updates.
+- **One account on several PCs**: access to folders follows the account (domain: nothing to do; off-domain: paper
+  code once per PC). Each PC saves its linked folders and preferences in the directory (`<SID>.reglages`, encrypted for
+  the person only and signed with their key). On a new PC, "Recover my folders and settings…" offers them. "Open" marks
+  carry an anonymous PC tag: the same person with a file open on two PCs is warned.
+
+## Licences
+
+Algosafe for Windows is complete and free without a licence. A licence (`*.algosafe-licence` file) is signed by the
+publisher with their security key and checked offline: free or paid, number of PCs, end date, apps covered (Windows,
+Android).
+
+- **Request** (0.34): Settings > General > Licence > "Request a licence…", the site's "Licence" page or
+  `algosafe licence demander`. Algosafe prepares an email in the person's mail app: Algosafe sends nothing itself.
+- **Display** (0.35): Settings > General > Licence shows the holder, the details of what it allows and the publisher
+  key that signed it.
+- **Spreading** (0.35): "Add a licence…" offers to put it on the share; every PC that follows the share finds it on its
+  own and keeps a local copy for offline use.
+- **Number of PCs**: beyond the planned number, a new PC becomes read-only. The installer can also require the licence
+  in the fleet settings (0.30): a PC without a valid licence then becomes read-only.
+
 ## Signed updates
 
 Two sources, both signed before they reach the agents:
@@ -287,8 +365,8 @@ Two sources, both signed before they reach the agents:
   `algosafe\mises-a-jour`. Without fleet settings, each person approves for their own PC only.
 
 **Publisher signature with their security key (YubiKey).** The publisher's security keys (a main one and a backup)
-are pinned in the agent at compile time (`src/Algosafe.Agent/editeur-webauthn.json`). As soon as a key is listed
-there, a GitHub version is announced only if it carries `signature-editeur.json`, and the agents on the share install
+are pinned in the agent at compile time (`src/Algosafe.Agent/editeur-webauthn.json`), since version 0.33.0. A GitHub
+version is announced only if it carries `signature-editeur.json`, and the agents on the share install
 a version approved by an installer only if the CI manifest (`manifeste-ci.json`) and that signature are next to it. A
 stolen GitHub account or a compromised CI action is therefore no longer enough.
 
@@ -393,21 +471,25 @@ see [SECURITY.md](SECURITY.md).
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/).
+The executables do not carry an Authenticode signature yet: a code signing certificate is planned. Windows SmartScreen
+may therefore show a warning on first launch. Meanwhile:
 
 - The executables `algosafe.exe` and `algosafe-agent.exe` are built only by this repository's GitHub CI,
-  from the code published here. No binary built by hand is signed.
+  from the code published here. No binary built by hand is published.
+- Each version is signed by the publisher with their security key (SHA-256 hashes of the CI's `manifeste.json`); the
+  agents install an update only with that signature (see [Signed updates](#signed-updates)).
 - Committers and reviewers: [rodtrip2](https://github.com/rodtrip2). Every change
   goes through a pull request reviewed and merged by the owner.
-- Approvers: each signing request is approved by hand by [rodtrip2](https://github.com/rodtrip2).
+- Approvers: each version is signed by hand by [rodtrip2](https://github.com/rodtrip2).
 
 ## Privacy
 
 Algosafe sends no data to any outside service. It reads and writes only in the shared folder
 chosen by the organization, on the user's PC and on their backup drive. The one exception, read-only:
 once a day, the agent of an installer (or of each person, when there is no installer) checks GitHub's public
-releases page to announce new versions, without sending anything. Diagnostic reports
+releases page to announce new versions, without sending anything. A folder placed in cloud storage or on a WebDAV
+server sends only already encrypted files there, to the provider the person chose. A licence request is an email
+prepared in the person's mail app, which they send themselves. Diagnostic reports
 are created on the Desktop, without file names or contents, and are not sent to anyone
 automatically.
 

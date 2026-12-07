@@ -1566,17 +1566,18 @@ internal sealed class FolderAgent : IDisposable
     private bool _intranetChecked;
 
     /// <summary>
-    /// Dossier du partage transparent (par ce poste ou un autre) désigné par une adresse IP, un nom à points ou un lecteur
-    /// réseau : sans cela, Windows demanderait confirmation à chaque ouverture du raccourci de dossier. Une fois par
-    /// démarrage : le serveur est ajouté aux sites intranet du compte, et l'utilisateur est prévenu si Windows le laisse
-    /// en zone Internet.
+    /// Partage désigné par une adresse IP, un nom à points ou un lecteur réseau : Windows le classe en zone Internet et
+    /// demande confirmation à l'ouverture du dossier (raccourci de dossier du dossier transparent, mais aussi raccourcis
+    /// et fichiers ouverts depuis le partage). Une fois par démarrage, que le dossier soit transparent ou non : le
+    /// serveur est ajouté aux sites intranet du compte, et l'utilisateur est prévenu (rouvrir la session, ou zone
+    /// Internet imposée).
     /// </summary>
     private void CheckIntranetOnce()
     {
-        if (_intranetChecked || !ShareRedirect.IsApplied(_link.SharePath)) return;
+        if (_intranetChecked) return;
         _intranetChecked = true;
-        if (ShareRedirect.CheckIntranet(_link.SharePath, _log) is { } warning)
-            Notify?.Invoke(T("Avertissement de Windows à l'ouverture", "Windows warning when opening"), $"{Name} : {warning}");
+        if (ShareRedirect.CheckIntranet(_link.SharePath, _log) is { } message)
+            Notify?.Invoke(T("Ouverture du dossier sans avertissement de Windows", "Opening the folder without a Windows warning"), $"{Name} : {message}");
     }
 
     private bool _accessLost;
