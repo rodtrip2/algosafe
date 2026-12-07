@@ -28,19 +28,45 @@
   <section style="margin-top:24px">
     <h2>Principles</h2>
     <div class="table-wrap"><table>
-      <tr><th>Files</th><td>AES-256-GCM, one key per file, every version signed by its author; file and folder names encrypted.</td></tr>
-      <tr><th>Access</th><td>Access list signed by the folder owner; keys protected by DPAPI-NG (domain) or by an
-        Algosafe identity (no domain), with a TPM or security key as an option.</td></tr>
-      <tr><th>Removal</th><td>New folder key and re-encryption of the old files.</td></tr>
-      <tr><th>Recovery</th><td>Offline recovery keys (paper code or YubiKey); every use is reported.</td></tr>
-      <tr><th>Post-quantum</th><td>Optional (fleet settings): ECDH P-384 + ML-KEM-1024 key exchange, ECDSA P-384 + ML-DSA-87
-        signatures, following the ANSSI guide (March 2026). Existing folders migrate on their own.</td></tr>
+      <tr><th>Files</th><td>AES-256-GCM in 64 KiB blocks, with a fresh key every time the file is saved. The name, size and
+        date are encrypted in the file, and so are subfolder names: the share only shows identifiers.</td></tr>
+      <tr><th>Integrity</th><td>Every version is signed by its author: ECDSA P-256, or ECDSA P-384 + ML-DSA-87 with
+        post-quantum protection (<code>.sec</code> files version 2). A signed version number makes PCs refuse an old
+        version put back on the share, and the signed location a file moved by hand.</td></tr>
+      <tr><th>Access</th><td>Access list signed by a folder administrator, every change chained to the previous one. The
+        folder key is wrapped for each member: DPAPI-NG for a domain account, or ECDH for an Algosafe identity (no domain),
+        whose private key is protected by the Windows account, the TPM chip or a security key.</td></tr>
+      <tr><th>Removal</th><td>New version of the folder key, then gradual re-encryption of the old files by an
+        administrator's agent.</td></tr>
+      <tr><th>On the PC</th><td>A file is decrypted only when it is opened; the plaintext copy is erased one hour after it was
+        last used, except in a folder kept offline. In paranoid mode: two minutes after closing, and offline only an
+        encrypted copy is kept.</td></tr>
+      <tr><th>Recovery</th><td>Offline recovery keys (RSA-OAEP 3072, hybrid with post-quantum protection), opened with a
+        48-digit paper code (Argon2id), kept on paper or on a USB stick. Every use is reported to the folder's
+        administrators.</td></tr>
+      <tr><th>Post-quantum</th><td>Optional, off by default (fleet settings), following the ANSSI guide (March 2026): folder
+        keys wrapped with ECDH P-384 + ML-KEM-1024, ECDSA P-384 + ML-DSA-87 signatures, SHA-384 fingerprints. For a domain
+        account, the hybrid envelope wraps the DPAPI-NG envelope: it takes the account and its post-quantum key. Folders
+        migrate on their own (new key, then re-encryption); old files stay readable. The AES-256 content does not need
+        to change.</td></tr>
       <tr><th>Updates</th><td>Each version is signed by the publisher with their security key (YubiKey, two keys pinned in
-        the agent), then approved by your organization's installer. Hashes checked before installation.</td></tr>
+        the agent), then approved by your organization's installer (without an installer, by each person for their own
+        PC). SHA-256 hashes checked before installation.</td></tr>
       <tr><th>Licences</th><td>Signed with the publisher's security key and checked offline, with no server.</td></tr>
     </table></div>
     <p class="small muted" style="margin-top:12px">Format details in the <a href="https://github.com/rodtrip2/algosafe/blob/main/README.en.md#principles">README</a>.
       Vulnerabilities are reported privately: <a href="https://github.com/rodtrip2/algosafe/security/policy">security policy</a>.</p>
+
+    <h3 style="margin-top:20px">Known limits</h3>
+    <ul class="clean">
+      <li>Still readable on the share: the number, size and dates of files, the members' identifiers and roles, the
+        folder's department and the labels of the recovery keys.</li>
+      <li>A domain administrator can derive the DPAPI-NG envelopes of every domain account. With post-quantum protection,
+        they also need the post-quantum key kept on each person's PC.</li>
+      <li>Still classical for now, even with post-quantum protection: no-domain identities and signing keys created
+        earlier, protection by TPM chip or security key (RSA 2048), recovery notices, and the signatures of releases and
+        licences. These algorithms remain compliant with the ANSSI guide; their replacement is planned.</li>
+    </ul>
   </section>
 
   <section id="signature">

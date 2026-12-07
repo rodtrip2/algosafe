@@ -37,19 +37,46 @@
   <section style="margin-top:24px">
     <h2>Principes</h2>
     <div class="table-wrap"><table>
-      <tr><th>Fichiers</th><td>AES-256-GCM, une clé par fichier, chaque version signée par son auteur ; noms et dossiers chiffrés.</td></tr>
-      <tr><th>Accès</th><td>Liste d'accès signée par le propriétaire du dossier ; clés protégées par DPAPI-NG (domaine) ou par une
-        identité Algosafe (sans domaine), avec TPM ou clé de sécurité en option.</td></tr>
-      <tr><th>Retrait</th><td>Nouvelle clé de dossier et rechiffrement des anciens fichiers.</td></tr>
-      <tr><th>Récupération</th><td>Clés de récupération hors ligne (code papier ou YubiKey) ; chaque usage est signalé.</td></tr>
-      <tr><th>Post-quantique</th><td>En option (réglages du parc) : échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 +
-        ML-DSA-87, selon le guide de l'ANSSI (mars 2026). Les dossiers existants migrent d'eux-mêmes.</td></tr>
+      <tr><th>Fichiers</th><td>AES-256-GCM par blocs de 64 Kio, avec une clé neuve à chaque enregistrement. Le nom, la taille et
+        la date sont chiffrés dans le fichier, les noms des sous-dossiers aussi : le partage ne montre que des identifiants.</td></tr>
+      <tr><th>Intégrité</th><td>Chaque version est signée par son auteur : ECDSA P-256, ou ECDSA P-384 + ML-DSA-87 avec la
+        protection post-quantique (fichiers <code>.sec</code> version 2). Un numéro de version signé fait refuser une
+        ancienne version remise sur le partage, et l'emplacement signé un fichier déplacé à la main.</td></tr>
+      <tr><th>Accès</th><td>Liste d'accès signée par un administrateur du dossier, chaque modification chaînée à la précédente.
+        La clé du dossier est emballée pour chaque membre : DPAPI-NG pour un compte du domaine, ou ECDH pour une identité
+        Algosafe (sans domaine), dont la clé privée est protégée par le compte Windows, la puce TPM ou une clé de sécurité.</td></tr>
+      <tr><th>Retrait</th><td>Nouvelle version de la clé du dossier, puis rechiffrement progressif des anciens fichiers par
+        l'agent d'un administrateur.</td></tr>
+      <tr><th>Sur le poste</th><td>Un fichier n'est déchiffré qu'à son ouverture ; la copie en clair est effacée une heure après
+        la dernière utilisation, sauf pour un dossier gardé hors ligne. En mode parano : deux minutes après la fermeture,
+        et hors ligne seule une copie chiffrée est gardée.</td></tr>
+      <tr><th>Récupération</th><td>Clés de récupération hors ligne (RSA-OAEP 3072, hybrides avec la protection post-quantique),
+        ouvertes par un code papier de 48 chiffres (Argon2id), à garder sur papier ou sur une clé USB. Chaque usage est
+        signalé aux administrateurs du dossier.</td></tr>
+      <tr><th>Post-quantique</th><td>En option, coupée par défaut (réglages du parc), selon le guide de l'ANSSI (mars 2026) :
+        clés de dossier emballées en ECDH P-384 + ML-KEM-1024, signatures ECDSA P-384 + ML-DSA-87, empreintes SHA-384.
+        Pour un compte du domaine, l'enveloppe hybride entoure l'enveloppe DPAPI-NG : il faut le compte et sa clé
+        post-quantique. Les dossiers migrent d'eux-mêmes (nouvelle clé puis rechiffrement) ; les anciens fichiers restent
+        lisibles. Le contenu, en AES-256, n'a pas besoin de changer.</td></tr>
       <tr><th>Mises à jour</th><td>Chaque version est signée par l'éditeur avec sa clé de sécurité (YubiKey, deux clés épinglées
-        dans l'agent), puis validée par l'installateur de votre structure. Empreintes vérifiées avant installation.</td></tr>
+        dans l'agent), puis validée par l'installateur de votre structure (sans installateur, par chaque personne pour son
+        poste). Empreintes SHA-256 vérifiées avant installation.</td></tr>
       <tr><th>Licences</th><td>Signées par la clé de sécurité de l'éditeur et vérifiées hors ligne, sans serveur.</td></tr>
     </table></div>
     <p class="small muted" style="margin-top:12px">Détails du format dans le <a href="https://github.com/rodtrip2/algosafe#principes">README</a>.
       Une faille se signale en privé : <a href="https://github.com/rodtrip2/algosafe/security/policy">politique de sécurité</a>.</p>
+
+    <h3 style="margin-top:20px">Limites connues</h3>
+    <ul class="clean">
+      <li>Restent lisibles sur le partage : le nombre, la taille et les dates des fichiers, les identifiants et rôles des
+        membres, le service du dossier et les libellés des clés de récupération.</li>
+      <li>Un administrateur du domaine peut dériver les enveloppes DPAPI-NG de tous les comptes du domaine. Avec la
+        protection post-quantique, il lui faut en plus la clé post-quantique gardée sur le poste de chaque personne.</li>
+      <li>Restent classiques pour l'instant, même avec la protection post-quantique : les identités sans domaine et clés de
+        signature déjà créées, la protection par puce TPM ou clé de sécurité (RSA 2048), les avis de récupération et les
+        signatures des versions et des licences. Ces algorithmes restent conformes au guide de l'ANSSI ; leur remplacement
+        est prévu.</li>
+    </ul>
   </section>
 
   <section id="signature">
