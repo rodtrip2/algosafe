@@ -21,6 +21,7 @@ internal sealed class RestoreBackupDialog : SimpleDialog
     private readonly CheckBox _limit = new() { AutoSize = true, Text = T("État au plus tard le :", "State no later than:") };
     private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, Width = 140, Enabled = false };
     private readonly TextBox _code = new() { Width = 380, Font = new Font(FontFamily.GenericMonospace, 10f) };
+    private readonly CheckBox _securityKey = new() { AutoSize = true, Text = T("Ouvrir avec ma YubiKey au lieu du code personnel", "Open with my YubiKey instead of the personal code") };
     private readonly TextBox _dest = new() { Width = 420 };
 
     public RestoreBackupDialog(AgentConfig config, Func<IMemberKeyProtector?> protector)
@@ -51,6 +52,8 @@ internal sealed class RestoreBackupDialog : SimpleDialog
         AddFull(_folders);
         AddFull(Flow(_limit, _until));
         AddRow(T("Code personnel :", "Personal code:"), _code);
+        AddRow("", _securityKey);
+        _securityKey.CheckedChanged += (_, _) => _code.Enabled = !_securityKey.Checked;
         AddFull(new Label { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Theme.Muted,
             Text = T("Seulement pour un dossier personnel restauré depuis un autre compte Windows ; sinon, laissez vide.", "Only for a personal folder restored from another Windows account; otherwise, leave empty.") });
         AddFull(Caption(T("3. Où mettre les dossiers restaurés", "3. Where to put the restored folders")));
@@ -176,6 +179,7 @@ internal sealed class RestoreBackupDialog : SimpleDialog
         if (dest.Length == 0 || !Path.IsPathFullyQualified(dest)) throw new ArgumentException(T("Choisissez où mettre les dossiers restaurés.", "Choose where to put the restored folders."));
         Restored.Clear(); Failed.Clear();
         var code = _code.Text;
+        IPrfSecurityKey? securityKey = _securityKey.Checked ? new WindowsSecurityKey(Handle) : null;
         var until = Until;
         // Sur un fil à part, avec une barre de progression : la fenêtre restait figée pendant toute la restauration.
         WorkProgressForm.Run(this, T("Restauration depuis une sauvegarde", "Restoring from a backup"), null, f =>
@@ -193,7 +197,9 @@ internal sealed class RestoreBackupDialog : SimpleDialog
                 RecoveryKey? personal = null;
                 try
                 {
-                    if (snap.Personal && code.Trim().Length > 0)
+                    if (snap.Personal && securityKey is not null)
+                        personal = RecoveryKeys.OpenWithSecurityKey(RecoveryKeyFiles.ReadPrivate(BackupStore.PersonalPrivateCopy(disk, id)), securityKey);
+                    else if (snap.Personal && code.Trim().Length > 0)
                         personal = RecoveryKeys.Open(RecoveryKeyFiles.ReadPrivate(BackupStore.PersonalPrivateCopy(disk, id)), code);
                     int n = BackupStore.Restore(disk, snap, target, snap.Personal && personal is null ? _protector() : null, personal, f.Display);
                     Restored.Add(T($"{name} : {n} fichier(s), instantané du {snap.Taken.ToLocalTime():dd/MM/yyyy HH:mm}", $"{name}: {n} file(s), snapshot of {snap.Taken.ToLocalTime():yyyy-MM-dd HH:mm}"));

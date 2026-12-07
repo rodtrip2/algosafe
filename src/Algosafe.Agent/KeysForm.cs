@@ -46,6 +46,7 @@ internal sealed class KeysForm : SectionForm
             [
                 Theme.Button(T("Exporter la sélection…", "Export the selection…"), () => Export(all: false), primary: true),
                 Theme.Button(T("Tout exporter…", "Export all…"), () => Export(all: true)),
+                Theme.Button(T("YubiKey de récupération…", "Recovery YubiKey…"), SecurityKeys),
                 Theme.Button(T("Chercher dans un dossier…", "Search a folder…"), AddFolder),
                 Theme.Button(T("Importer ma clé de signature…", "Import my signing key…"), Import),
             ],
@@ -110,6 +111,19 @@ internal sealed class KeysForm : SectionForm
             Program.Log("[Clés] Export : " + ex);
             SetStatus(ex.Message, error: true);
         }
+    }
+
+    /// <summary>YubiKeys qui ouvrent la clé de récupération sélectionnée (ou une autre, ou le code d'un dossier personnel).</summary>
+    private void SecurityKeys()
+    {
+        var selected = _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as OwnedKey : null;
+        var path = selected is { Kind: OwnedKeyKind.Recovery }
+            ? selected.Files.FirstOrDefault(f => f.FileName.EndsWith(".prive.json", StringComparison.OrdinalIgnoreCase))?.Source
+            : null;
+        using var dlg = new RecoverySecurityKeysDialog(path);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Reload();
+        SetStatus(T("YubiKey ajoutée.", "YubiKey added."));
     }
 
     private void AddFolder()

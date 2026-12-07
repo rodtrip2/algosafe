@@ -113,7 +113,7 @@ public static class KeyInventory
             seen.Add(group.Key);
             var key = group.First().Key;
             var priv = privates.FirstOrDefault(p => p.Key.PublicKey.AsSpan().SequenceEqual(key.PublicKey));
-            keys.Add(RecoveryEntry(key.Label, key.PublicKey, group.Select(g => g.Role).ToList(), priv.Path,
+            keys.Add(RecoveryEntry(key.Label, key.PublicKey, group.Select(g => g.Role).ToList(), priv.Path, priv.Key?.SecurityKeys?.Count ?? 0,
                 priv.Path is null ? T("Fichier .prive.json introuvable : branchez la clé USB où vous l'avez rangé, ou « Chercher dans un dossier… ».",
                                       ".prive.json file not found: plug in the USB drive where you stored it, or \"Search a folder…\".") : null));
         }
@@ -121,12 +121,12 @@ public static class KeyInventory
         {
             var fp = Convert.ToHexString(new RecoveryPublicKey(key.Label, key.PublicKey).Fingerprint);
             if (!seen.Add(fp)) continue;
-            keys.Add(RecoveryEntry(key.Label, key.PublicKey, [T("aucun rôle dans la liste des services de ce poste", "no role in this PC's department list")], path, null));
+            keys.Add(RecoveryEntry(key.Label, key.PublicKey, [T("aucun rôle dans la liste des services de ce poste", "no role in this PC's department list")], path, key.SecurityKeys?.Count ?? 0, null));
         }
         return keys;
     }
 
-    private static OwnedKey RecoveryEntry(string label, byte[] publicKey, IReadOnlyList<string> uses, string? privatePath, string? missing)
+    private static OwnedKey RecoveryEntry(string label, byte[] publicKey, IReadOnlyList<string> uses, string? privatePath, int securityKeys, string? missing)
     {
         var name = SafeName(label);
         var pubJson = JsonSerializer.SerializeToUtf8Bytes(new RecoveryPublicKey(label, publicKey), Json.Options);
@@ -134,7 +134,8 @@ public static class KeyInventory
         if (privatePath is not null) files.Add(new KeyFile($"{name}.prive.json", privatePath, null));
         return new OwnedKey(OwnedKeyKind.Recovery, T($"Clé de récupération « {label} »", $"Recovery key \"{label}\""),
             Convert.ToHexString(Crypto.Primitives.Sha256(publicKey))[..16],
-            T("Partie privée chiffrée par votre code papier (48 chiffres)", "Private part encrypted with your paper code (48 digits)"), uses, files, missing);
+            T("Partie privée chiffrée par votre code papier (48 chiffres)", "Private part encrypted with your paper code (48 digits)")
+            + (securityKeys > 0 ? T($", et ouvrable par {securityKeys} YubiKey(s)", $", and openable by {securityKeys} YubiKey(s)") : ""), uses, files, missing);
     }
 
     private static string SafeName(string name)

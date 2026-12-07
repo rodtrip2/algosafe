@@ -29,8 +29,12 @@ Déploiement pas à pas (clés de récupération, liste des services, installati
 Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont la procédure de récupération) :
 [docs/GUIDE-UTILISATEUR.md](docs/GUIDE-UTILISATEUR.md).
 
-## Nouveautés récentes (0.18 à 0.35)
+## Nouveautés récentes (0.18 à 0.36)
 
+- **YubiKey de récupération** (0.36) : une clé de récupération (responsables, dernier recours) ou le code personnel d'un
+  dossier personnel s'ouvre aussi avec une YubiKey FIDO2 (code PIN et toucher), en plus du code papier qui reste le
+  secours. « Mes clés… » > « YubiKey de récupération… », ou `algosafe recuperation cle-de-securite`. Rien ne change dans
+  les dossiers.
 - **Chiffrement post-quantique hybride** (0.31) : case « Protection post-quantique » des réglages du parc, coupée par
   défaut. Échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 + ML-DSA-87, selon le guide de l'ANSSI (mars 2026).
   L'agent d'un administrateur fait passer les dossiers en post-quantique de lui-même ; les anciens fichiers restent
@@ -70,7 +74,7 @@ Le détail de chaque version est sur la [page des versions](https://github.com/r
 | Rôles | propriétaire, co-administrateur, rédacteur, lecteur. Un co-administrateur ne peut pas retirer le propriétaire ; le propriétaire peut transmettre la propriété |
 | Intégrité | chaque version de fichier est signée par son auteur (ECDSA P-256, ou ECDSA P-384 + ML-DSA-87 pour un auteur à clé post-quantique, fichiers `.sec` 2) et porte un numéro de version signé, augmenté à chaque enregistrement : un poste refuse une version plus ancienne que la dernière qu'il a reçue (ancienne version remise sur le partage) ; chaque modification de la liste d'accès est signée par un administrateur et chaînée à la précédente |
 | Clé de signature | sur le partage, protégée par DPAPI-NG pour le seul compte de l'utilisateur (suit l'utilisateur d'un poste à l'autre) |
-| Récupération | enveloppes RSA-OAEP 3072 ; clé privée chiffrée par un code papier de 48 chiffres (Argon2id) |
+| Récupération | enveloppes RSA-OAEP 3072 ; clé privée chiffrée par un code papier de 48 chiffres (Argon2id), et en option (0.36.0) aussi par une ou plusieurs YubiKeys FIDO2 (secret hmac-secret / PRF, code PIN + toucher, HKDF-SHA256 puis AES-256-GCM) ; le code papier reste valable |
 | Post-quantique (0.31.0, réglage du parc « Protection post-quantique », coupé par défaut) | clés hybrides selon le guide de l'ANSSI (mars 2026) : échange ECDH P-384 + ML-KEM-1024 combinés par HKDF-SHA384, signature ECDSA P-384 + ML-DSA-87, empreintes SHA-384. Compte du domaine : enveloppe hybride autour de l'enveloppe DPAPI-NG (il faut le compte **et** sa clé post-quantique, gardée sur le poste, copie de secours par code papier). Les nouvelles identités sans domaine et clés de récupération deviennent hybrides ; les fichiers d'un auteur hybride sont au format `.sec` 2. Migration : l'agent d'un administrateur renouvelle la clé du dossier dès qu'un membre a sa clé post-quantique, puis rechiffre les fichiers existants ; une clé de récupération passe en post-quantique sans changer de code (`algosafe recuperation post-quantique`). Les anciens fichiers restent lisibles |
 
 ## Structure d'un dossier sur le partage

@@ -42,7 +42,8 @@
         last used, except in a folder kept offline. In paranoid mode: two minutes after closing, and offline only an
         encrypted copy is kept.</td></tr>
       <tr><th>Recovery</th><td>Offline recovery keys (RSA-OAEP 3072, hybrid with post-quantum protection), opened with a
-        48-digit paper code (Argon2id), kept on paper or on a USB stick. Every use is reported to the folder's
+        48-digit paper code (Argon2id), kept on paper or on a USB stick, and optionally by a YubiKey (FIDO2 hmac-secret,
+        PIN and touch; the paper code stays the fallback). Every use is reported to the folder's
         administrators.</td></tr>
       <tr><th>Post-quantum</th><td>Optional, off by default (fleet settings), following the ANSSI guide (March 2026): folder
         keys wrapped with ECDH P-384 + ML-KEM-1024, ECDSA P-384 + ML-DSA-87 signatures, SHA-384 fingerprints. For a domain

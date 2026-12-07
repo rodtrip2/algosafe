@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Algosafe.Core.Crypto;
 using Konscious.Security.Cryptography;
 using static Algosafe.Core.Text.Lang;
@@ -68,7 +69,33 @@ public sealed record Argon2Parameters(int MemoryKiB, int Iterations, int Paralle
 /// Ce fichier peut être stocké sur le partage : sans le code, il est inutilisable.
 /// </summary>
 public sealed record RecoveryPrivateFile(string Label, byte[] PublicKey, byte[] Salt,
-    Argon2Parameters Argon2, byte[] EncryptedPrivateKey);
+    Argon2Parameters Argon2, byte[] EncryptedPrivateKey,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<RecoverySecurityKey>? SecurityKeys = null);
+
+/// <summary>
+/// Clé de sécurité FIDO2 (YubiKey…) qui ouvre une clé de récupération sans son code papier (0.36.0). La même clé privée est
+/// chiffrée une deuxième fois (AES-256-GCM) par une clé tirée du secret PRF / hmac-secret de la clé de sécurité, qui ne
+/// sort jamais d'elle et demande son code PIN et un toucher. Le code papier reste valable : il est le secours ultime.
+/// Champ facultatif : un agent plus ancien l'ignore et ouvre toujours la clé avec le code.
+/// </summary>
+/// <param name="Label">Nom donné par le détenteur (« YubiKey principale »…).</param>
+/// <param name="RpId">Identifiant FIDO2 sous lequel l'identifiant de clé a été créé.</param>
+/// <param name="CredentialId">Identifiant de clé FIDO2 (non résidente : rien n'est stocké sur la clé de sécurité).</param>
+/// <param name="EncryptedPrivateKey">Clé privée de récupération scellée par la clé tirée du secret PRF.</param>
+public sealed record RecoverySecurityKey(string Label, string RpId, byte[] CredentialId, byte[] EncryptedPrivateKey);
+
+/// <summary>Clé de sécurité FIDO2 qui sait calculer le secret PRF (hmac-secret) d'un identifiant de clé.</summary>
+public interface IPrfSecurityKey
+{
+    /// <summary>Crée un identifiant de clé (PIN + toucher) avec PRF activé ; renvoie son identifiant.</summary>
+    byte[] Register(string rpId, string label);
+
+    /// <summary>
+    /// Demande une clé de sécurité qui connaît l'un des <paramref name="credentialIds"/> (PIN + toucher) et renvoie l'identifiant
+    /// utilisé et le secret PRF (32 octets) calculé pour <paramref name="salt"/>.
+    /// </summary>
+    (byte[] CredentialId, byte[] Output) Evaluate(string rpId, IReadOnlyList<byte[]> credentialIds, byte[] salt);
+}
 
 /// <summary>
 /// Clés de récupération RSA-OAEP 3072 (compatibles YubiKey PIV pour la suite).
@@ -133,12 +160,23 @@ public static class RecoveryKeys
     /// <summary>Ouvre la clé privée avec le code papier (espaces et tirets ignorés).</summary>
     public static RecoveryKey Open(RecoveryPrivateFile file, string code)
     {
+        var plain = DecryptWithCode(file, code);
+        try { return FromPlain(file, plain); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    private static byte[] DecryptWithCode(RecoveryPrivateFile file, string code)
+    {
         var digits = NormalizeCode(code);
         var kek = DeriveKey(digits, file.Salt, file.Argon2);
-        byte[] plain;
-        try { plain = Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Label, file.PublicKey)); }
+        try { return Primitives.Open(kek, file.EncryptedPrivateKey, Aad(file.Label, file.PublicKey)); }
         catch (CryptographicException) { throw new UnauthorizedAccessException(T("Code de récupération incorrect.", "Incorrect recovery code.")); }
         finally { CryptographicOperations.ZeroMemory(kek); }
+    }
+
+    /// <summary>Clé ouverte à partir de la clé privée en clair (PKCS#8 RSA, ou « ALGr » pour une clé hybride) ; vérifie la clé publique.</summary>
+    private static RecoveryKey FromPlain(RecoveryPrivateFile file, byte[] plain)
+    {
         byte[] pkcs8 = plain;
         byte[]? kemPrivate = null;
         try
@@ -158,16 +196,100 @@ public static class RecoveryKeys
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(plain);
-            CryptographicOperations.ZeroMemory(pkcs8);
+            if (!ReferenceEquals(pkcs8, plain)) CryptographicOperations.ZeroMemory(pkcs8);
             if (kemPrivate is not null) CryptographicOperations.ZeroMemory(kemPrivate);
         }
     }
+
+    /// <summary>Identifiant FIDO2 des clés de sécurité de récupération (domaine de l'éditeur ; aucune page web n'est appelée).</summary>
+    public const string SecurityKeyRpId = "algosafe.fr";
+
+    /// <summary>Vrai si au moins une clé de sécurité peut ouvrir cette clé de récupération.</summary>
+    public static bool HasSecurityKeys(RecoveryPrivateFile file) => file.SecurityKeys is { Count: > 0 };
+
+    /// <summary>
+    /// Ajoute une clé de sécurité FIDO2 qui ouvrira la clé de récupération sans le code papier. Le code est demandé une fois
+    /// (il prouve qu'on détient la clé) ; il reste valable ensuite. Renvoie le fichier à réécrire.
+    /// </summary>
+    public static RecoveryPrivateFile AddSecurityKey(RecoveryPrivateFile file, string code, IPrfSecurityKey device, string label)
+    {
+        label = label.Trim();
+        if (label.Length == 0) throw new ArgumentException(T("Donnez un nom à la clé de sécurité (par exemple « YubiKey principale »).", "Name the security key (for example \"Main YubiKey\")."));
+        var existing = file.SecurityKeys ?? [];
+        if (existing.Any(k => string.Equals(k.Label, label, StringComparison.CurrentCultureIgnoreCase)))
+            throw new ArgumentException(T($"Une clé de sécurité « {label} » est déjà enregistrée pour cette clé de récupération.", $"A security key \"{label}\" is already registered for this recovery key."));
+        var plain = DecryptWithCode(file, code);
+        try
+        {
+            using (FromPlain(file, plain)) { } // vérifie que la clé privée correspond bien à la clé publique
+            var credentialId = device.Register(SecurityKeyRpId, label);
+            var (usedId, output) = device.Evaluate(SecurityKeyRpId, [credentialId], SecurityKeySalt(file));
+            try
+            {
+                if (!usedId.AsSpan().SequenceEqual(credentialId)) throw new CryptographicException(T("La clé de sécurité a répondu avec un autre identifiant.", "The security key answered with another credential."));
+                var key = SecurityKeyKek(output, credentialId);
+                try
+                {
+                    var sealedKey = Primitives.Seal(key, plain, SecurityKeyAad(file, credentialId));
+                    return file with { SecurityKeys = [.. existing, new RecoverySecurityKey(label, SecurityKeyRpId, credentialId, sealedKey)] };
+                }
+                finally { CryptographicOperations.ZeroMemory(key); }
+            }
+            finally { CryptographicOperations.ZeroMemory(output); }
+        }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    /// <summary>Retire une clé de sécurité (perdue, rendue…). Rien à demander : sans elle, on ouvre toujours avec le code.</summary>
+    public static RecoveryPrivateFile RemoveSecurityKey(RecoveryPrivateFile file, string label)
+    {
+        var existing = file.SecurityKeys ?? [];
+        var kept = existing.Where(k => !string.Equals(k.Label, label.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+        if (kept.Count == existing.Count) throw new ArgumentException(T($"Aucune clé de sécurité « {label} » pour cette clé de récupération.", $"No security key \"{label}\" for this recovery key."));
+        return file with { SecurityKeys = kept.Count == 0 ? null : kept };
+    }
+
+    /// <summary>Ouvre la clé privée avec l'une de ses clés de sécurité FIDO2 (PIN + toucher), sans le code papier.</summary>
+    public static RecoveryKey OpenWithSecurityKey(RecoveryPrivateFile file, IPrfSecurityKey device)
+    {
+        if (!HasSecurityKeys(file)) throw new InvalidOperationException(T("Aucune clé de sécurité n'est enregistrée pour cette clé de récupération : utilisez le code papier.", "No security key is registered for this recovery key: use the paper code."));
+        var locks = file.SecurityKeys!;
+        var rpId = locks[0].RpId;
+        var (usedId, output) = device.Evaluate(rpId, locks.Where(l => l.RpId == rpId).Select(l => l.CredentialId).ToList(), SecurityKeySalt(file));
+        byte[]? key = null, plain = null;
+        try
+        {
+            var found = locks.FirstOrDefault(l => l.RpId == rpId && l.CredentialId.AsSpan().SequenceEqual(usedId))
+                ?? throw new UnauthorizedAccessException(T("Cette clé de sécurité n'est pas enregistrée pour cette clé de récupération.", "This security key is not registered for this recovery key."));
+            key = SecurityKeyKek(output, found.CredentialId);
+            try { plain = Primitives.Open(key, found.EncryptedPrivateKey, SecurityKeyAad(file, found.CredentialId)); }
+            catch (CryptographicException) { throw new UnauthorizedAccessException(T($"La clé de sécurité « {found.Label} » n'ouvre pas cette clé de récupération.", $"The security key \"{found.Label}\" does not open this recovery key.")); }
+            return FromPlain(file, plain);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(output);
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            if (plain is not null) CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    // Sel PRF commun à toutes les clés de sécurité d'une clé de récupération : une seule demande suffit, quelle que soit la
+    // clé branchée. Il n'a pas à être secret (le secret est dans la clé de sécurité) ; il lie la sortie à cette clé publique.
+    private static byte[] SecurityKeySalt(RecoveryPrivateFile file) =>
+        Primitives.Sha256(Primitives.Concat("ALGS-recuperation-fido2-sel-v1\0"u8.ToArray(), file.PublicKey));
+
+    private static byte[] SecurityKeyKek(byte[] prfOutput, byte[] credentialId) =>
+        HKDF.DeriveKey(HashAlgorithmName.SHA256, prfOutput, Primitives.KeySize, info: Primitives.Concat("ALGS-recuperation-fido2-v1"u8.ToArray(), credentialId));
+
+    private static byte[] SecurityKeyAad(RecoveryPrivateFile file, byte[] credentialId) =>
+        Primitives.Concat("ALGS-recuperation-fido2-v1"u8.ToArray(), Encoding.UTF8.GetBytes(file.Label), file.PublicKey, credentialId);
 
     /// <summary>
     /// Passe une clé de récupération existante en post-quantique en gardant son code papier et sa clé RSA : elle ouvre
     /// toujours les anciennes enveloppes, et la nouvelle clé publique (« ALGR ») sert aux enveloppes suivantes. La
     /// liste des services doit ensuite noter la nouvelle clé publique (empreinte nouvelle, à vérifier de nouveau).
+    /// Les clés de sécurité FIDO2 ne suivent pas (elles scellaient l'ancienne clé privée) : à enregistrer de nouveau.
     /// </summary>
     public static (RecoveryPublicKey Public, RecoveryPrivateFile Private) Upgrade(RecoveryPrivateFile file, string code)
     {

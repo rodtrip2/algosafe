@@ -201,6 +201,27 @@ code…". The old code no longer opens files written afterwards; keep it anyway 
 To reopen the folder after losing your account: dashboard, "Recover files with a code…", choose the folder and
 "This folder's personal code".
 
+You can also open this code with a YubiKey (see "Recovery YubiKey" below).
+
+### Recovery YubiKey (optional)
+
+A recovery key (department manager, departments manager, last resort) or a personal folder's personal code can also be
+opened with a **YubiKey** (or any FIDO2 security key supporting hmac-secret), without typing the 48 digits: plug it in,
+enter its PIN and touch it. The paper code **stays valid**: it is the fallback if the YubiKeys are lost. Preferably
+register two YubiKeys (main and spare).
+
+To add one: "My keys…", select the recovery key, "Recovery YubiKey…" (or choose "The personal code of one of my
+personal folders"), name it, enter the paper code one last time, then follow the Windows prompts (PIN, touch, twice).
+To use it: tick "Use my YubiKey instead of the paper code" in "Recover files…" or in "Restore from a backup…".
+
+Command line: `algosafe recuperation cle-de-securite essai` checks that Windows and the YubiKey can do it;
+`algosafe recuperation cle-de-securite ajouter --prive <file.prive.json> --nom "Main YubiKey"` registers it;
+`algosafe dechiffrer … --recuperation <file> --cle-de-securite` uses it.
+
+Nothing changes for the folders: only the key's private part (the `.prive.json`) receives the YubiKey. Copy that file
+wherever you kept a copy. Windows 11 (or an up-to-date Windows 10) is needed; the YubiKey needs a FIDO2 PIN (YubiKey
+Manager, or Windows Settings > Accounts > Sign-in options > Security key).
+
 ### On a PC outside a domain: your identity and its paper code
 
 If your PC is not in a company domain, the agent asks you on first launch to **create your
@@ -401,7 +422,7 @@ Procedure:
 1. Write down who is asking for access, for which folder, and why.
 2. Bring your key (USB key, YubiKey or `.prive.json` file) and your paper code.
 3. On your PC: "Departments and managers…", "Recover files…" (or "Recover files with a code…" on the dashboard).
-   Choose the share folder and your `.prive.json` file, enter your paper code and the reason, then tick only the files
+   Choose the share folder and your `.prive.json` file, enter your paper code (or tick "Use my YubiKey") and the reason, then tick only the files
    needed. A notice is sent **before** each file is decrypted. (Command line: `algosafe dechiffrer … --recuperation <your key> --motif "reason"`.)
 4. Hand the file to the authorized person, then delete the decrypted copy.
 5. If the folder must go on being used, ask an administrator to add the new person rather than
