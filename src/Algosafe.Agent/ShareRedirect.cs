@@ -261,8 +261,8 @@ internal static partial class ShareRedirect
 
     /// <summary>
     /// Ajoute le serveur aux sites intranet si besoin, puis vérifie la zone que Windows lui donne vraiment. Renvoie un
-    /// avertissement pour l'utilisateur si le serveur reste en zone Internet ou sites sensibles (zones imposées par
-    /// l'organisation, par exemple), sinon null.
+    /// message pour l'utilisateur : serveur tout juste ajouté (rouvrir la session), ou resté en zone Internet ou sites
+    /// sensibles (zones imposées par l'organisation, par exemple) ; null si rien à dire.
     /// </summary>
     public static string? CheckIntranet(string sharePath, Action<string> log)
     {
@@ -273,9 +273,14 @@ internal static partial class ShareRedirect
             if (EnsureIntranet(sharePath) is { } added)
             {
                 log($"Serveur {added} ajouté aux sites intranet de ce compte (ouverture sans avertissement de Windows).");
-                // Le gestionnaire de zones garde en mémoire, dans ce programme, les zones lues au premier appel : la
-                // zone réelle se vérifie au démarrage suivant. Une stratégie qui ignore les sites du compte se voit tout de suite.
-                return ZonesImposed() ? Warning(host, 3) : null;
+                // Le gestionnaire de zones garde en mémoire, dans chaque programme (l'Explorateur compris), les zones lues
+                // au premier appel : la zone réelle se vérifie au démarrage suivant, et l'utilisateur est invité à rouvrir
+                // sa session. Une stratégie qui ignore les sites du compte se voit tout de suite.
+                return ZonesImposed() ? Warning(host, 3) : Algosafe.Core.Text.Lang.T(
+                    $"Le serveur {host} a été ajouté aux sites intranet de votre compte, pour que Windows ne demande plus confirmation à l'ouverture du dossier. "
+                    + "Fermez votre session Windows puis rouvrez-la pour que l'Explorateur en tienne compte.",
+                    $"The server {host} was added to your account's intranet sites, so that Windows stops asking for confirmation when the folder is opened. "
+                    + "Sign out of Windows and back in for Explorer to take it into account.");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)

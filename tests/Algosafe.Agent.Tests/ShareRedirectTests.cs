@@ -150,7 +150,7 @@ public class ShareRedirectTests
         {
             Assert.Equal(3, ShareRedirect.ZoneOf(share)); // adresse IP : zone Internet par défaut
             var log = new List<string>();
-            Assert.Null(ShareRedirect.CheckIntranet(share, log.Add));
+            Assert.Contains("192.0.2.77", ShareRedirect.CheckIntranet(share, log.Add)); // ajouté : rouvrir la session
             Assert.Contains(log, l => l.Contains("192.0.2.77"));
             Assert.Null(ShareRedirect.EnsureIntranet(share)); // déjà fait
             Assert.Equal(1, ZoneInNewProcess(share)); // un programme lancé ensuite (l'Explorateur rouvert) voit l'intranet
