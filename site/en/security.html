@@ -33,8 +33,11 @@
         Algosafe identity (no domain), with a TPM or security key as an option.</td></tr>
       <tr><th>Removal</th><td>New folder key and re-encryption of the old files.</td></tr>
       <tr><th>Recovery</th><td>Offline recovery keys (paper code or YubiKey); every use is reported.</td></tr>
-      <tr><th>Updates</th><td>Installed only if they are signed by your organization's installer, after
-        checking the published fingerprints.</td></tr>
+      <tr><th>Post-quantum</th><td>Optional (fleet settings): ECDH P-384 + ML-KEM-1024 key exchange, ECDSA P-384 + ML-DSA-87
+        signatures, following the ANSSI guide (March 2026). Existing folders migrate on their own.</td></tr>
+      <tr><th>Updates</th><td>Each version is signed by the publisher with their security key (YubiKey, two keys pinned in
+        the agent), then approved by your organization's installer. Hashes checked before installation.</td></tr>
+      <tr><th>Licences</th><td>Signed with the publisher's security key and checked offline, with no server.</td></tr>
     </table></div>
     <p class="small muted" style="margin-top:12px">Format details in the <a href="https://github.com/rodtrip2/algosafe/blob/main/README.en.md#principles">README</a>.
       Vulnerabilities are reported privately: <a href="https://github.com/rodtrip2/algosafe/security/policy">security policy</a>.</p>
@@ -42,13 +45,15 @@
 
   <section id="signature">
     <h2>Code signing policy</h2>
-    <p>Free code signing provided by <a href="https://about.signpath.io/">SignPath.io</a>, certificate by
-      <a href="https://signpath.org/">SignPath Foundation</a>.</p>
+    <p>The executables do not carry an Authenticode signature yet: a code signing certificate is planned. Meanwhile,
+      Windows SmartScreen may show a warning on first launch.</p>
     <ul class="clean">
       <li>The executables are built only by the repository's GitHub CI, from the published code.</li>
+      <li>Each version is signed by the publisher with their security key; the agent installs no update without that
+        signature.</li>
       <li>Committers and reviewers: <a href="https://github.com/rodtrip2">rodtrip2</a>.
         Every change goes through a pull request reviewed and merged by the owner.</li>
-      <li>Approvers (approval of each signing): <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
+      <li>Approvers (signing of each version): <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
     </ul>
   </section>
 
@@ -57,7 +62,9 @@
     <p>Algosafe sends no data to any outside service. It reads and writes only in the chosen shared folder, on the
       PC and on the user's backup drive. The one exception, read-only: once a day, the agent of an
       installer (or of each person, when there is no installer) checks GitHub's public releases page to announce
-      new versions, without sending anything about the PC or the person.</p>
+      new versions, without sending anything about the PC or the person. A folder placed in cloud storage sends only
+      already encrypted files there, to the provider you chose. A licence request is an email prepared in your mail app,
+      which you send yourself.</p>
     <p class="small muted">This program will not transfer any information to other networked systems unless specifically
       requested by the user or the person installing or operating it.</p>
   </section>

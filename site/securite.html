@@ -42,8 +42,11 @@
         identité Algosafe (sans domaine), avec TPM ou clé de sécurité en option.</td></tr>
       <tr><th>Retrait</th><td>Nouvelle clé de dossier et rechiffrement des anciens fichiers.</td></tr>
       <tr><th>Récupération</th><td>Clés de récupération hors ligne (code papier ou YubiKey) ; chaque usage est signalé.</td></tr>
-      <tr><th>Mises à jour</th><td>Installées seulement si elles sont signées par l'installateur de votre structure, après
-        vérification des empreintes publiées.</td></tr>
+      <tr><th>Post-quantique</th><td>En option (réglages du parc) : échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 +
+        ML-DSA-87, selon le guide de l'ANSSI (mars 2026). Les dossiers existants migrent d'eux-mêmes.</td></tr>
+      <tr><th>Mises à jour</th><td>Chaque version est signée par l'éditeur avec sa clé de sécurité (YubiKey, deux clés épinglées
+        dans l'agent), puis validée par l'installateur de votre structure. Empreintes vérifiées avant installation.</td></tr>
+      <tr><th>Licences</th><td>Signées par la clé de sécurité de l'éditeur et vérifiées hors ligne, sans serveur.</td></tr>
     </table></div>
     <p class="small muted" style="margin-top:12px">Détails du format dans le <a href="https://github.com/rodtrip2/algosafe#principes">README</a>.
       Une faille se signale en privé : <a href="https://github.com/rodtrip2/algosafe/security/policy">politique de sécurité</a>.</p>
@@ -51,13 +54,15 @@
 
   <section id="signature">
     <h2>Code signing policy (politique de signature du code)</h2>
-    <p>Free code signing provided by <a href="https://about.signpath.io/">SignPath.io</a>, certificate by
-      <a href="https://signpath.org/">SignPath Foundation</a>.</p>
+    <p>Les exécutables ne portent pas encore de signature Authenticode : un certificat de signature de code est prévu. En
+      attendant, Windows SmartScreen peut afficher un avertissement au premier lancement.</p>
     <ul class="clean">
       <li>Les exécutables sont construits uniquement par la CI GitHub du dépôt, à partir du code publié.</li>
+      <li>Chaque version est signée par l'éditeur avec sa clé de sécurité ; l'agent n'installe aucune mise à jour sans
+        cette signature.</li>
       <li>Committers and reviewers (auteurs et relecteurs) : <a href="https://github.com/rodtrip2">rodtrip2</a>.
         Toute modification passe par une pull request relue et fusionnée par le propriétaire.</li>
-      <li>Approvers (approbation de chaque signature) : <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
+      <li>Approvers (signature de chaque version) : <a href="https://github.com/rodtrip2">rodtrip2</a>.</li>
     </ul>
   </section>
 
@@ -66,7 +71,9 @@
     <p>Algosafe n'envoie aucune donnée à un service extérieur. Il ne lit et n'écrit que dans le dossier partagé choisi, sur le
       poste et sur le disque de sauvegarde de l'utilisateur. Seule exception, en lecture : une fois par jour, l'agent d'un
       installateur (ou de chaque personne, sans installateur) consulte la page publique des versions sur GitHub pour annoncer
-      les nouvelles versions, sans rien y envoyer sur le poste ni sur la personne.</p>
+      les nouvelles versions, sans rien y envoyer sur le poste ni sur la personne. Un dossier placé sur un stockage en ligne
+      n'y envoie que des fichiers déjà chiffrés, chez le fournisseur choisi. Une demande de licence est un e-mail préparé
+      dans votre messagerie, que vous envoyez vous-même.</p>
     <p class="small muted">This program will not transfer any information to other networked systems unless specifically
       requested by the user or the person installing or operating it.</p>
   </section>
