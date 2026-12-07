@@ -206,6 +206,28 @@ pour les fichiers plus anciens et les sauvegardes déjà faites.
 Pour rouvrir le dossier après la perte de votre compte : tableau de bord, « Récupérer des fichiers avec un code… »,
 choisissez le dossier et « Le code personnel de ce dossier ».
 
+Vous pouvez aussi ouvrir ce code avec une YubiKey (voir « YubiKey de récupération » ci-dessous).
+
+### YubiKey de récupération (facultatif)
+
+Une clé de récupération (responsable de service, responsable des services, dernier recours) ou le code personnel d'un
+dossier personnel peut aussi s'ouvrir avec une **YubiKey** (ou toute clé de sécurité FIDO2 qui gère hmac-secret), sans
+saisir les 48 chiffres : il suffit de la brancher, de taper son code PIN et de la toucher. Le code papier **reste
+valable** : c'est le secours si les YubiKeys sont perdues. Enregistrez de préférence deux YubiKeys (principale et secours).
+
+Pour en ajouter une : « Mes clés… », sélectionnez la clé de récupération, « YubiKey de récupération… » (ou choisissez
+« Le code personnel d'un de mes dossiers personnels »), donnez-lui un nom, saisissez le code papier une dernière fois,
+puis suivez les fenêtres de Windows (code PIN, toucher, deux fois). Pour l'utiliser : cochez « Utiliser ma YubiKey au
+lieu du code papier » dans « Récupérer des fichiers… » ou dans « Restaurer depuis une sauvegarde… ».
+
+En ligne de commande : `algosafe recuperation cle-de-securite essai` vérifie que Windows et la YubiKey en sont capables ;
+`algosafe recuperation cle-de-securite ajouter --prive <fichier.prive.json> --nom "YubiKey principale"` l'enregistre ;
+`algosafe dechiffrer … --recuperation <fichier> --cle-de-securite` l'utilise.
+
+Rien ne change pour les dossiers : seule la partie privée de la clé (le `.prive.json`) reçoit la YubiKey. Recopiez ce
+fichier partout où vous en gardiez une copie. Windows 11 (ou Windows 10 à jour) est nécessaire ; la YubiKey doit avoir
+un code PIN FIDO2 (YubiKey Manager, ou Paramètres Windows > Comptes > Options de connexion > Clé de sécurité).
+
 ### Sur un poste hors domaine : votre identité et son code papier
 
 Si votre poste n'est pas dans un domaine d'entreprise, l'agent vous demande au premier lancement de **créer votre
@@ -418,7 +440,7 @@ Procédure :
 2. Munissez-vous de votre clé (clé USB, YubiKey ou fichier `.prive.json`) et de votre code papier.
 3. Sur votre poste : « Services et responsables… », « Récupérer des fichiers… » (ou, dans le tableau de bord,
    « Récupérer des fichiers avec un code… »). Choisissez le dossier du partage, votre fichier `.prive.json`, saisissez
-   votre code papier et le motif, puis cochez seulement les fichiers nécessaires. Un avis part **avant** que chaque
+   votre code papier (ou cochez « Utiliser ma YubiKey ») et le motif, puis cochez seulement les fichiers nécessaires. Un avis part **avant** que chaque
    fichier ne soit déchiffré. (En ligne de commande : `algosafe dechiffrer … --recuperation <votre clé> --motif "raison"`.)
 4. Remettez le fichier à la personne autorisée, puis effacez la copie déchiffrée.
 5. Si le dossier doit continuer à vivre, demandez à un administrateur d'ajouter la nouvelle personne plutôt que

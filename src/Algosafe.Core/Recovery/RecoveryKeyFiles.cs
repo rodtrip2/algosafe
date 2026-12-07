@@ -41,6 +41,33 @@ public static class RecoveryKeyFiles
         return baseName + ".pub.json";
     }
 
+    /// <summary>
+    /// Ajoute une clé de sécurité FIDO2 (YubiKey…) à la clé privée <paramref name="privatePath"/> : elle l'ouvrira sans le code
+    /// papier, qui reste valable.
+    /// </summary>
+    public static RecoveryPrivateFile AddSecurityKey(string privatePath, string code, IPrfSecurityKey device, string label)
+    {
+        var file = RecoveryKeys.AddSecurityKey(ReadPrivate(privatePath), code, device, label);
+        WritePrivate(privatePath, file);
+        return file;
+    }
+
+    /// <summary>Retire une clé de sécurité de la clé privée <paramref name="privatePath"/>.</summary>
+    public static RecoveryPrivateFile RemoveSecurityKey(string privatePath, string label)
+    {
+        var file = RecoveryKeys.RemoveSecurityKey(ReadPrivate(privatePath), label);
+        WritePrivate(privatePath, file);
+        return file;
+    }
+
+    /// <summary>Réécrit une clé privée de récupération (fichier temporaire puis remplacement).</summary>
+    public static void WritePrivate(string privatePath, RecoveryPrivateFile file)
+    {
+        var tmp = privatePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(file, Json.Options));
+        File.Move(tmp, privatePath, overwrite: true);
+    }
+
     /// <summary>Lit une clé publique de récupération (<c>.pub.json</c>).</summary>
     public static RecoveryPublicKey ReadPublic(string path)
     {

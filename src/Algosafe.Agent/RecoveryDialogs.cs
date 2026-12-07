@@ -56,6 +56,7 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
     private readonly TextBox _keyFile = new() { Width = 380 };
     private readonly Button _keyBrowse = new() { Text = T("Parcourir…", "Browse…"), AutoSize = true };
     private readonly TextBox _code = new() { Width = 380, Font = new Font(FontFamily.GenericMonospace, 10f) };
+    private readonly CheckBox _securityKey = new() { AutoSize = true, Text = T("Utiliser ma YubiKey au lieu du code papier (code PIN puis toucher)", "Use my YubiKey instead of the paper code (PIN then touch)") };
     private readonly TextBox _reason = new() { Width = 380 };
 
     public RecoveryOpenDialog(AgentConfig config, string? share) : base(T("Récupérer des fichiers", "Recover files"), T("Ouvrir le dossier", "Open the folder"))
@@ -75,14 +76,16 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
         AddFull(_withPersonal);
         AddRow(T("Fichier de la clé :", "Key file:"), _keyFile, _keyBrowse);
         AddRow(T("Code papier :", "Paper code:"), _code);
+        AddRow("", _securityKey);
         AddRow(T("Motif :", "Reason:"), _reason);
         _keyBrowse.Click += (_, _) =>
         {
             using var f = new OpenFileDialog { Filter = T("Clé privée de récupération (*.prive.json)|*.prive.json|Tous les fichiers|*.*", "Recovery private key (*.prive.json)|*.prive.json|All files|*.*"), CheckFileExists = true };
             if (f.ShowDialog(this) == DialogResult.OK) _keyFile.Text = f.FileName;
         };
-        void Mode() { _keyFile.Enabled = _keyBrowse.Enabled = _withKey.Checked; }
+        void Mode() { _keyFile.Enabled = _keyBrowse.Enabled = _withKey.Checked; _code.Enabled = !_securityKey.Checked; }
         _withKey.CheckedChanged += (_, _) => Mode();
+        _securityKey.CheckedChanged += (_, _) => Mode();
         Mode();
     }
 
@@ -96,7 +99,8 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
         var reason = _reason.Text.Trim();
         if (!personal && reason.Length == 0) throw new ArgumentException(T("Indiquez le motif : il figure dans l'avis envoyé aux administrateurs du dossier.", "Give the reason: it appears in the notice sent to the folder's administrators."));
         if (!personal && _keyFile.Text.Trim().Length == 0) throw new ArgumentException(T("Choisissez le fichier de votre clé de récupération (.prive.json, sur votre clé USB).", "Choose your recovery key file (.prive.json, on your USB drive)."));
-        if (_code.Text.Trim().Length == 0) throw new ArgumentException(T("Saisissez le code papier.", "Enter the paper code."));
+        bool useSecurityKey = _securityKey.Checked;
+        if (!useSecurityKey && _code.Text.Trim().Length == 0) throw new ArgumentException(T("Saisissez le code papier.", "Enter the paper code."));
         UseWaitCursor = true;
         try
         {
@@ -104,8 +108,18 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
             var journal = SecureFolder.LoadJournal(share, PinStore.Default(), services is null ? null : services.At);
             var priv = personal ? PersonalFolder.LoadPrivate(share) : RecoveryKeyFiles.ReadPrivate(_keyFile.Text.Trim());
             RecoveryKey key;
-            try { key = RecoveryKeys.Open(priv, _code.Text); }
-            catch (CryptographicException) { throw new ArgumentException(T("Code papier incorrect pour cette clé.", "Wrong paper code for this key.")); }
+            if (useSecurityKey)
+            {
+                if (!RecoveryKeys.HasSecurityKeys(priv))
+                    throw new ArgumentException(T("Aucune YubiKey n'est enregistrée pour cette clé : utilisez le code papier (ou ajoutez une YubiKey dans « Mes clés… »).",
+                                                  "No YubiKey is registered for this key: use the paper code (or add a YubiKey in \"My keys…\")."));
+                key = RecoveryKeys.OpenWithSecurityKey(priv, new WindowsSecurityKey(Handle));
+            }
+            else
+            {
+                try { key = RecoveryKeys.Open(priv, _code.Text); }
+                catch (CryptographicException) { throw new ArgumentException(T("Code papier incorrect pour cette clé.", "Wrong paper code for this key.")); }
+            }
             try
             {
                 var ring = FolderKeys.UnlockWithRecovery(journal.Current, key);
@@ -116,7 +130,7 @@ internal sealed class RecoveryOpenDialog : SimpleDialog
                 key.Dispose();
                 throw;
             }
-            Program.Log($"[Récupération] Dossier {share} ouvert avec « {priv.Label} ».");
+            Program.Log($"[Récupération] Dossier {share} ouvert avec « {priv.Label} »{(useSecurityKey ? " (YubiKey)" : "")}.");
         }
         finally { UseWaitCursor = false; }
         return true;

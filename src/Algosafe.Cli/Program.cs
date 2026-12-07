@@ -37,6 +37,9 @@ public static class Program
                                                          Crée une clé de récupération et affiche son code papier
           algosafe recuperation post-quantique --prive <fichier.prive.json> [--code <code>]
                                                          Passe une clé de récupération en post-quantique (même code papier)
+          algosafe recuperation cle-de-securite essai     Vérifie que Windows et la YubiKey savent ouvrir une clé de récupération
+          algosafe recuperation cle-de-securite ajouter|retirer|liste --prive <fichier.prive.json> [--nom <nom>] [--code <code>]
+                                                         YubiKey (FIDO2) qui ouvre la clé sans le code papier (le code reste valable)
           algosafe dossier creer <dossier> [--service <nom>]  Clés de récupération prises dans la liste des services
           algosafe dossier creer <dossier> --recuperation <x.pub.json> [...] [--service <nom>]   (sans liste des services)
           algosafe dossier creer <dossier> --personnel       Dossier personnel : aucun service, code papier personnel
@@ -62,8 +65,8 @@ public static class Program
                                                          Dépose des fichiers chiffrés (<UUID>.sec)
           algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
           algosafe dechiffrer <dossier> <chemin ou UUID> --sortie <dossier>
-                      [--recuperation <x.prive.json>|personnelle [--motif <texte>]]
-                                                         Avec une clé de récupération (code demandé) :
+                      [--recuperation <x.prive.json>|personnelle [--cle-de-securite] [--motif <texte>]]
+                                                         Avec une clé de récupération (code demandé, ou YubiKey) :
                                                          un avis signé est déposé pour les administrateurs
           algosafe dossier avis <dossier>                Avis d'utilisation des clés de récupération
           algosafe versions lister <dossier> <fichier>
@@ -156,6 +159,9 @@ public static class Program
                                                          Creates a recovery key and shows its paper code
           algosafe recuperation post-quantique --prive <file.prive.json> [--code <code>]
                                                          Upgrades a recovery key to post-quantum (same paper code)
+          algosafe recuperation cle-de-securite essai     Checks that Windows and the YubiKey can open a recovery key
+          algosafe recuperation cle-de-securite ajouter|retirer|liste --prive <file.prive.json> [--nom <name>] [--code <code>]
+                                                         YubiKey (FIDO2) that opens the key without the paper code (the code stays valid)
           algosafe dossier creer <folder> [--service <name>]  Recovery keys taken from the department list
           algosafe dossier creer <folder> --recuperation <x.pub.json> [...] [--service <name>]   (without a department list)
           algosafe dossier creer <folder> --personnel    Personal folder: no department, personal paper code
@@ -182,8 +188,8 @@ public static class Program
                                                          Drops encrypted files (<UUID>.sec)
           algosafe lister <folder>                       Shows the real names, subfolders included
           algosafe dechiffrer <folder> <path or UUID> --sortie <folder>
-                      [--recuperation <x.prive.json>|personnelle [--motif <text>]]
-                                                         With a recovery key (code requested):
+                      [--recuperation <x.prive.json>|personnelle [--cle-de-securite] [--motif <text>]]
+                                                         With a recovery key (code requested, or YubiKey):
                                                          a signed notice is left for the administrators
           algosafe dossier avis <folder>                 Notices of recovery key use
           algosafe versions lister <folder> <file>
@@ -281,6 +287,7 @@ public static class Program
                 case ("identite", "sans-domaine") when a.Positional(2) == "publier": return PublishOffDomainIdentity(a);
                 case ("recuperation", "creer"): return CreateRecovery(a);
                 case ("recuperation", "post-quantique"): return UpgradeRecovery(a);
+                case ("recuperation", "cle-de-securite"): return RecoverySecurityKeyCommand(a);
                 case ("dossier", "creer"): return CreateFolder(a);
                 case ("dossier", "afficher"): return ShowFolder(a);
                 case ("dossier", "ajouter"): return AddMember(a);
@@ -587,6 +594,69 @@ public static class Program
         Console.WriteLine(T("Recopiez aussi le nouveau .prive.json partout où l'ancien était gardé (disques de sauvegarde, copie de secours).",
                             "Also copy the new .prive.json wherever the old one was kept (backup disks, safe copy)."));
         return 0;
+    }
+
+    private static IPrfSecurityKey SecurityKeyDevice()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException(T("Les clés de sécurité ne sont prises en charge que sous Windows.", "Security keys are only supported on Windows."));
+        return new WindowsSecurityKey();
+    }
+
+    private static int RecoverySecurityKeyCommand(Args a)
+    {
+        var action = a.RequirePositional(2, "essai|ajouter|retirer|liste");
+        if (action == "essai")
+        {
+            // Clé de récupération jetable : on vérifie la chaîne complète (création, secret PRF, réouverture) sans rien écrire.
+            var device = SecurityKeyDevice();
+            Console.WriteLine(T("Branchez votre YubiKey : Windows va demander son code PIN puis de la toucher, deux fois.", "Plug in your YubiKey: Windows will ask for its PIN then for a touch, twice."));
+            var (pub, priv, code) = RecoveryKeys.Generate("essai", new Argon2Parameters(1024, 1, 1));
+            var withKey = RecoveryKeys.AddSecurityKey(priv, code, device, "essai");
+            Console.WriteLine(T("Identifiant créé et secret obtenu. Réouverture : code PIN et toucher encore une fois.", "Credential created and secret obtained. Reopening: PIN and touch once more."));
+            using var opened = RecoveryKeys.OpenWithSecurityKey(withKey, device);
+            var envelope = RecoveryKeys.Wrap(pub.PublicKey, [42]);
+            if (opened.Unwrap(envelope) is not [42]) throw new InvalidOperationException(T("Réouverture incohérente.", "Inconsistent reopening."));
+            Console.WriteLine(T($"ESSAI RÉUSSI : cette YubiKey peut servir de clé de récupération (API WebAuthn de Windows {(OperatingSystem.IsWindows() ? WindowsSecurityKey.ApiVersion() : 0)}).",
+                                $"TEST PASSED: this YubiKey can be used as a recovery key (Windows WebAuthn API {(OperatingSystem.IsWindows() ? WindowsSecurityKey.ApiVersion() : 0)})."));
+            return 0;
+        }
+        var path = a.Require("prive");
+        switch (action)
+        {
+            case "liste":
+            {
+                var file = RecoveryKeyFiles.ReadPrivate(path);
+                var keys = file.SecurityKeys ?? [];
+                Console.WriteLine(T($"Clé de récupération « {file.Label} » : code papier + {keys.Count} clé(s) de sécurité.", $"Recovery key \"{file.Label}\": paper code + {keys.Count} security key(s)."));
+                foreach (var k in keys) Console.WriteLine($"  - {k.Label}");
+                return 0;
+            }
+            case "ajouter":
+            {
+                var name = a.Require("nom");
+                var code = a.Option("code");
+                if (code is null)
+                {
+                    Console.Write(T("Code papier de cette clé : ", "Paper code of this key: "));
+                    code = Console.ReadLine() ?? "";
+                }
+                Console.WriteLine(T("Branchez la YubiKey : Windows va demander son code PIN puis de la toucher, deux fois.", "Plug in the YubiKey: Windows will ask for its PIN then for a touch, twice."));
+                var file = RecoveryKeyFiles.AddSecurityKey(path, code, SecurityKeyDevice(), name);
+                Console.WriteLine(T($"YubiKey « {name} » ajoutée : elle ouvre maintenant cette clé de récupération ({file.SecurityKeys!.Count} clé(s) de sécurité). Le code papier reste valable : gardez-le.",
+                                    $"YubiKey \"{name}\" added: it now opens this recovery key ({file.SecurityKeys!.Count} security key(s)). The paper code stays valid: keep it."));
+                Console.WriteLine(T("Recopiez ce .prive.json partout où l'ancien était gardé (clé USB, copie de secours).", "Copy this .prive.json wherever the old one was kept (USB drive, safe copy)."));
+                return 0;
+            }
+            case "retirer":
+            {
+                var name = a.Require("nom");
+                var file = RecoveryKeyFiles.RemoveSecurityKey(path, name);
+                Console.WriteLine(T($"YubiKey « {name} » retirée ({file.SecurityKeys?.Count ?? 0} restante(s)).", $"YubiKey \"{name}\" removed ({file.SecurityKeys?.Count ?? 0} left)."));
+                Console.WriteLine(T("Les anciennes copies du .prive.json l'acceptent encore : remplacez-les aussi.", "Old copies of the .prive.json still accept it: replace them too."));
+                return 0;
+            }
+            default: throw new ArgumentException(T($"Action inconnue : {action}.", $"Unknown action: {action}."));
+        }
     }
 
     // ---------- Dossier et liste d'accès ----------
@@ -915,10 +985,18 @@ public static class Program
         {
             var priv = recoveryPath == "personnelle" ? PersonalFolder.LoadPrivate(path)
                 : JsonSerializer.Deserialize<RecoveryPrivateFile>(File.ReadAllText(recoveryPath), JsonOptions)!;
-            Console.Write(T($"Code de récupération « {priv.Label} » : ", $"Recovery code \"{priv.Label}\": "));
-            var code = a.Option("code") ?? Console.ReadLine() ?? "";
-            Console.WriteLine();
-            recoveryKey = RecoveryKeys.Open(priv, code);
+            if (a.Flag("cle-de-securite"))
+            {
+                Console.WriteLine(T($"Clé de récupération « {priv.Label} » : branchez votre YubiKey (code PIN puis toucher).", $"Recovery key \"{priv.Label}\": plug in your YubiKey (PIN then touch)."));
+                recoveryKey = RecoveryKeys.OpenWithSecurityKey(priv, SecurityKeyDevice());
+            }
+            else
+            {
+                Console.Write(T($"Code de récupération « {priv.Label} » : ", $"Recovery code \"{priv.Label}\": "));
+                var code = a.Option("code") ?? Console.ReadLine() ?? "";
+                Console.WriteLine();
+                recoveryKey = RecoveryKeys.Open(priv, code);
+            }
             recoveryLabel = priv.Label;
             ring = FolderKeys.UnlockWithRecovery(journal.Current, recoveryKey);
         }
@@ -1555,7 +1633,7 @@ internal sealed class Args
     private readonly List<(string Name, string Value)> _options = [];
     private readonly HashSet<string> _flags = [];
     /// <summary>Options sans valeur.</summary>
-    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi", "aucune"];
+    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi", "aucune", "cle-de-securite"];
 
     public Args(string[] args)
     {
