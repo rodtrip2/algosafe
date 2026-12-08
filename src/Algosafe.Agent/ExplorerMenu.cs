@@ -28,14 +28,20 @@ internal static class ExplorerMenu
         (@"Directory\Background\shell", "%V"),
     ];
 
-    /// <summary>Clic droit sur un dossier, sur un lecteur (réseau mappé compris), sur un partage, et dans le vide d'un dossier ouvert.</summary>
+    /// <summary>
+    /// Clic droit sur un dossier, sur un lecteur (réseau mappé compris), et dans le vide d'un dossier ouvert (un partage
+    /// ouvert compris). Jamais sur la classe NetShare (les partages listés sous \\serveur) : elle n'a pas de verbe
+    /// « ouvrir » à elle, si bien que Windows prenait l'entrée d'Algosafe comme action du double-clic.
+    /// </summary>
     private static readonly (string Class, string Argument)[] Targets =
     [
         (@"Directory\shell", "%1"),
         (@"Directory\Background\shell", "%V"),
         (@"Drive\shell", "%1"),
-        (@"NetShare\shell", "%1"),
     ];
+
+    /// <summary>Emplacements enregistrés par les versions antérieures, à retirer des postes déjà installés.</summary>
+    private static readonly string[] LegacyTargets = [@"NetShare\shell"];
 
     public static string Label => T("Ajouter à Algosafe…", "Add to Algosafe…");
     public static string RemoveLabel => T("Retirer le chiffrement d'Algosafe…", "Remove Algosafe encryption…");
@@ -63,10 +69,29 @@ internal static class ExplorerMenu
 
     public static void Unregister(string classesKey = @"Software\Classes")
     {
+        RemoveLegacy(classesKey);
         foreach (var (cls, _) in Targets)
             Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{VerbName}", throwOnMissingSubKey: false);
         foreach (var (cls, _) in RemoveTargets)
             Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{RemoveVerbName}", throwOnMissingSubKey: false);
+    }
+
+    /// <summary>
+    /// Retire l'entrée des classes où elle ne doit plus figurer (jusqu'à 0.36.1 : NetShare, qui détournait le
+    /// double-clic sur un partage réseau). Vrai si quelque chose a été retiré.
+    /// </summary>
+    public static bool RemoveLegacy(string classesKey = @"Software\Classes")
+    {
+        var removed = false;
+        foreach (var cls in LegacyTargets)
+            foreach (var verb in new[] { VerbName, RemoveVerbName })
+            {
+                var path = $@"{classesKey}\{cls}\{verb}";
+                using (var key = Registry.CurrentUser.OpenSubKey(path)) if (key is null) continue;
+                Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+                removed = true;
+            }
+        return removed;
     }
 
     /// <summary>La commande « Retirer le chiffrement » enregistrée pour un dossier (null : pas d'entrée).</summary>
@@ -92,6 +117,8 @@ internal static class ExplorerMenu
         if (!Installer.IsInstalledCopy) return;
         try
         {
+            if (RemoveLegacy())
+                log("Ancienne entrée du clic droit sur les partages réseau retirée (elle remplaçait l'ouverture par double-clic).");
             using (var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{VerbName}"))
             using (var remove = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{RemoveVerbName}"))
                 if (key?.GetValue("MUIVerb") as string == Label && RegisteredCommand() == $"\"{Installer.InstalledAgent}\" {Command} \"%1\""
