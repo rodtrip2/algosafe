@@ -1127,7 +1127,7 @@ internal sealed partial class TrayApp : IDisposable
     }
 
     /// <summary>
-    /// Clé d'installateur pour valider une version (0.36.2) : celle que les réglages du parc ont enregistrée pour cette
+    /// Clé d'installateur pour valider une version (0.36.3) : celle que les réglages du parc ont enregistrée pour cette
     /// personne, cherchée dans l'annuaire des réglages du parc puis dans ceux de chaque dossier ouvert. Avant, seul l'annuaire
     /// du premier dossier OUVERT était lu : si le premier dossier relié ne s'ouvrait pas (partage injoignable…), ou si
     /// l'annuaire d'un autre partage portait une autre clé, la validation était refusée (« signataire inconnu »).
