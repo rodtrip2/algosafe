@@ -1153,6 +1153,18 @@ internal sealed partial class TrayApp : IDisposable
             try { stores.Add(ShareLayout.Identities(_config, f.SharePath)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         }
+        // Annuaire d'à côté des réglages du parc et de leurs dossiers parents : celui où la clé d'installateur a été créée,
+        // même si plus aucun dossier relié ne s'en sert (dossiers retirés puis nouvel annuaire ailleurs).
+        try
+        {
+            for (var d = Algosafe.Agent.FleetService.PathFor(_config) is { } fp ? Path.GetDirectoryName(Path.GetFullPath(fp)) : null; d is not null; d = Path.GetDirectoryName(d))
+            {
+                var candidate = Path.Combine(d, Algosafe.Core.Files.TechnicalFolders.Directory);
+                if (Directory.Exists(candidate)) stores.Add(new IdentityStore(candidate));
+                if (Path.GetPathRoot(d) == d) break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         var tried = new List<string>();
         string? sid = null;
         foreach (var store in stores.DistinctBy(x => Path.GetFullPath(x.Directory), StringComparer.OrdinalIgnoreCase))
