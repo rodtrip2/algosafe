@@ -1163,6 +1163,13 @@ internal sealed partial class TrayApp : IDisposable
                 sid = protector.CurrentUserSid;
                 var wanted = fleet.Installer(sid)?.SigningKey;
                 if (wanted is null) continue;
+                // Fiche actuelle d'une autre clé (ou absente) : copie de fiche gardée par ce poste (ancienne clé, annuaire recréé…).
+                if (!(store.Find(sid)?.PublicKey is { } current && current.AsSpan().SequenceEqual(wanted))
+                    && store.OpenSavedCopy(protector, wanted) is { } saved)
+                {
+                    _log($"[Parc] Clé d'installateur prise dans la copie de fiche gardée par ce poste ({FolderAccess.Fingerprint(wanted)}).");
+                    return (saved, sid);
+                }
                 var key = store.OpenOwn(protector);
                 if (key.PublicKey.AsSpan().SequenceEqual(wanted)) return (key, sid);
                 tried.Add($"{store.Directory} : {FolderAccess.Fingerprint(key.PublicKey)}");

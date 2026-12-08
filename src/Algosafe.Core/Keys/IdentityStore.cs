@@ -167,6 +167,32 @@ public sealed class IdentityStore(string directory)
     }
 
     /// <summary>
+    /// Clé de ce compte dont la clé publique est <paramref name="wanted"/>, prise dans les copies de fiches que ce poste garde
+    /// (0.36.5) : une clé d'installateur reste utilisable après la recréation de la fiche dans l'annuaire (nouvel annuaire,
+    /// réinitialisation partielle…). Seul ce compte sait ouvrir ces copies. Null si aucune ne correspond.
+    /// </summary>
+    public SigningKey? OpenSavedCopy(IMemberKeyProtector protector, byte[] wanted)
+    {
+        var sid = protector.CurrentUserSid;
+        if (OffDomainIdentity.IsKeyId(sid) || OwnGuard is not { } guard) return null;
+        foreach (var copy in guard.SavedCopies(sid))
+        {
+            if (!copy.Record.PublicKey.AsSpan().SequenceEqual(wanted)) continue;
+            var pkcs8 = protector.TryUnprotect(copy.Record.ProtectedPrivateKey);
+            if (pkcs8 is null) continue;
+            try
+            {
+                var key = SigningKey.ImportPrivate(pkcs8);
+                if (key.PublicKey.AsSpan().SequenceEqual(wanted)) return key;
+                key.Dispose();
+            }
+            catch (CryptographicException) { }
+            finally { Array.Clear(pkcs8); }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Remet dans cet annuaire une clé de signature exportée (0.22.0) : la fiche doit être celle du compte courant et ce compte
     /// doit savoir l'ouvrir. Refusé si l'annuaire contient déjà une autre clé pour ce compte (réinitialiser d'abord).
     /// Renvoie faux si la même fiche y était déjà.

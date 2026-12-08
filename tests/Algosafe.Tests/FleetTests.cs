@@ -123,6 +123,28 @@ public class FleetTests
     }
 
     [Fact]
+    public void InstallerKeyIsFoundInTheCopyKeptByThePcAfterTheRecordWasRecreated()
+    {
+        var dir = TestData.TempDir();
+        using var me = new User("S-1-5-21-7-7-7-707");
+        var pins = new PinStore(Path.Combine(dir, "epingles"));
+        var first = new IdentityStore(Path.Combine(dir, "annuaire-1")) { OwnGuard = new OwnIdentityGuard(pins) };
+        var original = first.Create(me.Protector);
+        // Nouvel annuaire (ou fiche supprimée) : une autre clé est créée là-bas.
+        var second = new IdentityStore(Path.Combine(dir, "annuaire-2")) { OwnGuard = new OwnIdentityGuard(pins) };
+        Directory.CreateDirectory(second.Directory);
+        var other = new IdentityStore(second.Directory) { OwnGuard = null }.Create(me.Protector);
+        Assert.NotEqual(original.PublicKey, other.PublicKey);
+
+        using var key = second.OpenSavedCopy(me.Protector, original.PublicKey);
+        Assert.NotNull(key);
+        Assert.Equal(original.PublicKey, key!.PublicKey);
+        Assert.Null(second.OpenSavedCopy(me.Protector, other.PublicKey)); // jamais mémorisée par ce poste
+        using var stranger = new User("S-1-5-21-7-7-7-708");
+        Assert.Null(second.OpenSavedCopy(stranger.Protector, original.PublicKey)); // copie d'un autre compte
+    }
+
+    [Fact]
     public void FleetIsIgnoredUntilPinnedExplicitly()
     {
         using var inst = new User("S-1-5-21-7-7-7-705");
