@@ -46,7 +46,7 @@ public static class ShareView
         "To get access, ask the folder's owner to add you (Algosafe \"Share\" menu).",
         "Do not rename, move or delete the files or the hidden .algosafe folder: they would be rejected or lost.",
         "",
-        "https://rodtrip2.github.io/algosafe/",
+        "https://algosafe.fr/",
         "");
 
     /// <summary>
