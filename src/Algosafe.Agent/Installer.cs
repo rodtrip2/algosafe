@@ -184,7 +184,7 @@ internal static class Installer
         key.SetValue("DisplayIcon", InstalledAgent);
         key.SetValue("InstallLocation", InstallDir);
         key.SetValue("UninstallString", $"\"{InstalledAgent}\" desinstaller --fenetre");
-        key.SetValue("URLInfoAbout", "https://rodtrip2.github.io/algosafe/");
+        key.SetValue("URLInfoAbout", "https://algosafe.fr/");
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         try { key.SetValue("EstimatedSize", (int)(Directory.GetFiles(InstallDir).Sum(f => new FileInfo(f).Length) / 1024), RegistryValueKind.DWord); }
