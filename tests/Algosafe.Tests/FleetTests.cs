@@ -116,7 +116,10 @@ public class FleetTests
         var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
         Assert.Equal([second.Sid], reloaded.Current.Installers.Select(i => i.Sid));
         // Le dernier installateur ne peut pas être retiré.
-        Assert.Throws<InvalidDataException>(() => FleetRules.RemoveInstaller(reloaded.Current, second.Sid, secondKey, second.Sid));
+        Assert.Throws<InvalidOperationException>(() => FleetRules.RemoveInstaller(reloaded.Current, second.Sid, secondKey, second.Sid));
+        // Message clair même avec une autre clé : « dernier installateur » passe avant la vérification de la clé (0.36.5).
+        var ex = Assert.Throws<InvalidOperationException>(() => FleetRules.RemoveInstaller(reloaded.Current, second.Sid, inst.Key, second.Sid));
+        Assert.Contains("dernier installateur", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
