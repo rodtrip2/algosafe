@@ -1126,6 +1126,51 @@ internal sealed partial class TrayApp : IDisposable
         });
     }
 
+    /// <summary>
+    /// Clé d'installateur pour valider une version (0.36.3) : celle que les réglages du parc ont enregistrée pour cette
+    /// personne, cherchée dans l'annuaire des réglages du parc puis dans ceux de chaque dossier ouvert. Avant, seul l'annuaire
+    /// du premier dossier OUVERT était lu : si le premier dossier relié ne s'ouvrait pas (partage injoignable…), ou si
+    /// l'annuaire d'un autre partage portait une autre clé, la validation était refusée (« signataire inconnu »).
+    /// </summary>
+    private (Algosafe.Core.Signing.SigningKey Key, string Sid) OpenInstallerKey()
+    {
+        var fleet = Algosafe.Agent.FleetService.Load(_config)?.Current
+            ?? throw new InvalidOperationException(T("Réglages du parc introuvables : impossible de signer la validation.", "Fleet settings not found: cannot sign the approval."));
+        var stores = new List<IdentityStore>();
+        if (Algosafe.Agent.FleetService.Identities(_config) is { } main) stores.Add(main);
+        if ((_config.Directory ?? _config.LastDirectory) is { Length: > 0 } dir) stores.Add(new IdentityStore(dir));
+        lock (_agents) stores.AddRange(_agents.Select(a => a.Identities));
+        var tried = new List<string>();
+        string? sid = null;
+        foreach (var store in stores.DistinctBy(x => Path.GetFullPath(x.Directory), StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var protector = PcIdentity.For(store);
+                sid = protector.CurrentUserSid;
+                var wanted = fleet.Installer(sid)?.SigningKey;
+                if (wanted is null) continue;
+                var key = store.OpenOwn(protector);
+                if (key.PublicKey.AsSpan().SequenceEqual(wanted)) return (key, sid);
+                tried.Add($"{store.Directory} : {FolderAccess.Fingerprint(key.PublicKey)}");
+                key.Dispose();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                           or System.Security.Cryptography.CryptographicException)
+            {
+                tried.Add($"{store.Directory} : {ex.Message}");
+            }
+        }
+        var expected = sid is not null && fleet.Installer(sid) is { } me ? FolderAccess.Fingerprint(me.SigningKey) : null;
+        _log("[Versions GitHub] Clé d'installateur introuvable. Attendue : " + (expected ?? "(compte absent des installateurs)") + ". Essayées : " + string.Join(" ; ", tried));
+        throw new InvalidOperationException(expected is null
+            ? T("Ce compte n'est pas installateur des réglages du parc épinglés : impossible de valider la version.", "This account is not an installer of the pinned fleet settings: cannot approve the version.")
+            : T($"Votre clé de signature actuelle n'est pas celle enregistrée comme installateur dans les réglages du parc (empreinte attendue : {expected}). " +
+                "Votre clé a sans doute été recréée (réinitialisation, autre poste ou autre annuaire). Un autre installateur peut vous retirer puis vous rajouter avec votre nouvelle empreinte. Détail dans le journal.",
+                $"Your current signing key is not the one registered as installer in the fleet settings (expected fingerprint: {expected}). " +
+                "Your key was probably recreated (reset, other PC or other directory). Another installer can remove you and add you back with your new fingerprint. Details in the log."));
+    }
+
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
     /// <summary>
     /// Nouvelle version sur la page GitHub : l'installateur la valide (déployée à tous les agents du partage, signée de sa
@@ -1176,10 +1221,9 @@ internal sealed partial class TrayApp : IDisposable
                     return;
                 }
                 Ui(f => f.Step(T("Validation et dépôt sur le partage…", "Approving and putting it on the share…"), marquee: true));
-                var a = _agents.FirstOrDefault() ?? throw new InvalidOperationException(T("Aucun dossier ouvert : impossible de signer la validation.", "No folder open: cannot sign the approval."));
-                var protector = PcIdentity.For(a.Identities);
-                using var key = a.Identities.OpenOwn(protector);
-                var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(protector.CurrentUserSid));
+                var (installerKey, signer) = OpenInstallerKey();
+                using var key = installerKey;
+                var endorsed = Algosafe.Core.Updates.ReleaseRelay.Endorse(manifest, key, People.Name(signer));
                 var trusted = _updates.Trusted();
                 // Le manifeste de la CI et la signature de l'éditeur sont déposés à côté : les agents vérifient les deux signatures.
                 var proof = editor is null ? null : await Algosafe.Core.Updates.ReleaseRelay.DownloadEditorProof(release, _releases.Download);
