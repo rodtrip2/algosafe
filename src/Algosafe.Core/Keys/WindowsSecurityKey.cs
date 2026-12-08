@@ -48,7 +48,9 @@ public sealed class WindowsSecurityKey(IntPtr window = default) : IPrfSecurityKe
         var clientData = ClientData(mem, "webauthn.create");
 
         var hmacSecret = mem.Struct(1); // BOOL TRUE
-        var credProtect = mem.Struct(new CredProtectIn { dwCredProtect = CredProtectUvRequired, bRequireCredProtect = 1 });
+        // credProtect demandé mais pas exigé : une clé qui ne le gère pas était refusée par Windows (« Cette clé de sécurité
+        // ne peut pas être utilisée », essai du 8/12). Le PIN reste exigé à chaque ouverture (UserVerificationRequired).
+        var credProtect = mem.Struct(new CredProtectIn { dwCredProtect = CredProtectUvRequired, bRequireCredProtect = 0 });
         var extensions = new[]
         {
             new Extension { pwszExtensionIdentifier = mem.Str("hmac-secret"), cbExtension = 4, pvExtension = hmacSecret },
@@ -64,7 +66,7 @@ public sealed class WindowsSecurityKey(IntPtr window = default) : IPrfSecurityKe
         int hr = WebAuthNAuthenticatorMakeCredential(Window, mem.Struct(rp), mem.Struct(user), mem.Struct(pars), mem.Struct(clientData), mem.Struct(options), out var result);
         try
         {
-            Check(hr, result);
+            Check(hr, result, registering: true);
             var att = Marshal.PtrToStructure<CredentialAttestation>(result);
             if (att.cbCredentialId == 0 || att.pbCredentialId == IntPtr.Zero) throw new CryptographicException(T("La clé de sécurité n'a pas renvoyé d'identifiant.", "The security key returned no credential."));
             var id = new byte[att.cbCredentialId];
@@ -93,7 +95,7 @@ public sealed class WindowsSecurityKey(IntPtr window = default) : IPrfSecurityKe
         int hr = WebAuthNAuthenticatorGetAssertion(Window, mem.Str(rpId), mem.Struct(clientData), mem.Struct(options), out var result);
         try
         {
-            Check(hr, result);
+            Check(hr, result, registering: false);
             var assertion = Marshal.PtrToStructure<Assertion>(result);
             if (assertion.dwVersion < 3 || assertion.pHmacSecret == IntPtr.Zero)
                 throw new CryptographicException(T("La clé de sécurité n'a pas renvoyé de secret PRF (hmac-secret) : elle ne le prend pas en charge, ou Windows est trop ancien.",
@@ -124,14 +126,18 @@ public sealed class WindowsSecurityKey(IntPtr window = default) : IPrfSecurityKe
         return new ClientDataStruct { dwVersion = 1, cbClientDataJSON = (uint)json.Length, pbClientDataJSON = mem.Bytes(json), pwszHashAlgId = mem.Str("SHA-256") };
     }
 
-    private static void Check(int hr, IntPtr result)
+    private static void Check(int hr, IntPtr result, bool registering)
     {
         if (hr == 0 && result != IntPtr.Zero) return;
         string name;
         try { name = Marshal.PtrToStringUni(WebAuthNGetErrorName(hr)) ?? ""; }
         catch (EntryPointNotFoundException) { name = ""; }
+        bool cancelled = hr is unchecked((int)0x800704C7) or unchecked((int)0x80090036); // ERROR_CANCELLED, NTE_USER_CANCELLED
         var message = name switch
         {
+            _ when cancelled && registering => T("Opération annulée. Si Windows affichait « Cette clé de sécurité ne peut pas être utilisée », elle ne gère pas ce qui est demandé (FIDO2 avec code PIN et hmac-secret) : indiquez son modèle.",
+                                                 "Operation cancelled. If Windows showed \"This security key can't be used\", it does not support what is required (FIDO2 with PIN and hmac-secret): give its model."),
+            _ when cancelled => T("Opération annulée, ou clé de sécurité non enregistrée pour cette clé de récupération.", "Operation cancelled, or security key not registered for this recovery key."),
             "NotAllowedError" => T("Opération annulée, délai dépassé, ou clé de sécurité non reconnue pour cette clé de récupération.", "Operation cancelled, timed out, or security key not recognised for this recovery key."),
             "NotSupportedError" or "ConstraintError" => T("Cette clé de sécurité ne prend pas en charge ce qui est demandé (code PIN FIDO2 et hmac-secret nécessaires).", "This security key does not support what is required (FIDO2 PIN and hmac-secret needed)."),
             _ => T("La clé de sécurité a refusé l'opération.", "The security key refused the operation."),
