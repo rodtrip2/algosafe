@@ -18,9 +18,30 @@ public class ExplorerTests
             // « Retirer le chiffrement » ne s'affiche pas sur les lecteurs entiers.
             using (var drive = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\Drive\shell\Algosafe.RetirerChiffrement"))
                 Assert.Null(drive);
+            // Jamais sur les partages listés sous \\serveur : l'entrée y devenait l'action du double-clic.
+            using (var share = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\NetShare\shell\Algosafe.Ajouter"))
+                Assert.Null(share);
             ExplorerMenu.Unregister(classes);
             Assert.Null(ExplorerMenu.RegisteredCommand(classes));
             Assert.Null(ExplorerMenu.RegisteredRemoveCommand(classes));
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classes, throwOnMissingSubKey: false); }
+    }
+
+    [Fact]
+    public void EntryLeftOnNetworkSharesByOlderVersionsIsRemoved()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var classes = @"Software\AlgosafeEssais\" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            using (var old = Microsoft.Win32.Registry.CurrentUser.CreateSubKey($@"{classes}\NetShare\shell\Algosafe.Ajouter\command"))
+                old.SetValue("", "\"C:\\programme\\algosafe-agent.exe\" explorateur \"%1\"");
+            using (Microsoft.Win32.Registry.CurrentUser.CreateSubKey($@"{classes}\NetShare\shell\Algosafe.RetirerChiffrement")) { }
+            Assert.True(ExplorerMenu.RemoveLegacy(classes));
+            using (var shell = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{classes}\NetShare\shell"))
+                Assert.Empty(shell!.GetSubKeyNames());
+            Assert.False(ExplorerMenu.RemoveLegacy(classes));
         }
         finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classes, throwOnMissingSubKey: false); }
     }
