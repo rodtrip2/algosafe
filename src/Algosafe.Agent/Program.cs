@@ -1132,14 +1132,39 @@ internal sealed partial class TrayApp : IDisposable
     /// du premier dossier OUVERT était lu : si le premier dossier relié ne s'ouvrait pas (partage injoignable…), ou si
     /// l'annuaire d'un autre partage portait une autre clé, la validation était refusée (« signataire inconnu »).
     /// </summary>
-    private (Algosafe.Core.Signing.SigningKey Key, string Sid) OpenInstallerKey()
+    private (Algosafe.Core.Signing.SigningKey Key, string Sid) OpenInstallerKey() =>
+        OpenInstallerKey(Algosafe.Agent.FleetService.Load(_config)?.Current
+            ?? throw new InvalidOperationException(T("Réglages du parc introuvables : impossible de signer la validation.", "Fleet settings not found: cannot sign the approval.")));
+
+    /// <summary>
+    /// Même recherche pour chaque modification des réglages du parc (0.36.5) : « Gérer le parc » ne lisait que l'annuaire du
+    /// premier dossier relié, et refusait tout (« Votre clé de signature n'est pas celle notée pour vous… ») quand la clé
+    /// d'installateur était dans un autre annuaire.
+    /// </summary>
+    internal (Algosafe.Core.Signing.SigningKey Key, string Sid) OpenInstallerKey(Algosafe.Core.Fleet.FleetRecord fleet)
     {
-        var fleet = Algosafe.Agent.FleetService.Load(_config)?.Current
-            ?? throw new InvalidOperationException(T("Réglages du parc introuvables : impossible de signer la validation.", "Fleet settings not found: cannot sign the approval."));
         var stores = new List<IdentityStore>();
         if (Algosafe.Agent.FleetService.Identities(_config) is { } main) stores.Add(main);
         if ((_config.Directory ?? _config.LastDirectory) is { Length: > 0 } dir) stores.Add(new IdentityStore(dir));
+        if (_config.LastDirectory is { Length: > 0 } last) stores.Add(new IdentityStore(last));
         lock (_agents) stores.AddRange(_agents.Select(a => a.Identities));
+        foreach (var f in _config.Folders)
+        {
+            try { stores.Add(ShareLayout.Identities(_config, f.SharePath)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        // Annuaire d'à côté des réglages du parc et de leurs dossiers parents : celui où la clé d'installateur a été créée,
+        // même si plus aucun dossier relié ne s'en sert (dossiers retirés puis nouvel annuaire ailleurs).
+        try
+        {
+            for (var d = Algosafe.Agent.FleetService.PathFor(_config) is { } fp ? Path.GetDirectoryName(Path.GetFullPath(fp)) : null; d is not null; d = Path.GetDirectoryName(d))
+            {
+                var candidate = Path.Combine(d, Algosafe.Core.Files.TechnicalFolders.Directory);
+                if (Directory.Exists(candidate)) stores.Add(new IdentityStore(candidate));
+                if (Path.GetPathRoot(d) == d) break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         var tried = new List<string>();
         string? sid = null;
         foreach (var store in stores.DistinctBy(x => Path.GetFullPath(x.Directory), StringComparer.OrdinalIgnoreCase))
@@ -1150,6 +1175,13 @@ internal sealed partial class TrayApp : IDisposable
                 sid = protector.CurrentUserSid;
                 var wanted = fleet.Installer(sid)?.SigningKey;
                 if (wanted is null) continue;
+                // Fiche actuelle d'une autre clé (ou absente) : copie de fiche gardée par ce poste (ancienne clé, annuaire recréé…).
+                if (!(store.Find(sid)?.PublicKey is { } current && current.AsSpan().SequenceEqual(wanted))
+                    && store.OpenSavedCopy(protector, wanted) is { } saved)
+                {
+                    _log($"[Parc] Clé d'installateur prise dans la copie de fiche gardée par ce poste ({FolderAccess.Fingerprint(wanted)}).");
+                    return (saved, sid);
+                }
                 var key = store.OpenOwn(protector);
                 if (key.PublicKey.AsSpan().SequenceEqual(wanted)) return (key, sid);
                 tried.Add($"{store.Directory} : {FolderAccess.Fingerprint(key.PublicKey)}");
@@ -1162,13 +1194,15 @@ internal sealed partial class TrayApp : IDisposable
             }
         }
         var expected = sid is not null && fleet.Installer(sid) is { } me ? FolderAccess.Fingerprint(me.SigningKey) : null;
-        _log("[Versions GitHub] Clé d'installateur introuvable. Attendue : " + (expected ?? "(compte absent des installateurs)") + ". Essayées : " + string.Join(" ; ", tried));
+        _log("[Parc] Clé d'installateur introuvable. Attendue : " + (expected ?? "(compte absent des installateurs)") + ". Essayées : " + string.Join(" ; ", tried));
         throw new InvalidOperationException(expected is null
-            ? T("Ce compte n'est pas installateur des réglages du parc épinglés : impossible de valider la version.", "This account is not an installer of the pinned fleet settings: cannot approve the version.")
+            ? T("Ce compte n'est pas installateur des réglages du parc épinglés : impossible de signer.", "This account is not an installer of the pinned fleet settings: cannot sign.")
             : T($"Votre clé de signature actuelle n'est pas celle enregistrée comme installateur dans les réglages du parc (empreinte attendue : {expected}). " +
-                "Votre clé a sans doute été recréée (réinitialisation, autre poste ou autre annuaire). Un autre installateur peut vous retirer puis vous rajouter avec votre nouvelle empreinte. Détail dans le journal.",
+                "Votre clé a sans doute été recréée (réinitialisation, autre poste ou autre annuaire). Un autre installateur peut vous retirer puis vous rajouter avec votre nouvelle empreinte ; " +
+                "si vous êtes le seul, rattachez le poste à l'annuaire qui porte cette clé ou créez de nouveaux réglages du parc. Détail dans le journal.",
                 $"Your current signing key is not the one registered as installer in the fleet settings (expected fingerprint: {expected}). " +
-                "Your key was probably recreated (reset, other PC or other directory). Another installer can remove you and add you back with your new fingerprint. Details in the log."));
+                "Your key was probably recreated (reset, other PC or other directory). Another installer can remove you and add you back with your new fingerprint; " +
+                "if you are the only one, link this PC to the directory holding that key or create new fleet settings. Details in the log."));
     }
 
     /// <summary>Mise à jour installée : l'agent prévient, puis redémarre sur la nouvelle version.</summary>
@@ -1662,7 +1696,7 @@ internal sealed partial class TrayApp : IDisposable
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException(T("Réglages du parc introuvables.", "Fleet settings not found."));
-            using var form = new FleetForm(fleet, identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config);
+            using var form = new FleetForm(fleet, identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config, OpenInstallerKey);
             form.ShowDialog();
             ApplyFleet();
         }

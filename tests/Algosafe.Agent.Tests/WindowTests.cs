@@ -25,7 +25,8 @@ public class WindowTests
             fleet.Append(FleetRules.SetException(fleet.Current, "Équipe de nuit", ["S-1-5-21-7-7-7-801", "K-0123"], new FleetSettings(MaxOfflineDays: 30, Paranoid: true), key, sid));
             fleet.Append(FleetRules.SetPerson(fleet.Current, "S-1-5-21-7-7-7-801", "Alice", new FleetSettings(MaxOfflineDays: 7), key, sid));
 
-            using var form = new FleetForm(fleet, new IdentityStore(Path.Combine(dir, "annuaire")), FleetSurvey.Of(fleet.Fingerprint, []), new AgentConfig());
+            using var form = new FleetForm(fleet, new IdentityStore(Path.Combine(dir, "annuaire")), FleetSurvey.Of(fleet.Fingerprint, []), new AgentConfig(),
+                _ => throw new InvalidOperationException("pas de signature dans cet essai"));
             form.StartPosition = FormStartPosition.Manual;
             form.Location = new Point(0, 0);
             form.ShowInTaskbar = false;

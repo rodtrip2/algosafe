@@ -28,10 +28,13 @@ internal sealed class FleetForm : SectionForm
     private readonly ListBox _members;
     private readonly List<string> _memberSids = [];
     private readonly Label _memberDetail = Theme.Label("");
+    private readonly Func<FleetRecord, (SigningKey Key, string Sid)> _openKey;
 
-    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config)
+    /// <param name="openKey">Clé d'installateur enregistrée pour cette personne, cherchée dans tous les annuaires connus (0.36.5).</param>
+    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config, Func<FleetRecord, (SigningKey Key, string Sid)> openKey)
         : base(T("Algosafe — gérer le parc", "Algosafe — manage the fleet"), new Size(860, 560))
     {
+        _openKey = openKey;
         _config = config;
         _fleet = fleet;
         _store = store;
@@ -280,9 +283,9 @@ internal sealed class FleetForm : SectionForm
         _status.ForeColor = SystemColors.ControlText;
         try
         {
-            var protector = PcIdentity.For(_store);
-            using var key = _store.OpenOwn(protector);
-            var next = change(_fleet.Current, key, protector.CurrentUserSid);
+            var (installerKey, sid) = _openKey(_fleet.Current);
+            using var key = installerKey;
+            var next = change(_fleet.Current, key, sid);
             _fleet.Append(next);
             Program.Log($"[Parc] Version {next.Sequence} : {next.Change}");
             Show(next);
@@ -401,7 +404,20 @@ internal sealed class FleetForm : SectionForm
     {
         if (_installers.SelectedIndex < 0) return;
         var who = _fleet.Current.Installers[_installers.SelectedIndex];
-        if (MessageBox.Show(this, T($"Retirer {People.Name(who.Sid)} des installateurs ?", $"Remove {People.Name(who.Sid)} from the installers?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (_fleet.Current.Installers.Count == 1)
+        {
+            // Sans installateur, plus personne ne pourrait modifier ces réglages ni valider de mise à jour (0.36.5).
+            _status.ForeColor = Color.DarkRed;
+            _status.Text = T("Impossible de retirer le dernier installateur : ajoutez-en d'abord un autre.", "Cannot remove the last installer: add another one first.");
+            return;
+        }
+        var self = who.Sid == FleetService.CurrentSid(_config);
+        var question = self
+            ? T($"Vous retirer des installateurs ?\n\nVous ne pourrez plus modifier les réglages du parc ni valider les mises à jour ; seul un autre installateur pourra vous rajouter.",
+                $"Remove yourself from the installers?\n\nYou will no longer be able to change the fleet settings or approve updates; only another installer can add you back.")
+            : T($"Retirer {People.Name(who.Sid)} des installateurs ?", $"Remove {People.Name(who.Sid)} from the installers?");
+        if (MessageBox.Show(this, question, "Algosafe", MessageBoxButtons.YesNo, self ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
+                self ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
         Sign(T("Installateur retiré.", "Installer removed."), (r, k, sid) => FleetRules.RemoveInstaller(r, who.Sid, k, sid));
     }
 }

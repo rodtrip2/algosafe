@@ -302,6 +302,9 @@ public static class FleetRules
     public static FleetRecord RemoveInstaller(FleetRecord current, string removed, SigningKey key, string sid)
     {
         var who = current.Installer(removed) ?? throw new ArgumentException(T("Cette personne n'est pas installateur.", "This person is not an installer."));
+        // Sans installateur, la chaîne des réglages ne pourrait plus jamais être signée (0.36.5).
+        if (current.Installers.Count == 1)
+            throw new InvalidOperationException(T("Impossible de retirer le dernier installateur : ajoutez-en d'abord un autre.", "Cannot remove the last installer: add another one first."));
         return Next(current, $"Installateur retiré : {who.Name}", key, sid, c => c with { Installers = c.Installers.Where(i => i.Sid != removed).ToList() });
     }
 
