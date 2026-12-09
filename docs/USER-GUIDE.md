@@ -300,6 +300,15 @@ The person who creates a folder is its owner. They can designate co-administrato
   member's PC, except for those who gave it another name on their PC. If a file is open in it, Algosafe tries again a
   quarter of an hour later. Members need Algosafe 0.37.0 or later. Subfolders are renamed normally with F2. A folder renamed by
   hand on the share (without Algosafe) is found again by every PC, then an administrator's agent gives it back its name.
+- **Moving the folder on the share** (another folder, another share, a new server): move it normally on the server,
+  then, on each PC, folder menu or dashboard, "Change network location…", and choose the folder itself or a folder
+  that contains it. Algosafe recognises it by its identifier and checks its whole journal before resuming; nothing
+  changes for the other members nor in the format. The other linked folders that were at the same old location are
+  offered at the same time, and the department list and directory moved with them are followed. Without doing
+  anything, a PC also finds on its own a folder put near the old one (up to two levels below the old parent folder or
+  the folder above it) or next to its other folders, if only one copy exists. Open to every member. Command line:
+  `algosafe-agent emplacement <local name> <new path>`. Also useful to open the share by the server's name instead of
+  its IP address.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
 - **Recovery if an account is lost**: dashboard, folder page. The card shows who can recover the folder. The owner of
   a department folder can **attach it to another department** ("Change department…"): the new department's manager

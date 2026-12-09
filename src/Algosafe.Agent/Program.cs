@@ -281,6 +281,31 @@ internal static class Program
                     Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
                     return 0;
                 }
+                case "emplacement" when args.Length >= 3:
+                {
+                    // Dossier déplacé sur le partage (0.38.0) : nouveau chemin réseau, même identifiant exigé.
+                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
+                    var id = link.FolderId ?? throw new InvalidOperationException(T("Identifiant du dossier inconnu sur ce poste.", "Folder identifier unknown on this PC."));
+                    var target = Path.GetFullPath(args[2]).TrimEnd('\\', '/');
+                    if (!FolderJournal.Exists(target))
+                    {
+                        var found = Algosafe.Core.Sync.ShareMove.FindById([target], id);
+                        if (found.Count != 1)
+                            throw new InvalidOperationException(found.Count == 0 ? T("Dossier introuvable à cet endroit.", "Folder not found there.")
+                                : T("Plusieurs copies trouvées : indiquez l'une d'elles.\n", "Several copies found: give one of them.\n") + string.Join("\n", found));
+                        target = found[0];
+                    }
+                    else if (FolderJournal.FolderIdOnDisk(target) != id)
+                        throw new InvalidOperationException(T("C'est un autre dossier Algosafe.", "This is another Algosafe folder."));
+                    var moved = link with { SharePath = target };
+                    FolderRelocation.FollowRelatedPaths(config, moved, link.SharePath, target, msg => Console.WriteLine(msg));
+                    config.Folders[config.Folders.IndexOf(link)] = moved;
+                    config.Save();
+                    Console.WriteLine(T($"Emplacement réseau de « {link.LocalName} » : {target}", $"Network location of \"{link.LocalName}\": {target}"));
+                    Console.WriteLine(T("Relancez l'agent pour l'appliquer.", "Restart the agent to apply it."));
+                    return 0;
+                }
                 case "icone-partage" when args.Length >= 2:
                 {
                     // Icône « dossier Algosafe » aussi sur les dossiers du partage (desktop.ini visible sur le serveur).
@@ -383,7 +408,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | partage-transparent oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | emplacement <nom local> <nouveau chemin> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | partage-transparent oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
                     return 2;
             }
         }
@@ -1043,6 +1068,7 @@ internal sealed partial class TrayApp : IDisposable
                 folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
             if (a.IsAdmin)
                 folder.DropDownItems.Add(T("Renommer le dossier…", "Rename the folder…"), null, (_, _) => RenameFolder(a));
+            folder.DropDownItems.Add(T("Changer l'emplacement réseau…", "Change network location…"), null, (_, _) => ChangeShareLocation(a));
             folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
             if (a.IsAdmin || a.Decryption is { Finished: false })
                 folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")

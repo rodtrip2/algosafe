@@ -215,8 +215,11 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>
-    /// Dossier du partage introuvable alors que son dossier parent répond : renommé (par un administrateur, ou à la main) ?
-    /// On le cherche à côté par son identifiant ; son journal sera vérifié en entier à la réouverture.
+    /// Dossier du partage introuvable : renommé (par un administrateur, ou à la main) ou déplacé sur le partage (0.38.0) ?
+    /// On le cherche par son identifiant : d'abord à côté (renommage), puis, au plus une fois par quart d'heure, sous
+    /// l'ancien dossier parent, un niveau plus haut et à côté des autres dossiers reliés à ce poste. Une seule copie
+    /// trouvée : elle est suivie, et son journal sera vérifié en entier à la réouverture. Plusieurs : rien n'est suivi,
+    /// l'utilisateur choisit avec « Changer l'emplacement réseau… ».
     /// </summary>
     private bool FollowMovedShare()
     {
@@ -224,14 +227,78 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_link.FolderId is not { } id || System.IO.Directory.Exists(_link.SharePath)) return false;
             var parent = Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'));
-            if (string.IsNullOrEmpty(parent) || !System.IO.Directory.Exists(parent)) return false;
-            if (FolderJournal.FindById(parent, id) is not { } moved) return false;
-            _log("Dossier du partage retrouvé sous un autre nom : " + Names.Of(Path.GetFileName(moved)));
-            RelocationNeeded?.Invoke(this, new Relocation(moved, false, _link.LocalName, _link.LastName ?? ShareLeaf));
+            if (!string.IsNullOrEmpty(parent) && System.IO.Directory.Exists(parent) && FolderJournal.FindById(parent, id) is { } renamed)
+            {
+                _log("Dossier du partage retrouvé sous un autre nom : " + Names.Of(Path.GetFileName(renamed)));
+                RelocationNeeded?.Invoke(this, new Relocation(renamed, false, _link.LocalName, _link.LastName ?? ShareLeaf));
+                return true;
+            }
+            if (DateTimeOffset.UtcNow - _lastMoveSearch < MoveSearchInterval) return false;
+            _lastMoveSearch = DateTimeOffset.UtcNow;
+            var places = MoveSearchPlaces(parent).ToList();
+            if (places.Count == 0) return false;
+            var found = ShareMove.FindById(places, id);
+            if (found.Count > 1)
+            {
+                MovedCopies = found;
+                _log($"Dossier du partage introuvable, {found.Count} copies trouvées ailleurs : à choisir avec « Changer l'emplacement réseau… ».");
+                return false;
+            }
+            MovedCopies = [];
+            if (found.Count == 0) return false;
+            _log("Dossier du partage retrouvé à un autre emplacement : " + found[0]);
+            RelocationNeeded?.Invoke(this, new Relocation(found[0], false, _link.LocalName, _link.LastName ?? ShareLeaf));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
+
+    private static readonly TimeSpan MoveSearchInterval = TimeSpan.FromMinutes(15);
+    private DateTimeOffset _lastMoveSearch = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Au dernier passage, le partage répondait (dossier parent présent) mais plus le dossier : il a sans doute été
+    /// déplacé. Retenu par le passage de synchronisation pour ne pas interroger le réseau depuis l'interface.
+    /// </summary>
+    public bool ShareMissing { get; private set; }
+
+    private bool CheckShareMissing()
+    {
+        try
+        {
+            var parent = Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'));
+            return !System.IO.Directory.Exists(_link.SharePath) && !string.IsNullOrEmpty(parent) && System.IO.Directory.Exists(parent);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Copies du dossier trouvées ailleurs sur le partage quand il y en a plusieurs (sinon vide).</summary>
+    public IReadOnlyList<string> MovedCopies { get; private set; } = [];
+
+    /// <summary>Où chercher un dossier déplacé : ancien parent, son parent, et les parents des autres dossiers reliés (s'ils répondent).</summary>
+    private IEnumerable<string> MoveSearchPlaces(string? parent)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrEmpty(parent))
+        {
+            candidates.Add(parent);
+            if (Path.GetDirectoryName(parent) is { Length: > 0 } up && !IsShareRoot(up)) candidates.Add(up);
+        }
+        foreach (var f in _config.Folders)
+            if (!ReferenceEquals(f, _link) && f.FolderId != _link.FolderId && Path.GetDirectoryName(f.SharePath.TrimEnd('\\', '/')) is { Length: > 0 } p)
+                candidates.Add(p);
+        foreach (var c in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            bool exists;
+            try { exists = System.IO.Directory.Exists(c); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { exists = false; }
+            if (exists) yield return c;
+        }
+    }
+
+    /// <summary>« \\serveur » seul n'est pas un dossier qu'on peut parcourir.</summary>
+    private static bool IsShareRoot(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) && path.TrimEnd('\\').Count(c => c == '\\') <= 2;
+
     public DateTimeOffset? LastSync { get; private set; }
     /// <summary>État « à jour » (comparé par le diagnostic).</summary>
     public static string UpToDate => T("à jour", "up to date");
@@ -1172,6 +1239,8 @@ internal sealed class FolderAgent : IDisposable
             // Dossier du partage disparu (renommé ?) : surtout ne pas prendre ses fichiers pour supprimés.
             if (!System.IO.Directory.Exists(_link.SharePath))
                 throw new DirectoryNotFoundException(T("Dossier du partage introuvable.", "Share folder not found."));
+            ShareMissing = false;
+            MovedCopies = [];
             if (_engine is null)
             {
                 OpenFolder();
@@ -1260,7 +1329,10 @@ internal sealed class FolderAgent : IDisposable
                 return;
             }
             HasProblem = true;
-            LastStatus = T("partage injoignable", "share unreachable");
+            ShareMissing = CheckShareMissing();
+            LastStatus = MovedCopies.Count > 1 ? T("dossier déplacé sur le partage, plusieurs copies trouvées : choisissez « Changer l'emplacement réseau… »", "folder moved on the share, several copies found: choose \"Change network location…\"")
+                : ShareMissing ? T("dossier du partage introuvable (déplacé ?) : « Changer l'emplacement réseau… »", "share folder not found (moved?): \"Change network location…\"")
+                : T("partage injoignable", "share unreachable");
             _log("Synchronisation impossible : " + ex);
             ApplyParanoidOffline();
             ApplyOfflineLimit();
