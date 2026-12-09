@@ -11,6 +11,7 @@ namespace Algosafe.Agent.Tests;
 /// machines de CI ne sont pas dans un domaine ; tout le reste (espaces réservés, ouverture à la demande,
 /// renvoi chiffré, effacement de la copie en clair) passe par Windows.
 /// </summary>
+[Collection(CloudFilesCollection.Name)]
 public class CloudFilesTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _base = Path.Combine(Path.GetTempPath(), "algosafe-cf-" + Guid.NewGuid().ToString("N")[..8]);

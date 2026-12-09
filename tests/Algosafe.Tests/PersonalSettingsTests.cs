@@ -33,7 +33,8 @@ public class PersonalSettingsTests : IDisposable
 
         // Le fichier ne montre ni les chemins ni le nom des postes.
         var raw = File.ReadAllText(PersonalSettings.PathFor(_dir, _claire.Sid));
-        Assert.DoesNotContain("srv", raw);
+        // « srv » suivi d'une barre oblique inverse : trois lettres seules apparaissent parfois par hasard dans le base64 chiffré.
+        Assert.DoesNotContain("srv\\", raw, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Portable", raw);
     }
 

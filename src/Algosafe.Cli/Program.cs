@@ -61,6 +61,8 @@ public static class Program
           algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
+          algosafe dossier renommer <dossier> --nom <nom>  Nom signé dans le journal (administrateurs), puis
+                                                         dossier du partage renommé
           algosafe chiffrer <dossier> <fichier> [...] [--dans <sous-dossier>]
                                                          Dépose des fichiers chiffrés (<UUID>.sec)
           algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
@@ -184,6 +186,8 @@ public static class Program
           algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
           algosafe dossier retirer <folder> --sid <SID>
           algosafe dossier transmettre <folder> --sid <SID>
+          algosafe dossier renommer <folder> --nom <name>  Name signed in the journal (administrators), then
+                                                         share folder renamed
           algosafe chiffrer <folder> <file> [...] [--dans <subfolder>]
                                                          Drops encrypted files (<UUID>.sec)
           algosafe lister <folder>                       Shows the real names, subfolders included
@@ -301,6 +305,7 @@ public static class Program
                 case ("dossier", "retirer"): return RemoveMember(a);
                 case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
+                case ("dossier", "renommer"): return RenameFolder(a);
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
@@ -918,6 +923,31 @@ public static class Program
         using var key = Identities(a, folder).OpenOwn(protector);
         journal.Append(FolderKeys.TransferOwnership(journal.Current, a.Require("sid"), protector, key));
         Console.WriteLine(T("Propriété transmise. Vous êtes maintenant co-administrateur.", "Ownership transferred. You are now a co-administrator."));
+        return 0;
+    }
+
+    /// <summary>Renomme un dossier : nom signé dans le journal, puis dossier du partage renommé (les agents suivent).</summary>
+    private static int RenameFolder(Args a)
+    {
+        var folder = Path.GetFullPath(a.RequirePositional(2, T("dossier", "folder"))).TrimEnd('\\', '/');
+        var protector = Protector(a, folder);
+        var journal = LoadJournal(folder);
+        using var key = Identities(a, folder).OpenOwn(protector);
+        var name = FolderKeys.CheckName(a.Require("nom"));
+        var target = Path.Combine(Path.GetDirectoryName(folder)!, name);
+        if (!string.Equals(target, folder, StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
+            throw new IOException(T("Un autre dossier porte déjà ce nom.", "Another folder already has this name."));
+        journal.Append(FolderKeys.Rename(journal.Current, name, protector, key));
+        Console.WriteLine(T($"Nom « {name} » signé dans le journal.", $"Name \"{name}\" signed in the journal."));
+        if (!string.Equals(target, folder, StringComparison.Ordinal))
+        {
+            try { Directory.Move(folder, target); Console.WriteLine(T($"Dossier renommé : {target}", $"Folder renamed: {target}")); }
+            catch (IOException ex)
+            {
+                Console.Error.WriteLine(T($"Dossier du partage non renommé ({ex.Message}) : l'agent d'un administrateur le renommera plus tard.",
+                    $"Share folder not renamed ({ex.Message}): an administrator's agent will rename it later."));
+            }
+        }
         return 0;
     }
 

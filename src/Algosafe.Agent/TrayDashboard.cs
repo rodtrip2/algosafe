@@ -414,6 +414,8 @@ internal sealed partial class TrayApp
                 Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
                 Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
             };
+            if (a.IsAdmin)
+                actions.Insert(1, Theme.Button(T("Renommer…", "Rename…"), () => { _app.RenameFolder(a); Render(); }));
             if (a.IsAdmin || a.Decryption is { Finished: false })
                 actions.Add(Theme.Button(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
                     : T("Retirer le chiffrement…", "Remove encryption…"), () => _app.RemoveEncryption(a), danger: true));

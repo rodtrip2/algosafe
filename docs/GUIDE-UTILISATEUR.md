@@ -302,6 +302,13 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   (recommandé, les modifications faites depuis la restauration sont à refaire) ou garder celui du partage.
 - **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
   retirer la propriétaire.
+- **Renommer le dossier** (propriétaire et co-administrateurs) : clic droit sur le dossier, « Afficher plus
+  d'options », « Renommer le dossier Algosafe… » (ou menu de l'icône, ou tableau de bord). Windows refuse F2 sur un
+  dossier Algosafe (erreur 0x8007018B, comme pour OneDrive). Le nouveau nom est signé dans le journal du dossier : le
+  dossier est renommé sur le partage et sur le poste de chaque membre, sauf pour qui lui a donné un autre nom sur son
+  poste. Si un fichier y est ouvert, Algosafe réessaie un quart d'heure plus tard. Les membres doivent avoir Algosafe
+  0.37.0 ou plus récent. Les sous-dossiers, eux, se renomment normalement avec F2. Un dossier renommé à la main sur le
+  partage (sans Algosafe) est retrouvé par tous les postes, puis l'agent d'un administrateur lui redonne son nom.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
 - **Récupération en cas de compte perdu** : tableau de bord, page du dossier. La carte indique qui peut récupérer le
   dossier. La propriétaire d'un dossier de service peut le **rattacher à un autre service** (« Changer de service… ») :

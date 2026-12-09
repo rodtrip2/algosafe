@@ -180,6 +180,10 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
             return record;
         });
 
+    /// <summary>Renomme le dossier (administrateurs) : le nouveau nom est signé dans le journal.</summary>
+    public FolderKeyRecord Rename(string name) =>
+        Change((journal, _, key) => FolderKeys.Rename(journal.Current, name, protector, key));
+
     public FolderKeyRecord TransferOwnership(string sid) =>
         Change((journal, _, key) => FolderKeys.TransferOwnership(journal.Current, sid, protector, key));
 

@@ -294,6 +294,12 @@ The person who creates a folder is its owner. They can designate co-administrato
   must be redone) or keep the share's.
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
+- **Renaming the folder** (owner and co-administrators): right-click the folder, "Show more options", "Rename the
+  Algosafe folder…" (or the icon menu, or the dashboard). Windows refuses F2 on an Algosafe folder (error 0x8007018B,
+  as with OneDrive). The new name is signed in the folder's journal: the folder is renamed on the share and on each
+  member's PC, except for those who gave it another name on their PC. If a file is open in it, Algosafe tries again a
+  quarter of an hour later. Members need Algosafe 0.37.0 or later. Subfolders are renamed normally with F2. A folder renamed by
+  hand on the share (without Algosafe) is found again by every PC, then an administrator's agent gives it back its name.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
 - **Recovery if an account is lost**: dashboard, folder page. The card shows who can recover the folder. The owner of
   a department folder can **attach it to another department** ("Change department…"): the new department's manager
