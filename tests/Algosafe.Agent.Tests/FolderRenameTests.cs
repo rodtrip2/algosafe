@@ -220,6 +220,107 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         Assert.True(FolderJournal.Exists(folderPath));
         Assert.Equal("Essai", moved.LocalName);
     }
+
+    /// <summary>Dossier de Claire sous <c>partage\Algosafe\Essai</c>, ouvert une fois par le poste 1 (0.38.0).</summary>
+    private (string Share, FolderLink Link, AgentConfig Config, InsecureSimulationProtector Protector) MovableFolder()
+    {
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Algosafe", "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            FolderJournal.Create(folderPath, record);
+            using var folder = new SecureFolder(folderPath, FolderJournal.Load(folderPath), ring, identities.OpenOwn(protector), protector.CurrentUserSid);
+            folder.Write("Compte rendu.txt", new MemoryStream(Encoding.UTF8.GetBytes("contenu fictif")), DateTimeOffset.UtcNow);
+        }
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+        var pc1 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc1"), PurgeMinutes = 0, Directory = Path.Combine(share, ".algosafe-annuaire") };
+        var link = new FolderLink(folderPath, "Essai") { LastName = "Essai" };
+        pc1.Folders.Add(link);
+        var agent = Start(link, pc1, protector, []);
+        agent.SyncNow();
+        Stop(agent);
+        return (share, link, pc1, protector);
+    }
+
+    [Fact]
+    public void FolderMovedElsewhereOnTheShareIsFollowed()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var (share, link, pc1, protector) = MovableFolder();
+        // Quelqu'un range le dossier ailleurs sur le serveur (autre dossier parent).
+        var moved = Path.Combine(share, "Archives", "Essai");
+        Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+        Directory.Move(link.SharePath, moved);
+
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        var r = Assert.Single(asked);
+        Assert.False(r.MoveShare);
+        Assert.Equal(moved, r.SharePath);
+        Assert.Equal("Essai", r.LocalName);
+        Stop(agent);
+        var (followed, problems) = FolderRelocation.Apply(pc1, link, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal(moved, followed.SharePath);
+        Assert.Equal("Essai", followed.LocalName);
+        pc1.Folders[0] = followed;
+
+        // Rouvert au nouvel emplacement : rien n'a été pris pour supprimé.
+        asked.Clear();
+        agent = Start(followed, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.Empty(asked);
+        Assert.False(agent.HasProblem, agent.LastStatus);
+        Assert.Single(Directory.GetFiles(moved, "*.sec"));
+        Assert.Equal("contenu fictif", File.ReadAllText(Path.Combine(_base, "pc1", "Essai", "Compte rendu.txt")));
+    }
+
+    [Fact]
+    public void TwoCopiesAreNotFollowedAndRelatedPathsMoveWithTheShare()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var (share, link, pc1, protector) = MovableFolder();
+        Directory.CreateDirectory(Path.Combine(share, "A"));
+        Directory.CreateDirectory(Path.Combine(share, "B"));
+        CopyDirectory(link.SharePath, Path.Combine(share, "B", "Essai"));
+        Directory.Move(link.SharePath, Path.Combine(share, "A", "Essai"));
+
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.Empty(asked); // deux copies : à choisir
+        Assert.Equal(2, agent.MovedCopies.Count);
+        Assert.True(agent.ShareMissing);
+        Assert.True(agent.HasProblem);
+        Stop(agent);
+
+        // Changement à la main (même chemin que la fenêtre) vers un autre partage : l'annuaire déménagé suit.
+        var other = Path.Combine(_base, "autre-partage");
+        Directory.CreateDirectory(Path.Combine(other, "Algosafe"));
+        Directory.Move(Path.Combine(share, "A", "Essai"), Path.Combine(other, "Algosafe", "Essai"));
+        Directory.Move(Path.Combine(share, ".algosafe-annuaire"), Path.Combine(other, ".algosafe-annuaire"));
+        var target = Path.Combine(other, "Algosafe", "Essai");
+        var (followed, problems) = FolderRelocation.Apply(pc1, link, new FolderAgent.Relocation(target, false, "Essai", "Essai"), output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal(target, followed.SharePath);
+        Assert.Equal(Path.Combine(other, ".algosafe-annuaire"), pc1.Directory);
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
+        foreach (var d in Directory.GetDirectories(from)) CopyDirectory(d, Path.Combine(to, Path.GetFileName(d)));
+    }
 }
 
 /// <summary>

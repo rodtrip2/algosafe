@@ -161,7 +161,33 @@ internal static class FolderRelocation
 
         var moved = link with { SharePath = share, LocalName = localName };
         moved.LastName = lastName;
+        if (!SamePath(share, link.SharePath)) FollowRelatedPaths(config, moved, link.SharePath, share, log);
         return (moved, problems);
+    }
+
+    /// <summary>
+    /// Dossier déplacé sur le partage (0.38.0) : les chemins retenus qui ont déménagé avec lui (liste des services,
+    /// annuaire, réglages du parc, mises à jour) suivent, seulement s'ils n'existent plus à l'ancien endroit et existent
+    /// au nouveau. Une liste des services ou un parc déplacé reste reconnu à sa première version (déjà épinglée ici).
+    /// </summary>
+    internal static void FollowRelatedPaths(AgentConfig config, FolderLink moved, string oldShare, string newShare, Action<string> log)
+    {
+        if (Core.Sync.ShareMove.Prefixes(oldShare, newShare) is not { } prefixes) return;
+        string? Follow(string? path, string what)
+        {
+            if (Core.Sync.ShareMove.Moved(path, prefixes) is not { } to) return path;
+            log($"[{moved.LocalName}] {what} suivi au nouvel emplacement : {to}");
+            return to;
+        }
+        moved.Services = Follow(moved.Services, "Liste des services");
+        moved.Directory = Follow(moved.Directory, "Annuaire");
+        config.Services = Follow(config.Services, "Liste des services");
+        config.Directory = Follow(config.Directory, "Annuaire");
+        config.LastServices = Follow(config.LastServices, "Liste des services");
+        config.LastDirectory = Follow(config.LastDirectory, "Annuaire");
+        config.Fleet = Follow(config.Fleet, "Réglages du parc");
+        config.LastFleet = Follow(config.LastFleet, "Réglages du parc");
+        config.Updates = Follow(config.Updates, "Dossier des mises à jour");
     }
 
     /// <summary>

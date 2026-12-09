@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Algosafe.Core.Keys;
 using static Algosafe.Core.Text.Lang;
 
@@ -414,6 +414,9 @@ internal sealed partial class TrayApp
                 Theme.Button(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), () => OpenInExplorer(a), primary: true),
                 Theme.Button(T("Retirer de cet ordinateur…", "Remove from this computer…"), () => _app.RemoveLink(a), danger: true),
             };
+            // Dossier introuvable sur le partage (déplacé ?) : le choix de son nouvel emplacement vient juste après « Ouvrir ».
+            actions.Insert(a.ShareMissing || a.MovedCopies.Count > 1 ? 1 : actions.Count - 1,
+                Theme.Button(T("Changer l'emplacement réseau…", "Change network location…"), () => { _app.ChangeShareLocation(a); Render(); }));
             if (a.IsAdmin)
                 actions.Insert(1, Theme.Button(T("Renommer…", "Rename…"), () => { _app.RenameFolder(a); Render(); }));
             if (a.IsAdmin || a.Decryption is { Finished: false })

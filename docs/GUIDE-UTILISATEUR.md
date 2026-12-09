@@ -309,6 +309,15 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   poste. Si un fichier y est ouvert, Algosafe réessaie un quart d'heure plus tard. Les membres doivent avoir Algosafe
   0.37.0 ou plus récent. Les sous-dossiers, eux, se renomment normalement avec F2. Un dossier renommé à la main sur le
   partage (sans Algosafe) est retrouvé par tous les postes, puis l'agent d'un administrateur lui redonne son nom.
+- **Déplacer le dossier sur le partage** (autre dossier, autre partage, nouveau serveur) : déplacez-le normalement sur
+  le serveur, puis, sur chaque poste, menu du dossier ou tableau de bord, « Changer l'emplacement réseau… », et
+  choisissez le dossier lui-même ou un dossier qui le contient. Algosafe le reconnaît à son identifiant et vérifie tout
+  son journal avant de reprendre ; rien ne change pour les autres membres ni dans le format. Les autres dossiers reliés
+  qui étaient au même ancien emplacement sont proposés dans la foulée, et la liste des services et l'annuaire déplacés
+  avec eux sont suivis. Sans rien faire, un poste retrouve aussi seul un dossier rangé près de l'ancien (jusqu'à deux
+  niveaux sous l'ancien dossier parent ou le dossier au-dessus) ou à côté de ses autres dossiers, s'il n'en existe
+  qu'une copie. Ouvert à tout membre. En ligne de commande : `algosafe-agent emplacement <nom local> <nouveau chemin>`.
+  Utile aussi pour ouvrir le partage par le nom du serveur au lieu de son adresse IP.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
 - **Récupération en cas de compte perdu** : tableau de bord, page du dossier. La carte indique qui peut récupérer le
   dossier. La propriétaire d'un dossier de service peut le **rattacher à un autre service** (« Changer de service… ») :
