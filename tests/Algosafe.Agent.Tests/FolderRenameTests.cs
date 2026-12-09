@@ -97,6 +97,9 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         Stop(agent);
 
         // Poste 2 : son lien désigne encore « Essai », qui n'existe plus sur le partage.
+        // Les deux « postes » de l'essai sont le même compte : l'état de synchronisation (par identifiant du dossier, dans
+        // %LOCALAPPDATA%) du poste 1 est effacé, comme sur un vrai second poste dont la copie locale est vide.
+        File.Delete(Path.Combine(AgentConfig.AppData, "etat", link2.FolderId + ".json"));
         var pc2 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc2"), PurgeMinutes = 0 };
         pc2.Folders.Add(link2);
         agent = Start(link2, pc2, protector, asked);
