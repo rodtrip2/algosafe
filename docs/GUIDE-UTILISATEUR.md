@@ -302,7 +302,7 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   (recommandé, les modifications faites depuis la restauration sont à refaire) ou garder celui du partage.
 - **Transmettre la propriété** : « Partager… », « Transmettre la propriété… ». Un co-administrateur ne peut pas
   retirer la propriétaire.
-- **Renommer le dossier** (propriétaire et co-administrateurs) : clic droit sur le dossier, « Afficher plus
+- **Renommer le dossier** (propriétaire et co-administrateurs par défaut, voir ci-dessous) : clic droit sur le dossier, « Afficher plus
   d'options », « Renommer le dossier Algosafe… » (ou menu de l'icône, ou tableau de bord). Windows refuse F2 sur un
   dossier Algosafe (erreur 0x8007018B, comme pour OneDrive). Le nouveau nom est signé dans le journal du dossier : le
   dossier est renommé sur le partage et sur le poste de chaque membre, sauf pour qui lui a donné un autre nom sur son
@@ -318,6 +318,17 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   niveaux sous l'ancien dossier parent ou le dossier au-dessus) ou à côté de ses autres dossiers, s'il n'en existe
   qu'une copie. Ouvert à tout membre. En ligne de commande : `algosafe-agent emplacement <nom local> <nouveau chemin>`.
   Utile aussi pour ouvrir le partage par le nom du serveur au lieu de son adresse IP.
+- **Qui peut renommer ou déplacer le dossier** (propriétaire, 0.39.0) : menu du dossier, « Qui peut renommer ou
+  déplacer… » : le propriétaire seul, les administrateurs (par défaut), ou les administrateurs et des membres cochés.
+  Le choix est signé dans le journal avec l'**emplacement actuel** du dossier (son dossier parent, sans le nom du
+  serveur). Dès lors, un déplacement fait sans Algosafe n'est plus suivi : les postes suspendent la synchronisation, et
+  l'agent d'une personne autorisée remet le dossier à sa place (ou propose « Confirmer son emplacement actuel… » s'il ne
+  peut pas). Pour le déplacer : « Déplacer le dossier… » (même partage ; un renvoi laissé dans l'ancien dossier aide les
+  autres postes à le retrouver). Pour un autre serveur : le faire déplacer, puis « Changer l'emplacement réseau… » par
+  une personne autorisée, qui confirme le nouvel emplacement. L'installateur du parc peut imposer la règle à tous les
+  dossiers (« Renommer ou déplacer un dossier » dans Gérer le parc) : l'agent du propriétaire de chaque dossier
+  l'inscrit alors dans le dossier. Les membres doivent avoir Algosafe 0.39.0 ou plus récent. En ligne de commande :
+  `algosafe dossier renommer-deplacer <dossier> --qui proprietaire|administrateurs|designes [--sid …]`.
 - **Activité du dossier** : qui a créé, modifié, ouvert, déplacé, supprimé ou restauré quoi, sur 13 mois.
 - **Récupération en cas de compte perdu** : tableau de bord, page du dossier. La carte indique qui peut récupérer le
   dossier. La propriétaire d'un dossier de service peut le **rattacher à un autre service** (« Changer de service… ») :

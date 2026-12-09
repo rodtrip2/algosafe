@@ -61,8 +61,11 @@ public static class Program
           algosafe dossier fin-acces <dossier> --sid <SID> --date AAAA-MM-JJ|aucune
           algosafe dossier retirer <dossier> --sid <SID>
           algosafe dossier transmettre <dossier> --sid <SID>
-          algosafe dossier renommer <dossier> --nom <nom>  Nom signé dans le journal (administrateurs), puis
+          algosafe dossier renommer <dossier> --nom <nom>  Nom signé dans le journal (personnes autorisées), puis
                                                          dossier du partage renommé
+          algosafe dossier renommer-deplacer <dossier> --qui proprietaire|administrateurs|designes [--sid <SID>,…]
+                                                         Qui peut renommer ou déplacer (propriétaire) ; fixe
+                                                         l'emplacement actuel (chemin \\serveur\partage\…)
           algosafe chiffrer <dossier> <fichier> [...] [--dans <sous-dossier>]
                                                          Dépose des fichiers chiffrés (<UUID>.sec)
           algosafe lister <dossier>                      Affiche les noms réels, sous-dossiers compris
@@ -113,7 +116,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       Ce poste suit les réglages (et les versions validées par l'installateur)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre] [--renommer-deplacer proprietaire|administrateurs|libre]
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
           algosafe parc exception <nom> --personnes <SID ou K-...>[,...] [mêmes options] | parc exception <nom> --retirer oui
           algosafe parc personne --sid <SID ou K-...> [mêmes options] | parc personne --sid <…> --retirer oui   (réglages individuels)
@@ -186,8 +189,11 @@ public static class Program
           algosafe dossier fin-acces <folder> --sid <SID> --date YYYY-MM-DD|aucune
           algosafe dossier retirer <folder> --sid <SID>
           algosafe dossier transmettre <folder> --sid <SID>
-          algosafe dossier renommer <folder> --nom <name>  Name signed in the journal (administrators), then
+          algosafe dossier renommer <folder> --nom <name>  Name signed in the journal (allowed people), then
                                                          share folder renamed
+          algosafe dossier renommer-deplacer <folder> --qui proprietaire|administrateurs|designes [--sid <SID>,…]
+                                                         Who can rename or move (owner); fixes the current
+                                                         location (\\server\share\… path)
           algosafe chiffrer <folder> <file> [...] [--dans <subfolder>]
                                                          Drops encrypted files (<UUID>.sec)
           algosafe lister <folder>                       Shows the real names, subfolders included
@@ -238,7 +244,7 @@ public static class Program
           algosafe parc afficher
           algosafe parc epingler --empreinte <hex>       This PC follows the settings (and the versions approved by the installer)
           algosafe parc regler [--sans-domaine oui|non|libre] [--hors-ligne oui|non|libre] [--hors-ligne-max 7|14|30|libre]
-                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre]
+                               [--parano impose|interdit|libre] [--mises-a-jour oui|non|libre] [--demarrage-auto oui|non|libre] [--icone-dossier a|b|c|d|libre] [--partage-transparent oui|non|libre] [--post-quantique oui|non|libre] [--renommer-deplacer proprietaire|administrateurs|libre]
                                [--dossier-personnel autorise|interdit|libre] [--compte-partage oui|non]
                                                          (oui = yes, non = no, libre = left to each person)
           algosafe parc exception <name> --personnes <SID or K-...>[,...] [same options] | parc exception <name> --retirer oui
@@ -306,6 +312,7 @@ public static class Program
                 case ("dossier", "fin-acces"): return SetExpiry(a);
                 case ("dossier", "transmettre"): return Transfer(a);
                 case ("dossier", "renommer"): return RenameFolder(a);
+                case ("dossier", "renommer-deplacer"): return SetMoveControl(a);
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
@@ -951,6 +958,24 @@ public static class Program
         return 0;
     }
 
+    /// <summary>Qui peut renommer ou déplacer le dossier (0.39.0), et emplacement actuel fixé.</summary>
+    private static int SetMoveControl(Args a)
+    {
+        var folder = Path.GetFullPath(a.RequirePositional(2, T("dossier", "folder"))).TrimEnd('\\', '/');
+        var protector = Protector(a, folder);
+        var journal = LoadJournal(folder);
+        using var key = Identities(a, folder).OpenOwn(protector);
+        var control = a.Require("qui").ToLowerInvariant();
+        var movers = a.Option("sid") is { } sids ? sids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
+        var location = Algosafe.Core.Sync.FolderLocation.KeyOf(folder, Algosafe.Core.Files.CloudStorage.Roots().Select(r => r.Path));
+        journal.Append(FolderKeys.SetMoveControl(journal.Current, control, movers, location, protector, key));
+        Console.WriteLine(T($"Règle « {control} » signée dans le journal.", $"Rule \"{control}\" signed in the journal."));
+        Console.WriteLine(location is null
+            ? T("Emplacement non fixé (dossier local) : les déplacements restent suivis.", "Location not fixed (local folder): moves are still followed.")
+            : T($"Emplacement fixé : {location}", $"Location fixed: {location}"));
+        return 0;
+    }
+
     // ---------- Fichiers ----------
 
     private static int EncryptFiles(Args a)
@@ -1326,6 +1351,14 @@ public static class Program
             },
             ShareRedirect = Choice(a.Option("partage-transparent"), current.ShareRedirect, "oui", "non"),
             PostQuantum = Choice(a.Option("post-quantique"), current.PostQuantum, "oui", "non"),
+            FolderMoveControl = a.Option("renommer-deplacer")?.ToLowerInvariant() switch
+            {
+                null => current.FolderMoveControl,
+                "libre" => null,
+                Algosafe.Core.Keys.FolderKeys.MoveByOwner => Algosafe.Core.Keys.FolderKeys.MoveByOwner,
+                Algosafe.Core.Keys.FolderKeys.MoveByAdmins => Algosafe.Core.Keys.FolderKeys.MoveByAdmins,
+                var v => throw new ArgumentException(T($"--renommer-deplacer : « {v} » (attendu : proprietaire, administrateurs ou libre).", $"--renommer-deplacer: \"{v}\" (expected: proprietaire, administrateurs or libre).")),
+            },
             SharedAccount = a.Option("compte-partage") switch
             {
                 null => current.SharedAccount,

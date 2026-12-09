@@ -1066,8 +1066,15 @@ internal sealed partial class TrayApp : IDisposable
                 folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
-            if (a.IsAdmin)
+            if (a.CanMove)
+            {
                 folder.DropDownItems.Add(T("Renommer le dossier…", "Rename the folder…"), null, (_, _) => RenameFolder(a));
+                folder.DropDownItems.Add(T("Déplacer le dossier…", "Move the folder…"), null, (_, _) => MoveFolder(a));
+                if (a.PlaceRefused)
+                    folder.DropDownItems.Add(T("Confirmer son emplacement actuel…", "Confirm its current location…"), null, (_, _) => ConfirmPlace(a));
+            }
+            if (a.IsOwner)
+                folder.DropDownItems.Add(T("Qui peut renommer ou déplacer…", "Who can rename or move…"), null, (_, _) => ChooseMovers(a));
             folder.DropDownItems.Add(T("Changer l'emplacement réseau…", "Change network location…"), null, (_, _) => ChangeShareLocation(a));
             folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
             if (a.IsAdmin || a.Decryption is { Finished: false })

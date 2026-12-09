@@ -22,13 +22,9 @@ internal sealed partial class TrayApp
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (!a.IsAdmin)
+        if (!a.CanMove)
         {
-            MessageBox.Show(T($"Seuls les administrateurs de « {a.FolderName} » (son propriétaire et ses co-administrateurs) peuvent le renommer.\n\n" +
-                              "Demandez-le à l'un d'eux (menu de l'icône > ce dossier > « Membres du dossier… » pour savoir qui).",
-                              $"Only the administrators of \"{a.FolderName}\" (its owner and co-administrators) can rename it.\n\n" +
-                              "Ask one of them (icon menu > this folder > \"Folder members…\" to see who)."),
-                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotAllowedToMove(a);
             return;
         }
         using var dlg = new RenameFolderDialog(a);

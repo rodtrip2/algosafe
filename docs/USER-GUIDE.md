@@ -294,7 +294,7 @@ The person who creates a folder is its owner. They can designate co-administrato
   must be redone) or keep the share's.
 - **Transferring ownership**: "Share…", "Transfer ownership…". A co-administrator cannot
   remove the owner.
-- **Renaming the folder** (owner and co-administrators): right-click the folder, "Show more options", "Rename the
+- **Renaming the folder** (owner and co-administrators by default, see below): right-click the folder, "Show more options", "Rename the
   Algosafe folder…" (or the icon menu, or the dashboard). Windows refuses F2 on an Algosafe folder (error 0x8007018B,
   as with OneDrive). The new name is signed in the folder's journal: the folder is renamed on the share and on each
   member's PC, except for those who gave it another name on their PC. If a file is open in it, Algosafe tries again a
@@ -309,6 +309,16 @@ The person who creates a folder is its owner. They can designate co-administrato
   the folder above it) or next to its other folders, if only one copy exists. Open to every member. Command line:
   `algosafe-agent emplacement <local name> <new path>`. Also useful to open the share by the server's name instead of
   its IP address.
+- **Who can rename or move the folder** (owner, 0.39.0): folder menu, "Who can rename or move…": the owner only, the
+  administrators (default), or the administrators and ticked members. The choice is signed in the journal with the
+  folder's **current location** (its parent folder, without the server name). From then on, a move made without
+  Algosafe is no longer followed: PCs suspend syncing, and an allowed person's agent puts the folder back (or offers
+  "Confirm its current location…" if it cannot). To move it: "Move the folder…" (same share; a pointer left in the old
+  folder helps the other PCs find it). For another server: have it moved, then "Change network location…" by an
+  allowed person, who confirms the new location. The fleet installer can enforce the rule on all folders ("Rename or
+  move a folder" in Manage the fleet): each folder owner's agent then writes it into the folder. Members need
+  Algosafe 0.39.0 or later. Command line: `algosafe dossier renommer-deplacer <folder> --qui
+  proprietaire|administrateurs|designes [--sid …]`.
 - **Folder activity**: who created, modified, opened, moved, deleted or restored what, over 13 months.
 - **Recovery if an account is lost**: dashboard, folder page. The card shows who can recover the folder. The owner of
   a department folder can **attach it to another department** ("Change department…"): the new department's manager

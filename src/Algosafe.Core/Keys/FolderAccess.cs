@@ -180,9 +180,28 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
             return record;
         });
 
-    /// <summary>Renomme le dossier (administrateurs) : le nouveau nom est signé dans le journal.</summary>
+    /// <summary>Renomme le dossier (personnes autorisées, 0.39.0) : le nouveau nom est signé dans le journal.</summary>
     public FolderKeyRecord Rename(string name) =>
-        Change((journal, _, key) => FolderKeys.Rename(journal.Current, name, protector, key));
+        ChangePlace((current, key) => FolderKeys.Rename(current, name, protector, key));
+
+    /// <summary>Déplace le dossier (personnes autorisées) : le nouvel emplacement est signé dans le journal.</summary>
+    public FolderKeyRecord Move(string location) =>
+        ChangePlace((current, key) => FolderKeys.Move(current, location, protector, key));
+
+    /// <summary>Qui peut renommer ou déplacer le dossier (propriétaire), et son emplacement actuel fixé.</summary>
+    public FolderKeyRecord SetMoveControl(string control, IReadOnlyList<string>? movers, string? location) =>
+        Change((journal, _, key) => FolderKeys.SetMoveControl(journal.Current, control, movers, location, protector, key));
+
+    /// <summary>Nom ou emplacement : ouvert aux membres désignés, sans déverrouiller la clé du dossier.</summary>
+    private FolderKeyRecord ChangePlace(Func<FolderKeyRecord, SigningKey, FolderKeyRecord> edit)
+    {
+        var journal = loadJournal();
+        using var key = identities.OpenOwn(protector);
+        var next = edit(journal.Current, key);
+        try { journal.Append(next); }
+        catch (IOException) { throw new IOException(T("Quelqu'un vient de modifier le dossier : recommencez.", "Someone has just changed the folder: try again.")); }
+        return next;
+    }
 
     public FolderKeyRecord TransferOwnership(string sid) =>
         Change((journal, _, key) => FolderKeys.TransferOwnership(journal.Current, sid, protector, key));

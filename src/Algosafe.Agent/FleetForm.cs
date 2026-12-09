@@ -425,7 +425,7 @@ internal sealed class FleetForm : SectionForm
 /// <summary>Les six réglages, chacun « Libre » ou imposé.</summary>
 internal sealed class SettingsEditor : TableLayoutPanel
 {
-    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect, _postQuantum;
+    private readonly ComboBox _offDomain, _offline, _days, _paranoid, _update, _autoStart, _personal, _folderIcon, _shareRedirect, _postQuantum, _moveControl;
     private readonly ComboBox? _sharedAccount;
 
     /// <param name="managerOnly">
@@ -447,6 +447,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
         _folderIcon.Width = 320;
         _shareRedirect = Box(free, T("Oui", "Yes"), T("Non", "No"));
         _postQuantum = Box(free, T("Oui", "Yes"), T("Non", "No"));
+        _moveControl = Box(free, T("Propriétaire seul", "Owner only"), T("Administrateurs", "Administrators"));
         if (managerOnly)
         {
             Row(T("Disponible hors ligne :", "Available offline:"), _offline);
@@ -471,6 +472,12 @@ internal sealed class SettingsEditor : TableLayoutPanel
             "Les agents de version antérieure à 0.31.0 refusent ces réglages : mettez-les à jour avant.",
             "Yes: every domain account gets a post-quantum key (paper code to keep) and new keys are hybrid.\n" +
             "Agents older than 0.31.0 refuse these settings: update them first."));
+        Row(T("Renommer ou déplacer un dossier :", "Rename or move a folder:"), _moveControl);
+        new ToolTip().SetToolTip(_moveControl, T(
+            "Imposé : l'agent du propriétaire de chaque dossier inscrit cette règle dans le dossier, avec son emplacement actuel.\n" +
+            "Un déplacement fait sans Algosafe n'est alors plus suivi par les postes. Les agents antérieurs à 0.39.0 refusent ces réglages.",
+            "Enforced: the agent of each folder's owner writes this rule into the folder, with its current location.\n" +
+            "A move made without Algosafe is then no longer followed by the PCs. Agents older than 0.39.0 refuse these settings."));
         if (forException)
         {
             // Seulement dans une exception : « compte partagé » désigne des comptes précis (sessions communes des postes de soins).
@@ -507,6 +514,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             FolderIcon = _folderIcon.SelectedIndex > 0 ? FolderIcon.Variants[_folderIcon.SelectedIndex - 1].Id : null,
             ShareRedirect = Bool(_shareRedirect),
             PostQuantum = Bool(_postQuantum),
+            FolderMoveControl = _moveControl.SelectedIndex switch { 1 => Core.Keys.FolderKeys.MoveByOwner, 2 => Core.Keys.FolderKeys.MoveByAdmins, _ => null },
             SharedAccount = _sharedAccount?.SelectedIndex == 1 ? true : null,
         };
         set
@@ -521,6 +529,7 @@ internal sealed class SettingsEditor : TableLayoutPanel
             _folderIcon.SelectedIndex = value.FolderIcon is { } fi ? FolderIcon.Variants.ToList().FindIndex(v => v.Id == fi) + 1 : 0;
             _shareRedirect.SelectedIndex = Index(value.ShareRedirect);
             _postQuantum.SelectedIndex = Index(value.PostQuantum);
+            _moveControl.SelectedIndex = value.FolderMoveControl switch { Core.Keys.FolderKeys.MoveByOwner => 1, Core.Keys.FolderKeys.MoveByAdmins => 2, _ => 0 };
             if (_sharedAccount is not null) _sharedAccount.SelectedIndex = value.SharedAccount == true ? 1 : 0;
         }
     }

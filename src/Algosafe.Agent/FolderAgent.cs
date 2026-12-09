@@ -183,6 +183,168 @@ internal sealed class FolderAgent : IDisposable
     }
 
     /// <summary>
+    /// Emplacement signé (0.39.0) : un dossier déplacé sans Algosafe n'est pas synchronisé. Une personne autorisée le
+    /// remet à son emplacement signé (comme pour un nom), ou confirme le nouvel emplacement (menu, ou changement
+    /// d'emplacement fait à la main sur ce poste) ; les autres attendent. Vrai : passage arrêté là.
+    /// </summary>
+    private bool CheckPlace()
+    {
+        var folder = _folder!;
+        var record = folder.Journal.Current;
+        if (record.Location is not { } signed || PlaceHere is not { } here || FolderLocation.Same(here, signed))
+        {
+            PlaceRefused = false;
+            ConfirmPlaceOnNextRun = false;
+            return false;
+        }
+        if (CanMove && ConfirmPlaceOnNextRun)
+        {
+            ConfirmPlaceOnNextRun = false;
+            Access().Move(here);
+            RefreshIfJournalChanged();
+            _log("Nouvel emplacement du dossier confirmé (signé dans le journal) : " + here);
+            PlaceRefused = false;
+            return false;
+        }
+        HasProblem = true;
+        PlaceRefused = true;
+        if (CanMove && DateTimeOffset.UtcNow >= _relocateAfter
+            && FolderLocation.PathFor(Places.Resolve(_link.SharePath), signed, Places.Roots()) is { } back && CanMoveBack(back))
+        {
+            _relocateAfter = DateTimeOffset.UtcNow.AddMinutes(15);
+            LastStatus = T("déplacé sans Algosafe : remis à son emplacement", "moved without Algosafe: put back in its place");
+            _log($"Dossier déplacé sans Algosafe ({here}, emplacement signé : {signed}) : remis en place.");
+            Notify?.Invoke(T("Dossier déplacé sans Algosafe", "Folder moved without Algosafe"),
+                T($"« {Name} » a été déplacé sur le partage sans passer par Algosafe. Vous pouvez le déplacer : Algosafe le remet à sa place. Pour le déplacer, utilisez « Déplacer le dossier… ».",
+                  $"\"{Name}\" was moved on the share without going through Algosafe. You can move it: Algosafe puts it back in its place. To move it, use \"Move the folder…\"."));
+            RelocationNeeded?.Invoke(this, new Relocation(Places.SameFormAs(back, _link.SharePath), true, _link.LocalName, _link.LastName ?? ShareLeaf));
+            return true;
+        }
+        LastStatus = CanMove
+            ? T("déplacé sans Algosafe : confirmez ce nouvel emplacement ou remettez-le en place", "moved without Algosafe: confirm this new location or put it back")
+            : T("déplacé sans autorisation : synchronisation suspendue (demandez à une personne autorisée)", "moved without permission: sync suspended (ask an allowed person)");
+        if (!_placeWarned)
+        {
+            _placeWarned = true;
+            _log($"Dossier hors de son emplacement signé ({here} au lieu de {signed}) : synchronisation suspendue.");
+        }
+        return true;
+    }
+
+    private bool _placeWarned;
+
+    /// <summary>On peut remettre le dossier là : son dossier parent existe et la place est libre.</summary>
+    private static bool CanMoveBack(string target)
+    {
+        try
+        {
+            var parent = Path.GetDirectoryName(target.TrimEnd('\\', '/'));
+            return parent is not null && System.IO.Directory.Exists(parent) && !System.IO.Directory.Exists(target);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Confirme l'emplacement actuel (personne autorisée) : signé dans le journal, les autres postes reprennent.</summary>
+    public void ConfirmPlace()
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            if (PlaceHere is not { } here) throw new InvalidOperationException(T("L'emplacement de ce dossier n'est pas contrôlé (dossier local).", "This folder's location is not controlled (local folder)."));
+            Access().Move(here);
+            _log("Emplacement actuel confirmé : " + here);
+            PlaceRefused = false;
+            Run();
+        }
+    }
+
+    /// <summary>
+    /// Déplace le dossier dans <paramref name="destinationParent"/> (personne autorisée, même serveur ou même stockage) :
+    /// l'emplacement est signé si le dossier en a déjà un ou une règle, puis le dossier est déplacé par l'agent ; un
+    /// renvoi laissé dans l'ancien dossier parent aide les autres postes à le retrouver.
+    /// </summary>
+    public void MoveTo(string destinationParent)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            if (!CanMove) throw new UnauthorizedAccessException(T("Vous n'êtes pas autorisé à déplacer ce dossier.", "You are not allowed to move this folder."));
+            var from = Places.Resolve(_link.SharePath);
+            var parent = Places.Resolve(destinationParent).TrimEnd('\\', '/');
+            var target = Path.Combine(parent, ShareLeaf);
+            if (FolderRelocation.SamePath(target, from)) throw new InvalidOperationException(T("Le dossier est déjà là.", "The folder is already there."));
+            if (System.IO.Directory.Exists(target)) throw new IOException(T("Un dossier de ce nom existe déjà à cet endroit.", "A folder with this name already exists there."));
+            if (target.StartsWith(from.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(T("Impossible de déplacer le dossier dans lui-même.", "Cannot move the folder into itself."));
+            if (!string.Equals(Path.GetPathRoot(target), Path.GetPathRoot(from), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(T("Algosafe ne déplace un dossier que sur le même partage. Pour un autre partage ou serveur : faites-le déplacer (service informatique), puis « Changer l'emplacement réseau… ».",
+                    "Algosafe only moves a folder within the same share. For another share or server: have it moved (IT department), then \"Change network location…\"."));
+            var record = _folder.Journal.Current;
+            if (record.Location is not null || record.MoveControl is not null)
+            {
+                var key = Places.KeyOf(target) ?? throw new InvalidOperationException(T("Cet emplacement n'est pas contrôlable (dossier local).", "This location cannot be controlled (local folder)."));
+                if (!FolderLocation.Same(key, record.Location)) { Access().Move(key); RefreshIfJournalChanged(); }
+            }
+            SyncRemote(force: true);
+            try
+            {
+                var hints = Path.Combine(Path.GetDirectoryName(from.TrimEnd('\\', '/'))!, MoveHints);
+                var dir = System.IO.Directory.CreateDirectory(hints);
+                dir.Attributes |= FileAttributes.Hidden;
+                File.WriteAllText(Path.Combine(hints, _link.FolderId + ".txt"), target);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Renvoi vers le nouvel emplacement non écrit : " + ex.Message); }
+            _log($"Dossier déplacé par Algosafe : {from} → {target}");
+            _relocateAfter = default;
+            RelocationNeeded?.Invoke(this, new Relocation(Places.SameFormAs(target, _link.SharePath), true, _link.LocalName, _link.LastName ?? ShareLeaf));
+        }
+    }
+
+    /// <summary>Qui peut renommer ou déplacer (propriétaire) ; l'emplacement actuel est fixé s'il ne l'est pas encore.</summary>
+    public void SetMoveControl(string control, IReadOnlyList<string>? movers)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            if (FleetMoveControl is { } fleet && !FolderKeys.AtLeastAsStrict(control, fleet))
+                throw new InvalidOperationException(T("L'installateur du parc impose une règle plus stricte.", "The fleet installer enforces a stricter rule."));
+            Access().SetMoveControl(control, movers, _folder.Journal.Current.Location is null ? PlaceHere : null);
+            SyncRemote(force: true);
+            Run();
+        }
+    }
+
+    /// <summary>Dossier caché des renvois laissés par « Déplacer le dossier… » dans l'ancien dossier parent.</summary>
+    public const string MoveHints = ".algosafe-deplacements";
+
+    /// <summary>
+    /// Règle du parc (0.39.0) : l'agent du propriétaire l'inscrit dans le dossier, avec son emplacement actuel, si le
+    /// dossier n'a pas encore d'emplacement ou une règle moins stricte. Une fois par démarrage au plus en cas d'échec.
+    /// </summary>
+    private void ApplyFleetMoveControl()
+    {
+        if (_fleetControlTried || FleetMoveControl is not { } fleet || !IsOwner) return;
+        var record = _folder!.Journal.Current;
+        var current = FolderKeys.MoveControlOf(record);
+        bool stricter = !FolderKeys.AtLeastAsStrict(current, fleet);
+        if (!stricter && record.Location is not null) return;
+        var here = PlaceHere;
+        if (!stricter && here is null) return; // rien à fixer : dossier local
+        _fleetControlTried = true;
+        try
+        {
+            var control = stricter ? fleet : current;
+            Access().SetMoveControl(control, control == FolderKeys.MoveByDesignated ? record.Movers : null, record.Location is null ? here : null);
+            _log($"Règle du parc inscrite dans le dossier : renommer ou déplacer = {control}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or InvalidDataException)
+        {
+            _log("Règle du parc non inscrite dans le dossier : " + ex.Message);
+        }
+    }
+
+    private bool _fleetControlTried;
+
+    /// <summary>
     /// Suit le nom signé : l'agent d'un administrateur renomme le dossier du partage ; chaque poste renomme sa copie
     /// locale si elle portait l'ancien nom. Un échec (fichier ouvert) est retenté un quart d'heure plus tard.
     /// </summary>
@@ -196,7 +358,7 @@ internal sealed class FolderAgent : IDisposable
         // serveur, autre poste) est suivi à son nouvel emplacement, mais garde son nom partout : l'agent d'un
         // administrateur lui redonne son nom (le nom signé, sinon le dernier connu).
         var name = signed ?? last;
-        bool moveShare = !string.Equals(ShareLeaf, name, StringComparison.Ordinal) && IsAdmin && RemoteShares.For(_link.SharePath) is null;
+        bool moveShare = !string.Equals(ShareLeaf, name, StringComparison.Ordinal) && CanMove && RemoteShares.For(_link.SharePath) is null;
         bool renamed = !string.Equals(name, last, StringComparison.Ordinal);
         if (!moveShare && !renamed) return;
         if (DateTimeOffset.UtcNow < _relocateAfter) return;
@@ -207,8 +369,8 @@ internal sealed class FolderAgent : IDisposable
         {
             _log("Dossier du partage renommé à la main, sans signature : son nom lui est redonné.");
             Notify?.Invoke(T("Dossier renommé à la main sur le partage", "Folder renamed by hand on the share"),
-                T($"« {ShareLeaf} » a été renommé sur le partage sans passer par Algosafe. Vous êtes administrateur : Algosafe lui redonne son nom, « {name} ». Pour le renommer, utilisez « Renommer le dossier… ».",
-                  $"\"{ShareLeaf}\" was renamed on the share without going through Algosafe. You are an administrator: Algosafe gives it back its name, \"{name}\". To rename it, use \"Rename the folder…\"."));
+                T($"« {ShareLeaf} » a été renommé sur le partage sans passer par Algosafe. Vous pouvez renommer ce dossier : Algosafe lui redonne son nom, « {name} ». Pour le renommer, utilisez « Renommer le dossier… ».",
+                  $"\"{ShareLeaf}\" was renamed on the share without going through Algosafe. You can rename this folder: Algosafe gives it back its name, \"{name}\". To rename it, use \"Rename the folder…\"."));
         }
         if (renamed) _log(follows ? "Dossier renommé par un administrateur : la copie locale prend le nouveau nom." : "Dossier renommé par un administrateur (nom local choisi à part, gardé).");
         RelocationNeeded?.Invoke(this, new Relocation(share, moveShare, follows ? name : _link.LocalName, name));
@@ -227,6 +389,17 @@ internal sealed class FolderAgent : IDisposable
         {
             if (_link.FolderId is not { } id || System.IO.Directory.Exists(_link.SharePath)) return false;
             var parent = Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'));
+            // Renvoi laissé par « Déplacer le dossier… » (0.39.0) : simple indication, le dossier est vérifié à la réouverture.
+            if (!string.IsNullOrEmpty(parent) && File.Exists(Path.Combine(parent, MoveHints, id + ".txt")))
+            {
+                var hinted = File.ReadAllText(Path.Combine(parent, MoveHints, id + ".txt")).Trim();
+                if (hinted.Length > 0 && System.IO.Directory.Exists(hinted) && FolderJournal.FolderIdOnDisk(hinted) == id)
+                {
+                    _log("Dossier du partage retrouvé à l'emplacement où il a été déplacé : " + hinted);
+                    RelocationNeeded?.Invoke(this, new Relocation(hinted, false, _link.LocalName, _link.LastName ?? ShareLeaf));
+                    return true;
+                }
+            }
             if (!string.IsNullOrEmpty(parent) && System.IO.Directory.Exists(parent) && FolderJournal.FindById(parent, id) is { } renamed)
             {
                 _log("Dossier du partage retrouvé sous un autre nom : " + Names.Of(Path.GetFileName(renamed)));
@@ -312,6 +485,48 @@ internal sealed class FolderAgent : IDisposable
     public bool IsOpen => _folder is not null;
 
     public bool IsAdmin => _folder?.Journal.Current.Member(_folder.MySid)?.Role.IsAdmin() == true;
+
+    /// <summary>Propriétaire du dossier.</summary>
+    public bool IsOwner => _folder?.Journal.Current.Member(_folder.MySid)?.Role == Role.Owner;
+
+    /// <summary>Entrée courante du journal (null : dossier pas ouvert).</summary>
+    public FolderKeyRecord? Current => _folder?.Journal.Current;
+
+    /// <summary>
+    /// Peut renommer ou déplacer le dossier (0.39.0) : la règle signée dans le dossier, et celle du parc si elle est plus
+    /// stricte (en attendant que l'agent du propriétaire l'inscrive dans le dossier).
+    /// </summary>
+    public bool CanMove
+    {
+        get
+        {
+            var folder = _folder;
+            if (folder is null || !FolderKeys.CanMove(folder.Journal.Current, folder.MySid)) return false;
+            var role = folder.Journal.Current.Member(folder.MySid)!.Role;
+            return FleetMoveControl switch
+            {
+                FolderKeys.MoveByOwner => role == Role.Owner,
+                FolderKeys.MoveByAdmins => role.IsAdmin(),
+                _ => true,
+            };
+        }
+    }
+
+    /// <summary>Règle du parc pour ce compte (null : chaque propriétaire choisit).</summary>
+    public static string? FleetMoveControl =>
+        Algosafe.Core.Fleet.FleetCache.Read().FolderMoveControl is { } v && (v == FolderKeys.MoveByOwner || v == FolderKeys.MoveByAdmins) ? v : null;
+
+    /// <summary>
+    /// Le dossier n'est pas à son emplacement signé (déplacé sans Algosafe) : la synchronisation est suspendue jusqu'à ce
+    /// qu'une personne autorisée le remette en place ou confirme ce nouvel emplacement.
+    /// </summary>
+    public bool PlaceRefused { get; private set; }
+
+    /// <summary>Emplacement de ce dossier, au sens du journal (null : chemin local ordinaire, non contrôlé).</summary>
+    public string? PlaceHere => Places.KeyOf(_link.SharePath);
+
+    /// <summary>Confirmer l'emplacement actuel au prochain passage (changement d'emplacement fait à la main sur ce poste).</summary>
+    public bool ConfirmPlaceOnNextRun { get; set; }
     public event Action? StatusChanged;
 
     /// <summary>Modifications de la liste d'accès (fenêtre « Partager »), toujours sur le journal relu du partage.</summary>
@@ -1252,6 +1467,8 @@ internal sealed class FolderAgent : IDisposable
             RefreshIfJournalChanged();
             _folder!.RequireAccess();
             _accessLost = false;
+            ApplyFleetMoveControl();
+            if (CheckPlace()) return;
             MergeLostBranches();
             ApplyServiceList();
             RemoveExpiredMembers();
