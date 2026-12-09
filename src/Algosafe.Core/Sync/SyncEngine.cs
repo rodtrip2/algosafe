@@ -97,6 +97,23 @@ public sealed class SyncState
     public static SyncState Load(string path) =>
         File.Exists(path) ? JsonSerializer.Deserialize<SyncState>(File.ReadAllText(path), Json.Options) ?? new() : new();
 
+    /// <summary>
+    /// Oublie les éléments absents de la copie locale <paramref name="localRoot"/> (0.37.0). Après un renommage de la
+    /// copie locale, Windows a retiré les espaces réservés non déchiffrés avec la déclaration de l'ancienne racine : sans
+    /// cela, le moteur les prendrait pour supprimés par l'utilisateur et les mettrait dans la corbeille du partage. Oubliés,
+    /// ils sont simplement recréés depuis le partage. Renvoie le nombre d'éléments oubliés.
+    /// </summary>
+    public int ForgetMissing(string localRoot)
+    {
+        string Full(string rel) => Path.Combine(localRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+        int n = 0;
+        foreach (var (id, item) in Items.ToList())
+            if (!File.Exists(Full(item.Name))) { Items.Remove(id); n++; }
+        foreach (var (id, dir) in Directories.ToList())
+            if (!Directory.Exists(Full(dir.Path))) { Directories.Remove(id); n++; }
+        return n;
+    }
+
     public void Save(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);

@@ -89,6 +89,10 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         agent = Start(moved, pc1, protector, asked);
         agent.SyncNow();
         Assert.Empty(asked); // tout est déjà au bon nom
+        // Rien n'a été pris pour supprimé : le fichier est toujours sur le partage, pas dans sa corbeille.
+        Assert.Single(Directory.GetFiles(moved.SharePath, "*.sec"));
+        var trash = Path.Combine(moved.SharePath, ".algosafe", "corbeille");
+        Assert.True(!Directory.Exists(trash) || Directory.GetFiles(trash).Length == 0, "fichier mis à la corbeille par le renommage");
         Assert.Equal("contenu fictif", File.ReadAllText(Path.Combine(_base, "pc1", "Réunions", "Compte rendu.txt")));
         Stop(agent);
 

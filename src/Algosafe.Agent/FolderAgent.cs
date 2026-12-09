@@ -173,9 +173,8 @@ internal sealed class FolderAgent : IDisposable
             if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
             Access().Rename(name);
             SyncRemote(force: true);
-            RefreshIfJournalChanged();
             _relocateAfter = default;
-            CheckName();
+            Run(); // passage complet : les changements locaux partent avant que le dossier soit arrêté pour être renommé
         }
     }
 
@@ -1170,7 +1169,6 @@ internal sealed class FolderAgent : IDisposable
             RefreshIfJournalChanged();
             _folder!.RequireAccess();
             _accessLost = false;
-            CheckName();
             MergeLostBranches();
             ApplyServiceList();
             RemoveExpiredMembers();
@@ -1228,6 +1226,8 @@ internal sealed class FolderAgent : IDisposable
                 : ReencryptPending > 0 ? T($"rechiffrement après un retrait : {ReencryptPending} restant(s)", $"re-encrypting after a removal: {ReencryptPending} left")
                 : MergePending > 0 ? T($"réunion de modifications simultanées : {MergePending} élément(s) à rechiffrer", $"merging simultaneous changes: {MergePending} item(s) to re-encrypt")
                 : KeepOffline ? (Paranoid ? T("à jour, hors ligne (copie chiffrée)", "up to date, offline (encrypted copy)") : T("à jour, disponible hors ligne", "up to date, available offline")) : UpToDate;
+            // En fin de passage seulement : les changements locaux sont partis avant un éventuel renommage.
+            CheckName();
         }
         catch (UnauthorizedAccessException ex) when (ex is Algosafe.Core.Keys.NotAMemberException or Algosafe.Core.Keys.AccessEndedException)
         {

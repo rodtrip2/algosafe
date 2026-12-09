@@ -133,3 +133,23 @@ public class FolderRenameTests
         Assert.Null(FolderJournal.FolderIdOnDisk(Path.Combine(parent, "Autre dossier")));
     }
 }
+
+public class SyncStateForgetTests
+{
+    [Fact]
+    public void ItemsMissingFromTheRenamedLocalCopyAreForgotten()
+    {
+        var root = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(root, "Gardé"));
+        File.WriteAllText(Path.Combine(root, "Gardé", "ouvert.txt"), "x");
+        var state = new Algosafe.Core.Sync.SyncState();
+        Guid kept = Guid.NewGuid(), gone = Guid.NewGuid(), keptDir = Guid.NewGuid(), goneDir = Guid.NewGuid();
+        state.Items[kept] = new() { FileId = kept, Name = "Gardé/ouvert.txt" };
+        state.Items[gone] = new() { FileId = gone, Name = "Parti/réservé.txt" };
+        state.Directories[keptDir] = new() { DirId = keptDir, Path = "Gardé" };
+        state.Directories[goneDir] = new() { DirId = goneDir, Path = "Parti" };
+        Assert.Equal(2, state.ForgetMissing(root));
+        Assert.Equal([kept], state.Items.Keys);
+        Assert.Equal([keptDir], state.Directories.Keys);
+    }
+}

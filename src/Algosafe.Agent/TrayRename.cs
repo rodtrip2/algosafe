@@ -137,9 +137,15 @@ internal static class FolderRelocation
             {
                 if (!string.Equals(from, to, StringComparison.OrdinalIgnoreCase) && Directory.Exists(to))
                     throw new IOException(T($"{to} existe déjà", $"{to} already exists"));
-                // Windows refuse de renommer une racine Cloud Files déclarée : on la retire, puis l'agent la redéclare.
-                try { CloudFiles.SyncRoot.Unregister(from); } catch (IOException ex) { log("Désinscription avant renommage : " + ex.Message); }
-                if (Directory.Exists(from)) Directory.Move(from, to);
+                MoveLocalRoot(from, to, log);
+                // Espaces réservés retirés par Windows avec l'ancienne déclaration : à recréer, pas à supprimer du partage.
+                if (link.FolderId is { } id)
+                {
+                    var statePath = Path.Combine(AgentConfig.AppData, "etat", id + ".json");
+                    var state = Core.Sync.SyncState.Load(statePath);
+                    int forgotten = state.ForgetMissing(to);
+                    if (forgotten > 0) { state.Save(statePath); log($"[{wanted}] {forgotten} élément(s) à recréer depuis le partage après le renommage."); }
+                }
                 localName = wanted;
                 lastName = r.FolderName;
                 log($"[{wanted}] Copie locale renommée (ancien nom : {link.LocalName}).");
@@ -156,6 +162,27 @@ internal static class FolderRelocation
         var moved = link with { SharePath = share, LocalName = localName };
         moved.LastName = lastName;
         return (moved, problems);
+    }
+
+    /// <summary>
+    /// Renomme la copie locale, agent arrêté. D'abord sans retirer la déclaration Cloud Files (les espaces réservés non
+    /// déchiffrés restent) ; si Windows refuse, la déclaration est retirée puis la racine redéclarée par l'agent.
+    /// </summary>
+    private static void MoveLocalRoot(string from, string to, Action<string> log)
+    {
+        if (!Directory.Exists(from)) return;
+        try
+        {
+            Directory.Move(from, to);
+            try { CloudFiles.SyncRoot.Unregister(from); } catch (IOException) { } // ancienne déclaration, sans dossier
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log("Renommage refusé tant que la racine Cloud Files est déclarée (" + ex.Message + ") : déclaration retirée.");
+        }
+        try { CloudFiles.SyncRoot.Unregister(from); } catch (IOException ex) { log("Désinscription avant renommage : " + ex.Message); }
+        Directory.Move(from, to);
     }
 
     public static bool SamePath(string a, string b)
