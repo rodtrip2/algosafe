@@ -121,3 +121,68 @@ public static class ShareMove
         return lead + string.Join(sep, parts);
     }
 }
+
+/// <summary>
+/// Emplacement d'un dossier tel qu'il est signé dans son journal (0.39.0, <see cref="Keys.FolderKeyRecord.Location"/>) :
+/// son dossier parent, sans le serveur (le même partage peut être atteint par son nom ou son adresse, ou avoir changé de
+/// serveur) ni la racine d'un stockage en ligne (différente sur chaque poste). Éléments séparés par « / ».
+/// </summary>
+public static class FolderLocation
+{
+    /// <summary>
+    /// Emplacement du dossier <paramref name="sharePath"/> (chemin \\serveur\partage\… déjà résolu, ou sous l'une des
+    /// <paramref name="roots"/>). Null : chemin local ordinaire, dont l'emplacement n'est pas contrôlé.
+    /// </summary>
+    public static string? KeyOf(string sharePath, IEnumerable<string> roots)
+    {
+        var parts = Split(sharePath);
+        if (IsUnc(sharePath)) return parts.Count >= 3 ? string.Join('/', parts.Skip(1).Take(parts.Count - 2)) : null;
+        if (RootOf(parts, roots) is not { } root || parts.Count <= root.Count) return null;
+        return string.Join('/', parts.Skip(root.Count).Take(parts.Count - root.Count - 1));
+    }
+
+    /// <summary>
+    /// Chemin du dossier s'il était à l'emplacement <paramref name="location"/> (même serveur ou même stockage que
+    /// <paramref name="sharePath"/>, même nom de dossier), ou dans le dossier parent <paramref name="parentPath"/>.
+    /// Null si l'emplacement ne se calcule pas ici.
+    /// </summary>
+    public static string? PathFor(string sharePath, string location, IEnumerable<string> roots)
+    {
+        var parts = Split(sharePath);
+        if (parts.Count == 0) return null;
+        var leaf = parts[^1];
+        var rel = location.Length == 0 ? Array.Empty<string>() : location.Split('/');
+        if (IsUnc(sharePath))
+            return parts.Count >= 3 && rel.Length >= 1 ? @"\\" + string.Join('\\', new[] { parts[0] }.Concat(rel).Append(leaf)) : null;
+        if (RootOf(parts, roots) is not { } root) return null;
+        var head = Join(sharePath, root);
+        return Path.Combine(rel.Prepend(head).Append(leaf).ToArray());
+    }
+
+    /// <summary>Même emplacement (sans tenir compte des majuscules, comme Windows) ?</summary>
+    public static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUnc(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith(@"\\?\", StringComparison.Ordinal);
+
+    private static List<string> Split(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    /// <summary>La plus longue racine qui contient le chemin (éléments comparés sans majuscules).</summary>
+    private static List<string>? RootOf(List<string> parts, IEnumerable<string> roots)
+    {
+        List<string>? best = null;
+        foreach (var r in roots)
+        {
+            var rp = Split(r);
+            if (rp.Count == 0 || rp.Count > parts.Count) continue;
+            if (!rp.Select((x, i) => string.Equals(x, parts[i], StringComparison.OrdinalIgnoreCase)).All(b => b)) continue;
+            if (best is null || rp.Count > best.Count) best = rp;
+        }
+        return best;
+    }
+
+    private static string Join(string original, List<string> root)
+    {
+        var head = (original.StartsWith('/') ? "/" : "") + string.Join(Path.DirectorySeparatorChar, root);
+        return head.EndsWith(':') ? head + Path.DirectorySeparatorChar : head; // « C: » seul désignerait le dossier courant
+    }
+}

@@ -417,8 +417,11 @@ internal sealed partial class TrayApp
             // Dossier introuvable sur le partage (déplacé ?) : le choix de son nouvel emplacement vient juste après « Ouvrir ».
             actions.Insert(a.ShareMissing || a.MovedCopies.Count > 1 ? 1 : actions.Count - 1,
                 Theme.Button(T("Changer l'emplacement réseau…", "Change network location…"), () => { _app.ChangeShareLocation(a); Render(); }));
-            if (a.IsAdmin)
+            if (a.CanMove)
+            {
                 actions.Insert(1, Theme.Button(T("Renommer…", "Rename…"), () => { _app.RenameFolder(a); Render(); }));
+                actions.Insert(2, Theme.Button(T("Déplacer…", "Move…"), () => { _app.MoveFolder(a); Render(); }));
+            }
             if (a.IsAdmin || a.Decryption is { Finished: false })
                 actions.Add(Theme.Button(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
                     : T("Retirer le chiffrement…", "Remove encryption…"), () => _app.RemoveEncryption(a), danger: true));

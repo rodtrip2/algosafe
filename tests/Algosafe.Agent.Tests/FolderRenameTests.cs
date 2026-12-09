@@ -18,6 +18,7 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
 
     public void Dispose()
     {
+        Places.TestRoots.Clear();
         foreach (var a in _agents) { try { a.Dispose(); } catch { } }
         foreach (var root in new[] { "pc1", "pc2" })
             foreach (var name in new[] { "Essai", "Réunions" })
@@ -313,6 +314,70 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(problems);
         Assert.Equal(target, followed.SharePath);
         Assert.Equal(Path.Combine(other, ".algosafe-annuaire"), pc1.Directory);
+    }
+
+    [Fact]
+    public void FolderMovedByHandIsPutBackWhenItsLocationIsSigned()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var (share, link, pc1, protector) = MovableFolder();
+        Places.TestRoots.Add(share); // le partage simulé tient lieu de \\serveur\partage
+        var original = link.SharePath;
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        agent.SetMoveControl(Algosafe.Core.Keys.FolderKeys.MoveByOwner, null);
+        Assert.Equal("Algosafe", agent.Current!.Location);
+        Assert.Equal(Algosafe.Core.Keys.FolderKeys.ControlledFormat, agent.Current.Format);
+        Stop(agent);
+
+        // Rangé à la main ailleurs : suivi, puis remis en place par l'agent de la propriétaire.
+        var moved = Path.Combine(share, "Archives", "Essai");
+        Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+        Directory.Move(original, moved);
+        asked.Clear();
+        agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        var r = Assert.Single(asked);
+        Assert.Equal(moved, r.SharePath);
+        Stop(agent);
+        var (followed, problems) = FolderRelocation.Apply(pc1, link, r, output.WriteLine);
+        Assert.Empty(problems);
+        pc1.Folders[0] = followed;
+
+        asked.Clear();
+        agent = Start(followed, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.True(agent.PlaceRefused);
+        r = Assert.Single(asked);
+        Assert.True(r.MoveShare);
+        Assert.Equal(original, r.SharePath);
+        Stop(agent);
+        (followed, problems) = FolderRelocation.Apply(pc1, followed, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.True(Directory.Exists(original));
+
+        // Déplacé par Algosafe : emplacement signé, plus rien à remettre en place.
+        pc1.Folders[0] = followed;
+        asked.Clear();
+        agent = Start(followed, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.False(agent.PlaceRefused, agent.LastStatus);
+        agent.MoveTo(Path.Combine(share, "Archives"));
+        r = Assert.Single(asked);
+        Assert.Equal(moved, r.SharePath);
+        Assert.Equal("Archives", agent.Current!.Location);
+        Stop(agent);
+        (followed, problems) = FolderRelocation.Apply(pc1, followed, r, output.WriteLine);
+        Assert.Empty(problems);
+        pc1.Folders[0] = followed;
+        asked.Clear();
+        agent = Start(followed, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.Empty(asked);
+        Assert.False(agent.PlaceRefused, agent.LastStatus);
+        Assert.True(File.Exists(Path.Combine(share, "Algosafe", FolderAgent.MoveHints, followed.FolderId + ".txt")));
     }
 
     private static void CopyDirectory(string from, string to)

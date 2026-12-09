@@ -24,6 +24,24 @@ internal sealed partial class TrayApp
         }
         using var dlg = new MoveShareDialog(a);
         if (dlg.ShowDialog() != DialogResult.OK || dlg.NewPath is not { } path) return;
+        // Emplacement signé (0.39.0) : seul un chemin vers le même emplacement (autre serveur, nom ou adresse) est libre ;
+        // un vrai déplacement est confirmé par une personne autorisée, et refusé aux autres.
+        bool confirm = false;
+        if (a.Current?.Location is { } signed && Places.KeyOf(path) is { } key && !Core.Sync.FolderLocation.Same(key, signed))
+        {
+            if (!a.CanMove)
+            {
+                MessageBox.Show(T($"« {a.Name} » a un emplacement fixé ({signed}) et vous n'êtes pas autorisé à le déplacer : Algosafe ne le synchronisera pas à ce nouvel emplacement.\n\n{MoversText(a)}",
+                                  $"\"{a.Name}\" has a fixed location ({signed}) and you are not allowed to move it: Algosafe will not sync it at this new location.\n\n{MoversText(a)}"),
+                    "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(T($"Ce n'est pas l'emplacement fixé de « {a.Name} » ({signed}).\n\nConfirmer ce nouvel emplacement pour tous les membres ?",
+                                  $"This is not the fixed location of \"{a.Name}\" ({signed}).\n\nConfirm this new location for all members?"),
+                    "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            confirm = true;
+        }
+        else if (a.Current is null) confirm = true; // dossier pas ouvert : choix fait ici, confirmé à la réouverture si autorisé
         var oldPath = a.Link.SharePath;
         _log($"[{a.Name}] Emplacement réseau changé à la main : {oldPath} → {path}");
 
@@ -45,7 +63,10 @@ internal sealed partial class TrayApp
             }
         }
 
+        var id = a.Link.FolderId;
         Relocate(a, new FolderAgent.Relocation(path, false, a.Link.LocalName, a.Link.LastName ?? Path.GetFileName(path.TrimEnd('\\', '/'))));
+        if (confirm)
+            lock (_agents) foreach (var n in _agents.Where(x => x.Link.FolderId == id)) n.ConfirmPlaceOnNextRun = true;
         if (others.Count == 0) return;
         var list = string.Join("\n", others.Select(o => $"• {o.Agent.Name} → {o.Path}"));
         if (MessageBox.Show(T($"Ces dossiers étaient au même ancien emplacement et ont été retrouvés au nouveau :\n\n{list}\n\nLes déplacer aussi ?",
@@ -56,6 +77,141 @@ internal sealed partial class TrayApp
             _log($"[{b.Name}] Emplacement réseau changé avec « {a.Name} » : {b.Link.SharePath} → {p}");
             Relocate(b, new FolderAgent.Relocation(p, false, b.Link.LocalName, b.Link.LastName ?? Path.GetFileName(p.TrimEnd('\\', '/'))));
         }
+    }
+}
+
+/// <summary>Qui peut renommer ou déplacer un dossier, déplacer, confirmer un emplacement (0.39.0).</summary>
+internal sealed partial class TrayApp
+{
+    /// <summary>Qui peut renommer ou déplacer ce dossier, en clair.</summary>
+    internal static string MoversText(FolderAgent a)
+    {
+        var r = a.Current;
+        if (r is null) return "";
+        var rule = FolderAgent.FleetMoveControl is { } fleet && !FolderKeys.AtLeastAsStrict(FolderKeys.MoveControlOf(r), fleet) ? fleet : FolderKeys.MoveControlOf(r);
+        var who = rule switch
+        {
+            FolderKeys.MoveByOwner => new List<string> { r.Owner.Sid },
+            FolderKeys.MoveByDesignated => r.Members.Where(m => m.Role.IsAdmin() || r.Movers?.Contains(m.Sid) == true).Select(m => m.Sid).ToList(),
+            _ => r.Members.Where(m => m.Role.IsAdmin()).Select(m => m.Sid).ToList(),
+        };
+        return T("Peuvent le renommer ou le déplacer : ", "Can rename or move it: ") + string.Join(", ", who.Select(People.Name)) + ".";
+    }
+
+    internal static void NotAllowedToMove(FolderAgent a) =>
+        MessageBox.Show(T($"Vous n'êtes pas autorisé à renommer ou déplacer « {a.FolderName} ».\n\n{MoversText(a)}",
+                          $"You are not allowed to rename or move \"{a.FolderName}\".\n\n{MoversText(a)}"),
+            "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    /// <summary>« Déplacer le dossier… » : choisir le nouveau dossier parent, sur le même partage.</summary>
+    internal void MoveFolder(FolderAgent a)
+    {
+        if (!a.IsOpen)
+        {
+            MessageBox.Show(T($"« {a.Name} » ne peut pas être déplacé pour l'instant : le partage est injoignable.", $"\"{a.Name}\" cannot be moved right now: the share is unreachable."),
+                "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!a.CanMove) { NotAllowedToMove(a); return; }
+        using var pick = new FolderBrowserDialog
+        {
+            Description = T($"Où déplacer « {a.FolderName} » ? Choisissez le dossier qui le contiendra, sur le même partage.", $"Where to move \"{a.FolderName}\"? Choose the folder that will contain it, on the same share."),
+            UseDescriptionForTitle = true, ShowNewFolderButton = true,
+            InitialDirectory = Path.GetDirectoryName(a.Link.SharePath.TrimEnd('\\', '/')) ?? "",
+        };
+        if (pick.ShowDialog() != DialogResult.OK) return;
+        try
+        {
+            Cursor.Current = Cursors.WaitCursor;
+            a.MoveTo(pick.SelectedPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or InvalidDataException)
+        {
+            _log($"[{a.Name}] Déplacement refusé : {ex.Message}");
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { Cursor.Current = Cursors.Default; }
+    }
+
+    /// <summary>Confirmer l'emplacement actuel d'un dossier déplacé sans Algosafe (personne autorisée).</summary>
+    internal void ConfirmPlace(FolderAgent a)
+    {
+        if (MessageBox.Show(T($"« {a.Name} » a été déplacé sans passer par Algosafe ({a.PlaceHere}, au lieu de {a.Current?.Location}).\n\nConfirmer ce nouvel emplacement pour tous les membres ?",
+                              $"\"{a.Name}\" was moved without going through Algosafe ({a.PlaceHere}, instead of {a.Current?.Location}).\n\nConfirm this new location for all members?"),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try { a.ConfirmPlace(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or InvalidDataException)
+        {
+            MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        Refresh();
+    }
+
+    /// <summary>« Qui peut renommer ou déplacer… » (propriétaire).</summary>
+    internal void ChooseMovers(FolderAgent a)
+    {
+        if (!a.IsOwner || a.Current is null) return;
+        using var dlg = new MoveControlDialog(a);
+        if (dlg.ShowDialog() == DialogResult.OK) Refresh();
+    }
+}
+
+/// <summary>Règle choisie par le propriétaire : propriétaire seul, administrateurs, ou administrateurs et membres désignés.</summary>
+internal sealed class MoveControlDialog : SimpleDialog
+{
+    private readonly FolderAgent _agent;
+    private readonly RadioButton _owner = new() { Text = T("Le propriétaire seul", "The owner only"), AutoSize = true };
+    private readonly RadioButton _admins = new() { Text = T("Les administrateurs (propriétaire et co-administrateurs)", "The administrators (owner and co-administrators)"), AutoSize = true };
+    private readonly RadioButton _designated = new() { Text = T("Les administrateurs et les membres cochés :", "The administrators and the ticked members:"), AutoSize = true };
+    private readonly CheckedListBox _members = new() { Width = 420, Height = 140, CheckOnClick = true };
+    private readonly List<string> _sids = [];
+
+    public MoveControlDialog(FolderAgent agent) : base(T("Qui peut renommer ou déplacer", "Who can rename or move"), T("Enregistrer", "Save"))
+    {
+        _agent = agent;
+        var r = agent.Current!;
+        AddFull(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(560, 0),
+            Text = T($"« {agent.FolderName} » : qui peut le renommer ou le déplacer ? Le choix est signé dans le journal du dossier, avec son emplacement actuel ({agent.PlaceHere ?? "dossier local, non contrôlé"}) : " +
+                     "un déplacement fait sans Algosafe n'est alors plus suivi par les postes, et une personne autorisée le remet en place. Les membres doivent avoir Algosafe 0.39.0 ou plus récent.",
+                     $"\"{agent.FolderName}\": who can rename or move it? The choice is signed in the folder's journal, with its current location ({agent.PlaceHere ?? "local folder, not controlled"}): " +
+                     "a move made without Algosafe is then no longer followed by the PCs, and an allowed person puts it back. Members need Algosafe 0.39.0 or later."),
+        });
+        AddFull(_owner);
+        AddFull(_admins);
+        AddFull(_designated);
+        foreach (var m in r.Members.Where(m => !m.Role.IsAdmin()))
+        {
+            _sids.Add(m.Sid);
+            _members.Items.Add($"{People.Name(m.Sid)} ({m.Role.ToDisplay()})", r.Movers?.Contains(m.Sid) == true);
+        }
+        AddFull(_members);
+        var rule = FolderKeys.MoveControlOf(r);
+        (rule switch { FolderKeys.MoveByOwner => _owner, FolderKeys.MoveByDesignated => _designated, _ => _admins }).Checked = true;
+        if (FolderAgent.FleetMoveControl is { } fleet)
+        {
+            // Règle du parc : les choix moins stricts sont grisés.
+            if (fleet == FolderKeys.MoveByOwner) { _admins.Enabled = false; _designated.Enabled = false; _owner.Checked = true; }
+            else _designated.Enabled = false;
+            if (!_designated.Enabled && _designated.Checked) _admins.Checked = true;
+            AddFull(new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Color.DimGray,
+                Text = T("Règle imposée par l'installateur du parc : les choix moins stricts sont grisés.", "Rule enforced by the fleet installer: less strict choices are greyed out.") });
+        }
+        void Sync() => _members.Enabled = _designated.Checked;
+        _designated.CheckedChanged += (_, _) => Sync();
+        Sync();
+    }
+
+    protected override bool Accept()
+    {
+        var control = _owner.Checked ? FolderKeys.MoveByOwner : _designated.Checked ? FolderKeys.MoveByDesignated : FolderKeys.MoveByAdmins;
+        var movers = control == FolderKeys.MoveByDesignated ? _members.CheckedIndices.Cast<int>().Select(i => _sids[i]).ToList() : null;
+        Cursor = Cursors.WaitCursor;
+        try { _agent.SetMoveControl(control, movers); }
+        finally { Cursor = Cursors.Default; }
+        Program.Log($"[{_agent.Name}] Qui peut renommer ou déplacer : {control}{(movers is null ? "" : $" (+{movers.Count})")}.");
+        return true;
     }
 }
 

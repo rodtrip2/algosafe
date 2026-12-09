@@ -83,6 +83,27 @@ public sealed record FolderKeyRecord(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; init; }
 
+    /// <summary>
+    /// Emplacement signé du dossier (0.39.0) : son dossier parent, sans le serveur, en éléments séparés par « / »
+    /// (ex. « partage/Algosafe » pour <c>\\serveur\partage\Algosafe\Essai</c> ; « » à la racine). Absent tant que
+    /// personne ne l'a fixé : le dossier est alors suivi où qu'il soit déplacé (0.38.0). Une fois fixé, un déplacement
+    /// fait sans Algosafe n'est plus suivi : seules les personnes autorisées (<see cref="MoveControl"/>) le changent.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Location { get; init; }
+
+    /// <summary>
+    /// Qui peut renommer ou déplacer le dossier (0.39.0), choisi par le propriétaire : <see cref="FolderKeys.MoveByOwner"/>,
+    /// <see cref="FolderKeys.MoveByAdmins"/> ou <see cref="FolderKeys.MoveByDesignated"/> (administrateurs et
+    /// <see cref="Movers"/>). Absent : les administrateurs, comme avant.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MoveControl { get; init; }
+
+    /// <summary>Membres désignés en plus des administrateurs (<see cref="FolderKeys.MoveByDesignated"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Movers { get; init; }
+
     public MemberEntry? Member(string sid) => Members.FirstOrDefault(m => m.Sid == sid);
     [JsonIgnore] public MemberEntry Owner => Members.Single(m => m.Role == Role.Owner);
 
@@ -133,12 +154,67 @@ public static class FolderKeys
     /// </summary>
     public const int NamedFormat = 3;
 
+    /// <summary>
+    /// Format 4 (0.39.0) : emplacement signé et choix de qui peut renommer ou déplacer le dossier
+    /// (<see cref="FolderKeyRecord.Location"/>, <see cref="FolderKeyRecord.MoveControl"/>, <see cref="FolderKeyRecord.Movers"/>).
+    /// Un agent antérieur refuse proprement ce dossier. Dossier où personne ne l'a réglé : inchangé.
+    /// </summary>
+    public const int ControlledFormat = 4;
+
+    /// <summary>Seul le propriétaire renomme ou déplace le dossier.</summary>
+    public const string MoveByOwner = "proprietaire";
+    /// <summary>Les administrateurs (propriétaire et co-administrateurs) : la règle par défaut.</summary>
+    public const string MoveByAdmins = "administrateurs";
+    /// <summary>Les administrateurs et les membres désignés (<see cref="FolderKeyRecord.Movers"/>).</summary>
+    public const string MoveByDesignated = "designes";
+
     /// <summary>Format attendu d'une entrée d'après ses membres (et son nom signé).</summary>
     public static int FormatFor(IEnumerable<MemberEntry> members, string? name = null) =>
         name is not null ? NamedFormat : members.Any(m => OffDomainIdentity.IsKeyId(m.Sid)) ? KeyIdFormat : CurrentFormat;
 
     /// <summary>Format attendu d'une entrée.</summary>
-    public static int FormatFor(FolderKeyRecord record) => FormatFor(record.Members, record.Name);
+    public static int FormatFor(FolderKeyRecord record) =>
+        record.Location is not null || record.MoveControl is not null || record.Movers is not null ? ControlledFormat : FormatFor(record.Members, record.Name);
+
+    /// <summary>Règle effective : <see cref="MoveByAdmins"/> quand rien n'est choisi.</summary>
+    public static string MoveControlOf(FolderKeyRecord record) => record.MoveControl ?? MoveByAdmins;
+
+    /// <summary>Ce membre peut-il renommer ou déplacer le dossier ?</summary>
+    public static bool CanMove(FolderKeyRecord record, string sid)
+    {
+        var m = record.Member(sid);
+        if (m is null) return false;
+        return MoveControlOf(record) switch
+        {
+            MoveByOwner => m.Role == Role.Owner,
+            MoveByDesignated => m.Role.IsAdmin() || record.Movers?.Contains(sid) == true,
+            _ => m.Role.IsAdmin(),
+        };
+    }
+
+    /// <summary>La règle <paramref name="a"/> est-elle au moins aussi stricte que <paramref name="b"/> ?</summary>
+    public static bool AtLeastAsStrict(string a, string b) => Strictness(a) >= Strictness(b);
+    private static int Strictness(string control) => control switch { MoveByOwner => 2, MoveByAdmins => 1, _ => 0 };
+
+    /// <summary>Longueur maximale d'un emplacement signé.</summary>
+    public const int MaxLocationLength = 400;
+
+    /// <summary>
+    /// Emplacement acceptable : éléments de chemin que Windows sait créer, séparés par « / », sans « . » ni « .. » ;
+    /// chaîne vide = à la racine du partage ou du stockage.
+    /// </summary>
+    public static bool IsValidLocation(string location)
+    {
+        if (location.Length > MaxLocationLength || location.Contains('\\')) return false;
+        if (location.Length == 0) return true;
+        foreach (var part in location.Split('/'))
+        {
+            if (part.Length == 0 || part is "." or ".." || part != part.Trim()) return false;
+            try { Sync.FolderPaths.CheckLeaf(part); }
+            catch (ArgumentException) { return false; }
+        }
+        return true;
+    }
 
     /// <summary>Longueur maximale d'un nom de dossier (le chemin complet doit rester utilisable sous Windows).</summary>
     public const int MaxNameLength = 120;
@@ -165,9 +241,52 @@ public static class FolderKeys
     {
         var n = CheckName(name);
         if (current.Name == n) throw new InvalidOperationException(T("Le dossier porte déjà ce nom.", "The folder already has this name."));
+        return NextPlace(current, author, protector, n, current.Location);
+    }
+
+    /// <summary>
+    /// Déplace le dossier (0.39.0) : son nouvel emplacement est signé dans le journal par une personne autorisée
+    /// (<see cref="CanMove"/>) ; l'agent le déplace ensuite sur le partage.
+    /// </summary>
+    public static FolderKeyRecord Move(FolderKeyRecord current, string location, IMemberKeyProtector protector, SigningKey author)
+    {
+        if (!IsValidLocation(location)) throw new ArgumentException(T("Emplacement invalide.", "Invalid location."));
+        if (current.Location == location) throw new InvalidOperationException(T("Le dossier est déjà à cet emplacement.", "The folder is already at this location."));
+        return NextPlace(current, author, protector, current.Name, location);
+    }
+
+    /// <summary>
+    /// Choisit qui peut renommer ou déplacer le dossier (propriétaire seulement), et fixe son emplacement actuel
+    /// (<paramref name="location"/>, null : garder celui qui est signé).
+    /// </summary>
+    public static FolderKeyRecord SetMoveControl(FolderKeyRecord current, string control, IReadOnlyList<string>? movers, string? location,
+        IMemberKeyProtector protector, SigningKey author)
+    {
+        if (control is not (MoveByOwner or MoveByAdmins or MoveByDesignated)) throw new ArgumentException(T("Règle inconnue.", "Unknown rule."));
+        if (current.Member(protector.CurrentUserSid)?.Role != Role.Owner)
+            throw new UnauthorizedAccessException(T("Seul le propriétaire choisit qui peut renommer ou déplacer le dossier.", "Only the owner chooses who can rename or move the folder."));
+        var list = control == MoveByDesignated ? (movers ?? []).Distinct().ToList() : null;
+        if (list is not null && list.Any(s => current.Member(s) is null)) throw new ArgumentException(T("Une personne désignée n'est pas membre du dossier.", "A designated person is not a member of the folder."));
+        if (location is not null && !IsValidLocation(location)) throw new ArgumentException(T("Emplacement invalide.", "Invalid location."));
+        return Next(current, author, protector, current.Members, current.Recovery, current.History, current.KeyVersion,
+            control: (control, list, location ?? current.Location));
+    }
+
+    /// <summary>Entrée qui ne change que le nom ou l'emplacement : ouverte aux membres désignés, pas seulement aux administrateurs.</summary>
+    private static FolderKeyRecord NextPlace(FolderKeyRecord current, SigningKey author, IMemberKeyProtector protector, string? name, string? location)
+    {
         var me = current.Member(protector.CurrentUserSid);
-        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent le renommer.", "Only the folder's administrators can rename it."));
-        return Next(current, author, protector, current.Members, current.Recovery, current.History, current.KeyVersion, name: n);
+        if (me is null || !CanMove(current, me.Sid))
+            throw new UnauthorizedAccessException(MoveControlOf(current) == MoveByOwner
+                ? T("Seul le propriétaire du dossier peut le renommer ou le déplacer.", "Only the folder's owner can rename or move it.")
+                : T("Vous n'êtes pas autorisé à renommer ou déplacer ce dossier.", "You are not allowed to rename or move this folder."));
+        if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException(T("Clé de signature inattendue pour ce compte.", "Unexpected signing key for this account."));
+        var record = current with
+        {
+            Name = name, Location = location, Sequence = current.Sequence + 1, PreviousHash = current.Hash(), AuthorSid = me.Sid,
+            Timestamp = DateTimeOffset.UtcNow, Signature = null,
+        };
+        return Sign(record with { Format = FormatFor(record) }, author);
     }
 
     /// <summary>Crée un dossier : le compte courant en est le propriétaire.</summary>
@@ -455,8 +574,29 @@ public static class FolderKeys
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
             T("L'entrée ne cite pas la précédente : journal falsifié ou incomplet.", "The entry does not cite the previous one: journal forged or incomplete."));
         var author = previous.Member(next.AuthorSid);
-        Require(author is not null && author.Role.IsAdmin(), T("L'auteur n'était pas administrateur du dossier.", "The author was not an administrator of the folder."));
-        VerifySignature(next, author!.SigningPublicKey);
+        Require(author is not null, T("L'auteur n'était pas administrateur du dossier.", "The author was not an administrator of the folder."));
+        bool placeOnly = OnlyPlaceChanged(previous, next);
+        // Un membre désigné (non administrateur) ne signe qu'un changement de nom ou d'emplacement.
+        Require(author!.Role.IsAdmin() || placeOnly && CanMove(previous, author.Sid),
+            T("L'auteur n'était pas administrateur du dossier.", "The author was not an administrator of the folder."));
+        VerifySignature(next, author.SigningPublicKey);
+        // Nom et emplacement : changés seulement par une personne autorisée par la règle d'avant (0.39.0).
+        if (next.Name != previous.Name || next.Location != previous.Location)
+            Require(CanMove(previous, author.Sid), T("L'auteur n'était pas autorisé à renommer ou déplacer le dossier.", "The author was not allowed to rename or move the folder."));
+        if (next.Location != previous.Location)
+        {
+            Require(next.Location is not null, T("Emplacement du dossier retiré du journal.", "Folder location removed from the journal."));
+            Require(IsValidLocation(next.Location!), T("Emplacement du dossier invalide dans le journal.", "Invalid folder location in the journal."));
+        }
+        // Règle : choisie par le propriétaire seulement ; la liste désignée suit les retraits de membres.
+        Require(next.MoveControl is null or MoveByOwner or MoveByAdmins or MoveByDesignated, T("Règle de renommage inconnue.", "Unknown rename rule."));
+        Require(next.Movers is null || next.Movers.Distinct().Count() == next.Movers.Count && next.Movers.All(s => next.Member(s) is not null),
+            T("Personne désignée absente du dossier.", "Designated person missing from the folder."));
+        bool controlChanged = next.MoveControl != previous.MoveControl
+            || !(next.Movers ?? []).SequenceEqual((previous.Movers ?? []).Where(s => next.Member(s) is not null))
+            || (next.Movers is null) != (previous.Movers is null);
+        if (controlChanged)
+            Require(author.Role == Role.Owner, T("Seul le propriétaire choisit qui peut renommer ou déplacer le dossier.", "Only the owner chooses who can rename or move the folder."));
 
         Require(next.Members.Count(m => m.Role == Role.Owner) == 1, T("Le dossier doit avoir exactement un propriétaire.", "The folder must have exactly one owner."));
         Require(next.Members.Select(m => m.Sid).Distinct().Count() == next.Members.Count, "Membre en double.");
@@ -518,17 +658,31 @@ public static class FolderKeys
 
     private static FolderKeyRecord Next(FolderKeyRecord current, SigningKey author, IMemberKeyProtector protector,
         IReadOnlyList<MemberEntry> members, IReadOnlyList<RecoveryEntry> recovery, IReadOnlyList<HistoryEntry> history, uint keyVersion,
-        string? name = null)
+        string? name = null, (string Control, IReadOnlyList<string>? Movers, string? Location)? control = null)
     {
         var me = current.Member(protector.CurrentUserSid);
         if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.", "Only the folder's administrators can change the access list."));
         if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException(T("Clé de signature inattendue pour ce compte.", "Unexpected signing key for this account."));
         var record = current with
         {
-            Name = name ?? current.Name, Format = FormatFor(members, name ?? current.Name), Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
+            Name = name ?? current.Name, Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
             History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
+            // Une personne désignée qui quitte le dossier quitte aussi la liste (sans changer la règle).
+            Movers = current.Movers?.Where(s => members.Any(m => m.Sid == s)).ToList(),
         };
-        return Sign(record, author);
+        if (control is { } c) record = record with { MoveControl = c.Control, Movers = c.Movers, Location = c.Location };
+        return Sign(record with { Format = FormatFor(record) }, author);
+    }
+
+    /// <summary>L'entrée ne change que le nom ou l'emplacement (le reste est identique, octet pour octet) ?</summary>
+    private static bool OnlyPlaceChanged(FolderKeyRecord previous, FolderKeyRecord next)
+    {
+        var same = next with
+        {
+            Format = previous.Format, Name = previous.Name, Location = previous.Location, Sequence = previous.Sequence, PreviousHash = previous.PreviousHash,
+            AuthorSid = previous.AuthorSid, Timestamp = previous.Timestamp, Signature = previous.Signature,
+        };
+        return same.ToJson().AsSpan().SequenceEqual(previous.ToJson());
     }
 
     private static bool IsValidName(string name)

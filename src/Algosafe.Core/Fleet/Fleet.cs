@@ -59,6 +59,15 @@ public sealed record FleetSettings(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? PostQuantum { get; init; }
 
+    /// <summary>
+    /// Qui peut renommer ou déplacer les dossiers (0.39.0) : <see cref="Keys.FolderKeys.MoveByOwner"/> ou
+    /// <see cref="Keys.FolderKeys.MoveByAdmins"/>. L'agent du propriétaire de chaque dossier l'inscrit dans le journal
+    /// du dossier, avec son emplacement actuel. Absent du JSON quand chaque propriétaire choisit ; un agent plus ancien
+    /// refuse une version qui l'impose.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FolderMoveControl { get; init; }
+
     /// <summary>Variantes d'icône de dossier connues.</summary>
     public static readonly IReadOnlyList<string> FolderIcons = ["a", "b", "c", "d"];
 
@@ -69,7 +78,7 @@ public sealed record FleetSettings(
     /// <summary>Superpose <paramref name="over"/> : ses valeurs non nulles remplacent les miennes.</summary>
     public FleetSettings With(FleetSettings over) => new(
         over.OffDomain ?? OffDomain, over.OfflineAllowed ?? OfflineAllowed, over.MaxOfflineDays ?? MaxOfflineDays,
-        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon, ShareRedirect = over.ShareRedirect ?? ShareRedirect, PostQuantum = over.PostQuantum ?? PostQuantum };
+        over.Paranoid ?? Paranoid, over.AutoUpdate ?? AutoUpdate) { AutoStart = over.AutoStart ?? AutoStart, PersonalFolders = over.PersonalFolders ?? PersonalFolders, SharedAccount = over.SharedAccount ?? SharedAccount, FolderIcon = over.FolderIcon ?? FolderIcon, ShareRedirect = over.ShareRedirect ?? ShareRedirect, PostQuantum = over.PostQuantum ?? PostQuantum, FolderMoveControl = over.FolderMoveControl ?? FolderMoveControl };
 
     public bool IsEmpty => this == None;
 
@@ -89,6 +98,8 @@ public sealed record FleetSettings(
         PersonalFolders = a.PersonalFolders is null || b.PersonalFolders is null ? a.PersonalFolders ?? b.PersonalFolders : a.PersonalFolders.Value && b.PersonalFolders.Value,
         SharedAccount = a.SharedAccount ?? b.SharedAccount, FolderIcon = a.FolderIcon ?? b.FolderIcon, ShareRedirect = a.ShareRedirect ?? b.ShareRedirect,
         PostQuantum = a.PostQuantum is null || b.PostQuantum is null ? a.PostQuantum ?? b.PostQuantum : a.PostQuantum.Value || b.PostQuantum.Value,
+        FolderMoveControl = a.FolderMoveControl is null || b.FolderMoveControl is null ? a.FolderMoveControl ?? b.FolderMoveControl
+            : Keys.FolderKeys.AtLeastAsStrict(a.FolderMoveControl, b.FolderMoveControl) ? a.FolderMoveControl : b.FolderMoveControl,
     };
 
     /// <summary>Description lisible (journal, fenêtre, outil en ligne de commande).</summary>
@@ -109,6 +120,8 @@ public sealed record FleetSettings(
         if (FolderIcon is { } fi) parts.Add(T($"icône des dossiers {fi.ToUpperInvariant()}", $"folder icon {fi.ToUpperInvariant()}"));
         if (ShareRedirect is { } sr) parts.Add(sr ? T("dossier du partage transparent oui", "transparent share folder on") : T("dossier du partage transparent non", "transparent share folder off"));
         if (PostQuantum is { } pq) parts.Add(pq ? T("protection post-quantique oui", "post-quantum protection on") : T("protection post-quantique non", "post-quantum protection off"));
+        if (FolderMoveControl is { } mc) parts.Add(mc == Keys.FolderKeys.MoveByOwner ? T("renommer ou déplacer un dossier : propriétaire seul", "renaming or moving a folder: owner only")
+            : T("renommer ou déplacer un dossier : administrateurs", "renaming or moving a folder: administrators"));
         if (SharedAccount is { } sh) parts.Add(sh ? T("compte partagé", "shared account") : T("compte individuel", "individual account"));
         return parts.Count == 0 ? T("aucun réglage imposé", "no enforced setting") : string.Join(", ", parts);
     }
