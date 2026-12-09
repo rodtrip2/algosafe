@@ -28,6 +28,11 @@ public sealed record FolderLink(string SharePath, string LocalName)
     public string? Services { get; set; }
     /// <summary>Annuaire retenu à l'ajout du dossier, s'il n'est pas juste à côté de lui (0.19.3).</summary>
     public string? Directory { get; set; }
+    /// <summary>
+    /// Dernier nom du dossier vu par ce poste (0.37.0) : le nom signé dans le journal, sinon celui du dossier du partage.
+    /// La copie locale suit un renommage tant que son nom est celui-ci (pas de « nom sur ce poste » choisi à part).
+    /// </summary>
+    public string? LastName { get; set; }
 
     /// <summary>Copie chiffrée du dossier sur le poste (mode parano et disponible hors ligne).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -141,6 +146,79 @@ internal sealed class FolderAgent : IDisposable
     public string ExplorerPath => ShareRedirect.Enabled && (IsOpen || LastSync is null) && ShareRedirect.IsApplied(_link.SharePath) ? _link.SharePath : LocalPath;
 
     public string Name => _link.LocalName;
+
+    /// <summary>Nom du dossier : signé dans le journal par un administrateur, sinon celui du dossier du partage.</summary>
+    public string FolderName => _folder?.Journal.Current.Name ?? ShareLeaf;
+    private string ShareLeaf => Path.GetFileName(_link.SharePath.TrimEnd('\\', '/'));
+
+    /// <summary>Changement d'emplacement à faire par l'appelant, agent arrêté : dossier renommé ou retrouvé ailleurs sur le partage.</summary>
+    /// <param name="SharePath">Dossier du partage à suivre désormais.</param>
+    /// <param name="MoveShare">Vrai : renommer le dossier du partage en <paramref name="SharePath"/> (agent d'un administrateur).</param>
+    /// <param name="LocalName">Nom voulu pour la copie locale.</param>
+    /// <param name="FolderName">Nom du dossier à retenir (<see cref="FolderLink.LastName"/>) une fois la copie locale renommée.</param>
+    public sealed record Relocation(string SharePath, bool MoveShare, string LocalName, string FolderName);
+
+    /// <summary>Le dossier doit changer d'emplacement (voir <see cref="Relocation"/>).</summary>
+    public event Action<FolderAgent, Relocation>? RelocationNeeded;
+    private DateTimeOffset _relocateAfter;
+
+    /// <summary>
+    /// Renommer le dossier (administrateurs) : le nom est signé dans le journal ; le dossier du partage et la copie locale
+    /// sont renommés juste après par <see cref="RelocationNeeded"/>, ou plus tard si un fichier y est ouvert.
+    /// </summary>
+    public void Rename(string name)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            Access().Rename(name);
+            SyncRemote(force: true);
+            RefreshIfJournalChanged();
+            _relocateAfter = default;
+            CheckName();
+        }
+    }
+
+    /// <summary>
+    /// Suit le nom signé : l'agent d'un administrateur renomme le dossier du partage ; chaque poste renomme sa copie
+    /// locale si elle portait l'ancien nom. Un échec (fichier ouvert) est retenté un quart d'heure plus tard.
+    /// </summary>
+    private void CheckName()
+    {
+        var folder = _folder;
+        if (folder is null) return;
+        var signed = folder.Journal.Current.Name;
+        var name = signed ?? ShareLeaf;
+        var last = _link.LastName ?? ShareLeaf;
+        bool moveShare = signed is not null && !string.Equals(ShareLeaf, signed, StringComparison.Ordinal) && IsAdmin && RemoteShares.For(_link.SharePath) is null;
+        bool renamed = !string.Equals(name, last, StringComparison.Ordinal);
+        if (!moveShare && !renamed) return;
+        if (DateTimeOffset.UtcNow < _relocateAfter) return;
+        _relocateAfter = DateTimeOffset.UtcNow.AddMinutes(15);
+        bool follows = string.Equals(_link.LocalName, last, StringComparison.OrdinalIgnoreCase);
+        var share = moveShare ? Path.Combine(Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'))!, signed!) : _link.SharePath;
+        if (renamed) _log(follows ? "Dossier renommé par un administrateur : la copie locale prend le nouveau nom." : "Dossier renommé par un administrateur (nom local choisi à part, gardé).");
+        RelocationNeeded?.Invoke(this, new Relocation(share, moveShare, follows ? name : _link.LocalName, name));
+    }
+
+    /// <summary>
+    /// Dossier du partage introuvable alors que son dossier parent répond : renommé (par un administrateur, ou à la main) ?
+    /// On le cherche à côté par son identifiant ; son journal sera vérifié en entier à la réouverture.
+    /// </summary>
+    private bool FollowMovedShare()
+    {
+        try
+        {
+            if (_link.FolderId is not { } id || System.IO.Directory.Exists(_link.SharePath)) return false;
+            var parent = Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'));
+            if (string.IsNullOrEmpty(parent) || !System.IO.Directory.Exists(parent)) return false;
+            if (FolderJournal.FindById(parent, id) is not { } moved) return false;
+            _log("Dossier du partage retrouvé sous un autre nom : " + Names.Of(Path.GetFileName(moved)));
+            RelocationNeeded?.Invoke(this, new Relocation(moved, false, _link.LocalName, _link.LastName ?? ShareLeaf));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
     public DateTimeOffset? LastSync { get; private set; }
     /// <summary>État « à jour » (comparé par le diagnostic).</summary>
     public static string UpToDate => T("à jour", "up to date");
@@ -1078,6 +1156,9 @@ internal sealed class FolderAgent : IDisposable
             if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
             if (CheckDecryption()) return;
             SyncRemote(force: false);
+            // Dossier du partage disparu (renommé ?) : surtout ne pas prendre ses fichiers pour supprimés.
+            if (!System.IO.Directory.Exists(_link.SharePath))
+                throw new DirectoryNotFoundException(T("Dossier du partage introuvable.", "Share folder not found."));
             if (_engine is null)
             {
                 OpenFolder();
@@ -1089,6 +1170,7 @@ internal sealed class FolderAgent : IDisposable
             RefreshIfJournalChanged();
             _folder!.RequireAccess();
             _accessLost = false;
+            CheckName();
             MergeLostBranches();
             ApplyServiceList();
             RemoveExpiredMembers();
@@ -1157,6 +1239,12 @@ internal sealed class FolderAgent : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (FollowMovedShare())
+            {
+                HasProblem = false;
+                LastStatus = T("dossier renommé sur le partage : reprise sous son nouveau nom", "folder renamed on the share: resuming under its new name");
+                return;
+            }
             HasProblem = true;
             LastStatus = T("partage injoignable", "share unreachable");
             _log("Synchronisation impossible : " + ex);

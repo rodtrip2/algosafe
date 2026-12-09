@@ -114,6 +114,35 @@ public sealed class FolderJournal
         return files.Count - broken;
     }
 
+    /// <summary>
+    /// Identifiant du dossier d'après la première entrée de son journal, sans rien vérifier (null : pas de journal
+    /// lisible). Sert seulement à retrouver un dossier renommé sur le partage : il est vérifié en entier à son ouverture.
+    /// </summary>
+    public static Guid? FolderIdOnDisk(string folder)
+    {
+        try
+        {
+            var first = Path.Combine(JournalDirectory(folder), FileName(1));
+            return File.Exists(first) ? FolderKeyRecord.FromJson(File.ReadAllBytes(first)).FolderId : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>
+    /// Dossier Algosafe d'identifiant <paramref name="folderId"/> rangé dans <paramref name="parent"/> (null : aucun) :
+    /// un dossier renommé sur le partage, par un administrateur ou à la main, est ainsi retrouvé par les autres postes.
+    /// </summary>
+    public static string? FindById(string parent, Guid folderId)
+    {
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(parent))
+                if (!Path.GetFileName(dir).StartsWith('.') && Exists(dir) && FolderIdOnDisk(dir) == folderId) return dir;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
     /// <summary>Empreinte de la dernière entrée sur le disque : différente de celle en mémoire si un fournisseur l'a remplacée.</summary>
     public static byte[]? LastHashOnDisk(string folder)
     {

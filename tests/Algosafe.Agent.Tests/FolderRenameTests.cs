@@ -1,0 +1,161 @@
+using System.Text;
+using Algosafe.Core.Keys;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Sync;
+using Xunit.Abstractions;
+
+namespace Algosafe.Agent.Tests;
+
+/// <summary>
+/// Renommage d'un dossier Algosafe (0.37.0), avec de vraies racines Cloud Files (CI Windows) : nom signé, dossier du
+/// partage et copie locale renommés, puis un autre poste qui retrouve le dossier et renomme sa copie.
+/// </summary>
+public class FolderRenameTests(ITestOutputHelper output) : IDisposable
+{
+    private readonly string _base = Path.Combine(Path.GetTempPath(), "algosafe-ren-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly List<FolderAgent> _agents = [];
+
+    public void Dispose()
+    {
+        foreach (var a in _agents) { try { a.Dispose(); } catch { } }
+        foreach (var root in new[] { "pc1", "pc2" })
+            foreach (var name in new[] { "Essai", "Réunions" })
+                try { CloudFiles.SyncRoot.Unregister(Path.Combine(_base, root, name)); } catch (IOException) { }
+    }
+
+    private FolderAgent Start(FolderLink link, AgentConfig config, IMemberKeyProtector protector, List<FolderAgent.Relocation> asked)
+    {
+        var agent = new FolderAgent(link, config, protector, output.WriteLine);
+        agent.RelocationNeeded += (_, r) => asked.Add(r);
+        _agents.Add(agent);
+        return agent;
+    }
+
+    private void Stop(FolderAgent agent)
+    {
+        _agents.Remove(agent);
+        agent.Dispose();
+    }
+
+    [Fact]
+    public void AdministratorRenamesAndOtherPcFollows()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            FolderJournal.Create(folderPath, record);
+            using var folder = new SecureFolder(folderPath, FolderJournal.Load(folderPath), ring, identities.OpenOwn(protector), protector.CurrentUserSid);
+            folder.Write("Compte rendu.txt", new MemoryStream(Encoding.UTF8.GetBytes("contenu fictif")), DateTimeOffset.UtcNow);
+        }
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+
+        // Poste 1 : la propriétaire renomme.
+        var pc1 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc1"), PurgeMinutes = 0 };
+        var link1 = new FolderLink(folderPath, "Essai") { LastName = "Essai" };
+        pc1.Folders.Add(link1);
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link1, pc1, protector, asked);
+        agent.SyncNow();
+        // Copie de ce lien pour le poste 2, avant renommage (il ne sait encore rien).
+        var link2 = link1 with { };
+        link2.LastName = "Essai";
+
+        agent.Rename("Réunions");
+        Assert.Equal("Réunions", agent.FolderName);
+        var r = Assert.Single(asked);
+        Assert.True(r.MoveShare);
+        Assert.Equal(Path.Combine(share, "Réunions"), r.SharePath);
+        Assert.Equal("Réunions", r.LocalName);
+
+        Stop(agent);
+        var (moved, problems) = FolderRelocation.Apply(pc1, link1, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal(Path.Combine(share, "Réunions"), moved.SharePath);
+        Assert.Equal("Réunions", moved.LocalName);
+        Assert.Equal("Réunions", moved.LastName);
+        Assert.False(Directory.Exists(folderPath));
+        Assert.True(FolderJournal.Exists(moved.SharePath));
+
+        asked.Clear();
+        agent = Start(moved, pc1, protector, asked);
+        agent.SyncNow();
+        Assert.Empty(asked); // tout est déjà au bon nom
+        Assert.Equal("contenu fictif", File.ReadAllText(Path.Combine(_base, "pc1", "Réunions", "Compte rendu.txt")));
+        Stop(agent);
+
+        // Poste 2 : son lien désigne encore « Essai », qui n'existe plus sur le partage.
+        var pc2 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc2"), PurgeMinutes = 0 };
+        pc2.Folders.Add(link2);
+        agent = Start(link2, pc2, protector, asked);
+        agent.SyncNow();
+        r = Assert.Single(asked);
+        Assert.False(r.MoveShare);
+        Assert.Equal(Path.Combine(share, "Réunions"), r.SharePath);
+        Stop(agent);
+        (moved, problems) = FolderRelocation.Apply(pc2, link2, r, output.WriteLine);
+        Assert.Empty(problems);
+        pc2.Folders[0] = moved;
+
+        // Rouvert au nouvel emplacement : le nom signé fait renommer la copie locale.
+        asked.Clear();
+        agent = Start(moved, pc2, protector, asked);
+        agent.SyncNow();
+        r = Assert.Single(asked);
+        Assert.Equal("Réunions", r.LocalName);
+        Stop(agent);
+        (moved, problems) = FolderRelocation.Apply(pc2, moved, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal("Réunions", moved.LocalName);
+        agent = Start(moved, pc2, protector, asked);
+        agent.SyncNow();
+        Assert.Equal("contenu fictif", File.ReadAllText(Path.Combine(_base, "pc2", "Réunions", "Compte rendu.txt")));
+    }
+
+    [Fact]
+    public void LocalNameChosenApartIsKept()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            ring.Dispose();
+            FolderJournal.Create(folderPath, record);
+        }
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+
+        // Nom choisi sur ce poste : « Réunions » (différent du nom du dossier, « Essai »).
+        var pc1 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc1"), PurgeMinutes = 0 };
+        var link = new FolderLink(folderPath, "Réunions") { LastName = "Essai" };
+        pc1.Folders.Add(link);
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        agent.Rename("Comptes rendus");
+        var r = Assert.Single(asked);
+        Assert.True(r.MoveShare);
+        Assert.Equal("Réunions", r.LocalName); // gardé
+        Stop(agent);
+        var (moved, problems) = FolderRelocation.Apply(pc1, link, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal("Réunions", moved.LocalName);
+        Assert.Equal("Comptes rendus", moved.LastName);
+        Assert.Equal(Path.Combine(share, "Comptes rendus"), moved.SharePath);
+    }
+}

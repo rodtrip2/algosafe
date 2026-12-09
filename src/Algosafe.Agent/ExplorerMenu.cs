@@ -22,6 +22,17 @@ internal static class ExplorerMenu
     /// <summary>Préfixe de la demande passée à l'agent lancé (« | » ne peut pas figurer dans un chemin Windows).</summary>
     public const string RemovePrefix = "dechiffrer|";
 
+    /// <summary>
+    /// Entrée « Renommer le dossier Algosafe… » (0.37.0) : Windows refuse F2 sur la racine d'un dossier Cloud Files
+    /// (erreur 0x8007018B). Elle n'apparaît que sur les dossiers rangés dans le dossier local d'Algosafe (AppliesTo).
+    /// </summary>
+    public const string RenameCommand = "explorateur-renommer";
+    private const string RenameVerbName = "Algosafe.Renommer";
+    public const string RenamePrefix = "renommer|";
+
+    /// <summary>Condition d'affichage : dossier dont le parent est le dossier local d'Algosafe.</summary>
+    internal static string RenameAppliesTo(string root) => $"System.ItemFolderPathDisplay:=\"{Path.GetFullPath(root).TrimEnd('\\')}\"";
+
     private static readonly (string Class, string Argument)[] RemoveTargets =
     [
         (@"Directory\shell", "%1"),
@@ -45,10 +56,23 @@ internal static class ExplorerMenu
 
     public static string Label => T("Ajouter à Algosafe…", "Add to Algosafe…");
     public static string RemoveLabel => T("Retirer le chiffrement d'Algosafe…", "Remove Algosafe encryption…");
+    public static string RenameLabel => T("Renommer le dossier Algosafe…", "Rename the Algosafe folder…");
 
-    /// <summary>Crée ou met à jour l'entrée pour <paramref name="agentExe"/>. <paramref name="classesKey"/> : pour les essais.</summary>
-    public static void Register(string agentExe, string classesKey = @"Software\Classes")
+    /// <summary>
+    /// Crée ou met à jour l'entrée pour <paramref name="agentExe"/>. <paramref name="classesKey"/> : pour les essais.
+    /// <paramref name="root"/> : dossier local d'Algosafe, pour l'entrée « Renommer » (posée au démarrage de l'agent sinon).
+    /// </summary>
+    public static void Register(string agentExe, string classesKey = @"Software\Classes", string? root = null)
     {
+        if (root is not null)
+        {
+            using var rename = Registry.CurrentUser.CreateSubKey($@"{classesKey}\Directory\shell\{RenameVerbName}");
+            rename.SetValue("MUIVerb", RenameLabel);
+            rename.SetValue("Icon", $"\"{agentExe}\",0");
+            rename.SetValue("AppliesTo", RenameAppliesTo(root));
+            using var command = rename.CreateSubKey("command");
+            command.SetValue("", $"\"{agentExe}\" {RenameCommand} \"%1\"");
+        }
         foreach (var (cls, arg) in Targets)
         {
             using var verb = Registry.CurrentUser.CreateSubKey($@"{classesKey}\{cls}\{VerbName}");
@@ -74,6 +98,15 @@ internal static class ExplorerMenu
             Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{VerbName}", throwOnMissingSubKey: false);
         foreach (var (cls, _) in RemoveTargets)
             Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\{cls}\{RemoveVerbName}", throwOnMissingSubKey: false);
+        Registry.CurrentUser.DeleteSubKeyTree($@"{classesKey}\Directory\shell\{RenameVerbName}", throwOnMissingSubKey: false);
+    }
+
+    /// <summary>La commande « Renommer » enregistrée et sa condition d'affichage (null : pas d'entrée).</summary>
+    public static (string? Command, string? AppliesTo) RegisteredRename(string classesKey = @"Software\Classes")
+    {
+        using var key = Registry.CurrentUser.OpenSubKey($@"{classesKey}\Directory\shell\{RenameVerbName}");
+        using var command = key?.OpenSubKey("command");
+        return (command?.GetValue("") as string, key?.GetValue("AppliesTo") as string);
     }
 
     /// <summary>
@@ -112,7 +145,7 @@ internal static class ExplorerMenu
     /// Au démarrage de la copie installée : l'entrée suit le programme et la langue (une mise à jour automatique remplace
     /// le programme sans repasser par l'installation).
     /// </summary>
-    public static void Refresh(Action<string> log)
+    public static void Refresh(Action<string> log, string root)
     {
         if (!Installer.IsInstalledCopy) return;
         try
@@ -122,9 +155,11 @@ internal static class ExplorerMenu
             using (var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{VerbName}"))
             using (var remove = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{RemoveVerbName}"))
                 if (key?.GetValue("MUIVerb") as string == Label && RegisteredCommand() == $"\"{Installer.InstalledAgent}\" {Command} \"%1\""
-                    && remove?.GetValue("MUIVerb") as string == RemoveLabel && RegisteredRemoveCommand() == $"\"{Installer.InstalledAgent}\" {RemoveCommand} \"%1\"") return;
-            Register(Installer.InstalledAgent);
-            log("Entrées « Ajouter à Algosafe » et « Retirer le chiffrement » du clic droit de l'Explorateur : enregistrées.");
+                    && remove?.GetValue("MUIVerb") as string == RemoveLabel && RegisteredRemoveCommand() == $"\"{Installer.InstalledAgent}\" {RemoveCommand} \"%1\""
+                    && RegisteredRename() == ($"\"{Installer.InstalledAgent}\" {RenameCommand} \"%1\"", RenameAppliesTo(root))
+                    && Registry.CurrentUser.OpenSubKey($@"Software\Classes\Directory\shell\{RenameVerbName}")?.GetValue("MUIVerb") as string == RenameLabel) return;
+            Register(Installer.InstalledAgent, root: root);
+            log("Entrées « Ajouter à Algosafe », « Retirer le chiffrement » et « Renommer le dossier Algosafe » du clic droit de l'Explorateur : enregistrées.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { log("Entrée du clic droit non enregistrée : " + ex.Message); }

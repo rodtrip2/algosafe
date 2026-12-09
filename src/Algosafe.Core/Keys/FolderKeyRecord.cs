@@ -75,6 +75,14 @@ public sealed record FolderKeyRecord(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? ServiceListSequence { get; init; }
 
+    /// <summary>
+    /// Nom du dossier choisi par un administrateur (« Renommer le dossier… », 0.37.0), signé avec la liste d'accès. Absent
+    /// tant que personne ne l'a renommé : le nom est alors celui du dossier sur le partage. Les agents des administrateurs
+    /// donnent ce nom au dossier du partage ; chaque poste y renomme sa copie locale (sauf nom local choisi à part).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; init; }
+
     public MemberEntry? Member(string sid) => Members.FirstOrDefault(m => m.Sid == sid);
     [JsonIgnore] public MemberEntry Owner => Members.Single(m => m.Role == Role.Owner);
 
@@ -118,9 +126,49 @@ public static class FolderKeys
     /// </summary>
     public const int KeyIdFormat = 2;
 
-    /// <summary>Format attendu d'une entrée d'après ses membres.</summary>
-    public static int FormatFor(IEnumerable<MemberEntry> members) =>
-        members.Any(m => OffDomainIdentity.IsKeyId(m.Sid)) ? KeyIdFormat : CurrentFormat;
+    /// <summary>
+    /// Format 3 (0.37.0) : nom du dossier signé dans le journal (<see cref="FolderKeyRecord.Name"/>), avec ou sans membre
+    /// sans domaine. Un agent antérieur ignorerait ce champ et prendrait l'entrée pour falsifiée : le numéro de format le
+    /// fait refuser proprement (« format non pris en charge ») jusqu'à sa mise à jour. Dossier jamais renommé : inchangé.
+    /// </summary>
+    public const int NamedFormat = 3;
+
+    /// <summary>Format attendu d'une entrée d'après ses membres (et son nom signé).</summary>
+    public static int FormatFor(IEnumerable<MemberEntry> members, string? name = null) =>
+        name is not null ? NamedFormat : members.Any(m => OffDomainIdentity.IsKeyId(m.Sid)) ? KeyIdFormat : CurrentFormat;
+
+    /// <summary>Format attendu d'une entrée.</summary>
+    public static int FormatFor(FolderKeyRecord record) => FormatFor(record.Members, record.Name);
+
+    /// <summary>Longueur maximale d'un nom de dossier (le chemin complet doit rester utilisable sous Windows).</summary>
+    public const int MaxNameLength = 120;
+
+    /// <summary>
+    /// Nom de dossier acceptable : un nom que Windows sait créer, sans point au début (réservé aux dossiers techniques
+    /// d'Algosafe, cachés), de <see cref="MaxNameLength"/> caractères au plus. Renvoie le nom sans espaces autour.
+    /// </summary>
+    public static string CheckName(string name)
+    {
+        var n = (name ?? "").Trim();
+        if (n.Length == 0) throw new ArgumentException(T("Le nom du dossier est vide.", "The folder name is empty."));
+        if (n.Length > MaxNameLength) throw new ArgumentException(T($"Nom trop long ({MaxNameLength} caractères au plus).", $"Name too long ({MaxNameLength} characters at most)."));
+        if (n.StartsWith('.')) throw new ArgumentException(T("Le nom ne peut pas commencer par un point.", "The name cannot start with a dot."));
+        Sync.FolderPaths.CheckLeaf(n);
+        return n;
+    }
+
+    /// <summary>
+    /// Renomme le dossier : nouvelle entrée du journal, même version de clé, signée par un administrateur (propriétaire
+    /// ou co-administrateur). Le dossier du partage est renommé ensuite par l'agent.
+    /// </summary>
+    public static FolderKeyRecord Rename(FolderKeyRecord current, string name, IMemberKeyProtector protector, SigningKey author)
+    {
+        var n = CheckName(name);
+        if (current.Name == n) throw new InvalidOperationException(T("Le dossier porte déjà ce nom.", "The folder already has this name."));
+        var me = current.Member(protector.CurrentUserSid);
+        if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent le renommer.", "Only the folder's administrators can rename it."));
+        return Next(current, author, protector, current.Members, current.Recovery, current.History, current.KeyVersion, name: n);
+    }
 
     /// <summary>Crée un dossier : le compte courant en est le propriétaire.</summary>
     public static (FolderKeyRecord Record, FolderKeyRing Ring) Create(IMemberKeyProtector protector, SigningKey ownerKey,
@@ -375,7 +423,7 @@ public static class FolderKeys
     /// <summary>Vérifie la première entrée : signée par son propriétaire, sans précédent.</summary>
     public static void VerifyGenesis(FolderKeyRecord first)
     {
-        Require(first.Format == FormatFor(first.Members), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
+        Require(first.Format == FormatFor(first), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
         RequireKeyIdsBound(first);
         Require(first.Sequence == 1 && first.PreviousHash is null && first.KeyVersion == 1 && first.History.Count == 0,
             T("Première entrée du journal invalide.", "Invalid first journal entry."));
@@ -394,10 +442,16 @@ public static class FolderKeys
     /// (null : la liste n'est pas disponible, la cohérence sera vérifiée par l'agent d'un administrateur).</param>
     public static void VerifySuccessor(FolderKeyRecord previous, FolderKeyRecord next, Func<long, Services.ServiceListRecord?>? services = null)
     {
-        Require(next.Format == FormatFor(next.Members), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
+        Require(next.Format == FormatFor(next), T("Format de fichier de clé non pris en charge.", "Unsupported key file format."));
         RequireKeyIdsBound(next);
         Require(next.FolderId == previous.FolderId, T("L'entrée concerne un autre dossier.", "The entry belongs to another folder."));
         Require(next.Sequence == previous.Sequence + 1, T("Numéro d'entrée inattendu.", "Unexpected entry number."));
+        // Nom signé : un nom que Windows sait créer ; une fois donné, il ne disparaît pas (on peut seulement le changer).
+        if (next.Name != previous.Name)
+        {
+            Require(next.Name is not null, T("Nom du dossier retiré du journal.", "Folder name removed from the journal."));
+            Require(IsValidName(next.Name!), T("Nom du dossier invalide dans le journal.", "Invalid folder name in the journal."));
+        }
         Require(next.PreviousHash is not null && next.PreviousHash.AsSpan().SequenceEqual(previous.Hash()),
             T("L'entrée ne cite pas la précédente : journal falsifié ou incomplet.", "The entry does not cite the previous one: journal forged or incomplete."));
         var author = previous.Member(next.AuthorSid);
@@ -463,17 +517,24 @@ public static class FolderKeys
     }
 
     private static FolderKeyRecord Next(FolderKeyRecord current, SigningKey author, IMemberKeyProtector protector,
-        IReadOnlyList<MemberEntry> members, IReadOnlyList<RecoveryEntry> recovery, IReadOnlyList<HistoryEntry> history, uint keyVersion)
+        IReadOnlyList<MemberEntry> members, IReadOnlyList<RecoveryEntry> recovery, IReadOnlyList<HistoryEntry> history, uint keyVersion,
+        string? name = null)
     {
         var me = current.Member(protector.CurrentUserSid);
         if (me is null || !me.Role.IsAdmin()) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier peuvent modifier la liste d'accès.", "Only the folder's administrators can change the access list."));
         if (!me.SigningPublicKey.AsSpan().SequenceEqual(author.PublicKey)) throw new UnauthorizedAccessException(T("Clé de signature inattendue pour ce compte.", "Unexpected signing key for this account."));
         var record = current with
         {
-            Format = FormatFor(members), Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
+            Name = name ?? current.Name, Format = FormatFor(members, name ?? current.Name), Sequence = current.Sequence + 1, KeyVersion = keyVersion, Members = members, Recovery = recovery,
             History = history, PreviousHash = current.Hash(), AuthorSid = me.Sid, Timestamp = DateTimeOffset.UtcNow, Signature = null,
         };
         return Sign(record, author);
+    }
+
+    private static bool IsValidName(string name)
+    {
+        try { return CheckName(name) == name; }
+        catch (ArgumentException) { return false; }
     }
 
     /// <summary>Un membre sans domaine est désigné par l'empreinte de sa clé de signature : l'une ne va pas sans l'autre.</summary>

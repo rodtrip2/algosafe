@@ -4,6 +4,26 @@ namespace Algosafe.Agent.Tests;
 public class ExplorerTests
 {
     [Fact]
+    public void RenameEntryShowsOnlyInTheAlgosafeFolder()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var classes = @"Software\AlgosafeEssais\" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            const string exe = @"C:\programme\algosafe-agent.exe";
+            ExplorerMenu.Register(exe, classes);
+            Assert.Equal((null, null), ExplorerMenu.RegisteredRename(classes)); // sans dossier local connu : pas d'entrée
+            ExplorerMenu.Register(exe, classes, @"C:\Users\essai\Algosafe\");
+            var (command, appliesTo) = ExplorerMenu.RegisteredRename(classes);
+            Assert.Equal("\"C:\\programme\\algosafe-agent.exe\" explorateur-renommer \"%1\"", command);
+            Assert.Equal("System.ItemFolderPathDisplay:=\"C:\\Users\\essai\\Algosafe\"", appliesTo);
+            ExplorerMenu.Unregister(classes);
+            Assert.Equal((null, null), ExplorerMenu.RegisteredRename(classes));
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classes, throwOnMissingSubKey: false); }
+    }
+
+    [Fact]
     public void RightClickEntryIsRegisteredForTheUserAndRemoved()
     {
         if (!OperatingSystem.IsWindows()) return;

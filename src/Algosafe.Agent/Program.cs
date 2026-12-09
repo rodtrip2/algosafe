@@ -56,6 +56,7 @@ internal static class Program
         if (fromShortcut) args = [];
         if (args is [ExplorerMenu.Command, var fromExplorer]) return FromExplorer(fromExplorer);
         if (args is [ExplorerMenu.RemoveCommand, var toDecrypt]) return FromExplorer(ExplorerMenu.RemovePrefix + toDecrypt);
+        if (args is [ExplorerMenu.RenameCommand, var toRename]) return FromExplorer(ExplorerMenu.RenamePrefix + toRename);
         if (args is [MachineInstall.SessionArgument]) return MachineInstall.Session(RunCommand, Log);
         if (args.Length > 0) return RunCommand(args);
         if (setup) return RunSetup();
@@ -469,7 +470,7 @@ internal sealed partial class TrayApp : IDisposable
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
         Startup.EnsureStartMenuShortcut(_log);
         Installer.RefreshUninstallEntry(_log);
-        ExplorerMenu.Refresh(_log);
+        ExplorerMenu.Refresh(_log, _config.Root);
         NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
@@ -496,6 +497,8 @@ internal sealed partial class TrayApp : IDisposable
         agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
         agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
         agent.Decrypted += (a, mark) => _ui.Post(_ => OnDecrypted(a, mark), null);
+        agent.RelocationNeeded += (a, r) => _ui.Post(_ => Relocate(a, r), null);
+        link.LastName ??= Path.GetFileName(link.SharePath.TrimEnd('\\', '/'));
         lock (_agents) _agents.Add(agent);
         // Le partage peut être lent ou absent : l'icône est posée à côté, sans retenir l'ouverture.
         Task.Run(() =>
@@ -559,6 +562,7 @@ internal sealed partial class TrayApp : IDisposable
     private void AddFromExplorerCore(string raw)
     {
         if (raw.StartsWith(ExplorerMenu.RemovePrefix, StringComparison.Ordinal)) { RemoveFromExplorer(raw[ExplorerMenu.RemovePrefix.Length..]); return; }
+        if (raw.StartsWith(ExplorerMenu.RenamePrefix, StringComparison.Ordinal)) { RenameFromExplorer(raw[ExplorerMenu.RenamePrefix.Length..]); return; }
         var path = InstallKitDialog.UncPath(raw.Trim().Trim('"'));
         _log($"Clic droit de l'Explorateur : {FolderAgent.Names.Of(path)}");
         if (SameOrUnder(path, _config.Root) || SameOrUnder(path, AgentConfig.AppData))
@@ -1037,6 +1041,8 @@ internal sealed partial class TrayApp : IDisposable
                 folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
             if (a.PlainFiles.Count > 0)
                 folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
+            if (a.IsAdmin)
+                folder.DropDownItems.Add(T("Renommer le dossier…", "Rename the folder…"), null, (_, _) => RenameFolder(a));
             folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
             if (a.IsAdmin || a.Decryption is { Finished: false })
                 folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
