@@ -63,10 +63,10 @@ internal sealed partial class TrayApp
             }
         }
 
-        var id = a.Link.FolderId;
+        var movedId = a.Link.FolderId;
         Relocate(a, new FolderAgent.Relocation(path, false, a.Link.LocalName, a.Link.LastName ?? Path.GetFileName(path.TrimEnd('\\', '/'))));
         if (confirm)
-            lock (_agents) foreach (var n in _agents.Where(x => x.Link.FolderId == id)) n.ConfirmPlaceOnNextRun = true;
+            lock (_agents) foreach (var n in _agents.Where(x => x.Link.FolderId == movedId)) n.ConfirmPlaceOnNextRun = true;
         if (others.Count == 0) return;
         var list = string.Join("\n", others.Select(o => $"• {o.Agent.Name} → {o.Path}"));
         if (MessageBox.Show(T($"Ces dossiers étaient au même ancien emplacement et ont été retrouvés au nouveau :\n\n{list}\n\nLes déplacer aussi ?",
