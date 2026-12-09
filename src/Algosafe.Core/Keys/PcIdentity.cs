@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -141,7 +142,11 @@ public static class PcIdentity
         if (own is not null) return _file!.ProtectorFor(store, own);
         var domain = DpapiNgProtector.Create();
         var sid = domain.CurrentUserSid;
-        return new IdentityProtector(domain, store, null) { DomainPostQuantumKeySource = () => DomainPostQuantumKey(sid) };
+        var protector = new IdentityProtector(domain, store, null) { DomainPostQuantumKeySource = () => DomainPostQuantumKey(sid) };
+        // Fiche disparue de l'annuaire (supprimé avec les dossiers) : remise depuis la copie du poste, comme la fiche sans domaine.
+        try { store.RestoreOwnIfMissing(protector); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { } // réessayé à la prochaine ouverture
+        return protector;
     }
 
     /// <summary>Fichier de clé post-quantique du compte du domaine sur ce poste, s'il existe et est bien le sien.</summary>

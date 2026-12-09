@@ -219,19 +219,82 @@ public static class Updater
 
     /// <summary>
     /// Installe les fichiers vérifiés dans le dossier de l'agent. Un exécutable en cours d'utilisation ne peut pas être
-    /// remplacé mais peut être renommé : l'ancien devient « .ancien » et sera effacé à la mise à jour suivante.
+    /// remplacé mais peut être renommé : l'ancien devient « .ancien », effacé au redémarrage (<see cref="ClearReplaced"/>).
     /// </summary>
     public static void Install(string stagedDir, UpdateManifest manifest, string installDir)
     {
         foreach (var f in manifest.Files)
         {
             var dest = Path.Combine(installDir, f.Name);
-            var old = dest + ".ancien";
+            var old = dest + ReplacedSuffix;
             if (File.Exists(old)) BusyFile.Retry(() => File.Delete(old));
             if (File.Exists(dest)) BusyFile.Retry(() => File.Move(dest, old));
             BusyFile.Retry(() => File.Copy(Path.Combine(stagedDir, f.Name), dest));
         }
     }
+
+    /// <summary>Suffixe des exécutables remplacés par <see cref="Install"/> (tenus par l'agent en cours au moment de la mise à jour).</summary>
+    public const string ReplacedSuffix = ".ancien";
+
+    /// <summary>
+    /// Efface les copies locales des versions téléchargées qui ne servent plus (0.40.0) : celles dont le numéro est inférieur
+    /// ou égal à la version installée, et les restes illisibles (téléchargement interrompu, dossier « -xxxxxxxx » créé quand
+    /// l'ancien était tenu par l'antivirus). Une version plus récente que celle installée est gardée : un téléchargement
+    /// peut être en cours, ou attendre une installation manuelle. Un élément encore tenu est laissé pour la prochaine fois.
+    /// </summary>
+    /// <param name="patient">Réessaie pendant que l'antivirus tient encore un exécutable tout juste écrit.</param>
+    /// <returns>Les noms effacés.</returns>
+    public static IReadOnlyList<string> ClearStaging(string stagingRoot, Version installed, bool patient = false, Action<string>? failed = null)
+    {
+        var removed = new List<string>();
+        if (!Directory.Exists(stagingRoot)) return removed;
+        var current = Normalized(installed);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(stagingRoot))
+        {
+            var name = Path.GetFileName(entry);
+            if (StagedVersion(name) is { } v && Normalized(v) > current) continue;
+            try
+            {
+                void Delete() { if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry); }
+                if (patient) BusyFile.Retry(Delete); else Delete();
+                removed.Add(name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed?.Invoke($"{name} : {ex.Message}"); }
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Efface les exécutables remplacés (« .ancien ») laissés par <see cref="Install"/> à côté de l'agent (0.40.0) : au
+    /// redémarrage, l'ancien agent est arrêté et plus rien ne les tient. Avant, ils restaient jusqu'à la mise à jour suivante.
+    /// </summary>
+    public static IReadOnlyList<string> ClearReplaced(string installDir, bool patient = false, Action<string>? failed = null)
+    {
+        var removed = new List<string>();
+        if (!Directory.Exists(installDir)) return removed;
+        foreach (var file in Directory.EnumerateFiles(installDir, "*" + ReplacedSuffix))
+        {
+            try
+            {
+                if (patient) BusyFile.Retry(() => File.Delete(file)); else File.Delete(file);
+                removed.Add(Path.GetFileName(file));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed?.Invoke($"{Path.GetFileName(file)} : {ex.Message}"); }
+        }
+        return removed;
+    }
+
+    /// <summary>Numéro de version d'un dossier de copie locale (« 0.39.0 », « 0.39.0.github », « 0.39.0-1a2b3c4d ») ; null si illisible.</summary>
+    internal static Version? StagedVersion(string name)
+    {
+        var dash = name.IndexOf('-');
+        if (dash >= 0) name = name[..dash];
+        if (name.EndsWith(".github", StringComparison.OrdinalIgnoreCase)) name = name[..^".github".Length];
+        return System.Version.TryParse(name, out var v) ? v : null;
+    }
+
+    /// <summary>« 0.39.0 » et « 0.39.0.0 » (version de l'exécutable) comparés comme égaux.</summary>
+    private static Version Normalized(Version v) => new(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
 
     internal static void CheckName(string name)
     {

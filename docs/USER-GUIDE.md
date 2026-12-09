@@ -391,6 +391,8 @@ department's manager and members, and their own role.
   If the list itself is gone, "Departments and managers…" offers "Put the list back here" (or elsewhere) from the copy
   every PC keeps: same poles, departments, managers, keys and fingerprint, nothing to re-enter on the other PCs. If the
   directory is gone, your agent puts your record back (PC copy) instead of creating a new key: you keep your roles.
+  Since 0.40.0 it does so by itself as soon as it opens your identity, with no action from you: others find you in the
+  directory again right away.
   Likewise for the fleet settings: the PC remembers the last ones followed, and "Become the fleet installer…" first
   offers to put back those you were an installer of (same fingerprint) rather than create new ones.
 - **Organisation name** (0.23.0): the departments manager can name the organisation ("Departments and managers" >

@@ -143,27 +143,49 @@ public sealed class IdentityStore(string directory)
     {
         var sid = protector.CurrentUserSid;
         if (Find(sid) is { } existing) return (existing, false);
-        if (!OffDomainIdentity.IsKeyId(sid) && OwnGuard is { } guard)
-        {
-            foreach (var copy in guard.SavedCopies(sid))
-            {
-                var pkcs8 = protector.TryUnprotect(copy.Record.ProtectedPrivateKey);
-                if (pkcs8 is null) continue; // fiche d'un autre poste ou compte : ce compte ne l'ouvre pas
-                try
-                {
-                    using var key = SigningKey.ImportPrivate(pkcs8);
-                    if (!key.PublicKey.AsSpan().SequenceEqual(copy.Record.PublicKey)) continue;
-                }
-                catch (CryptographicException) { continue; }
-                finally { Array.Clear(pkcs8); }
-                System.IO.Directory.CreateDirectory(Directory);
-                var path = PathFor(sid);
-                using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) fs.Write(System.Text.Encoding.UTF8.GetBytes(copy.Json));
-                guard.Created(sid, path, copy.Record, copy.Json);
-                return (copy.Record, true);
-            }
-        }
+        if (RestoreFromCopy(protector, sid) is { } restored) return (restored, true);
         return (Create(protector), false);
+    }
+
+    /// <summary>
+    /// Fiche du compte courant disparue de l'annuaire (annuaire supprimé avec les dossiers, ou recréé vide) : la remet depuis
+    /// la copie que ce poste garde, sans jamais créer de nouvelle clé (0.40.0). Appelé à chaque ouverture de l'identité,
+    /// comme la fiche sans domaine est republiée : les autres retrouvent la personne dans l'annuaire sans qu'elle ait rien
+    /// à refaire. Rien n'est remis après une réinitialisation complète (copies oubliées). Renvoie vrai si la fiche a été remise.
+    /// </summary>
+    public bool RestoreOwnIfMissing(IMemberKeyProtector protector)
+    {
+        var sid = protector.CurrentUserSid;
+        if (OffDomainIdentity.IsKeyId(sid) || OwnGuard is null || File.Exists(PathFor(sid))) return false;
+        // Partage injoignable : on ne recrée pas l'annuaire à côté de rien.
+        var parent = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Directory).TrimEnd('\\', '/'));
+        if (parent is null || !System.IO.Directory.Exists(parent)) return false;
+        try { return RestoreFromCopy(protector, sid) is not null; }
+        catch (IOException) { return File.Exists(PathFor(sid)); } // remise en même temps par un autre processus
+    }
+
+    /// <summary>Remet la fiche de ce compte depuis la copie du poste que ce compte sait ouvrir ; null si aucune.</summary>
+    private IdentityRecord? RestoreFromCopy(IMemberKeyProtector protector, string sid)
+    {
+        if (OffDomainIdentity.IsKeyId(sid) || OwnGuard is not { } guard) return null;
+        foreach (var copy in guard.SavedCopies(sid))
+        {
+            var pkcs8 = protector.TryUnprotect(copy.Record.ProtectedPrivateKey);
+            if (pkcs8 is null) continue; // fiche d'un autre poste ou compte : ce compte ne l'ouvre pas
+            try
+            {
+                using var key = SigningKey.ImportPrivate(pkcs8);
+                if (!key.PublicKey.AsSpan().SequenceEqual(copy.Record.PublicKey)) continue;
+            }
+            catch (CryptographicException) { continue; }
+            finally { Array.Clear(pkcs8); }
+            System.IO.Directory.CreateDirectory(Directory);
+            var path = PathFor(sid);
+            using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) fs.Write(System.Text.Encoding.UTF8.GetBytes(copy.Json));
+            guard.Created(sid, path, copy.Record, copy.Json);
+            return copy.Record;
+        }
+        return null;
     }
 
     /// <summary>
