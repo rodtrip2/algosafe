@@ -165,4 +165,58 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         Assert.Equal("Comptes rendus", moved.LastName);
         Assert.Equal(Path.Combine(share, "Comptes rendus"), moved.SharePath);
     }
+
+    [Fact]
+    public void FolderRenamedByHandOnTheShareGetsItsNameBack()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) { output.WriteLine("Windows 10 1709+ requis : essai ignoré."); return; }
+
+        var share = Path.Combine(_base, "partage");
+        var folderPath = Path.Combine(share, "Essai");
+        Directory.CreateDirectory(folderPath);
+        var protector = new InsecureSimulationProtector("S-1-5-21-1-1-1-1001");
+        var identities = new IdentityStore(Path.Combine(share, ".algosafe-annuaire"));
+        identities.Create(protector);
+        var (recovery, _, _) = RecoveryKeys.Generate("Essai", new Argon2Parameters(1024, 1, 1));
+        using (var key = identities.OpenOwn(protector))
+        {
+            var (record, ring) = FolderKeys.Create(protector, key, [recovery]);
+            ring.Dispose();
+            FolderJournal.Create(folderPath, record);
+        }
+        CloudFiles.SyncRoot.AllowOwnProcessReads = true;
+        var pc1 = new AgentConfig { LocalRoot = Path.Combine(_base, "pc1"), PurgeMinutes = 0 };
+        var link = new FolderLink(folderPath, "Essai") { LastName = "Essai" };
+        pc1.Folders.Add(link);
+        var asked = new List<FolderAgent.Relocation>();
+        var agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        Stop(agent);
+
+        // Quelqu'un renomme le dossier à la main sur le serveur.
+        Directory.Move(folderPath, Path.Combine(share, "À la main"));
+        agent = Start(link, pc1, protector, asked);
+        agent.SyncNow();
+        var r = Assert.Single(asked);
+        Assert.Equal(Path.Combine(share, "À la main"), r.SharePath); // suivi
+        Assert.Equal("Essai", r.LocalName);                          // sans changer de nom sur le poste
+        Stop(agent);
+        var (moved, problems) = FolderRelocation.Apply(pc1, link, r, output.WriteLine);
+        Assert.Empty(problems);
+        pc1.Folders[0] = moved;
+
+        // L'agent de l'administratrice lui redonne son nom.
+        asked.Clear();
+        agent = Start(moved, pc1, protector, asked);
+        agent.SyncNow();
+        r = Assert.Single(asked);
+        Assert.True(r.MoveShare);
+        Assert.Equal(folderPath, r.SharePath);
+        Stop(agent);
+        (moved, problems) = FolderRelocation.Apply(pc1, moved, r, output.WriteLine);
+        Assert.Empty(problems);
+        Assert.Equal(folderPath, moved.SharePath);
+        Assert.True(FolderJournal.Exists(folderPath));
+        Assert.Equal("Essai", moved.LocalName);
+    }
 }

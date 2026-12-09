@@ -147,8 +147,8 @@ internal sealed class FolderAgent : IDisposable
 
     public string Name => _link.LocalName;
 
-    /// <summary>Nom du dossier : signé dans le journal par un administrateur, sinon celui du dossier du partage.</summary>
-    public string FolderName => _folder?.Journal.Current.Name ?? ShareLeaf;
+    /// <summary>Nom du dossier : signé dans le journal par un administrateur, sinon le dernier connu sur ce poste.</summary>
+    public string FolderName => _folder?.Journal.Current.Name ?? _link.LastName ?? ShareLeaf;
     private string ShareLeaf => Path.GetFileName(_link.SharePath.TrimEnd('\\', '/'));
 
     /// <summary>Changement d'emplacement à faire par l'appelant, agent arrêté : dossier renommé ou retrouvé ailleurs sur le partage.</summary>
@@ -161,6 +161,8 @@ internal sealed class FolderAgent : IDisposable
     /// <summary>Le dossier doit changer d'emplacement (voir <see cref="Relocation"/>).</summary>
     public event Action<FolderAgent, Relocation>? RelocationNeeded;
     private DateTimeOffset _relocateAfter;
+    /// <summary>Renommage demandé sur ce poste (pas un renommage à la main à annuler).</summary>
+    private bool _renaming;
 
     /// <summary>
     /// Renommer le dossier (administrateurs) : le nom est signé dans le journal ; le dossier du partage et la copie locale
@@ -174,7 +176,9 @@ internal sealed class FolderAgent : IDisposable
             Access().Rename(name);
             SyncRemote(force: true);
             _relocateAfter = default;
-            Run(); // passage complet : les changements locaux partent avant que le dossier soit arrêté pour être renommé
+            _renaming = true;
+            try { Run(); } // passage complet : les changements locaux partent avant que le dossier soit arrêté pour être renommé
+            finally { _renaming = false; }
         }
     }
 
@@ -187,15 +191,25 @@ internal sealed class FolderAgent : IDisposable
         var folder = _folder;
         if (folder is null) return;
         var signed = folder.Journal.Current.Name;
-        var name = signed ?? ShareLeaf;
         var last = _link.LastName ?? ShareLeaf;
-        bool moveShare = signed is not null && !string.Equals(ShareLeaf, signed, StringComparison.Ordinal) && IsAdmin && RemoteShares.For(_link.SharePath) is null;
+        // Seul un nom signé par un administrateur compte. Un dossier renommé à la main sur le partage (Explorateur du
+        // serveur, autre poste) est suivi à son nouvel emplacement, mais garde son nom partout : l'agent d'un
+        // administrateur lui redonne son nom (le nom signé, sinon le dernier connu).
+        var name = signed ?? last;
+        bool moveShare = !string.Equals(ShareLeaf, name, StringComparison.Ordinal) && IsAdmin && RemoteShares.For(_link.SharePath) is null;
         bool renamed = !string.Equals(name, last, StringComparison.Ordinal);
         if (!moveShare && !renamed) return;
         if (DateTimeOffset.UtcNow < _relocateAfter) return;
         _relocateAfter = DateTimeOffset.UtcNow.AddMinutes(15);
         bool follows = string.Equals(_link.LocalName, last, StringComparison.OrdinalIgnoreCase);
-        var share = moveShare ? Path.Combine(Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'))!, signed!) : _link.SharePath;
+        var share = moveShare ? Path.Combine(Path.GetDirectoryName(_link.SharePath.TrimEnd('\\', '/'))!, name) : _link.SharePath;
+        if (moveShare && !_renaming)
+        {
+            _log("Dossier du partage renommé à la main, sans signature : son nom lui est redonné.");
+            Notify?.Invoke(T("Dossier renommé à la main sur le partage", "Folder renamed by hand on the share"),
+                T($"« {ShareLeaf} » a été renommé sur le partage sans passer par Algosafe. Vous êtes administrateur : Algosafe lui redonne son nom, « {name} ». Pour le renommer, utilisez « Renommer le dossier… ».",
+                  $"\"{ShareLeaf}\" was renamed on the share without going through Algosafe. You are an administrator: Algosafe gives it back its name, \"{name}\". To rename it, use \"Rename the folder…\"."));
+        }
         if (renamed) _log(follows ? "Dossier renommé par un administrateur : la copie locale prend le nouveau nom." : "Dossier renommé par un administrateur (nom local choisi à part, gardé).");
         RelocationNeeded?.Invoke(this, new Relocation(share, moveShare, follows ? name : _link.LocalName, name));
     }
