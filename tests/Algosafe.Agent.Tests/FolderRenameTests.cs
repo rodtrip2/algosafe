@@ -10,6 +10,7 @@ namespace Algosafe.Agent.Tests;
 /// Renommage d'un dossier Algosafe (0.37.0), avec de vraies racines Cloud Files (CI Windows) : nom signé, dossier du
 /// partage et copie locale renommés, puis un autre poste qui retrouve le dossier et renomme sa copie.
 /// </summary>
+[Collection(CloudFilesCollection.Name)]
 public class FolderRenameTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _base = Path.Combine(Path.GetTempPath(), "algosafe-ren-" + Guid.NewGuid().ToString("N")[..8]);
@@ -219,4 +220,14 @@ public class FolderRenameTests(ITestOutputHelper output) : IDisposable
         Assert.True(FolderJournal.Exists(folderPath));
         Assert.Equal("Essai", moved.LocalName);
     }
+}
+
+/// <summary>
+/// Les essais qui déclarent des racines Cloud Files partagent le fournisseur du processus (même identifiant, lectures
+/// autorisées par l'essai lui-même) : ils ne tournent pas en même temps.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CloudFilesCollection
+{
+    public const string Name = "Racines Cloud Files";
 }
