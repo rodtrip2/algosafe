@@ -258,7 +258,9 @@ Once a day (and from the menu "Check for updates"), the agent checks this page:
 
 When putting a version on the share, the installer deletes the oldest ones: only the new version and the previous one
 stay in `algosafe\mises-a-jour` (agents only use the latest). Each PC also deletes its local copies of downloaded
-versions once the update is installed.
+versions (`%LOCALAPPDATA%\Algosafe\mises-a-jour`) once the update is installed and, one minute after each start (0.40.0),
+those it could not delete (still held by the antivirus) as well as the old `*.ancien` executables left next to the agent
+in `%LOCALAPPDATA%\Algosafe\programme`.
 
 A version lower than or equal to the installed one is always refused. No data is sent to GitHub: the agent
 only reads the public releases page.

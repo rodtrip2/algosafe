@@ -164,18 +164,35 @@ internal sealed class UpdateService : IDisposable
     }
 
     /// <summary>
-    /// Efface les copies locales des versions téléchargées : les fichiers sont installés à côté de l'agent, ces copies
-    /// (une par version, chacune de la taille des exécutables) ne servent plus. Un dossier encore tenu par l'antivirus
-    /// est laissé pour la prochaine fois.
+    /// Efface les copies locales des versions téléchargées déjà installées : les fichiers sont à côté de l'agent, ces copies
+    /// (une par version, chacune de la taille des exécutables) ne servent plus. Un dossier encore tenu par l'antivirus est
+    /// effacé au prochain démarrage (<see cref="CleanUpAfterStart"/>).
     /// </summary>
-    private void ClearLocalStaging()
+    private void ClearLocalStaging() =>
+        Updater.ClearStaging(LocalStaging, Installed, failed: m => _log("Copie locale non effacée, réessayée au prochain démarrage : " + m));
+
+    /// <summary>
+    /// Ménage au démarrage (0.40.0), une minute après, quand l'agent remplacé est arrêté et que l'antivirus a fini : copies
+    /// locales des versions installées (avant, une copie tenue par l'antivirus au moment de l'installation restait jusqu'à la
+    /// mise à jour suivante, qui en laissait souvent une autre) et anciens exécutables « .ancien » à côté de l'agent.
+    /// </summary>
+    public static void CleanUpAfterStart(Action<string> log)
     {
-        if (!Directory.Exists(LocalStaging)) return;
-        foreach (var dir in Directory.EnumerateDirectories(LocalStaging))
+        _ = Task.Run(async () =>
         {
-            try { Directory.Delete(dir, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"Copie locale non effacée ({Path.GetFileName(dir)}) : {ex.Message}"); }
-        }
+            await Task.Delay(TimeSpan.FromMinutes(1));
+            try
+            {
+                void Failed(string m) => log("[Mises à jour] Non effacé : " + m);
+                var staged = Updater.ClearStaging(LocalStaging, Installed, patient: true, failed: Failed);
+                var installDir = Path.GetDirectoryName(Environment.ProcessPath);
+                var replaced = installDir is not null && IsUserWritable(installDir)
+                    ? Updater.ClearReplaced(installDir, patient: true, failed: Failed) : [];
+                if (staged.Count + replaced.Count > 0)
+                    log($"[Mises à jour] Anciennes versions effacées du poste : {string.Join(", ", staged.Concat(replaced))}.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log("[Mises à jour] Ménage impossible : " + ex.Message); }
+        });
     }
 
     private static bool IsUserWritable(string dir)

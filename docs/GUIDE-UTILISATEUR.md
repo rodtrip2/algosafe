@@ -406,7 +406,8 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   dossier relié. Si la liste elle-même a disparu, « Services et responsables… » propose « Remettre la liste ici » (ou
   ailleurs) depuis la copie que chaque poste garde : mêmes pôles, services, responsables, clés et empreinte, aucune
   empreinte à ressaisir sur les autres postes. Si l'annuaire a disparu, votre agent y remet votre fiche (copie du poste)
-  au lieu de vous créer une nouvelle clé : vous gardez vos rôles. De même pour les réglages du parc : le poste retient
+  au lieu de vous créer une nouvelle clé : vous gardez vos rôles. Depuis la 0.40.0, il le fait de lui-même dès qu'il
+  ouvre votre identité, sans attendre une action de votre part : les autres vous retrouvent aussitôt dans l'annuaire. De même pour les réglages du parc : le poste retient
   les derniers suivis, et « Devenir installateur du parc… » propose d'abord de remettre ceux dont vous étiez installateur
   (même empreinte) plutôt que d'en créer d'autres.
 - **Nom de l'organisation** (0.23.0) : le responsable des services peut nommer l'organisation (« Services et

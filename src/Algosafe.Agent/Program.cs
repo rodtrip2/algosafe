@@ -490,6 +490,7 @@ internal sealed partial class TrayApp : IDisposable
         if (rootProblem is not null) log($"Dossier local {config.Root} : {rootProblem}");
         SaveConfig(); // identifiants des dossiers, pour démarrer plus tard sans le partage
         _updates = new UpdateService(config, log, m => _ui.Post(_ => Updated(m), null));
+        UpdateService.CleanUpAfterStart(log); // copies des versions installées et anciens exécutables
         _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
             (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
