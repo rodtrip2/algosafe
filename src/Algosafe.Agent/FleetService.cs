@@ -154,17 +154,27 @@ internal static class FleetService
         return result;
     }
 
-    /// <summary>Épingle les réglages du parc avec l'empreinte donnée par l'installateur (installation ou « Réglages… »).</summary>
-    public static FleetDirectory Pin(AgentConfig c, string? path, string fingerprint, Action<string> say)
+    /// <summary>
+    /// Épingle les réglages du parc avec l'empreinte donnée par l'installateur (installation ou « Réglages… »). Partage
+    /// injoignable (poste hors réseau, droits pas encore donnés) : l'empreinte complète du programme d'installation est
+    /// épinglée sans lecture et les réglages seront vérifiés puis appliqués dès qu'ils seront joignables (0.41.0) ; null alors.
+    /// </summary>
+    public static FleetDirectory? Pin(AgentConfig c, string? path, string fingerprint, Action<string> say)
     {
         path ??= PathFor(c) ?? throw new ArgumentException(T("Indiquez l'emplacement des réglages du parc (dossier .algosafe-parc du partage).", "Give the location of the fleet settings (the share's .algosafe-parc folder)."));
-        var d = FleetDirectory.PinExplicit(path, PinStore.Default(), fingerprint);
+        var d = FleetDirectory.PinAtInstall(path, PinStore.Default(), fingerprint);
         if (PathFor(c) is not { } usual || !string.Equals(Path.GetFullPath(usual), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
         {
             c.Fleet = path;
             c.Save();
         }
-        say(T($"Réglages du parc épinglés : {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installateur(s)).", $"Fleet settings pinned: {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installer(s))."));
+        if (d is null)
+        {
+            say(T($"Réglages du parc injoignables pour l'instant ({path}) : leur empreinte est épinglée, ils seront vérifiés et appliqués dès que ce poste atteindra le partage.",
+                  $"Fleet settings unreachable for now ({path}): their fingerprint is pinned, they will be checked and applied as soon as this PC reaches the share."));
+            Program.Log($"[Parc] Empreinte épinglée sans lecture (partage injoignable) : {path}, {InstallPin.Normalize(fingerprint)[..16]}….");
+        }
+        else say(T($"Réglages du parc épinglés : {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installateur(s)).", $"Fleet settings pinned: {path} (version {d.Current.Sequence}, {d.Current.Installers.Count} installer(s))."));
         return d;
     }
 

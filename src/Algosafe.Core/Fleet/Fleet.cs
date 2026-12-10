@@ -450,6 +450,22 @@ public sealed class FleetDirectory
     }
 
     /// <summary>
+    /// Épingle à l'installation d'un poste (0.41.0) : vérifie les réglages s'ils sont joignables (comme <see cref="PinExplicit"/>),
+    /// sinon épingle l'empreinte complète donnée par le programme d'installation, sans rien lire. Renvoie null dans ce second
+    /// cas : les réglages seront vérifiés contre cette empreinte à leur première lecture, et appliqués à ce moment-là.
+    /// </summary>
+    public static FleetDirectory? PinAtInstall(string path, PinStore pins, string fingerprint)
+    {
+        if (InstallPin.Reachable(() => Exists(path)))
+        {
+            try { return PinExplicit(path, pins, fingerprint); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // partage tombé pendant la lecture
+        }
+        InstallPin.PinUnread(pins, PinName(path), path, fingerprint, T("les réglages du parc", "the fleet settings"));
+        return null;
+    }
+
+    /// <summary>
     /// Suit les rattachements : un parc épinglé rattaché à un autre fait épingler l'autre (empreinte complète signée par un
     /// installateur du premier), et ainsi de suite. Parc cible injoignable ou invalide : on reste sur le dernier parc
     /// lisible, dont les réglages continuent de s'appliquer.

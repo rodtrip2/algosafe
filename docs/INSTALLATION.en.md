@@ -202,7 +202,11 @@ folder. There can be several.
    otherwise entered (given by the departments manager) and compared with the list before being included; the PCs
    never read it from the share. On each PC, double-clicking this script installs
    Algosafe without administrator rights; details are shown only if it fails (also in
-   `%TEMP%\algosafe-installation.txt`). Once per person: later versions arrive through approved updates. It
+   `%TEMP%\algosafe-installation.txt`). Installation succeeds **even if the PC cannot reach the share yet**
+   (offline, access not granted yet): the full fingerprint written in the script is pinned as is, and the fleet
+   settings (and the department list) are checked against it and applied as soon as the PC reaches the share;
+   settings with another fingerprint will be refused there. A fingerprint typed by hand (shortened) does require the
+   share to be reachable. Once per person: later versions arrive through approved updates. It
    holds no secret, but on the share **only installers must be able to modify the folder** (anyone who can write there
    could replace the program installed on the PCs); a USB drive stays under the installer's control.
 3. **"Manage the fleet…"** (installers only):
