@@ -198,7 +198,11 @@ dossier. Il peut y en avoir plusieurs.
    affichée si la liste y est vérifiée, sinon à saisir (donnée par le responsable des services) et comparée à la liste
    avant d'être incluse ; les postes ne la lisent jamais sur le partage. Sur chaque poste, un double-clic sur ce script
    installe Algosafe sans droit administrateur ; le détail ne s'affiche qu'en cas d'échec (aussi dans
-   `%TEMP%\algosafe-installation.txt`). Une fois par personne : les versions suivantes arrivent par les mises à jour
+   `%TEMP%\algosafe-installation.txt`). L'installation réussit **même si le poste n'atteint pas encore le partage**
+   (hors réseau, droits pas encore donnés) : l'empreinte complète inscrite dans le script est épinglée telle quelle, et
+   les réglages du parc (et la liste des services) sont vérifiés contre elle puis appliqués dès que le poste atteint le
+   partage ; des réglages d'empreinte différente y seront refusés. Une empreinte saisie à la main (raccourcie) exige
+   en revanche que le partage soit joignable. Une fois par personne : les versions suivantes arrivent par les mises à jour
    validées. Il ne contient aucun secret, mais sur le partage le dossier ne doit être **modifiable que par les
    installateurs** (quiconque peut y écrire pourrait remplacer le programme installé sur les postes) ; une clé USB
    reste sous le contrôle de l'installateur.

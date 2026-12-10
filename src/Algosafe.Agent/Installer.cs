@@ -32,8 +32,12 @@ internal static class Installer
         if (services is not null)
         {
             if (fingerprint is null) throw new ArgumentException(T("--services demande aussi --empreinte (affichée par « algosafe services creer »).", "--services also requires --empreinte (shown by \"algosafe services creer\")."));
-            var d = Core.Services.ServiceDirectory.PinExplicit(services, Core.Keys.PinStore.Default(), fingerprint);
-            say(T($"Liste des services épinglée : {services} (version {d.Current.Sequence}).", $"Service list pinned: {services} (version {d.Current.Sequence})."));
+            // Partage injoignable : l'empreinte complète est épinglée sans lecture, la liste sera vérifiée à sa première lecture (0.41.0).
+            if (Core.Services.ServiceDirectory.PinAtInstall(services, Core.Keys.PinStore.Default(), fingerprint) is { } d)
+                say(T($"Liste des services épinglée : {services} (version {d.Current.Sequence}).", $"Service list pinned: {services} (version {d.Current.Sequence})."));
+            else
+                say(T($"Liste des services injoignable pour l'instant ({services}) : son empreinte est épinglée, elle sera vérifiée dès que ce poste atteindra le partage.",
+                      $"Department list unreachable for now ({services}): its fingerprint is pinned, it will be checked as soon as this PC reaches the share."));
         }
         var source = Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException(T("Emplacement du programme inconnu.", "Unknown program location."));
         if (IsInstalledCopy) { say(T("Ce programme est déjà la copie installée.", "This program is already the installed copy.")); Startup.ApplyAutoStart(InstalledAgent); return 0; }

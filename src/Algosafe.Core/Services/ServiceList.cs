@@ -621,6 +621,22 @@ public sealed class ServiceDirectory
         return directory;
     }
 
+    /// <summary>
+    /// Épingle à l'installation d'un poste (0.41.0) : vérifie la liste si elle est joignable (comme <see cref="PinExplicit"/>),
+    /// sinon épingle l'empreinte complète donnée par le programme d'installation, sans rien lire. Renvoie null dans ce second
+    /// cas : la liste sera vérifiée contre cette empreinte à sa première lecture.
+    /// </summary>
+    public static ServiceDirectory? PinAtInstall(string path, PinStore pins, string fingerprint)
+    {
+        if (InstallPin.Reachable(() => Exists(path)))
+        {
+            try { return PinExplicit(path, pins, fingerprint); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // partage tombé pendant la lecture
+        }
+        InstallPin.PinUnread(pins, PinName(path), path, fingerprint, T("la liste des services", "the department list"));
+        return null;
+    }
+
     /// <summary>Nom de l'épingle d'une liste, propre à son emplacement (une liste remplacée au même endroit est refusée).</summary>
     public static string PinName(string path) =>
         "services-" + Convert.ToHexString(Primitives.Sha256(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).TrimEnd('\\', '/').ToUpperInvariant())))[..16];

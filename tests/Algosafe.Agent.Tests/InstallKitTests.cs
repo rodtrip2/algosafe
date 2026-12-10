@@ -12,6 +12,9 @@ public class InstallKitTests
         Assert.Contains("\"%~dp0algosafe-agent.exe\" installer --parc \"\\\\serveur\\partage\\.algosafe-parc\" --parc-empreinte ABCDEF0123456789ABCDEF0123456789"
                         + " --services \"\\\\serveur\\partage\\.algosafe-services\" --empreinte 0011223344556677 --bureau oui", script);
         Assert.Contains("if errorlevel 1 goto echec", script);
+        // Empreintes lisibles dans le script : l'installation ne dépend pas du partage (0.41.0).
+        Assert.Contains("ABCDEF0123456789ABCDEF0123456789\r\n", script);
+        Assert.Contains("0011223344556677\r\nsetlocal", script);
         Assert.Contains("\r\n", script);
 
         var withoutServices = InstallKitDialog.BuildScript(@"\\s\p\.algosafe-parc", "AB", null, null, desktop: false, "0.5.0.0", DateTime.Now, "essai");

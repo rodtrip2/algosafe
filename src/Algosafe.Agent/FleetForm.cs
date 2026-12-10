@@ -922,6 +922,9 @@ internal sealed class InstallKitDialog : SimpleDialog
             "chcp 65001 >nul",
             T("rem Algosafe : installe l'agent sur ce poste, relie aux reglages du parc.", "rem Algosafe: installs the agent on this PC, linked to the fleet settings."),
             T($"rem Genere le {when:dd/MM/yyyy HH:mm} par {author}, agent {version}. Aucun secret dans ce dossier.", $"rem Generated on {when:yyyy-MM-dd HH:mm} by {author}, agent {version}. No secret in this folder."),
+            // Empreintes complètes dans le script lui-même : l'installation réussit même si ce poste n'atteint pas encore le
+            // partage ; les réglages (et la liste) seront vérifiés contre elles dès qu'il l'atteindra (0.41.0).
+            T($"rem Empreinte du parc : {fleetFingerprint}", $"rem Fleet fingerprint: {fleetFingerprint}"),
             "setlocal",
             "set \"LOG=%TEMP%\\algosafe-installation.txt\"",
             // Sans ce message, la fenêtre noire reste vide pendant la copie du programme et l'installation semble plantée.
@@ -939,6 +942,8 @@ internal sealed class InstallKitDialog : SimpleDialog
             "exit /b 1",
             "",
         };
+        if (servicesFingerprint is not null)
+            lines.Insert(lines.IndexOf("setlocal"), T($"rem Empreinte de la liste des services : {servicesFingerprint}", $"rem Department list fingerprint: {servicesFingerprint}"));
         return string.Join("\r\n", lines);
     }
 
