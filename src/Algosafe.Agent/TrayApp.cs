@@ -33,6 +33,7 @@ internal sealed partial class TrayApp : IDisposable
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = AppIcons.TrayMain, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
         _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowDashboard(); };
+        WatchAdministratorsOwnedRecords();
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
@@ -121,6 +122,31 @@ internal sealed partial class TrayApp : IDisposable
                 return string.Join("  ", parts);
             });
         _search.Show();
+    }
+
+    private readonly HashSet<string> _adminOwnedWarned = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Fiche d'identité adoptée alors qu'elle a été déposée par le groupe des administrateurs (revue du 12/12, F2) :
+    /// un administrateur du poste ou du serveur a pu la fabriquer avant la première utilisation. Elle reste utilisée
+    /// (copie par le service informatique), mais l'utilisateur est invité à vérifier son empreinte de vive voix.
+    /// </summary>
+    private void WatchAdministratorsOwnedRecords()
+    {
+        if (IdentityStore.Guard is not { } guard) return;
+        guard.AdministratorsOwned += path => _ui.Post(_ => WarnAdministratorsOwned(path), null);
+        foreach (var path in guard.AdministratorsOwnedRecords) WarnAdministratorsOwned(path);
+    }
+
+    private void WarnAdministratorsOwned(string path)
+    {
+        lock (_adminOwnedWarned) if (!_adminOwnedWarned.Add(path)) return;
+        _log($"Fiche d'identité adoptée, déposée par le groupe Administrateurs : {path}");
+        _icon.ShowBalloonTip(20000, T("Vérifiez votre empreinte", "Check your fingerprint"),
+            T("Votre fiche d'identité dans l'annuaire a été déposée par un administrateur (copie par le service informatique ?). "
+              + "Comparez « Mon empreinte… » avec celle que voit votre responsable de service : si elles diffèrent, prévenez-le.",
+              "Your identity record in the directory was placed by an administrator (copied by IT?). "
+              + "Compare \"My fingerprint…\" with the one your department manager sees: if they differ, tell them."), ToolTipIcon.Warning);
     }
 
     private void Refresh()

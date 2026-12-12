@@ -124,4 +124,28 @@ public class IdentityGuardTests
         Forge(annuaire, victim, other);
         Assert.Throws<IdentityTamperedException>(() => own.OpenOwn(victim.Protector));
     }
+
+    [Fact]
+    public void RecordPlacedByAdministratorsIsAdoptedWithAWarning()
+    {
+        var dir = TestData.TempDir();
+        var annuaire = Path.Combine(dir, "annuaire");
+        Directory.CreateDirectory(annuaire);
+        using var victim = new User("S-1-5-21-7-7-7-1003");
+        using var copied = SigningKey.Generate();
+        Forge(annuaire, victim, copied);
+
+        // Revue du 12/12, F2 : fiche déposée par le groupe Administrateurs adoptée, mais signalée pour vérifier l'empreinte.
+        var guard = new OwnIdentityGuard(new PinStore(Path.Combine(dir, "p")), _ => OwnIdentityGuard.AdministratorsSid);
+        var raised = new List<string>();
+        guard.AdministratorsOwned += raised.Add;
+        using (new IdentityStore(annuaire) { OwnGuard = guard }.OpenOwn(victim.Protector)) { }
+        Assert.Single(raised);
+        Assert.Equal(raised, guard.AdministratorsOwnedRecords);
+
+        // Fiche déposée par le compte lui-même : aucun signalement.
+        var own = new OwnIdentityGuard(new PinStore(Path.Combine(dir, "p2")), _ => victim.Sid);
+        using (new IdentityStore(annuaire) { OwnGuard = own }.OpenOwn(victim.Protector)) { }
+        Assert.Empty(own.AdministratorsOwnedRecords);
+    }
 }

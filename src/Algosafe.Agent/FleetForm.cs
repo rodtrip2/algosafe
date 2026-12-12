@@ -363,7 +363,7 @@ internal sealed class FleetForm : SectionForm
         if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));
         if (next.FolderIcon is not null && before?.FolderIcon is null) needed.Add((new Version(0, 6), T("Icône des dossiers", "Folder icon")));
         if (needed.Count == 0) return true;
-        var min = needed.Max(n => n.Min);
+        var min = needed.Max(n => n.Min)!; // liste non vide
         int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min)
             .Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
         if (old == 0) return true;

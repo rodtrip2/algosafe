@@ -222,7 +222,7 @@ if ($secRel -and $sousRel) {
     $vers = Join-Path (Join-Path $dossier $sousRel) $secRel
     Move-Item -LiteralPath $depuis -Destination $vers   # deplacement sans Algosafe
     $l = Quiet $cli @("lister", $dossier)
-    Check "refuse a son nouvel emplacement" (($l -notmatch "Sous-dossier fictif/Deplace") -and ($l -match "emplacement non sign")) 
+    Check "refuse a son nouvel emplacement" (($l -notmatch "Sous-dossier fictif/Deplace") -and ($l -match "emplacement non sign"))
     Check "l'agent le signale sans l'effacer du poste" ((WaitFor { (AgentLogSince "Global $stamp") -match "emplacement non sign" } 90) -and (Test-Path -LiteralPath (Join-Path $local "Deplace fictif.txt")) -and -not (Test-Path -LiteralPath (Join-Path $local "Sous-dossier fictif\Deplace fictif.txt")))
     Move-Item -LiteralPath $vers -Destination $depuis   # remis a sa place
 } else { Check "fichier et sous-dossier retrouves sur le partage" $false }

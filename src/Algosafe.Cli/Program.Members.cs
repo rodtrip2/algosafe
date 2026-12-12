@@ -48,8 +48,9 @@ public static partial class Program
     /// <summary>Invitations envoyées depuis ce poste : même dossier que l'agent, qui accepte aussi les réponses déposées.</summary>
     private static Algosafe.Core.Invitations.PendingInvitations PendingStore()
     {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException(T("Invitations : Windows seulement.", "Invitations: Windows only."));
         var protection = new WindowsAccountKeyProtection();
-        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "invitations"), b => protection.Protect(b), protection.Unprotect);
+        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "invitations"), b => OperatingSystem.IsWindows() ? protection.Protect(b) : throw new PlatformNotSupportedException(), protection.Unprotect);
     }
 
     private static FolderAccess FolderAccessFor(Args a, string folder)
@@ -68,7 +69,7 @@ public static partial class Program
         var role = ParseRole(a.Require("role"));
         var output = a.Require("fichier");
         var access = FolderAccessFor(a, folder);
-        var me = PcIdentity.OwnPublic?.Name ?? $"{Environment.UserDomainName}\\{Environment.UserName}";
+        var me = (OperatingSystem.IsWindows() ? PcIdentity.OwnPublic?.Name : null) ?? $"{Environment.UserDomainName}\\{Environment.UserName}";
         var (invitation, code) = access.Invite(me, role, Path.GetFileName(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar)), a.Option("lieu"), DateTimeOffset.UtcNow);
         PendingStore().Save(invitation, person, code);
         File.WriteAllBytes(output, invitation.ToJson());
@@ -95,7 +96,7 @@ public static partial class Program
         var invitation = Algosafe.Core.Invitations.Invitation.FromJson(Algosafe.Core.Files.ShareLimits.ReadAllBytes(a.Require("fichier"), 64 * 1024));
         var code = a.Require("code");
         var opened = Algosafe.Core.Invitations.InvitationRules.Open(invitation, code, DateTimeOffset.UtcNow);
-        var own = PcIdentity.OwnPublic ?? throw new InvalidOperationException(T("Ce poste n'a pas d'identité sans domaine : « algosafe identite sans-domaine creer --nom <nom> » d'abord.", "This PC has no no-domain identity: run \"algosafe identite sans-domaine creer --nom <name>\" first."));
+        var own = (OperatingSystem.IsWindows() ? PcIdentity.OwnPublic : null) ?? throw new InvalidOperationException(T("Ce poste n'a pas d'identité sans domaine : « algosafe identite sans-domaine creer --nom <nom> » d'abord.", "This PC has no no-domain identity: run \"algosafe identite sans-domaine creer --nom <name>\" first."));
         var pins = PinStore.Default();
         if (pins.Get(invitation.FolderId) is { } pinned && !pinned.AsSpan().SequenceEqual(invitation.GenesisHash))
             throw new UnauthorizedAccessException(T("Ce poste connaît déjà ce dossier avec une autre empreinte : invitation refusée.", "This PC already knows this folder with another fingerprint: invitation refused."));

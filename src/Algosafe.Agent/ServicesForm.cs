@@ -54,7 +54,7 @@ internal sealed partial class ServicesForm : SectionForm
         label = label[..^"provisoire".Length].TrimEnd(' ', '-', '(', '–');
         return k with { Label = label.Length == 0 ? k.Label : label };
     }
-    private static string Tag(RecoveryPublicKey k) => IsProvisional(k) ? T(" (provisoire)", " (provisional)") : "";
+    private static string ProvisionalTag(RecoveryPublicKey k) => IsProvisional(k) ? T(" (provisoire)", " (provisional)") : "";
 
     /// <summary>Rappel après une désignation provisoire.</summary>
     private void RemindProvisional(ServiceManagerDialog dlg, string what)
@@ -168,7 +168,7 @@ internal sealed partial class ServicesForm : SectionForm
                     ? T($"À attribuer plus tard (clé provisoire) : {string.Join(", ", todo)}. « Changer de responsable… » le moment venu.", $"To assign later (provisional key): {string.Join(", ", todo)}. \"Change manager…\" when the time comes.")
                     : "", Theme.Warning, maxWidth: width)),
             Theme.Card(T("Responsable des services", "Departments manager"), width + S(28),
-                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : "") + Tag(l.PoleRecovery), font: Theme.Bold, maxWidth: width),
+                Theme.Label(People.Name(l.PoleSid) + (IsPole ? T(" (vous)", " (you)") : "") + ProvisionalTag(l.PoleRecovery), font: Theme.Bold, maxWidth: width),
                 Theme.Label(T($"Empreinte {FolderAccess.Fingerprint(l.PoleSigningKey)}", $"Fingerprint {FolderAccess.Fingerprint(l.PoleSigningKey)}"), Theme.Muted, maxWidth: width),
                 Theme.Label(T($"Clé de récupération : « {l.PoleRecovery.Label} »", $"Recovery key: \"{l.PoleRecovery.Label}\""), Theme.Muted, maxWidth: width),
                 Theme.Label(T("Crée les pôles et désigne leurs responsables, ajoute des services, et récupère les dossiers des services qui ne dépendent d'aucun pôle.", "Creates the poles and appoints their managers, adds departments, and recovers the folders of the departments that belong to no pole."), maxWidth: width)),
@@ -200,7 +200,7 @@ internal sealed partial class ServicesForm : SectionForm
 
         _poles.Items.Clear();
         foreach (var po in l.PoleList.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
-            _poles.Items.Add(T($"{po.Name} — responsable : {People.Name(po.CadreSid)}{Tag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} service(s)", $"{po.Name} — manager: {People.Name(po.CadreSid)}{Tag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} department(s)"));
+            _poles.Items.Add(T($"{po.Name} — responsable : {People.Name(po.CadreSid)}{ProvisionalTag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} service(s)", $"{po.Name} — manager: {People.Name(po.CadreSid)}{ProvisionalTag(po.CadreRecovery)} — {l.Services.Count(s => s.Pole == po.Name)} department(s)"));
         AddSection(new Section("poles", Theme.Icon.Folder, T("Pôles", "Poles"), T("Pôles", "Poles"), () => _poles)
         {
             Fill = true, Badge = l.PoleList.Count.ToString(),
@@ -214,8 +214,8 @@ internal sealed partial class ServicesForm : SectionForm
         _list.Items.Clear();
         foreach (var s in l.Services.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
             _list.Items.Add(s.Pole is null
-                ? T($"{s.Name} — responsable : {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} member(s)")
-                : T($"{s.Name} (pôle {s.Pole}) — responsable : {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} ({s.Pole} pole) — manager: {People.Name(s.CadreSid)}{Tag(s.CadreRecovery)} — {s.Members.Count} member(s)"));
+                ? T($"{s.Name} — responsable : {People.Name(s.CadreSid)}{ProvisionalTag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} — manager: {People.Name(s.CadreSid)}{ProvisionalTag(s.CadreRecovery)} — {s.Members.Count} member(s)")
+                : T($"{s.Name} (pôle {s.Pole}) — responsable : {People.Name(s.CadreSid)}{ProvisionalTag(s.CadreRecovery)} — {s.Members.Count} membre(s)", $"{s.Name} ({s.Pole} pole) — manager: {People.Name(s.CadreSid)}{ProvisionalTag(s.CadreRecovery)} — {s.Members.Count} member(s)"));
         AddSection(new Section("services", Theme.Icon.People, T("Services", "Departments"), T("Services", "Departments"), () => _list)
         {
             Fill = true, Badge = l.Services.Count.ToString(),
