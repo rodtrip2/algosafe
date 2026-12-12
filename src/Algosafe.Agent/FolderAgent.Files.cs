@@ -1,0 +1,234 @@
+﻿using Algosafe.Core.Diagnostics;
+using System.Security.AccessControl;
+using System.Text.Json;
+using Algosafe.Agent.CloudFiles;
+using Algosafe.Core.Keys;
+using Algosafe.Core.Recovery;
+using Algosafe.Core.Services;
+using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
+
+namespace Algosafe.Agent;
+
+// Actions sur les fichiers : sauvegarde, conflits, versions, vérification, activité, corbeille, fichiers en clair.
+internal sealed partial class FolderAgent
+{
+    /// <summary>Instantané du dossier sur le disque de sauvegarde (journal relu sur le partage).</summary>
+    public Algosafe.Core.Backup.BackupResult BackupTo(string disk, bool force = false, IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
+    {
+        var journal = SecureFolder.LoadJournal(_link.SharePath, PinStore.Default(), ServiceVersion);
+        var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => v.LastResort!.PublicKey).ToList();
+        var personal = Algosafe.Core.Backup.BackupStore.PersonalKeysOf(journal.Current, lastResorts);
+        var result = Algosafe.Core.Backup.BackupStore.Backup(disk, _link.SharePath, journal, _protector, personal, force: force, progress: progress);
+        try { Algosafe.Core.Backup.BackupStore.WriteMarker(_link.SharePath, MySid); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Trace de sauvegarde non écrite : " + ex.Message); }
+        return result;
+    }
+
+    /// <summary>Conflits en attente de choix (copie « (conflit …) » à côté du fichier), vus au dernier passage.</summary>
+    public IReadOnlyList<ConflictPair> Conflicts { get; private set; } = [];
+
+    /// <summary>Résout un conflit sur le partage (garder sa version, ou celle du partage), puis synchronise.</summary>
+    public void Resolve(ConflictPair pair, bool keepCopy)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            if (keepCopy) Algosafe.Core.Sync.Conflicts.KeepCopy(_folder, pair); else Algosafe.Core.Sync.Conflicts.KeepShared(_folder, pair);
+            _log($"Conflit résolu ({(keepCopy ? "copie gardée" : "version du partage gardée")}) : {Names.Of(pair.Original.Name)}");
+            Run();
+        }
+    }
+
+    /// <summary>Éléments disparus du partage hors Algosafe, gardés sur ce poste par le garde-fou (dernier passage).</summary>
+    public int HeldDeletions => _engine?.HeldDeletions ?? 0;
+
+    private int _heldNotified;
+
+    /// <summary>L'utilisateur confirme que les suppressions faites hors Algosafe étaient voulues : elles s'appliquent sur ce poste.</summary>
+    public void ConfirmDeletions()
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            _engine.ConfirmMassDeletion = true;
+            _log($"Suppressions hors Algosafe confirmées par l'utilisateur ({HeldDeletions}).");
+            Run();
+        }
+    }
+
+    /// <summary>Fichiers dont le partage présente une version plus ancienne que celle déjà reçue (dernier passage).</summary>
+    public int ReplayedFiles => _engine?.ReplayedFiles.Count ?? 0;
+
+    private int _replayedNotified;
+
+    /// <summary>L'utilisateur accepte les versions plus anciennes du partage (serveur restauré depuis une sauvegarde).</summary>
+    public void AcceptOlderVersions()
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            _log($"Versions plus anciennes du partage acceptées par l'utilisateur ({_engine.AcceptOlderVersions()}).");
+            Run();
+        }
+    }
+
+    /// <summary>Fichiers déposés en clair sur le partage, vus au dernier contrôle.</summary>
+    public IReadOnlyList<SecureFolder.PlainFile> PlainFiles { get; private set; } = [];
+
+    public bool CanWrite => _folder?.CanWrite == true;
+
+    private readonly HashSet<string> _rejectedSeen = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly HashSet<string> _plainSeen = new(StringComparer.OrdinalIgnoreCase);
+
+    private DateTimeOffset _lastPlainCheck = DateTimeOffset.MinValue;
+
+    private DateTimeOffset _lastBackupWarning = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Toutes les 10 minutes : un fichier déposé en clair sur le partage (sans passer par Algosafe) est lisible par
+    /// quiconque a les droits du serveur ; on le signale aux membres.
+    /// </summary>
+    private void CheckPlainFiles()
+    {
+        if (_folder is null || DateTimeOffset.UtcNow - _lastPlainCheck < TimeSpan.FromMinutes(10)) return;
+        _lastPlainCheck = DateTimeOffset.UtcNow;
+        PlainFiles = _folder.FindPlainFiles();
+        var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
+        if (fresh.Count == 0) return;
+        foreach (var p in fresh) _log("Fichier en clair sur le partage : " + Names.Of(p.PhysicalPath));
+        Notify?.Invoke(T("Fichier en clair sur le partage", "Unencrypted file on the share"),
+            $"{Name}: {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? T($" et {fresh.Count - 3} autre(s)", $" and {fresh.Count - 3} more") : "")}. "
+            + (CanWrite ? T("Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", "Algosafe menu > folder > \"Unencrypted files\" to encrypt them.") : T("Prévenez un rédacteur du dossier.", "Tell an editor of the folder.")));
+    }
+
+    /// <summary>Identifiant sur le partage d'un fichier de ce dossier local (null s'il n'en fait pas partie ou n'est pas encore envoyé).</summary>
+    public Guid? FileIdOf(string localPath)
+    {
+        var rel = Path.GetRelativePath(LocalPath, Path.GetFullPath(localPath));
+        if (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return null;
+        var name = rel.Replace('\\', '/');
+        lock (_syncLock) return _folder?.List().FirstOrDefault(e => FolderPaths.Same(e.Name, name))?.FileId;
+    }
+
+    public List<FileVersion> Versions(Guid fileId)
+    {
+        lock (_syncLock) return _folder?.ListVersions(fileId) ?? [];
+    }
+
+    /// <summary>Remet une version précédente sur le partage (la version actuelle rejoint l'historique), puis synchronise.</summary>
+    public void RestoreVersion(Guid fileId, FileVersion version)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            var e = _folder.RestoreVersion(fileId, version);
+            _log($"Version du {version.ReplacedAt.ToLocalTime():dd/MM/yyyy HH:mm} remise : {Names.Of(e.Name)}");
+            Run();
+        }
+    }
+
+    /// <summary>
+    /// Vérifie toutes les signatures du dossier (fichiers, versions, corbeille, journal d'activité) sans rien modifier.
+    /// Lit tout le contenu chiffré : à lancer hors du fil de l'interface. Null si le partage est injoignable.
+    /// </summary>
+    public SecureFolder.VerifyReport? Verify(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        if (folder is null) return null;
+        var r = folder.Verify(work: progress);
+        _log($"Vérification complète : {r.Files} fichier(s), {r.Versions} version(s), {r.TrashFiles} en corbeille, {r.ActivityEntries} événement(s) ; {r.Problems.Count} problème(s).");
+        foreach (var p in r.Problems) _log("  problème : " + p);
+        return r;
+    }
+
+    /// <summary>Journal d'activité du dossier (administrateurs), du plus récent au plus ancien.</summary>
+    public List<ActivityEntry> Activity(TimeSpan period, List<string>? rejected = null)
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        return folder?.ReadActivity(DateTimeOffset.UtcNow - period, rejected) ?? [];
+    }
+
+    /// <summary>Contenu de la corbeille du dossier (vide si le partage est injoignable).</summary>
+    public List<TrashItem> Trash()
+    {
+        lock (_syncLock) return _folder?.ListTrash() ?? [];
+    }
+
+    /// <summary>Remet un élément de la corbeille sur le partage, puis synchronise : il réapparaît dans l'Explorateur.</summary>
+    public string RestoreFromTrash(TrashItem item)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            var path = _folder.RestoreFromTrash(item);
+            _log($"Restauré depuis la corbeille : {Names.Of(path)}");
+            Run();
+            return path;
+        }
+    }
+
+    /// <summary>
+    /// Vide toute la corbeille du dossier (administrateurs) : les éléments sont effacés définitivement du partage.
+    /// Renvoie le nombre d'éléments effacés.
+    /// </summary>
+    public int EmptyTrash()
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
+            if (!IsAdmin || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier vident sa corbeille.", "Only the folder's administrators can empty its recycle bin."));
+            var n = _folder.PurgeTrash(TimeSpan.Zero);
+            _log($"Corbeille vidée par l'utilisateur : {n} élément(s) effacé(s) définitivement.");
+            return n;
+        }
+    }
+
+    private DateTimeOffset _lastTrashPurge = DateTimeOffset.MinValue;
+
+    /// <summary>Une fois par jour, l'agent d'un administrateur vide la corbeille (plus de 90 jours), le journal d'activité (plus de 13 mois) et les restes d'opérations interrompues.</summary>
+    private void PurgeTrash()
+    {
+        if (_folder is null || !IsAdmin || !_folder.CanWrite || DateTimeOffset.UtcNow - _lastTrashPurge < TimeSpan.FromDays(1)) return;
+        _lastTrashPurge = DateTimeOffset.UtcNow;
+        try
+        {
+            var n = _folder.PurgeTrash(SecureFolder.DefaultTrashRetention);
+            if (n > 0) _log($"Corbeille : {n} élément(s) supprimé(s) depuis plus de 90 jours retiré(s).");
+            var months = _folder.PurgeActivity(SecureFolder.ActivityRetention);
+            if (months > 0) _log($"Journal d'activité : {months} mois de plus de 13 mois retiré(s).");
+            var left = _folder.PurgeLeftovers();
+            if (left > 0) _log($"Partage : {left} fichier(s) temporaire(s) ou marque(s) abandonné(s) par une opération interrompue effacé(s).");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Corbeille non vidée : " + ex.Message); }
+    }
+
+    /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
+    public int EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
+    {
+        lock (_syncLock)
+        {
+            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            int n = 0;
+            var plain = _folder.FindPlainFiles();
+            long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
+            var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
+            foreach (var p in plain)
+            {
+                counter.Begin(n, p.LogicalPath, p.Length, Weight(p));
+                _folder.EncryptPlainFile(p, counter.Add);
+                counter.End();
+                _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
+                n++;
+            }
+            counter.Finish(plain.Count);
+            _lastPlainCheck = DateTimeOffset.MinValue;
+            PlainFiles = [];
+            Run();
+            return n;
+        }
+    }
+}
