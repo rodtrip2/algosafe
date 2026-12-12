@@ -106,9 +106,11 @@ public class FleetTests
         var store = new IdentityStore(TestData.TempDir());
         var record = store.Create(second.Protector);
         using var secondKey = store.OpenOwn(second.Protector);
-        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..16];
+        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..32];
 
         Assert.Throws<InvalidDataException>(() => FleetRules.InstallerFromStore(store, second.Sid, "Second", "00000000"));
+        // 16 caractères suffisent pour un membre, pas pour un installateur (revue du 12/12, F3).
+        Assert.Throws<InvalidDataException>(() => FleetRules.InstallerFromStore(store, second.Sid, "Second", spoken[..16]));
         fleet.Append(FleetRules.AddInstaller(fleet.Current, FleetRules.InstallerFromStore(store, second.Sid, "Second", spoken), inst.Key, inst.Sid));
         fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(OfflineAllowed: false), secondKey, second.Sid));
         fleet.Append(FleetRules.RemoveInstaller(fleet.Current, inst.Sid, secondKey, second.Sid));

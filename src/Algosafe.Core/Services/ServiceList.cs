@@ -187,7 +187,7 @@ public static class ServiceRules
     }
 
     /// <summary>
-    /// Clé de signature d'une personne, lue dans l'annuaire : l'empreinte vérifiée de vive voix (16 caractères au moins)
+    /// Clé de signature d'une personne, lue dans l'annuaire : l'empreinte vérifiée de vive voix (32 caractères au moins, un responsable étant une ancre de confiance)
     /// doit correspondre, sinon une clé substituée dans l'annuaire passerait inaperçue.
     /// </summary>
     public static byte[] VerifiedKey(IdentityStore store, string sid, string spokenFingerprint)
@@ -196,8 +196,8 @@ public static class ServiceRules
         if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
         if (string.IsNullOrWhiteSpace(spokenFingerprint))
             throw new ArgumentException(T("Saisissez l'empreinte que la personne vous lit (« Mon empreinte » dans son agent).", "Enter the fingerprint the person reads to you (\"My fingerprint\" in their agent)."));
-        if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint))
-            throw new UnauthorizedAccessException(T("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire. Ne continuez pas : une clé a pu être substituée.", "The fingerprint read does not match this person's key in the directory. Do not continue: a key may have been substituted."));
+        if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint, FolderAccess.MinTrustedLength))
+            throw new UnauthorizedAccessException(T($"L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire ({FolderAccess.MinTrustedLength} caractères au moins). Ne continuez pas : une clé a pu être substituée.", $"The fingerprint read does not match this person's key in the directory ({FolderAccess.MinTrustedLength} characters at least). Do not continue: a key may have been substituted."));
         return record.PublicKey;
     }
 

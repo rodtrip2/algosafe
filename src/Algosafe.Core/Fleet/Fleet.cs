@@ -265,13 +265,13 @@ public static class FleetRules
 
     /// <summary>
     /// Installateur trouvé dans l'annuaire, après vérification de l'empreinte lue de vive voix par la personne
-    /// (16 caractères au moins), comme pour l'ajout d'un membre à un dossier.
+    /// (32 caractères au moins, revue du 12/12 F3 : un installateur engage tout le parc).
     /// </summary>
     public static FleetInstaller InstallerFromStore(IdentityStore store, string sid, string name, string spokenFingerprint)
     {
         var record = store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord ouvrir « Mon empreinte » dans son agent.", "This person has no Algosafe key yet: they must first open \"My fingerprint\" in their agent."));
-        if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint))
-            throw new InvalidDataException(T("L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire.", "The fingerprint read does not match this person's key in the directory."));
+        if (!FolderAccess.FingerprintMatches(record.PublicKey, spokenFingerprint, FolderAccess.MinTrustedLength))
+            throw new InvalidDataException(T($"L'empreinte lue ne correspond pas à la clé de cette personne dans l'annuaire ({FolderAccess.MinTrustedLength} caractères au moins).", $"The fingerprint read does not match this person's key in the directory ({FolderAccess.MinTrustedLength} characters at least)."));
         return new FleetInstaller(sid, record.Name ?? name, record.PublicKey);
     }
 

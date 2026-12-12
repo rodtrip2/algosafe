@@ -62,7 +62,7 @@ try {
 Out-Line "1. Identite, cles de recuperation et liste des services (cles classiques)"
 $null = Run $cli @("identite", "creer", "--annuaire", $annuaire)
 $id = Quiet $cli @("identite", "afficher", "--annuaire", $annuaire)
-$empreinte = if ($id -match "Empreinte : ([0-9A-F]{4} [0-9A-F]{4} [0-9A-F]{4} [0-9A-F]{4})") { $Matches[1] } else { "" }
+$empreinte = if ($id -match "Empreinte : ((?:[0-9A-F]{4} ){7}[0-9A-F]{4})") { $Matches[1] } else { "" }
 Check "identite creee et empreinte lisible" ($empreinte -ne "")
 $codes = @{}
 foreach ($n in @("Pole", "Cadre", "Dernier recours")) {
