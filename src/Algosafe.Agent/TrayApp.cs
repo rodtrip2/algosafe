@@ -132,75 +132,112 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(new ToolStripMenuItem(T("Rechercher dans Algosafe…", "Search in Algosafe…"), null, (_, _) => ShowSearch()));
         menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
-        {
-            var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
-            folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true }));
-            var offline = new ToolStripMenuItem(T($"Disponible hors ligne ({a.Link.OfflineLabel})", $"Available offline ({a.Link.OfflineLabel})") + (_fleet.OfflineAllowed == false ? Imposed : ""))
-                { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
-            offline.Click += (_, _) => SetKeepOffline(a, offline.Checked);
-            var duration = new ToolStripMenuItem(T("Durée sans contact avec le partage", "Time without contact with the share"));
-            foreach (var (label, days) in new (string, int?)[] { (T("7 jours (par défaut)", "7 days (default)"), null), (T("14 jours", "14 days"), 14), (T("30 jours", "30 days"), 30), (T("Sans limite…", "No limit…"), 0) })
-            {
-                var item = new ToolStripMenuItem(label) { Checked = a.Link.OfflineDays == days || (days is null && a.Link.OfflineDays == 7) };
-                if (_fleet.MaxOfflineDays is { } max && (days == 0 || (days ?? 7) > max)) { item.Enabled = false; item.Text += Imposed; }
-                item.Click += (_, _) => SetOfflineDays(a, days);
-                duration.DropDownItems.Add(item);
-            }
-            folder.DropDownItems.Add(duration);
-            folder.DropDownItems.Add(offline);
-            var paranoid = new ToolStripMenuItem(T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + ParanoidSuffix(a))
-                { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null && !a.ParanoidForced };
-            paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
-            folder.DropDownItems.Add(paranoid);
-            folder.DropDownItems.Add(a.IsAdmin ? T("Partager…", "Share…") : T("Membres du dossier…", "Folder members…"), null, (_, _) => ShowShare(a));
-            if (a.Conflicts.Count > 0)
-                folder.DropDownItems.Add(T($"Conflits à résoudre ({a.Conflicts.Count})…", $"Conflicts to resolve ({a.Conflicts.Count})…"), null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
-            var elsewhere = a.OpenElsewhere();
-            if (elsewhere.Count > 0)
-                folder.DropDownItems.Add(T($"Ouverts sur d'autres postes ({elsewhere.Count})…", $"Open on other PCs ({elsewhere.Count})…"), null, (_, _) => MessageBox.Show(
-                    string.Join("\n", elsewhere.Select(x => T($"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}", $"{x.Name}: {x.Who}, since {x.Since.ToLocalTime():HH:mm}"))),
-                    $"Algosafe — {a.Name}", MessageBoxButtons.OK, MessageBoxIcon.Information));
-            folder.DropDownItems.Add(T("Corbeille du dossier…", "Folder recycle bin…"), null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
-            folder.DropDownItems.Add(T("Versions précédentes d'un fichier…", "Previous versions of a file…"), null, (_, _) => ShowVersions(a));
-            if (a.JournalRepairNeeded)
-            {
-                if (a.CanRepairJournal)
-                    folder.DropDownItems.Add(T("Réparer le journal de clés…", "Repair the key journal…"), null, (_, _) => RepairJournal(a));
-                else
-                    folder.DropDownItems.Add(new ToolStripMenuItem(T("Journal de clés à réparer par un administrateur", "Key journal to be repaired by an administrator")) { Enabled = false });
-            }
-            if (a.HeldDeletions > 0)
-                folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
-            if (a.PendingRecovery is not null && a.IsAdmin)
-                folder.DropDownItems.Add(T("Clés de récupération à confirmer…", "Recovery keys to confirm…"), null, (_, _) => ConfirmRecovery(a));
-            if (a.ReplayedFiles > 0)
-                folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
-            if (a.PlainFiles.Count > 0)
-                folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
-            if (a.CanMove)
-            {
-                folder.DropDownItems.Add(T("Renommer le dossier…", "Rename the folder…"), null, (_, _) => RenameFolder(a));
-                folder.DropDownItems.Add(T("Déplacer le dossier…", "Move the folder…"), null, (_, _) => MoveFolder(a));
-                if (a.PlaceRefused)
-                    folder.DropDownItems.Add(T("Confirmer son emplacement actuel…", "Confirm its current location…"), null, (_, _) => ConfirmPlace(a));
-            }
-            if (a.IsOwner)
-                folder.DropDownItems.Add(T("Qui peut renommer ou déplacer…", "Who can rename or move…"), null, (_, _) => ChooseMovers(a));
-            folder.DropDownItems.Add(T("Changer l'emplacement réseau…", "Change network location…"), null, (_, _) => ChangeShareLocation(a));
-            folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
-            if (a.IsAdmin || a.Decryption is { Finished: false })
-                folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
-                    : T("Retirer le chiffrement…", "Remove encryption…"), null, (_, _) => RemoveEncryption(a));
-            if (a.IsAdmin)
-                folder.DropDownItems.Add(T($"Avis de récupération ({a.Notices.Count})…", $"Recovery notices ({a.Notices.Count})…"), null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
-            if (a.IsAdmin)
-                folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
-            folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
-            folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
-            menu.Items.Add(folder);
-        }
+            menu.Items.Add(FolderMenu(a));
         if (_agents.Count == 0) menu.Items.Add(new ToolStripMenuItem(T("Aucun dossier", "No folder")) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
+        AddGeneralItems(menu);
+        var old = _icon.ContextMenuStrip;
+        _icon.ContextMenuStrip = menu;
+        old?.Dispose();
+        // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
+        _icon.Icon = _agents.Any(a => a.HasProblem) ? AppIcons.TrayWarning : AppIcons.TrayMain;
+        var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
+        var tip = $"Algosafe {Program.ShortVersion} — {status}";
+        _icon.Text = tip[..Math.Min(127, tip.Length)];
+        RefreshDashboard();
+    }
+
+    /// <summary>Sous-menu d'un dossier : ouverture, hors ligne, parano, partage, conflits, réparations, emplacement, retrait.</summary>
+    private ToolStripMenuItem FolderMenu(FolderAgent a)
+    {
+        var folder = new ToolStripMenuItem($"{a.Name} — {a.LastStatus}");
+        folder.DropDownItems.Add(T("Ouvrir dans l'Explorateur", "Open in File Explorer"), null, (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true }));
+        AddOfflineItems(folder, a);
+        folder.DropDownItems.Add(a.IsAdmin ? T("Partager…", "Share…") : T("Membres du dossier…", "Folder members…"), null, (_, _) => ShowShare(a));
+        if (a.Conflicts.Count > 0)
+            folder.DropDownItems.Add(T($"Conflits à résoudre ({a.Conflicts.Count})…", $"Conflicts to resolve ({a.Conflicts.Count})…"), null, (_, _) => { using var f = new ConflictForm(a); f.ShowDialog(); });
+        var elsewhere = a.OpenElsewhere();
+        if (elsewhere.Count > 0)
+            folder.DropDownItems.Add(T($"Ouverts sur d'autres postes ({elsewhere.Count})…", $"Open on other PCs ({elsewhere.Count})…"), null, (_, _) => MessageBox.Show(
+                string.Join("\n", elsewhere.Select(x => T($"{x.Name} : {x.Who}, depuis {x.Since.ToLocalTime():HH:mm}", $"{x.Name}: {x.Who}, since {x.Since.ToLocalTime():HH:mm}"))),
+                $"Algosafe — {a.Name}", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        folder.DropDownItems.Add(T("Corbeille du dossier…", "Folder recycle bin…"), null, (_, _) => { using var f = new TrashForm(a); f.ShowDialog(); });
+        folder.DropDownItems.Add(T("Versions précédentes d'un fichier…", "Previous versions of a file…"), null, (_, _) => ShowVersions(a));
+        AddWarningItems(folder, a);
+        AddPlaceItems(folder, a);
+        if (a.IsAdmin)
+            folder.DropDownItems.Add(T($"Avis de récupération ({a.Notices.Count})…", $"Recovery notices ({a.Notices.Count})…"), null, (_, _) => ShowNotices(a, a.Notices, isNew: false));
+        if (a.IsAdmin)
+            folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
+        folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
+        folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
+        return folder;
+    }
+
+    /// <summary>Hors ligne, durée sans contact avec le partage et mode parano.</summary>
+    private void AddOfflineItems(ToolStripMenuItem folder, FolderAgent a)
+    {
+        var offline = new ToolStripMenuItem(T($"Disponible hors ligne ({a.Link.OfflineLabel})", $"Available offline ({a.Link.OfflineLabel})") + (_fleet.OfflineAllowed == false ? Imposed : ""))
+            { Checked = a.KeepOffline, CheckOnClick = true, Enabled = _fleet.OfflineAllowed != false };
+        offline.Click += (_, _) => SetKeepOffline(a, offline.Checked);
+        var duration = new ToolStripMenuItem(T("Durée sans contact avec le partage", "Time without contact with the share"));
+        foreach (var (label, days) in new (string, int?)[] { (T("7 jours (par défaut)", "7 days (default)"), null), (T("14 jours", "14 days"), 14), (T("30 jours", "30 days"), 30), (T("Sans limite…", "No limit…"), 0) })
+        {
+            var item = new ToolStripMenuItem(label) { Checked = a.Link.OfflineDays == days || (days is null && a.Link.OfflineDays == 7) };
+            if (_fleet.MaxOfflineDays is { } max && (days == 0 || (days ?? 7) > max)) { item.Enabled = false; item.Text += Imposed; }
+            item.Click += (_, _) => SetOfflineDays(a, days);
+            duration.DropDownItems.Add(item);
+        }
+        folder.DropDownItems.Add(duration);
+        folder.DropDownItems.Add(offline);
+        var paranoid = new ToolStripMenuItem(T("Mode parano (aucune copie en clair sur ce poste)", "Paranoid mode (no plaintext copy on this PC)") + ParanoidSuffix(a))
+            { Checked = a.Paranoid, CheckOnClick = true, Enabled = _fleet.Paranoid is null && !a.ParanoidForced };
+        paranoid.Click += (_, _) => SetParanoid(a, paranoid.Checked);
+        folder.DropDownItems.Add(paranoid);
+    }
+
+    /// <summary>Points à régler : journal à réparer, suppressions suspectes, clés de récupération, anciennes versions, fichiers en clair.</summary>
+    private void AddWarningItems(ToolStripMenuItem folder, FolderAgent a)
+    {
+        if (a.JournalRepairNeeded)
+        {
+            if (a.CanRepairJournal)
+                folder.DropDownItems.Add(T("Réparer le journal de clés…", "Repair the key journal…"), null, (_, _) => RepairJournal(a));
+            else
+                folder.DropDownItems.Add(new ToolStripMenuItem(T("Journal de clés à réparer par un administrateur", "Key journal to be repaired by an administrator")) { Enabled = false });
+        }
+        if (a.HeldDeletions > 0)
+            folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+        if (a.PendingRecovery is not null && a.IsAdmin)
+            folder.DropDownItems.Add(T("Clés de récupération à confirmer…", "Recovery keys to confirm…"), null, (_, _) => ConfirmRecovery(a));
+        if (a.ReplayedFiles > 0)
+            folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
+        if (a.PlainFiles.Count > 0)
+            folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
+    }
+
+    /// <summary>Renommage, déplacement, emplacement réseau, retrait de ce poste et retrait du chiffrement.</summary>
+    private void AddPlaceItems(ToolStripMenuItem folder, FolderAgent a)
+    {
+        if (a.CanMove)
+        {
+            folder.DropDownItems.Add(T("Renommer le dossier…", "Rename the folder…"), null, (_, _) => RenameFolder(a));
+            folder.DropDownItems.Add(T("Déplacer le dossier…", "Move the folder…"), null, (_, _) => MoveFolder(a));
+            if (a.PlaceRefused)
+                folder.DropDownItems.Add(T("Confirmer son emplacement actuel…", "Confirm its current location…"), null, (_, _) => ConfirmPlace(a));
+        }
+        if (a.IsOwner)
+            folder.DropDownItems.Add(T("Qui peut renommer ou déplacer…", "Who can rename or move…"), null, (_, _) => ChooseMovers(a));
+        folder.DropDownItems.Add(T("Changer l'emplacement réseau…", "Change network location…"), null, (_, _) => ChangeShareLocation(a));
+        folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
+        if (a.IsAdmin || a.Decryption is { Finished: false })
+            folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
+                : T("Retirer le chiffrement…", "Remove encryption…"), null, (_, _) => RemoveEncryption(a));
+    }
+
+    /// <summary>Partie générale du menu : ajout de dossiers, identité, services et parc, réglages, sauvegarde, mises à jour.</summary>
+    private void AddGeneralItems(ContextMenuStrip menu)
+    {
         menu.Items.Add(T("Ajouter un dossier existant…", "Add an existing folder…"), null, (_, _) => AddExisting());
         menu.Items.Add(T("Créer un dossier sécurisé…", "Create a secure folder…"), null, (_, _) => CreateNew());
         menu.Items.Add(new ToolStripSeparator());
@@ -238,15 +275,6 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(T("Désinstaller Algosafe…", "Uninstall Algosafe…"), null, (_, _) =>
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "desinstaller --fenetre") { UseShellExecute = false }));
         menu.Items.Add(T("Quitter", "Quit"), null, (_, _) => { Dispose(); Application.Exit(); });
-        var old = _icon.ContextMenuStrip;
-        _icon.ContextMenuStrip = menu;
-        old?.Dispose();
-        // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
-        _icon.Icon = _agents.Any(a => a.HasProblem) ? AppIcons.TrayWarning : AppIcons.TrayMain;
-        var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
-        var tip = $"Algosafe {Program.ShortVersion} — {status}";
-        _icon.Text = tip[..Math.Min(127, tip.Length)];
-        RefreshDashboard();
     }
 
     /// <summary>

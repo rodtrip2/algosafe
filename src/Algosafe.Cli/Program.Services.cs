@@ -149,4 +149,47 @@ public static partial class Program
         Console.WriteLine(T($"Service {service}, récupération par {string.Join(", ", expected.Select(r => r.Label))} (version de clé {record.KeyVersion}).", $"Department {service}, recovery by {string.Join(", ", expected.Select(r => r.Label))} (key version {record.KeyVersion})."));
         return 0;
     }
+
+    /// <summary>Commandes « algosafe services … ».</summary>
+    private static int RunServices(Args a)
+    {
+        switch (a.Positional(1))
+        {
+            case "creer": return CreateServices(a);
+            case "afficher": return ShowServices(a);
+            case "ajouter": return EditServices(a, (l, me) => ServiceRules.AddService(l, a.Require("nom"), a.Require("cadre"),
+                VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation")), a.Option("pole")));
+            case "pole-ajouter": return EditServices(a, (l, me) => ServiceRules.AddPole(l, a.Require("nom"), a.Require("cadre"),
+                VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+            case "pole-responsable": return EditServices(a, (l, me) => ServiceRules.ChangePoleManager(l, a.Require("nom"), a.Require("cadre"),
+                VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+            case "pole-retirer": return EditServices(a, (l, me) => ServiceRules.RemovePole(l, a.Require("nom")));
+            case "rattacher": return EditServices(a, (l, me) => ServiceRules.SetServicePole(l, a.Require("nom"), a.Option("pole")));
+            case "cadre": return EditServices(a, (l, me) => ServiceRules.ChangeCadre(l, a.Require("nom"), a.Require("cadre"),
+                VerifiedKey(a, a.Require("cadre")), ReadPublic(a.Require("recuperation"))));
+            case "membre": return EditServices(a, (l, me) => ServiceRules.SetMember(l, a.Require("nom"), a.Require("sid"),
+                a.Option("retirer") is not ("oui" or "1"), shared: a.Option("partage") is "oui" or "1"));
+            case "type": return EditServices(a, (l, me) => ServiceRules.SetShared(l, a.Require("nom"), a.Require("sid"),
+                a.Require("partage") switch { "oui" or "1" => true, "non" or "0" => false, var v => throw new ArgumentException(T($"--partage : oui ou non, pas « {v} ».", $"--partage: oui or non, not \"{v}\".")) }));
+            case "reglages":
+            {
+                var service = a.Require("nom");
+                var sid = a.Require("sid");
+                return EditServices(a, (l, me) => ServiceRules.SetMemberSettings(l, service, sid,
+                    FleetOptions(a, l.Service(service)?.SettingsOf(sid) ?? FleetSettings.None)));
+            }
+            case "dernier-recours": return EditServices(a, (l, me) => ServiceRules.SetLastResort(l, ReadPublic(a.Require("recuperation"))));
+            case "domaine": return EditServices(a, (l, me) => ServiceRules.SetDomainOnly(l,
+                a.Require("domaine") is "non" or "no" ? null : a.Require("domaine")));
+            case "pole": return ChangePole(a);
+            case "epingler":
+            {
+                var path = ServicesPath(a);
+                var d = ServiceDirectory.PinExplicit(path, PinStore.Default(), a.Require("empreinte"));
+                Console.WriteLine(T($"Liste des services épinglée sur ce poste ({path}, version {d.Current.Sequence}).", $"Department list pinned on this PC ({path}, version {d.Current.Sequence})."));
+                return 0;
+            }
+            default: Console.WriteLine(English ? UsageEnglish : Usage); return 2;
+        }
+    }
 }

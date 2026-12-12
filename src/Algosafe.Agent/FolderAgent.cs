@@ -329,84 +329,13 @@ internal sealed partial class FolderAgent : IDisposable
         {
             if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
             if (CheckDecryption()) return;
-            SyncRemote(force: false);
-            // Dossier du partage disparu (renommé ?) : surtout ne pas prendre ses fichiers pour supprimés.
-            if (!System.IO.Directory.Exists(_link.SharePath))
-                throw new DirectoryNotFoundException(T("Dossier du partage introuvable.", "Share folder not found."));
-            ShareMissing = false;
-            MovedCopies = [];
-            if (_engine is null)
-            {
-                OpenFolder();
-                CreateEngine();
-                WatchShare();
-                _log("Partage de nouveau joignable.");
-            }
-            SetAsideJournalCopies();
-            RefreshIfJournalChanged();
-            _folder!.RequireAccess();
-            _accessLost = false;
-            ApplyFleetMoveControl();
+            Connect();
             if (CheckPlace()) return;
-            MergeLostBranches();
-            ApplyServiceList();
-            CheckServicesHead();
-            RemoveExpiredMembers();
-            RemoveOutOfDomainMembers();
-            UpgradeToPostQuantum();
-            AcceptInvitationAnswers();
-            WarnOwnExpiry();
-            ApplyAcl();
-            WatchShareShortcut();
-            TidyShareView();
+            MaintainFolder();
             var actions = _engine!.Reconcile();
-            AdoptProviderCopies();
-            SyncRemote(force: true);
-            _engine.SaveState(_statePath);
-            RememberCurrentVersions();
-            JournalRepairNeeded = false;
-            UpdateMirror();
-            ReencryptAfterRemoval();
-            WarnOpenedTogether();
-            CheckNotices();
-            Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
-            CheckPlainFiles();
-            CheckBackupAge();
-            CheckOwnKey();
-            PurgeTrash();
-            ScheduleIndexing();
-            foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
-                _log(Line(a));
-            foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
-                Notify?.Invoke(T("Conflit de modification", "Edit conflict"), $"{c.Name} : {c.Detail}");
-            // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
-            foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
-                Notify?.Invoke(T("Version refusée", "Version refused"), T($"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste.", $"{r.Name}: a version put on the share is not valid (signed by a person without write rights, or altered). The previous version stays on this PC.")
-                    + (IsAdmin ? T(" Vous êtes administrateur : vérifiez qui a modifié ce fichier.", " You are an administrator: check who modified this file.") : ""));
-            if (_engine.HeldDeletions > 0 && _engine.HeldDeletions != _heldNotified)
-                Notify?.Invoke(T("Suppressions suspectes sur le partage", "Suspicious deletions on the share"),
-                    T($"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
-                    + "(suppression directe sur le serveur, droits modifiés, ou rançongiciel). Ils restent sur ce poste. "
-                    + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.",
-                    $"{_engine.HeldDeletions} item(s) of \"{Name}\" disappeared from the share without going through the Algosafe recycle bin "
-                    + "(direct deletion on the server, rights changed, or ransomware). They stay on this PC. "
-                    + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
-            _heldNotified = _engine.HeldDeletions;
-            int replayed = _engine.ReplayedFiles.Count;
-            if (replayed > 0 && replayed != _replayedNotified)
-                Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),
-                    T($"{replayed} fichier(s) de « {Name} » ont été remplacés sur le partage par une version plus ancienne que celle déjà reçue par ce poste : "
-                    + "elle est refusée. Menu Algosafe > ce dossier > « Versions plus anciennes refusées » pour décider.",
-                    $"{replayed} file(s) of \"{Name}\" were replaced on the share by an older version than the one this PC already received: "
-                    + "it is refused. Algosafe menu > this folder > \"Older versions refused\" to decide."));
-            _replayedNotified = replayed;
-            int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
-            int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
-            HasProblem = errors > 0;
-            LastStatus = errors > 0 ? T($"{errors} problème(s)", $"{errors} problem(s)") : pending > 0 ? T($"{pending} fichier(s) ouvert(s) en attente", $"{pending} open file(s) waiting")
-                : ReencryptPending > 0 ? T($"rechiffrement après un retrait : {ReencryptPending} restant(s)", $"re-encrypting after a removal: {ReencryptPending} left")
-                : MergePending > 0 ? T($"réunion de modifications simultanées : {MergePending} élément(s) à rechiffrer", $"merging simultaneous changes: {MergePending} item(s) to re-encrypt")
-                : KeepOffline ? (Paranoid ? T("à jour, hors ligne (copie chiffrée)", "up to date, offline (encrypted copy)") : T("à jour, disponible hors ligne", "up to date, available offline")) : UpToDate;
+            AfterReconcile();
+            Report(actions);
+            UpdateStatus(actions);
             // En fin de passage seulement : les changements locaux sont partis avant un éventuel renommage.
             CheckName();
         }
@@ -420,20 +349,7 @@ internal sealed partial class FolderAgent : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (FollowMovedShare())
-            {
-                HasProblem = false;
-                LastStatus = T("dossier renommé sur le partage : reprise sous son nouveau nom", "folder renamed on the share: resuming under its new name");
-                return;
-            }
-            HasProblem = true;
-            ShareMissing = CheckShareMissing();
-            LastStatus = MovedCopies.Count > 1 ? T("dossier déplacé sur le partage, plusieurs copies trouvées : choisissez « Changer l'emplacement réseau… »", "folder moved on the share, several copies found: choose \"Change network location…\"")
-                : ShareMissing ? T("dossier du partage introuvable (déplacé ?) : « Changer l'emplacement réseau… »", "share folder not found (moved?): \"Change network location…\"")
-                : T("partage injoignable", "share unreachable");
-            _log("Synchronisation impossible : " + ex);
-            ApplyParanoidOffline();
-            ApplyOfflineLimit();
+            ShareUnreachable(ex);
         }
         catch (InvalidDataException ex) when (AcceptProviderReplacement())
         {
@@ -460,6 +376,126 @@ internal sealed partial class FolderAgent : IDisposable
             LastSync = DateTimeOffset.Now;
             StatusChanged?.Invoke();
         }
+    }
+
+    /// <summary>Partage joignable : (ré)ouvre le dossier au besoin et vérifie l'accès de ce poste.</summary>
+    private void Connect()
+    {
+        SyncRemote(force: false);
+        // Dossier du partage disparu (renommé ?) : surtout ne pas prendre ses fichiers pour supprimés.
+        if (!System.IO.Directory.Exists(_link.SharePath))
+            throw new DirectoryNotFoundException(T("Dossier du partage introuvable.", "Share folder not found."));
+        ShareMissing = false;
+        MovedCopies = [];
+        if (_engine is null)
+        {
+            OpenFolder();
+            CreateEngine();
+            WatchShare();
+            _log("Partage de nouveau joignable.");
+        }
+        SetAsideJournalCopies();
+        RefreshIfJournalChanged();
+        _folder!.RequireAccess();
+        _accessLost = false;
+        ApplyFleetMoveControl();
+    }
+
+    /// <summary>Avant la synchronisation des fichiers : journal, liste des services, liste d'accès, droits et vue du partage.</summary>
+    private void MaintainFolder()
+    {
+        MergeLostBranches();
+        ApplyServiceList();
+        CheckServicesHead();
+        RemoveExpiredMembers();
+        RemoveOutOfDomainMembers();
+        UpgradeToPostQuantum();
+        AcceptInvitationAnswers();
+        WarnOwnExpiry();
+        ApplyAcl();
+        WatchShareShortcut();
+        TidyShareView();
+    }
+
+    /// <summary>Après la synchronisation des fichiers : état, copie chiffrée, rechiffrement, contrôles et index.</summary>
+    private void AfterReconcile()
+    {
+        AdoptProviderCopies();
+        SyncRemote(force: true);
+        _engine!.SaveState(_statePath);
+        RememberCurrentVersions();
+        JournalRepairNeeded = false;
+        UpdateMirror();
+        ReencryptAfterRemoval();
+        WarnOpenedTogether();
+        CheckNotices();
+        Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
+        CheckPlainFiles();
+        CheckBackupAge();
+        CheckOwnKey();
+        PurgeTrash();
+        ScheduleIndexing();
+    }
+
+    /// <summary>Journal des actions du passage et bulles : conflits, versions refusées, suppressions suspectes, anciennes versions.</summary>
+    private void Report(List<SyncAction> actions)
+    {
+        foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
+            _log(Line(a));
+        foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
+            Notify?.Invoke(T("Conflit de modification", "Edit conflict"), $"{c.Name} : {c.Detail}");
+        // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
+        foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
+            Notify?.Invoke(T("Version refusée", "Version refused"), T($"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste.", $"{r.Name}: a version put on the share is not valid (signed by a person without write rights, or altered). The previous version stays on this PC.")
+                + (IsAdmin ? T(" Vous êtes administrateur : vérifiez qui a modifié ce fichier.", " You are an administrator: check who modified this file.") : ""));
+        if (_engine!.HeldDeletions > 0 && _engine.HeldDeletions != _heldNotified)
+            Notify?.Invoke(T("Suppressions suspectes sur le partage", "Suspicious deletions on the share"),
+                T($"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
+                + "(suppression directe sur le serveur, droits modifiés, ou rançongiciel). Ils restent sur ce poste. "
+                + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.",
+                $"{_engine.HeldDeletions} item(s) of \"{Name}\" disappeared from the share without going through the Algosafe recycle bin "
+                + "(direct deletion on the server, rights changed, or ransomware). They stay on this PC. "
+                + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
+        _heldNotified = _engine.HeldDeletions;
+        int replayed = _engine.ReplayedFiles.Count;
+        if (replayed > 0 && replayed != _replayedNotified)
+            Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),
+                T($"{replayed} fichier(s) de « {Name} » ont été remplacés sur le partage par une version plus ancienne que celle déjà reçue par ce poste : "
+                + "elle est refusée. Menu Algosafe > ce dossier > « Versions plus anciennes refusées » pour décider.",
+                $"{replayed} file(s) of \"{Name}\" were replaced on the share by an older version than the one this PC already received: "
+                + "it is refused. Algosafe menu > this folder > \"Older versions refused\" to decide."));
+        _replayedNotified = replayed;
+    }
+
+    /// <summary>État affiché pour ce dossier après un passage réussi.</summary>
+    private void UpdateStatus(List<SyncAction> actions)
+    {
+        int errors = actions.Count(a => a.Kind == SyncActionKind.Error);
+        int pending = actions.Count(a => a.Kind == SyncActionKind.Skipped);
+        HasProblem = errors > 0;
+        LastStatus = errors > 0 ? T($"{errors} problème(s)", $"{errors} problem(s)") : pending > 0 ? T($"{pending} fichier(s) ouvert(s) en attente", $"{pending} open file(s) waiting")
+            : ReencryptPending > 0 ? T($"rechiffrement après un retrait : {ReencryptPending} restant(s)", $"re-encrypting after a removal: {ReencryptPending} left")
+            : MergePending > 0 ? T($"réunion de modifications simultanées : {MergePending} élément(s) à rechiffrer", $"merging simultaneous changes: {MergePending} item(s) to re-encrypt")
+            : KeepOffline ? (Paranoid ? T("à jour, hors ligne (copie chiffrée)", "up to date, offline (encrypted copy)") : T("à jour, disponible hors ligne", "up to date, available offline")) : UpToDate;
+    }
+
+    /// <summary>Partage injoignable : dossier renommé suivi, sinon état « introuvable » ou « injoignable » et règles hors ligne.</summary>
+    private void ShareUnreachable(Exception ex)
+    {
+        if (FollowMovedShare())
+        {
+            HasProblem = false;
+            LastStatus = T("dossier renommé sur le partage : reprise sous son nouveau nom", "folder renamed on the share: resuming under its new name");
+            return;
+        }
+        HasProblem = true;
+        ShareMissing = CheckShareMissing();
+        LastStatus = MovedCopies.Count > 1 ? T("dossier déplacé sur le partage, plusieurs copies trouvées : choisissez « Changer l'emplacement réseau… »", "folder moved on the share, several copies found: choose \"Change network location…\"")
+            : ShareMissing ? T("dossier du partage introuvable (déplacé ?) : « Changer l'emplacement réseau… »", "share folder not found (moved?): \"Change network location…\"")
+            : T("partage injoignable", "share unreachable");
+        _log("Synchronisation impossible : " + ex);
+        ApplyParanoidOffline();
+        ApplyOfflineLimit();
     }
 
     /// <summary>Mode parano sans partage : les fichiers ouverts depuis la copie chiffrée sont effacés une fois fermés.</summary>

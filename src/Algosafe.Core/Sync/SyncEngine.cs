@@ -271,98 +271,111 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
             var claimed = new HashSet<string>(FolderPaths.Comparer);
 
-            // 1. Fichiers déjà connus.
-            foreach (var item in state.Items.Values.ToList())
-            {
-                var lf = localFiles.FirstOrDefault(f => f.FileId == item.FileId)
-                         ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
-                if (lf is not null) claimed.Add(lf.Name);
-                remote.TryGetValue(item.FileId, out var r);
-                if (r is null && Rejected(item.FileId, item.Name))
-                {
-                    actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
-                    continue;
-                }
-                if (r is null && Held(item.FileId, item.Name))
-                {
-                    actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
-                    continue;
-                }
-                if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
-                {
-                    actions.Add(new(SyncActionKind.Error, item.Name, why));
-                    remote.Remove(item.FileId);
-                    continue;
-                }
-                if (r is not null && r.VersionTag != item.BaseTag && Replayed(item, r) is { } old)
-                {
-                    remote.Remove(item.FileId);
-                    try { if (PutBack(item, lf, r, actions)) continue; }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
-                    { actions.Add(new(SyncActionKind.Error, item.Name, ex.Message)); }
-                    _replayed.Add(item.FileId);
-                    actions.Add(new(SyncActionKind.Error, item.Name, old));
-                    continue;
-                }
-                try { ReconcileKnown(item, lf, r, actions, now); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
-                {
-                    actions.Add(new(SyncActionKind.Error, item.Name, ex.Message));
-                }
-                if (r is not null) remote.Remove(item.FileId);
-            }
-
-            // 2. Nouveaux fichiers du partage.
-            foreach (var r in remote.Values)
-            {
-                if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
-                var clash = localFiles.FirstOrDefault(f => !claimed.Contains(f.Name) && f.FileId is null && FolderPaths.Same(f.Name, r.Name));
-                try
-                {
-                    if (clash is not null)
-                    {
-                        claimed.Add(clash.Name);
-                        if (clash.InUse) { actions.Add(new(SyncActionKind.Skipped, clash.Name, "ouvert")); continue; }
-                        UploadConflictCopy(clash.Name, actions);
-                        local.Remove(clash.Name);
-                    }
-                    local.CreatePlaceholder(r);
-                    state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag, Revision = r.Revision };
-                    actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name));
-                    if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
-                {
-                    actions.Add(new(SyncActionKind.Error, r.Name, ex.Message));
-                }
-            }
-
-            // 3. Nouveaux fichiers créés par l'utilisateur.
-            foreach (var lf in localFiles.Where(f => f.FileId is null && !claimed.Contains(f.Name)))
-            {
-                if (lf.InUse) { actions.Add(new(SyncActionKind.Skipped, lf.Name, "ouvert")); continue; }
-                if (!folder.CanWrite) { actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : non envoyé")); continue; }
-                try
-                {
-                    string hash;
-                    RemoteEntry entry;
-                    using (var s = local.OpenRead(lf.Name)) (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
-                    local.MarkInSync(lf.Name, entry);
-                    state.Items[entry.FileId] = new SyncItem
-                    {
-                        FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now,
-                        Revision = entry.Revision,
-                    };
-                    actions.Add(new(SyncActionKind.Uploaded, lf.Name, "nouveau"));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
-                {
-                    actions.Add(new(SyncActionKind.Error, lf.Name, ex.Message));
-                }
-            }
+            ReconcileKnownFiles(remote, localFiles, claimed, actions, now);
+            AddNewRemoteFiles(remote, localFiles, claimed, actions);
+            UploadNewLocalFiles(localFiles, claimed, actions, now);
             UpdateOpenMarks(localFiles, now);
             return actions;
         }
+    }
+
+    /// <summary>1. Fichiers déjà connus : refus, suppressions retenues, rédacteurs périmés, anciennes versions remises, puis rapprochement.</summary>
+    private void ReconcileKnownFiles(Dictionary<Guid, RemoteEntry> remote, List<LocalFile> localFiles, HashSet<string> claimed, List<SyncAction> actions, DateTimeOffset now)
+    {
+        foreach (var item in state.Items.Values.ToList())
+        {
+            var lf = localFiles.FirstOrDefault(f => f.FileId == item.FileId)
+                     ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
+            if (lf is not null) claimed.Add(lf.Name);
+            remote.TryGetValue(item.FileId, out var r);
+            if (r is null && Rejected(item.FileId, item.Name))
+            {
+                actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
+                continue;
+            }
+            if (r is null && Held(item.FileId, item.Name))
+            {
+                actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
+                continue;
+            }
+            if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
+            {
+                actions.Add(new(SyncActionKind.Error, item.Name, why));
+                remote.Remove(item.FileId);
+                continue;
+            }
+            if (r is not null && r.VersionTag != item.BaseTag && Replayed(item, r) is { } old)
+            {
+                remote.Remove(item.FileId);
+                try { if (PutBack(item, lf, r, actions)) continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+                { actions.Add(new(SyncActionKind.Error, item.Name, ex.Message)); }
+                _replayed.Add(item.FileId);
+                actions.Add(new(SyncActionKind.Error, item.Name, old));
+                continue;
+            }
+            try { ReconcileKnown(item, lf, r, actions, now); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+            {
+                actions.Add(new(SyncActionKind.Error, item.Name, ex.Message));
+            }
+            if (r is not null) remote.Remove(item.FileId);
+    }
+    }
+
+    /// <summary>2. Nouveaux fichiers du partage : espace réservé sur le poste (copie en conflit d'un fichier local de même nom).</summary>
+    private void AddNewRemoteFiles(Dictionary<Guid, RemoteEntry> remote, List<LocalFile> localFiles, HashSet<string> claimed, List<SyncAction> actions)
+    {
+        foreach (var r in remote.Values)
+        {
+            if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
+            var clash = localFiles.FirstOrDefault(f => !claimed.Contains(f.Name) && f.FileId is null && FolderPaths.Same(f.Name, r.Name));
+            try
+            {
+                if (clash is not null)
+                {
+                    claimed.Add(clash.Name);
+                    if (clash.InUse) { actions.Add(new(SyncActionKind.Skipped, clash.Name, "ouvert")); continue; }
+                    UploadConflictCopy(clash.Name, actions);
+                    local.Remove(clash.Name);
+                }
+                local.CreatePlaceholder(r);
+                state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag, Revision = r.Revision };
+                actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name));
+                if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+            {
+                actions.Add(new(SyncActionKind.Error, r.Name, ex.Message));
+            }
+    }
+    }
+
+    /// <summary>3. Nouveaux fichiers créés par l'utilisateur : envoyés chiffrés sur le partage.</summary>
+    private void UploadNewLocalFiles(List<LocalFile> localFiles, HashSet<string> claimed, List<SyncAction> actions, DateTimeOffset now)
+    {
+        foreach (var lf in localFiles.Where(f => f.FileId is null && !claimed.Contains(f.Name)))
+        {
+            if (lf.InUse) { actions.Add(new(SyncActionKind.Skipped, lf.Name, "ouvert")); continue; }
+            if (!folder.CanWrite) { actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : non envoyé")); continue; }
+            try
+            {
+                string hash;
+                RemoteEntry entry;
+                using (var s = local.OpenRead(lf.Name)) (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
+                local.MarkInSync(lf.Name, entry);
+                state.Items[entry.FileId] = new SyncItem
+                {
+                    FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now,
+                    Revision = entry.Revision,
+                };
+                actions.Add(new(SyncActionKind.Uploaded, lf.Name, "nouveau"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+            {
+                actions.Add(new(SyncActionKind.Error, lf.Name, ex.Message));
+            }
+    }
     }
 
     /// <summary>Fichiers de ce dossier ouverts sur d'autres postes (selon le dernier passage).</summary>
@@ -429,80 +442,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 continue;
             }
             if (ld is not null) claimed.Add(id);
-            try
-            {
-                if (ld is not null && rd is not null)
-                {
-                    bool remoteMoved = !string.Equals(rd.Path, item.Path, StringComparison.Ordinal) || rd.VersionTag != item.BaseTag;
-                    bool localMoved = !string.Equals(ld.Path, item.Path, StringComparison.Ordinal);
-                    if (remoteMoved)
-                    {
-                        if (!string.Equals(ld.Path, rd.Path, StringComparison.Ordinal))
-                        {
-                            local.MoveDirectory(ld.Path, rd.Path);
-                            actions.Add(new(SyncActionKind.Moved, rd.Path, $"dossier renommé ou déplacé ailleurs (ancien nom : {ld.Path})"));
-                        }
-                        Rebase(item.Path, rd.Path);
-                        item.BaseTag = rd.VersionTag;
-                        Refresh();
-                    }
-                    else if (localMoved)
-                    {
-                        if (!folder.CanWrite)
-                        {
-                            local.MoveDirectory(ld.Path, rd.Path);
-                            actions.Add(new(SyncActionKind.Error, ld.Path, "lecture seule : renommage du dossier annulé"));
-                        }
-                        else
-                        {
-                            EnsureRemoteParents(FolderPaths.Parent(ld.Path), actions);
-                            var moved = folder.MoveDirectory(id, ld.Path, item.BaseTag);
-                            Rebase(item.Path, moved.Path);
-                            item.BaseTag = moved.VersionTag;
-                            actions.Add(new(SyncActionKind.Moved, moved.Path, $"dossier renommé ou déplacé (ancien nom : {rd.Path})"));
-                        }
-                        Refresh();
-                    }
-                }
-                else if (ld is null && rd is not null)
-                {
-                    bool remoteMoved = !string.Equals(rd.Path, item.Path, StringComparison.Ordinal) || rd.VersionTag != item.BaseTag;
-                    if (!remoteMoved && folder.CanWrite)
-                    {
-                        folder.DeleteDirectory(id, item.BaseTag);
-                        ForgetUnder(item.Path);
-                        actions.Add(new(SyncActionKind.DeletedRemote, item.Path, "dossier mis dans la corbeille"));
-                    }
-                    else
-                    {
-                        // Modifié ailleurs, ou lecture seule : on remet le dossier ; ses fichiers reviennent au passage des fichiers.
-                        EnsureLocalParents(FolderPaths.Parent(rd.Path));
-                        local.CreateDirectory(rd);
-                        Rebase(item.Path, rd.Path);
-                        item.BaseTag = rd.VersionTag;
-                        actions.Add(new(SyncActionKind.PlaceholderCreated, rd.Path, "dossier restauré"));
-                    }
-                    Refresh();
-                }
-                else if (ld is not null && rd is null)
-                {
-                    // Supprimé du partage. On ne supprime chez soi que ce qui n'a pas de modification à envoyer.
-                    state.Directories.Remove(id);
-                    if (!HasLocalWork(ld.Path))
-                    {
-                        local.RemoveDirectory(ld.Path);
-                        ForgetUnder(ld.Path);
-                        actions.Add(new(SyncActionKind.DeletedLocal, ld.Path, "dossier supprimé ailleurs"));
-                    }
-                    else claimed.Remove(id); // recréé sur le partage plus bas, avec ce qu'il contient de nouveau
-                    Refresh();
-                }
-                else state.Directories.Remove(id);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException || SecureFolder.IsReadError(ex))
-            {
-                actions.Add(new(SyncActionKind.Error, item.Path, ex.Message));
-            }
+            ReconcileKnownDirectory(id, item, ld, rd, claimed, actions, Refresh);
         }
 
         // 2. Nouveaux sous-dossiers du partage.
@@ -542,6 +482,85 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             }
         }
         return changed;
+    }
+
+    /// <summary>Sous-dossier déjà connu : renommé ou déplacé d'un côté, supprimé d'un côté, ou disparu des deux.</summary>
+    private void ReconcileKnownDirectory(Guid id, SyncDirectory item, LocalDirectory? ld, RemoteDirectory? rd, HashSet<Guid> claimed, List<SyncAction> actions, Action refresh)
+    {
+        try
+        {
+            if (ld is not null && rd is not null)
+            {
+                bool remoteMoved = !string.Equals(rd.Path, item.Path, StringComparison.Ordinal) || rd.VersionTag != item.BaseTag;
+                bool localMoved = !string.Equals(ld.Path, item.Path, StringComparison.Ordinal);
+                if (remoteMoved)
+                {
+                    if (!string.Equals(ld.Path, rd.Path, StringComparison.Ordinal))
+                    {
+                        local.MoveDirectory(ld.Path, rd.Path);
+                        actions.Add(new(SyncActionKind.Moved, rd.Path, $"dossier renommé ou déplacé ailleurs (ancien nom : {ld.Path})"));
+                    }
+                    Rebase(item.Path, rd.Path);
+                    item.BaseTag = rd.VersionTag;
+                    refresh();
+                }
+                else if (localMoved)
+                {
+                    if (!folder.CanWrite)
+                    {
+                        local.MoveDirectory(ld.Path, rd.Path);
+                        actions.Add(new(SyncActionKind.Error, ld.Path, "lecture seule : renommage du dossier annulé"));
+                    }
+                    else
+                    {
+                        EnsureRemoteParents(FolderPaths.Parent(ld.Path), actions);
+                        var moved = folder.MoveDirectory(id, ld.Path, item.BaseTag);
+                        Rebase(item.Path, moved.Path);
+                        item.BaseTag = moved.VersionTag;
+                        actions.Add(new(SyncActionKind.Moved, moved.Path, $"dossier renommé ou déplacé (ancien nom : {rd.Path})"));
+                    }
+                    refresh();
+                }
+            }
+            else if (ld is null && rd is not null)
+            {
+                bool remoteMoved = !string.Equals(rd.Path, item.Path, StringComparison.Ordinal) || rd.VersionTag != item.BaseTag;
+                if (!remoteMoved && folder.CanWrite)
+                {
+                    folder.DeleteDirectory(id, item.BaseTag);
+                    ForgetUnder(item.Path);
+                    actions.Add(new(SyncActionKind.DeletedRemote, item.Path, "dossier mis dans la corbeille"));
+                }
+                else
+                {
+                    // Modifié ailleurs, ou lecture seule : on remet le dossier ; ses fichiers reviennent au passage des fichiers.
+                    EnsureLocalParents(FolderPaths.Parent(rd.Path));
+                    local.CreateDirectory(rd);
+                    Rebase(item.Path, rd.Path);
+                    item.BaseTag = rd.VersionTag;
+                    actions.Add(new(SyncActionKind.PlaceholderCreated, rd.Path, "dossier restauré"));
+                }
+                refresh();
+            }
+            else if (ld is not null && rd is null)
+            {
+                // Supprimé du partage. On ne supprime chez soi que ce qui n'a pas de modification à envoyer.
+                state.Directories.Remove(id);
+                if (!HasLocalWork(ld.Path))
+                {
+                    local.RemoveDirectory(ld.Path);
+                    ForgetUnder(ld.Path);
+                    actions.Add(new(SyncActionKind.DeletedLocal, ld.Path, "dossier supprimé ailleurs"));
+                }
+                else claimed.Remove(id); // recréé sur le partage plus bas, avec ce qu'il contient de nouveau
+                refresh();
+            }
+            else state.Directories.Remove(id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException || SecureFolder.IsReadError(ex))
+        {
+            actions.Add(new(SyncActionKind.Error, item.Path, ex.Message));
+        }
     }
 
     /// <summary>Chemins enregistrés sous <paramref name="from"/> déplacés sous <paramref name="to"/>.</summary>
@@ -589,18 +608,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private void ReconcileKnown(SyncItem item, LocalFile? lf, RemoteEntry? r, List<SyncAction> actions, DateTimeOffset now)
     {
-        // Rechiffré par un administrateur (nouvelle clé après un retrait), même contenu : la nouvelle version est adoptée
-        // sans rien télécharger ni comparer.
-        // Seul un administrateur rechiffre : la mention d'un rédacteur ne suffit pas (il pourrait cacher une modification
-        // aux postes qui ont gardé le fichier, et une modification locale l'écraserait ensuite sans conflit).
-        if (r is not null && r.VersionTag != item.BaseTag && r.ReencryptedFrom is { } from
-            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal)
-            && r.AuthorSid is { } by && folder.Journal.Current.Member(by)?.Role.IsAdmin() == true)
-        {
-            item.ContentTag = from;
-            item.BaseTag = r.VersionTag;
-            item.Saw(r);
-        }
+        AdoptReencryption(item, r);
         if (lf is { InUse: true })
         {
             item.LastSeenInUse = now;
@@ -612,58 +620,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
         if (lf is null)
         {
-            // Supprimé localement.
-            if (r is not null && !remoteChanged && folder.CanWrite)
-            {
-                folder.Delete(item.FileId, item.BaseTag);
-                actions.Add(new(SyncActionKind.DeletedRemote, item.Name));
-            }
-            else if (r is not null)
-            {
-                // Modifié ailleurs, ou lecture seule : on remet la version du partage.
-                EnsureLocalParents(FolderPaths.Parent(r.Name));
-                local.CreatePlaceholder(r);
-                Reset(item, r);
-                actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name, folder.CanWrite ? "modifié ailleurs, restauré" : "lecture seule, restauré"));
-                return;
-            }
-            state.Items.Remove(item.FileId);
+            LocallyDeleted(item, r, remoteChanged, actions);
             return;
         }
 
         if (r is null)
         {
-            // Supprimé du partage.
-            if (localChanged && folder.CanWrite)
-            {
-                using (var s = local.OpenRead(lf.Name))
-                {
-                    EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
-                    var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
-                    state.Items.Remove(item.FileId);
-                    local.MarkInSync(lf.Name, entry);
-                    state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now, Revision = entry.Revision };
-                }
-                actions.Add(new(SyncActionKind.Uploaded, lf.Name, "supprimé ailleurs mais modifié ici : conservé"));
-                return;
-            }
-            local.Remove(lf.Name);
-            state.Items.Remove(item.FileId);
-            actions.Add(new(SyncActionKind.DeletedLocal, lf.Name));
+            RemotelyDeleted(item, lf, localChanged, actions, now);
             return;
         }
 
         if (remoteChanged)
         {
-            if (localChanged)
-            {
-                UploadConflictCopy(lf.Name, actions);
-            }
-            EnsureLocalParents(FolderPaths.Parent(r.Name));
-            local.ReplacePlaceholder(lf.Name, r);
-            Reset(item, r);
-            actions.Add(new(SyncActionKind.PlaceholderUpdated, r.Name));
-            if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
+            TakeRemoteVersion(item, lf, r, localChanged, actions);
             return;
         }
 
@@ -682,59 +651,150 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
         if (!localChanged && lf.FileId == item.FileId && !string.Equals(lf.Name, item.Name, StringComparison.Ordinal))
         {
-            // Renommé ou déplacé localement, contenu inchangé.
-            if (!folder.CanWrite)
-            {
-                local.ReplacePlaceholder(lf.Name, r);
-                Reset(item, r);
-                actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : renommage annulé"));
-                return;
-            }
-            EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
-            RemoteEntry moved;
-            if (string.Equals(lf.Leaf, r.Leaf, StringComparison.Ordinal))
-                moved = folder.Move(item.FileId, lf.Name, item.BaseTag); // même nom : simple déplacement, rien à rechiffrer
-            else
-            {
-                // Le nom est chiffré dans l'en-tête : on rechiffre en flux sous le nouveau nom (même identifiant).
-                moved = folder.WriteFrom(item.FileId, lf.Name, item.FileId, item.BaseTag, r.Modified);
-            }
-            item.Name = moved.Name;
-            item.BaseTag = moved.VersionTag;
-            item.Saw(moved);
-            local.MarkInSync(lf.Name, moved);
-            actions.Add(new(SyncActionKind.Uploaded, lf.Name, $"renommé (ancien nom : {r.Name})"));
+            PushLocalRename(item, lf, r, actions);
             return;
         }
 
         if (localChanged)
         {
-            if (!folder.CanWrite)
-            {
-                actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : modification non envoyée"));
-                return;
-            }
-            try
-            {
-                EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
-                using var s = local.OpenRead(lf.Name);
-                var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
-                item.BaseTag = entry.VersionTag;
-                item.Saw(entry);
-                item.ContentTag = null;
-                item.LocalHash = hash;
-                item.Name = entry.Name;
-                item.HydratedAt = now;
-                local.MarkInSync(lf.Name, entry);
-                actions.Add(new(SyncActionKind.Uploaded, lf.Name));
-            }
-            catch (RemoteChangedException)
-            {
-                actions.Add(new(SyncActionKind.Skipped, lf.Name, "modifié ailleurs pendant l'envoi : repris au passage suivant"));
-            }
+            PushLocalChange(item, lf, actions, now);
             return;
         }
 
+        PurgeOrKeep(item, lf, actions, now);
+    }
+    /// <summary>Rechiffré par un administrateur, même contenu : nouvelle version adoptée sans téléchargement.</summary>
+    private void AdoptReencryption(SyncItem item, RemoteEntry? r)
+    {
+        // Rechiffré par un administrateur (nouvelle clé après un retrait), même contenu : la nouvelle version est adoptée
+        // sans rien télécharger ni comparer.
+        // Seul un administrateur rechiffre : la mention d'un rédacteur ne suffit pas (il pourrait cacher une modification
+        // aux postes qui ont gardé le fichier, et une modification locale l'écraserait ensuite sans conflit).
+        if (r is not null && r.VersionTag != item.BaseTag && r.ReencryptedFrom is { } from
+            && (from == item.BaseTag || from == item.ContentTag) && string.Equals(r.Name, item.Name, StringComparison.Ordinal)
+            && r.AuthorSid is { } by && folder.Journal.Current.Member(by)?.Role.IsAdmin() == true)
+        {
+            item.ContentTag = from;
+            item.BaseTag = r.VersionTag;
+            item.Saw(r);
+        }
+    }
+
+    /// <summary>Supprimé sur ce poste : supprimé du partage, ou remis si modifié ailleurs ou en lecture seule.</summary>
+    private void LocallyDeleted(SyncItem item, RemoteEntry? r, bool remoteChanged, List<SyncAction> actions)
+    {
+        // Supprimé localement.
+        if (r is not null && !remoteChanged && folder.CanWrite)
+        {
+            folder.Delete(item.FileId, item.BaseTag);
+            actions.Add(new(SyncActionKind.DeletedRemote, item.Name));
+        }
+        else if (r is not null)
+        {
+            // Modifié ailleurs, ou lecture seule : on remet la version du partage.
+            EnsureLocalParents(FolderPaths.Parent(r.Name));
+            local.CreatePlaceholder(r);
+            Reset(item, r);
+            actions.Add(new(SyncActionKind.PlaceholderCreated, r.Name, folder.CanWrite ? "modifié ailleurs, restauré" : "lecture seule, restauré"));
+            return;
+        }
+        state.Items.Remove(item.FileId);
+    }
+
+    /// <summary>Supprimé du partage : supprimé ici, sauf modification locale à garder.</summary>
+    private void RemotelyDeleted(SyncItem item, LocalFile lf, bool localChanged, List<SyncAction> actions, DateTimeOffset now)
+    {
+        // Supprimé du partage.
+        if (localChanged && folder.CanWrite)
+        {
+            using (var s = local.OpenRead(lf.Name))
+            {
+                EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
+                var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
+                state.Items.Remove(item.FileId);
+                local.MarkInSync(lf.Name, entry);
+                state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now, Revision = entry.Revision };
+            }
+            actions.Add(new(SyncActionKind.Uploaded, lf.Name, "supprimé ailleurs mais modifié ici : conservé"));
+            return;
+        }
+        local.Remove(lf.Name);
+        state.Items.Remove(item.FileId);
+        actions.Add(new(SyncActionKind.DeletedLocal, lf.Name));
+    }
+
+    /// <summary>Modifié sur le partage : nouvelle version reçue (copie en conflit si modifié aussi ici).</summary>
+    private void TakeRemoteVersion(SyncItem item, LocalFile lf, RemoteEntry r, bool localChanged, List<SyncAction> actions)
+    {
+        if (localChanged)
+        {
+            UploadConflictCopy(lf.Name, actions);
+        }
+        EnsureLocalParents(FolderPaths.Parent(r.Name));
+        local.ReplacePlaceholder(lf.Name, r);
+        Reset(item, r);
+        actions.Add(new(SyncActionKind.PlaceholderUpdated, r.Name));
+        if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
+    }
+
+    /// <summary>Renommé ou déplacé sur ce poste, contenu inchangé : renommage envoyé (annulé en lecture seule).</summary>
+    private void PushLocalRename(SyncItem item, LocalFile lf, RemoteEntry r, List<SyncAction> actions)
+    {
+        // Renommé ou déplacé localement, contenu inchangé.
+        if (!folder.CanWrite)
+        {
+            local.ReplacePlaceholder(lf.Name, r);
+            Reset(item, r);
+            actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : renommage annulé"));
+            return;
+        }
+        EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
+        RemoteEntry moved;
+        if (string.Equals(lf.Leaf, r.Leaf, StringComparison.Ordinal))
+            moved = folder.Move(item.FileId, lf.Name, item.BaseTag); // même nom : simple déplacement, rien à rechiffrer
+        else
+        {
+            // Le nom est chiffré dans l'en-tête : on rechiffre en flux sous le nouveau nom (même identifiant).
+            moved = folder.WriteFrom(item.FileId, lf.Name, item.FileId, item.BaseTag, r.Modified);
+        }
+        item.Name = moved.Name;
+        item.BaseTag = moved.VersionTag;
+        item.Saw(moved);
+        local.MarkInSync(lf.Name, moved);
+        actions.Add(new(SyncActionKind.Uploaded, lf.Name, $"renommé (ancien nom : {r.Name})"));
+    }
+
+    /// <summary>Modifié sur ce poste : nouvelle version envoyée.</summary>
+    private void PushLocalChange(SyncItem item, LocalFile lf, List<SyncAction> actions, DateTimeOffset now)
+    {
+        if (!folder.CanWrite)
+        {
+            actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : modification non envoyée"));
+            return;
+        }
+        try
+        {
+            EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
+            using var s = local.OpenRead(lf.Name);
+            var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
+            item.BaseTag = entry.VersionTag;
+            item.Saw(entry);
+            item.ContentTag = null;
+            item.LocalHash = hash;
+            item.Name = entry.Name;
+            item.HydratedAt = now;
+            local.MarkInSync(lf.Name, entry);
+            actions.Add(new(SyncActionKind.Uploaded, lf.Name));
+        }
+        catch (RemoteChangedException)
+        {
+            actions.Add(new(SyncActionKind.Skipped, lf.Name, "modifié ailleurs pendant l'envoi : repris au passage suivant"));
+        }
+    }
+
+    /// <summary>Rien n'a changé : copie en clair effacée après le délai, ou gardée et complétée pour le hors ligne.</summary>
+    private void PurgeOrKeep(SyncItem item, LocalFile lf, List<SyncAction> actions, DateTimeOffset now)
+    {
         if (lf.IsHydrated)
         {
             // Rien n'a changé : effacer la copie en clair après le délai, sauf si elle doit rester disponible hors ligne.
