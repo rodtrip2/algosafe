@@ -113,7 +113,11 @@ public static class PcIdentity
     {
         "compte-windows" => new WindowsAccountKeyProtection(),
         TpmKeyProtection.KindName => new TpmKeyProtection(),
+        TpmKeyProtection.Sha256KindName => new TpmKeyProtection(oaepSha256: true),
+        TpmEcdhKeyProtection.KindName => new TpmEcdhKeyProtection(),
         _ when kind.StartsWith(SmartCardKeyProtection.KindPrefix, StringComparison.Ordinal) => new SmartCardKeyProtection(kind[SmartCardKeyProtection.KindPrefix.Length..]),
+        _ when kind.StartsWith(SmartCardKeyProtection.Sha256KindPrefix, StringComparison.Ordinal) => new SmartCardKeyProtection(kind[SmartCardKeyProtection.Sha256KindPrefix.Length..], oaepSha256: true),
+        _ when kind.StartsWith(SmartCardEcdhKeyProtection.KindPrefix, StringComparison.Ordinal) => new SmartCardEcdhKeyProtection(kind[SmartCardEcdhKeyProtection.KindPrefix.Length..]),
         _ => throw new NotSupportedException(T($"Protection « {kind} » non disponible dans cette version d'Algosafe.", $"\"{kind}\" protection not available in this version of Algosafe.")),
     };
 
@@ -128,8 +132,30 @@ public static class PcIdentity
             if (file is null) return null;
             _own = OffDomainIdentity.Open(file.Local, Protection(file.Local.Protection));
             _file = file;
+            UpgradeTpm(file);
             return _own;
         }
+    }
+
+    /// <summary>Changement automatique de protection fait à l'ouverture (« tpm → tpm-ecdh »), pour le journal de l'agent ; null sinon.</summary>
+    public static string? ProtectionUpgraded { get; private set; }
+
+    /// <summary>
+    /// Revue du 12/12, F1 : une identité protégée par l'ancienne protection TPM (RSA OAEP-SHA1) passe à la plus moderne que la
+    /// puce accepte (ECDH P-256, sinon OAEP-SHA256), sans saisie. Une clé de sécurité demande son code PIN : elle reste
+    /// telle quelle, l'agent propose de la changer.
+    /// </summary>
+    private static void UpgradeTpm(PcIdentityFile file)
+    {
+        if (file.Local.Protection != TpmKeyProtection.KindName) return;
+        try
+        {
+            var best = TpmKeyProtection.Best();
+            if (best.Kind == TpmKeyProtection.KindName) return;
+            ChangeProtection(best);
+            ProtectionUpgraded = $"{TpmKeyProtection.KindName} → {best.Kind}";
+        }
+        catch (Exception e) when (e is CryptographicException or UnauthorizedAccessException or IOException or InvalidDataException) { } // réessayé au prochain démarrage
     }
 
     /// <summary>

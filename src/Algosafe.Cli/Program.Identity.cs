@@ -140,19 +140,33 @@ public static partial class Program
         ILocalKeyProtection to = a.RequirePositional(3, "protection") switch
         {
             "compte-windows" => new WindowsAccountKeyProtection(),
-            "tpm" => TpmKeyProtection.IsAvailable() ? new TpmKeyProtection() : throw new InvalidOperationException(T("Aucune puce TPM utilisable sur ce poste.", "No usable TPM chip on this PC.")),
-            "cle-de-securite" => new SmartCardKeyProtection(a.Option("certificat")
-                ?? SmartCardKeyProtection.Candidates() switch
-                {
-                    [var only] => only.Thumbprint,
-                    [] => throw new InvalidOperationException(T("Aucune clé de sécurité trouvée (certificat RSA sur carte à puce, ex. YubiKey PIV 9d).", "No security key found (RSA certificate on a smart card, e.g. YubiKey PIV 9d).")),
-                    var many => throw new ArgumentException(T("Plusieurs certificats : précisez --certificat parmi ", "Several certificates: specify --certificat among ") + string.Join(", ", many.Select(c => $"{c.Thumbprint} ({c.Subject})"))),
-                }),
+            "tpm" => TpmKeyProtection.IsAvailable() ? TpmKeyProtection.Best() : throw new InvalidOperationException(T("Aucune puce TPM utilisable sur ce poste.", "No usable TPM chip on this PC.")),
+            "cle-de-securite" => SmartCard(a.Option("certificat")),
             var other => throw new ArgumentException(T($"Protection inconnue : {other}.", $"Unknown protection: {other}.")),
         };
         PcIdentity.ChangeProtection(to);
         Console.WriteLine(T($"Clés de votre identité désormais protégées par : {to.Kind}.", $"Your identity keys are now protected by: {to.Kind}."));
         return 0;
+    }
+
+    /// <summary>Protection par une clé de sécurité : certificat donné, sinon le seul trouvé (courbe elliptique de préférence).</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static ILocalKeyProtection SmartCard(string? thumbprint)
+    {
+        var all = SmartCardKeyProtection.Candidates();
+        if (thumbprint is not null)
+        {
+            var t = thumbprint.ToUpperInvariant();
+            return SmartCardKeyProtection.For(t, all.FirstOrDefault(c => c.Thumbprint == t).Ec);
+        }
+        var ec = all.Where(c => c.Ec).ToList();
+        var pick = (ec.Count > 0 ? ec : all.ToList()) switch
+        {
+            [var only] => only,
+            [] => throw new InvalidOperationException(T("Aucune clé de sécurité trouvée (certificat sur carte à puce, ex. YubiKey PIV 9d en P-256).", "No security key found (certificate on a smart card, e.g. YubiKey PIV 9d in P-256).")),
+            var many => throw new ArgumentException(T("Plusieurs certificats : précisez --certificat parmi ", "Several certificates: specify --certificat among ") + string.Join(", ", many.Select(c => $"{c.Thumbprint} ({c.Subject})"))),
+        };
+        return SmartCardKeyProtection.For(pick.Thumbprint, pick.Ec);
     }
 
     private static int CreateRecovery(Args a)

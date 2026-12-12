@@ -31,6 +31,8 @@ public sealed class AgentConfig
     public string? LastFleet { get; set; }
     /// <summary>Empreinte dont le code de certification a déjà été montré à l'ouverture (0.44.0) : une fois par clé.</summary>
     public string? CertificationCodeShown { get; set; }
+    /// <summary>Ancienne protection de clé de sécurité déjà signalée (0.45.0, revue du 12/12 F1) : une fois par protection.</summary>
+    public string? LegacyProtectionNoticeShown { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }
