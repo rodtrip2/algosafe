@@ -122,11 +122,24 @@ internal sealed class ShareForm : Form
 
     private void AddMember()
     {
-        using var dlg = new AddMemberDialog(_access);
+        var verified = VerifiedPeople.Default();
+        using var dlg = new AddMemberDialog(_access, verified);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint, dlg.Expires);
+        if (dlg.AlreadyVerified) _access.AddKnown(dlg.Sid!, dlg.Role, verified, dlg.Expires);
+        else
+        {
+            _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint, dlg.Expires);
+            Remember(verified, dlg.Sid!);
+        }
         Done(T($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToDisplay()}", $"{NameOf(dlg.Sid!)} was added as {dlg.Role.ToDisplay()}")
             + (dlg.Expires is { } end ? T($", jusqu'au {end.LocalDateTime:dd/MM/yyyy} (accès retiré automatiquement ensuite).", $", until {end.LocalDateTime:dd/MM/yyyy} (access removed automatically afterwards).") : "."));
+    }
+
+    /// <summary>Retient la clé qui vient d'être vérifiée : le code ne sera plus redemandé pour cette personne sur ce poste.</summary>
+    private void Remember(VerifiedPeople verified, string sid)
+    {
+        try { if (_access.PublicKeyOf(sid) is { } key) verified.Remember(sid, key); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
     private void Invite()
@@ -146,6 +159,7 @@ internal sealed class ShareForm : Form
             ?? throw new InvalidOperationException(T("Aucune invitation en attente sur ce poste ne correspond à cette réponse (expirée, déjà utilisée, ou créée sur un autre poste).",
                 "No invitation waiting on this PC matches this answer (expired, already used, or created on another PC)."));
         _access.AcceptInvitation(pending.Invitation, pending.Code, response, DateTimeOffset.UtcNow);
+        Remember(VerifiedPeople.Default(), response.Identity.Sid);
         AgentInvitations.Store.Remove(pending.Invitation.Id);
         Done(T($"{response.Identity.Name} ({pending.Person}) a été ajouté(e) comme {pending.Invitation.Role.ToDisplay()}.",
                $"{response.Identity.Name} ({pending.Person}) was added as {pending.Invitation.Role.ToDisplay()}."));
@@ -247,16 +261,19 @@ internal sealed class ShareForm : Form
 internal sealed class AddMemberDialog : Form
 {
     private readonly FolderAccess _access;
+    private readonly VerifiedPeople _verified;
     private readonly PersonPicker _picker;
+    private readonly Label _known = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkGreen, Visible = false };
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
     private readonly ComboBox _role = RoleDialog.RoleBox(Role.Reader);
     private readonly CheckBox _temporary = new() { Text = T("Accès temporaire, jusqu'au :", "Temporary access, until:"), AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, Enabled = false, MinDate = DateTime.Today, Value = DateTime.Today.AddMonths(1) };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
 
-    public AddMemberDialog(FolderAccess access)
+    public AddMemberDialog(FolderAccess access, VerifiedPeople verified)
     {
         _access = access;
+        _verified = verified;
         Text = T("Ajouter une personne", "Add a person");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         Icon = AppIcons.Main;
@@ -268,8 +285,8 @@ internal sealed class AddMemberDialog : Form
         // Sur un poste hors domaine, seules les personnes sans domaine peuvent être ajoutées.
         _picker = new PersonPicker(access.Identities, sid => current.Member(sid) is not null,
             domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed && access.DomainRule is null);
-        _picker.SelectionChanged += () => _status.Text = "";
-        _picker.Chosen += () => _fingerprint.Focus();
+        _picker.SelectionChanged += () => { _status.Text = ""; ShowKnown(); };
+        _picker.Chosen += () => { if (_fingerprint.Enabled) _fingerprint.Focus(); };
         var ok = new Button { Text = T("Ajouter", "Add"), AutoSize = true };
         var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
         var layout = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
@@ -294,11 +311,13 @@ internal sealed class AddMemberDialog : Form
         };
         layout.Controls.Add(help, 0, 5);
         layout.SetColumnSpan(help, 2);
-        layout.Controls.Add(_status, 0, 6);
+        layout.Controls.Add(_known, 0, 6);
+        layout.SetColumnSpan(_known, 2);
+        layout.Controls.Add(_status, 0, 7);
         layout.SetColumnSpan(_status, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
-        layout.Controls.Add(buttons, 0, 7);
+        layout.Controls.Add(buttons, 0, 8);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -309,6 +328,27 @@ internal sealed class AddMemberDialog : Form
     public string? Sid { get; private set; }
     public Role Role => RoleDialog.RoleOf(_role);
     public string SpokenFingerprint => _fingerprint.Text;
+
+    /// <summary>La clé de la personne choisie est celle déjà vérifiée par ce compte : pas de code à redemander.</summary>
+    public bool AlreadyVerified { get; private set; }
+
+    private bool IsKnown(string? sid)
+    {
+        if (sid is null) return false;
+        try { return _verified.IsVerified(sid, _access.PublicKeyOf(sid)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Security.Cryptography.CryptographicException) { return false; }
+    }
+
+    /// <summary>Personne choisie dans la liste dont l'empreinte a déjà été vérifiée : le champ du code est inutile.</summary>
+    private void ShowKnown()
+    {
+        bool known = _picker.Selected is { } s && IsKnown(s.Sid);
+        _fingerprint.Enabled = !known;
+        if (known) _fingerprint.Text = "";
+        _known.Visible = known;
+        _known.Text = known ? T("Vous avez déjà vérifié l'empreinte de cette personne et sa clé n'a pas changé : inutile de la redemander.",
+            "You have already checked this person's fingerprint and their key has not changed: no need to ask again.") : "";
+    }
     public DateTimeOffset? Expires => _temporary.Checked ? ShareForm.EndOfDay(_until.Value) : null;
 
     private new void Validate()
@@ -321,7 +361,8 @@ internal sealed class AddMemberDialog : Form
         }
         if (_access.Current.Member(Sid) is not null) { _status.Text = T("Cette personne est déjà membre du dossier.", "This person is already a member of the folder."); return; }
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord installer Algosafe et ouvrir « Mon empreinte ».", "This person has no Algosafe key yet: they must first install Algosafe and open \"My fingerprint\"."); return; }
-        if (new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
+        AlreadyVerified = IsKnown(Sid);
+        if (!AlreadyVerified && new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = T("Un co-administrateur ne peut pas avoir d'accès temporaire.", "A co-administrator cannot have temporary access."); return; }
         if (People.IsShared(Sid))
         {

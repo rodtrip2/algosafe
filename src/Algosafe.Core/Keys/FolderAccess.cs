@@ -84,6 +84,19 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     }
 
     /// <summary>
+    /// Ajout sans redemander le code : la clé de la personne dans l'annuaire est celle que ce compte a déjà vérifiée
+    /// (<see cref="VerifiedPeople"/>). Refusé si la clé a changé depuis.
+    /// </summary>
+    public FolderKeyRecord AddKnown(string sid, Role role, VerifiedPeople verified, DateTimeOffset? expires = null)
+    {
+        var publicKey = PublicKeyOf(sid);
+        if (!verified.IsVerified(sid, publicKey))
+            throw new UnauthorizedAccessException(T("La clé de cette personne a changé depuis votre dernière vérification : demandez-lui de nouveau son empreinte.",
+                "This person's key has changed since you last checked it: ask them for their fingerprint again."));
+        return Add(sid, role, Fingerprint(publicKey!), expires);
+    }
+
+    /// <summary>
     /// Invitation à distance (0.25.0) d'une personne sans domaine : administrateur seulement, refusée quand la liste des
     /// services n'autorise que les comptes du domaine. Le code est à envoyer par un autre canal que le fichier.
     /// </summary>
