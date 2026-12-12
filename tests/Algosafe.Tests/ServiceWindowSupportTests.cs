@@ -28,10 +28,10 @@ public class ServiceWindowSupportTests
         using var cadre = new User("S-1-5-21-4-4-4-1003");
         var store = new IdentityStore(TestData.TempDir());
         var record = store.Create(cadre.Protector);
-        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..16].ToLowerInvariant();
+        var spoken = Convert.ToHexString(SigningPublicKey.FingerprintOf(record.PublicKey))[..32].ToLowerInvariant();
         Assert.Equal(record.PublicKey, ServiceRules.VerifiedKey(store, cadre.Sid, spoken));
         Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, "00000000"));
-        Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, spoken[..6])); // trop court
+        Assert.Throws<UnauthorizedAccessException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, spoken[..16])); // trop court pour un responsable (revue du 12/12, F3)
         Assert.Throws<ArgumentException>(() => ServiceRules.VerifiedKey(store, cadre.Sid, "  ")); // rien de saisi : pas d'alerte de substitution
         Assert.Throws<InvalidOperationException>(() => ServiceRules.VerifiedKey(store, "S-1-5-21-4-4-4-1999", spoken));
     }

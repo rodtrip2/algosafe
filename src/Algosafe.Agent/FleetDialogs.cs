@@ -104,9 +104,9 @@ internal sealed class FleetInstallerDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
-            Text = T("Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 16 premiers caractères (4 groupes). " +
+            Text = T("Demandez à la personne d'ouvrir « Mon empreinte » dans son agent et de vous lire, de vive voix, au moins les 32 premiers caractères (8 groupes). " +
                    "Un installateur peut faire installer un programme sur tous les postes : choisissez quelqu'un de confiance.",
-                   "Ask the person to open \"My fingerprint\" in their agent and to read you, aloud, at least the first 16 characters (4 groups). " +
+                   "Ask the person to open \"My fingerprint\" in their agent and to read you, aloud, at least the first 32 characters (8 groups). " +
                    "An installer can have a program installed on every PC: choose someone you trust."),
         });
     }
@@ -189,7 +189,7 @@ internal sealed class FleetFingerprintDialog : Form
     }
 }
 
-/// <summary>Code de certification d'une personne déjà choisie : celui que son agent a affiché (16 caractères au moins).</summary>
+/// <summary>Code de certification d'une personne déjà choisie : celui que son agent a affiché (32 caractères au moins).</summary>
 internal sealed class CertifyCodeDialog : Form
 {
     private readonly TextBox _code = new() { Width = 320, CharacterCasing = CharacterCasing.Upper };
@@ -209,8 +209,8 @@ internal sealed class CertifyCodeDialog : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(480, 0),
-            Text = T($"Code de certification de {person}, tel que vous l'avez vu sur son poste (fin d'installation ou « Mon empreinte… ») ou qu'elle vous le lit de vive voix, au moins les 16 premiers caractères. Jamais par courriel.",
-                     $"Certification code of {person}, as you saw it on their PC (end of setup or \"My fingerprint…\") or as they read it to you aloud, at least the first 16 characters. Never by email."),
+            Text = T($"Code de certification de {person}, tel que vous l'avez vu sur son poste (fin d'installation ou « Mon empreinte… ») ou qu'elle vous le lit de vive voix, au moins les 32 premiers caractères (8 groupes). Jamais par courriel.",
+                     $"Certification code of {person}, as you saw it on their PC (end of setup or \"My fingerprint…\") or as they read it to you aloud, at least the first 32 characters (8 groups). Never by email."),
         });
         layout.Controls.Add(_code);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };

@@ -199,9 +199,9 @@ internal sealed class FleetForm : SectionForm
         {
             var record = _store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."));
             if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
-            if (!FolderAccess.FingerprintMatches(record.PublicKey, code))
-                throw new UnauthorizedAccessException(T("Le code ne correspond pas à la clé de cette personne (16 caractères au moins) : ne la certifiez pas et vérifiez avec elle.",
-                    "The code does not match this person's key (16 characters at least): do not certify them; check with them."));
+            if (!FolderAccess.FingerprintMatches(record.PublicKey, code, FolderAccess.MinTrustedLength))
+                throw new UnauthorizedAccessException(T("Le code ne correspond pas à la clé de cette personne (32 caractères au moins) : ne la certifiez pas et vérifiez avec elle.",
+                    "The code does not match this person's key (32 characters at least): do not certify them; check with them."));
             var (installerKey, mySid) = _openKey(_fleet.Current);
             using var key = installerKey;
             if (!Trust.CanCertify(mySid, key.PublicKey, sid))

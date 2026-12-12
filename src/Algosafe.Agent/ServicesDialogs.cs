@@ -173,11 +173,11 @@ internal sealed class ServiceManagerDialog : SimpleDialog
         AddFull(new Label
         {
             AutoSize = true, MaximumSize = new Size(560, 0),
-            Text = T("1. La personne lit son empreinte (« Mon empreinte » dans son agent) de vive voix ou en face à face : saisissez au moins 16 caractères (4 groupes).\n" +
+            Text = T("1. La personne lit son empreinte (« Mon empreinte » dans son agent) de vive voix ou en face à face : saisissez au moins 32 caractères (8 groupes).\n" +
                      "2. Sur son poste, elle crée sa clé de récupération (« Services et responsables… » > « Créer ma clé de récupération… »), recopie le code papier et vous donne le fichier .pub.json (clé USB, partage). " +
                      "Le fichier .prive.json et le code restent chez elle.\n" +
                      "3. Si c'est vous (votre propre service), cliquez sur « Créer ma clé… » : utilisez une clé distincte de celle du responsable des services.",
-                     "1. The person reads their fingerprint (\"My fingerprint\" in their agent) aloud or face to face: enter at least 16 characters (4 groups).\n" +
+                     "1. The person reads their fingerprint (\"My fingerprint\" in their agent) aloud or face to face: enter at least 32 characters (8 groups).\n" +
                      "2. On their PC, they create their recovery key (\"Departments and managers…\" > \"Create my recovery key…\"), write down the paper code and give you the .pub.json file (USB drive, share). " +
                      "The .prive.json file and the code stay with them.\n" +
                      "3. If it is you (your own department), click \"Create my key…\": use a key separate from the departments manager's."),

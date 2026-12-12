@@ -43,13 +43,19 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
     public const int MinSpokenLength = 16;
 
     /// <summary>
+    /// Caractères à lire au moins pour une ancre de confiance (revue du 12/12, F3) : 32, soit 128 bits, pour certifier une
+    /// personne, ajouter un installateur ou désigner un responsable. Leur clé engage tout le parc et pour longtemps.
+    /// </summary>
+    public const int MinTrustedLength = 32;
+
+    /// <summary>
     /// L'empreinte lue à voix haute par la personne (<see cref="MinSpokenLength"/> caractères au moins) correspond-elle à la clé trouvée dans l'annuaire ?
     /// Sans cette vérification, quelqu'un qui peut écrire dans l'annuaire pourrait y substituer sa propre clé.
     /// </summary>
-    public static bool FingerprintMatches(byte[] publicKey, string spoken)
+    public static bool FingerprintMatches(byte[] publicKey, string spoken, int minLength = MinSpokenLength)
     {
         var given = new string(spoken.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
-        return given.Length >= MinSpokenLength && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
+        return given.Length >= minLength && Convert.ToHexString(SigningPublicKey.FingerprintOf(publicKey)).StartsWith(given, StringComparison.Ordinal);
     }
 
     /// <summary>

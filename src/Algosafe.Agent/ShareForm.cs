@@ -474,10 +474,10 @@ internal sealed class CertifyDialog : Form
         {
             AutoSize = true, MaximumSize = new Size(520, 0),
             Text = T("Une seule fois par personne : demandez-lui d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
-                     "ou en face à face, au moins les 16 premiers caractères. Ensuite, les membres du parc lui partagent des dossiers sans lui redemander. " +
+                     "ou en face à face, au moins les 32 premiers caractères (8 groupes). Ensuite, les membres du parc lui partagent des dossiers sans lui redemander. " +
                      "Si sa clé change (nouveau poste sans domaine, fiche recréée), il faudra la certifier de nouveau.",
                      "Once per person: ask them to open the Algosafe icon menu > \"My fingerprint\" and to read you, aloud or face to face, " +
-                     "at least the first 16 characters. Fleet members can then share folders with them without asking again. " +
+                     "at least the first 32 characters (8 groups). Fleet members can then share folders with them without asking again. " +
                      "If their key changes (new PC without a domain, record recreated), it must be certified again."),
         };
         layout.Controls.Add(help, 0, 0);
@@ -519,7 +519,7 @@ internal sealed class CertifyDialog : Form
         if (Sid is null) { _status.Text = T("Choisissez une personne dans la liste.", "Choose a person from the list."); return; }
         if (PublicKeyOf(Sid) is not { } key) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."); return; }
         if (!_canCertify(Sid)) { _status.Text = T("Vous n'êtes ni installateur du parc ni responsable de cette personne : vous ne pouvez pas la certifier.", "You are neither a fleet installer nor one of this person's managers: you cannot certify them."); return; }
-        if (!FolderAccess.FingerprintMatches(key, _fingerprint.Text)) { _status.Text = T("L'empreinte ne correspond pas (16 caractères au moins). Ne certifiez pas cette personne et vérifiez avec elle.", "The fingerprint does not match (16 characters at least). Do not certify this person; check with them."); return; }
+        if (!FolderAccess.FingerprintMatches(key, _fingerprint.Text, FolderAccess.MinTrustedLength)) { _status.Text = T("L'empreinte ne correspond pas (32 caractères au moins, soit 8 groupes). Ne certifiez pas cette personne et vérifiez avec elle.", "The fingerprint does not match (32 characters at least, i.e. 8 groups). Do not certify this person; check with them."); return; }
         DialogResult = DialogResult.OK;
     }
 }
