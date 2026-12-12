@@ -72,6 +72,8 @@ public sealed class AgentConfig
     public string? LastDirectory { get; set; }
     /// <summary>Derniers réglages du parc suivis par ce poste (0.20.0) : retrouvés même sans dossier relié.</summary>
     public string? LastFleet { get; set; }
+    /// <summary>Empreinte dont le code de certification a déjà été montré à l'ouverture (0.44.0) : une fois par clé.</summary>
+    public string? CertificationCodeShown { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }

@@ -506,6 +506,7 @@ internal sealed partial class TrayApp : IDisposable
         Refresh();
         PublishSoon();
         CheckRoaming(dialog: config.Folders.Count == 0);
+        _ui.Post(_ => OfferCertificationCode(), null);
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
             MessageBox.Show(T("Ces dossiers n'ont pas pu être ouverts :\n\n", "These folders could not be opened:\n\n") + string.Join("\n", failed) + T("\n\nDétail dans le journal (menu de l'icône).", "\n\nDetails in the log (icon menu)."),
@@ -1736,7 +1737,10 @@ internal sealed partial class TrayApp : IDisposable
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config) ?? throw new InvalidOperationException(T("Réglages du parc introuvables.", "Fleet settings not found."));
-            using var form = new FleetForm(fleet, identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config, OpenInstallerKey);
+            List<FolderAgent> agents;
+            lock (_agents) agents = _agents.ToList();
+            using var form = new FleetForm(fleet, identities, Algosafe.Agent.FleetService.Survey(_config, fleet), _config, OpenInstallerKey,
+                agents.Select(a => a.ServicesRecord).FirstOrDefault(r => r is not null));
             form.ShowDialog();
             ApplyFleet();
         }
@@ -1851,10 +1855,59 @@ internal sealed partial class TrayApp : IDisposable
         }, _ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon));
     }
 
+    /// <summary>
+    /// Poste d'un parc, à la première ouverture après l'installation (puis à chaque nouvelle clé) : la clé de signature est
+    /// créée dans l'annuaire du parc et son code de certification affiché, pour que l'installateur, présent, le note et
+    /// certifie ensuite cette identité depuis « Gérer le parc… » (0.44.0). Rien n'est montré si elle est déjà certifiée.
+    /// </summary>
+    private void OfferCertificationCode()
+    {
+        try
+        {
+            var fleet = Algosafe.Agent.FleetService.Load(_config);
+            var store = Algosafe.Agent.FleetService.Identities(_config);
+            if (fleet is null || store is null) return;
+            if (!PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined()) return; // identité sans domaine pas encore créée : sa propre fenêtre s'en charge
+            var protector = PcIdentity.For(store);
+            var record = store.Find(protector.CurrentUserSid);
+            if (record is null)
+            {
+                if (OffDomainIdentity.IsKeyId(protector.CurrentUserSid)) return;
+                bool restored;
+                (record, restored) = store.CreateOrRestore(protector);
+                _log((restored ? "Clé de signature de ce compte remise (copie du poste) dans " : "Clé de signature créée dans ") + store.Directory);
+            }
+            // Comme « Mon empreinte » : la clé montrée est celle que ce poste sait ouvrir, pas seulement celle de l'annuaire.
+            if (!OffDomainIdentity.IsKeyId(record.Sid)) { using var mine = store.OpenOwn(protector); }
+            var fingerprint = FolderAccess.Fingerprint(record.PublicKey);
+            if (_config.CertificationCodeShown == fingerprint) return;
+            List<FolderAgent> agents;
+            lock (_agents) agents = _agents.ToList();
+            var trust = new CertificationTrust(fleet.Current, agents.Select(a => a.ServicesRecord).FirstOrDefault(r => r is not null));
+            _config.CertificationCodeShown = fingerprint;
+            SaveConfig();
+            if (CertificateStore.For(store).Valid(record.Sid, record.PublicKey, trust) is not null) return;
+            var who = People.Name(record.Sid);
+            MessageBox.Show(T($"Code de certification de {who} :\n\n{fingerprint}\n\nMontrez-le à l'installateur s'il est là (il peut le noter ou le photographier), " +
+                              "ou lisez-le de vive voix à votre responsable. Une fois votre identité certifiée, vos collègues du parc vous partageront des dossiers " +
+                              "sans vous demander ce code. Il reste dans le menu de l'icône > « Mon empreinte… ». Ne l'envoyez pas par courriel.",
+                              $"Certification code of {who}:\n\n{fingerprint}\n\nShow it to the installer if they are here (they can note it or take a photo), " +
+                              "or read it aloud to your manager. Once your identity is certified, your colleagues in the fleet will share folders with you " +
+                              "without asking for this code. It stays in the icon menu > \"My fingerprint…\". Do not send it by email."),
+                T("Algosafe — code de certification", "Algosafe — certification code"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                       or ArgumentException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            _log("[Certification] Code non affiché : " + ex.Message);
+        }
+    }
+
     private void ShowMyFingerprint()
     {
         var store = _agents.Select(a => a.Identities).FirstOrDefault()
-            ?? (_config.Directory is { } d ? new IdentityStore(d) : null);
+            ?? (_config.Directory is { } d ? new IdentityStore(d) : null)
+            ?? Algosafe.Agent.FleetService.Identities(_config);
         if (store is null)
         {
             MessageBox.Show(T("Aucun dossier relié : votre clé sera créée lors de l'ajout de votre premier dossier, ou avec « algosafe identite creer --annuaire <annuaire du partage> ».", "No linked folder: your key will be created when you add your first folder, or with \"algosafe identite creer --annuaire <share directory>\"."),
@@ -1880,9 +1933,9 @@ internal sealed partial class TrayApp : IDisposable
             if (!OffDomainIdentity.IsKeyId(record.Sid)) { using var mine = store.OpenOwn(protector); }
             var who = record.Name is { } n ? $"{n} ({record.Sid})\n\n" : "";
             MessageBox.Show(T($"{who}Votre empreinte :\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nLisez-la de vive voix (ou en face à face) à l'administrateur " +
-                            "du dossier qui vous ajoute. Ne l'envoyez pas par courriel.",
+                            "du dossier qui vous ajoute, ou à l'installateur du parc pour qu'il certifie votre identité une fois pour toutes. Ne l'envoyez pas par courriel.",
                             $"{who}Your fingerprint:\n\n{FolderAccess.Fingerprint(record.PublicKey)}\n\nRead it aloud (or face to face) to the administrator " +
-                            "of the folder who adds you. Do not send it by email."), T("Algosafe — mon empreinte", "Algosafe — my fingerprint"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            "of the folder who adds you, or to the fleet installer so they certify your identity once and for all. Do not send it by email."), T("Algosafe — mon empreinte", "Algosafe — my fingerprint"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
