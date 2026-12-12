@@ -34,7 +34,7 @@ public class WindowTests
             Application.DoEvents();
             var area = Screen.FromControl(form).WorkingArea;
             Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
-            Assert.Equal(6, form.SectionCount); // Général, Réglages, Membres (0.17.0), Groupes, Installateurs, Postes et parcs
+            Assert.Equal(7, form.SectionCount); // Général, Réglages, Membres (0.17.0), Groupes, Installateurs, Identités (0.44.0), Postes et parcs
             for (int i = 0; i < form.SectionCount; i++)
             {
                 form.ShowSectionAt(i);
