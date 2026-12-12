@@ -330,7 +330,7 @@ sans sauvegarde.
 - **Stockage en ligne** (0.26) : un dossier Algosafe peut se trouver dans le dossier synchronisé par kDrive, Google
   Drive, OneDrive, iCloud Drive, Proton Drive, Nextcloud ou Dropbox (bouton « Stockage en ligne… »). Le fournisseur ne
   voit que des fichiers chiffrés. Ses copies en conflit deviennent des versions précédentes, et deux modifications
-  simultanées de la liste d'accès sont réunies automatiquement (un retrait est toujours refait).
+  simultanées de la liste d'accès sont réunies automatiquement (un retrait est toujours refait ; un ajout ou une promotion est seulement signalé, à refaire avec « Partager »).
 - **WebDAV sans application** (0.27) : kDrive, Nextcloud, ownCloud, pCloud, NAS… avec un mot de passe d'application,
   protégé par le compte Windows. Algosafe garde une copie chiffrée sur le poste et la synchronise.
 - **Application Android** (en essai, dépôt séparé) : identité sans domaine propre au téléphone (clé protégée par le

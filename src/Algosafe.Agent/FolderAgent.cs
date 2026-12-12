@@ -1799,6 +1799,13 @@ internal sealed class FolderAgent : IDisposable
             var first = long.Parse(Path.GetFileNameWithoutExtension(divergent[0]), System.Globalization.CultureInfo.InvariantCulture);
             var mine = new List<byte[]>();
             for (long i = first; i <= seen; i++) if (ChainCopies.Copy(pins, name, i) is { } bytes) mine.Add(bytes);
+            var theirs = divergent.Select(f => Algosafe.Core.Files.ShareLimits.ReadAllBytes(f, Algosafe.Core.Files.ShareLimits.ChainEntry)).ToList();
+            if (!JournalMerge.ReplacementAcceptable(theirs, mine, DateTimeOffset.UtcNow))
+            {
+                // Pas une modification simultanée : la marque de dernière entrée reste, le journal du partage est refusé.
+                _log("Journal du partage remplacé par des entrées d'une personne qui n'est plus administratrice, ou trop anciennes : refusé.");
+                return false;
+            }
             JournalMerge.KeepReplaced(_link.SharePath, mine);
             pins.ForgetLatest(name);
             Notify?.Invoke(T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
@@ -1826,6 +1833,9 @@ internal sealed class FolderAgent : IDisposable
     private void MergeLostBranches()
     {
         if (_folder is null || !IsAdmin || !_folder.CanWrite) return;
+        // Les modifications simultanées n'arrivent que sur un stockage en ligne ou WebDAV : sur un partage réseau, CreateNew
+        // fait échouer le second administrateur, et une « branche perdue » ne peut être qu'une fabrication (revue du 12/12, C1).
+        if (CloudProvider is null) { MergePending = 0; return; }
         if (!Directory.Exists(JournalMerge.AsideRoot(_link.SharePath))) { MergePending = 0; return; }
         int count = _folder.Journal.Entries.Count;
         if (count != _mergeSkippedFor) { _mergeSkipped.Clear(); _mergeSkippedFor = count; }
@@ -1886,6 +1896,9 @@ internal sealed class FolderAgent : IDisposable
                 }
                 finally { foreach (var k in lost.Values) System.Security.Cryptography.CryptographicOperations.ZeroMemory(k); }
             }
+            if (plan.Empty && plan.NotReplayed.Count > 0)
+                Notify?.Invoke(T("Modifications simultanées : à refaire", "Simultaneous changes: to redo"),
+                    T($"{Name} : à refaire à la main si c'était voulu : ", $"{Name}: to redo by hand if it was intended: ") + string.Join(" ; ", plan.NotReplayed));
             try
             {
                 JournalMerge.MarkMerged(b, _link.SharePath);

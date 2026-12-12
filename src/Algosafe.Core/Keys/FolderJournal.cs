@@ -197,12 +197,12 @@ public sealed class FolderJournal
     }
 
     /// <summary>
-    /// Clé publique de l'auteur d'un fichier chiffré avec la version de clé <paramref name="keyVersion"/>,
-    /// s'il avait le droit d'écrire pendant que cette version était en vigueur.
+    /// Clé publique de l'auteur d'un fichier chiffré avec la version de clé <paramref name="keyVersion"/>, s'il avait encore
+    /// le droit d'écrire dans la dernière entrée de cette version. Un rédacteur passé lecteur sans nouvelle version de clé
+    /// (ancien outil en ligne de commande, ou entrée écrite à la main) ne fait donc plus accepter ses fichiers (revue du 12/12, E1).
     /// </summary>
     public byte[]? WriterKey(byte[] fingerprint, uint keyVersion) =>
-        _entries.Where(e => e.KeyVersion == keyVersion)
-            .SelectMany(e => e.Members)
+        _entries.LastOrDefault(e => e.KeyVersion == keyVersion)?.Members
             .FirstOrDefault(m => m.Role.CanWrite() && m.Fingerprint.AsSpan().SequenceEqual(fingerprint))
             ?.SigningPublicKey;
 

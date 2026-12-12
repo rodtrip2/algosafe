@@ -315,7 +315,14 @@ public static class FolderKeys
     {
         if (role == Role.Owner) throw new ArgumentException(T("Utilisez TransferOwnership pour changer de propriétaire.", "Use TransferOwnership to change the owner."));
         if (expires is not null && role.IsAdmin()) throw new ArgumentException(T("Un administrateur ne peut pas avoir d'accès temporaire.", "An administrator cannot have temporary access."));
-        if (current.Member(sid) is not null) return SetRole(current, sid, role, protector, author);
+        if (current.Member(sid) is { } existing)
+        {
+            // Un rédacteur qui perd le droit d'écrire doit recevoir une nouvelle version de clé (revue du 12/12, E1).
+            if (existing.Role.CanWrite() && !role.CanWrite())
+                throw new InvalidOperationException(T("Cette personne perd le droit d'écrire : utilisez ChangeRole, qui crée une nouvelle version de clé.",
+                    "This person loses write access: use ChangeRole, which creates a new key version."));
+            return SetRole(current, sid, role, protector, author);
+        }
         var entry = new MemberEntry(sid, role, memberSigningPublicKey, protector.Protect(sid, ring.Current, memberSigningPublicKey)) { Expires = expires };
         return Next(current, author, protector, current.Members.Append(entry).ToList(), current.Recovery, current.History, current.KeyVersion);
     }
