@@ -304,6 +304,20 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
     private static string PinName(string sid, string path) => "identite-" + sid + "-" + Convert.ToHexString(Crypto.Primitives.Sha256(
         System.Text.Encoding.UTF8.GetBytes((System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? "").TrimEnd('\\', '/').ToUpperInvariant())))[..16];
 
+    /// <summary>Groupe local « Administrateurs ».</summary>
+    public const string AdministratorsSid = "S-1-5-32-544";
+
+    private readonly List<string> _administratorsOwned = [];
+
+    /// <summary>
+    /// Fiches de ce compte adoptées à la première ouverture alors que leur propriétaire est le groupe des administrateurs
+    /// (revue du 12/12, F2) : l'utilisateur doit vérifier son empreinte avec une personne qui l'a ajouté.
+    /// </summary>
+    public IReadOnlyList<string> AdministratorsOwnedRecords { get { lock (_administratorsOwned) return [.. _administratorsOwned]; } }
+
+    /// <summary>Levé à chaque fiche adoptée dont le propriétaire est le groupe des administrateurs (chemin de la fiche).</summary>
+    public event Action<string>? AdministratorsOwned;
+
     /// <summary>Fiche créée par ce poste : sa clé est mémorisée, et la fiche protégée sur le partage.</summary>
     public void Created(string sid, string path, IdentityRecord record, string json)
     {
@@ -361,8 +375,14 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
         string? owner = null;
         try { owner = ownerOf?.Invoke(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
-        // Propriétaire inconnu, ou groupe des administrateurs (fichiers copiés par le service informatique) : pas de contrôle.
-        if (owner is not null && owner != sid && owner != "S-1-5-32-544")
+        // Propriétaire inconnu : pas de contrôle. Groupe des administrateurs (fichiers copiés par le service informatique) :
+        // adoptée, mais un administrateur du poste ou du serveur a pu la fabriquer : l'agent demande de vérifier l'empreinte.
+        if (owner == AdministratorsSid)
+        {
+            lock (_administratorsOwned) _administratorsOwned.Add(path);
+            AdministratorsOwned?.Invoke(path);
+        }
+        else if (owner is not null && owner != sid)
             throw new IdentityTamperedException(T(
                 $"Une fiche d'identité à votre nom existe dans l'annuaire ({path}), mais elle a été déposée par un autre compte ({owner}). " +
                 "Algosafe ne l'utilise pas : elle a pu être fabriquée pour signer à votre place. Prévenez le responsable de service, qui la supprimera ; votre clé sera alors créée.",

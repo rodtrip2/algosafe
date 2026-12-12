@@ -7,5 +7,7 @@
     <PackageLicenseExpression>EUPL-1.2</PackageLicenseExpression>
     <!-- Paquets NuGet verrouillés par leur empreinte (packages.lock.json) ; la CI restaure en mode verrouillé (revue du 12/12, F4). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Aucun avertissement du compilateur ni des analyseurs toléré (revue du 12/12). -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>

@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+      # Hygiène des fichiers (fins de ligne, espaces en fin de ligne, saut de ligne final) : voir .editorconfig.
+      - name: Contrôle du style
+        shell: bash
+        run: bash .github/scripts/verifier-style.sh
+      # Temporaire : relève l'empreinte de l'action d'attestation dans le journal (« Download action repository »).
+      - uses: actions/attest-build-provenance@v3
+        if: false
       # Paquets NuGet conformes aux packages.lock.json (empreintes) : un paquet modifié fait échouer la CI.
       - name: Restauration verrouillée
         run: dotnet restore --locked-mode

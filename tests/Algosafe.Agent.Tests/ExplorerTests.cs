@@ -140,7 +140,7 @@ public class ExplorerTests
     }
 
     [Fact]
-    public void RightClickChannelCanBeStoppedTwice()
+    public async Task RightClickChannelCanBeStoppedTwice()
     {
         // « Quitter » arrête l'agent, puis la sortie de RunTray l'arrête encore : le second arrêt ne doit rien lever
         // (« The CancellationTokenSource has been disposed » à la fermeture).
@@ -148,8 +148,7 @@ public class ExplorerTests
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var listener = ExplorerMenu.Listen(p => received.TrySetResult(p), _ => { });
         Assert.True(ExplorerMenu.SendToRunningAgent(@"C:\essai\dossier", TimeSpan.FromSeconds(10)));
-        Assert.True(received.Task.Wait(TimeSpan.FromSeconds(10)));
-        Assert.Equal(@"C:\essai\dossier", received.Task.Result);
+        Assert.Equal(@"C:\essai\dossier", await received.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         listener.Dispose();
         listener.Dispose();
         Thread.Sleep(200);
