@@ -934,6 +934,28 @@ internal sealed class FolderAgent : IDisposable
         }
     }
 
+    private DateTimeOffset _lastOwnKeyCheck = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Garde-fou des identités certifiées (0.43.0), une fois par jour : la clé notée pour ce compte dans la liste d'accès
+    /// doit être la sienne. Sinon un administrateur, ou un certificat, a fait entrer une autre clé à son nom : prévenir.
+    /// </summary>
+    private void CheckOwnKey()
+    {
+        if (_folder is null || DateTimeOffset.UtcNow - _lastOwnKeyCheck < TimeSpan.FromDays(1)) return;
+        _lastOwnKeyCheck = DateTimeOffset.UtcNow;
+        try
+        {
+            using var key = _identities.OpenOwn(_protector);
+            if (!Access().OwnKeyMismatch(key.PublicKey)) return;
+            _log("[Garde-fou] La clé de signature notée pour ce compte dans la liste d'accès n'est pas la sienne.");
+            Notify?.Invoke(T("Clé inattendue à votre nom", "Unexpected key in your name"),
+                T($"Dans « {Name} », la clé notée pour vous n'est pas la vôtre. Prévenez l'administrateur du dossier : quelqu'un a peut-être ajouté une fausse clé à votre nom.",
+                  $"In \"{Name}\", the key recorded for you is not yours. Tell the folder's administrator: someone may have added a fake key in your name."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.Cryptography.CryptographicException) { }
+    }
+
     /// <summary>Administrateurs : prévenir une fois par jour si personne n'a sauvegardé le dossier depuis 7 jours.</summary>
     private void CheckBackupAge()
     {
@@ -946,6 +968,16 @@ internal sealed class FolderAgent : IDisposable
         Notify?.Invoke(T("Dossier non sauvegardé", "Folder not backed up"), T($"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.", $"\"{Name}\" has not been backed up by anyone for {days} days. Plug in your backup disk or ask a member."));
     }
     public IdentityStore Identities => _identities;
+
+    /// <summary>Liste des services épinglée de ce dossier (null : aucune), lue au besoin.</summary>
+    public ServiceListRecord? ServicesRecord
+    {
+        get
+        {
+            if (_services is null) { try { LoadServices(); } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { } }
+            return _services?.Current;
+        }
+    }
     /// <summary>Emplacement de la liste des services de ce dossier (elle peut ne pas exister).</summary>
     public string ServicesPath => _servicesPath;
     public event Action<string, string>? Notify;
@@ -1492,6 +1524,7 @@ internal sealed class FolderAgent : IDisposable
             Conflicts = Algosafe.Core.Sync.Conflicts.Find(_folder!.List());
             CheckPlainFiles();
             CheckBackupAge();
+            CheckOwnKey();
             PurgeTrash();
             ScheduleIndexing();
             foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))

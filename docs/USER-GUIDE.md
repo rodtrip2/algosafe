@@ -268,6 +268,14 @@ The person who creates a folder is its owner. They can designate co-administrato
   login) to filter. The "Browse the directory…" button also opens the usual Windows picker ("Select Users"). You then need their
   **fingerprint**: the person shows it with "My fingerprint…" and reads it to you out loud or on the phone.
   Never accept it by email or chat: this check is what stops another key being slipped in in its place.
+  The code is asked **once**: your PC remembers the checked fingerprint (0.42.0) and does not ask again as long as
+  the person's key does not change.
+- **Certified identities in the fleet** (0.43.0): a fleet installer, the departments manager, a division or department
+  manager (for their members) checks a person's fingerprint once, with "Share…" > "Certify an identity…" or the
+  "Also certify their identity for the whole fleet" box when adding them. Every fleet member then adds them without
+  a code ("Identity certified by …"). A certificate only covers the person's current key, and only while its author
+  keeps their role in the pinned fleet settings or department list. Safeguard: each agent warns its user if the key
+  recorded for them in a folder is not theirs.
 - **Inviting from afar** (0.25.0, person without a domain): "Share…" > "Invite by message…". Enter their name (for
   you), their role and where to find the storage, then "Create the invitation". Send the **invitation file** by email
   (or drop it in a shared folder) and give the **code** (5 groups of 5 characters) through **another channel**: text

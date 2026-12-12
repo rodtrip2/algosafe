@@ -41,6 +41,26 @@ public class FolderAccessTests
     }
 
     [Fact]
+    public void AFingerprintAlreadyCheckedIsNotAskedAgainUnlessTheKeyChanged()
+    {
+        using var e = new Env();
+        var owner = e.As(e.Owner);
+        var verified = new VerifiedPeople(new PinStore(TestData.TempDir()));
+        // Jamais vérifiée : le code reste exigé.
+        Assert.False(verified.IsVerified(e.Colleague.Sid, owner.PublicKeyOf(e.Colleague.Sid)));
+        Assert.Throws<UnauthorizedAccessException>(() => owner.AddKnown(e.Colleague.Sid, Role.Reader, verified));
+        // Une autre clé que celle de l'annuaire a été vérifiée (fiche remplacée depuis) : refusé.
+        verified.Remember(e.Colleague.Sid, e.Store.Find(e.Owner.Sid)!.PublicKey);
+        Assert.Throws<UnauthorizedAccessException>(() => owner.AddKnown(e.Colleague.Sid, Role.Reader, verified));
+        // La clé vérifiée est celle de l'annuaire : ajout sans code.
+        verified.Remember(e.Colleague.Sid, e.Store.Find(e.Colleague.Sid)!.PublicKey);
+        Assert.True(verified.IsVerified(e.Colleague.Sid, owner.PublicKeyOf(e.Colleague.Sid)));
+        owner.AddKnown(e.Colleague.Sid, Role.Reader, verified);
+        Assert.Equal(Role.Reader, owner.Current.Member(e.Colleague.Sid)!.Role);
+        Assert.Throws<ArgumentException>(() => verified.Remember("..\\x", e.Store.Find(e.Colleague.Sid)!.PublicKey));
+    }
+
+    [Fact]
     public void RolesRemovalAndTransferFollowTheRules()
     {
         using var e = new Env();

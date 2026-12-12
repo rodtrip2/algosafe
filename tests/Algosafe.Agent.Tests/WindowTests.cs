@@ -90,7 +90,7 @@ public class WindowTests
             HeaderFits();
             Capture(form, "partager-petit-ecran");
 
-            using var add = new AddMemberDialog(access) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            using var add = new AddMemberDialog(access, new VerifiedPeople(new PinStore(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))))) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
             add.Show();
             for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); } // annuaire lu en arrière-plan
             Capture(add, "ajouter-personne");
