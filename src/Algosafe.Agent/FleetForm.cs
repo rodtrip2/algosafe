@@ -362,10 +362,10 @@ internal sealed class FleetForm : SectionForm
         if (next.PersonalFolders is not null && before?.PersonalFolders is null) needed.Add((new Version(0, 5), T("Dossier personnel", "Personal folder")));
         if (next.SharedAccount is not null && before?.SharedAccount is null) needed.Add((new Version(0, 5), T("Compte partagé", "Shared account")));
         if (next.FolderIcon is not null && before?.FolderIcon is null) needed.Add((new Version(0, 6), T("Icône des dossiers", "Folder icon")));
+        if (next.PostQuantum is not null && before?.PostQuantum is null) needed.Add((new Version(0, 31), T("Protection post-quantique", "Post-quantum protection")));
         if (needed.Count == 0) return true;
         var min = needed.Max(n => n.Min)!; // liste non vide
-        int old = _survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min)
-            .Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
+        int old = FleetService.OlderThan(_survey, min);
         if (old == 0) return true;
         var names = string.Join(", ", needed.Select(n => $"« {n.Name} »"));
         var minText = $"{min.Major}.{min.Minor}.0";

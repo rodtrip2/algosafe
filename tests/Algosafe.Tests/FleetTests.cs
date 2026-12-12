@@ -267,4 +267,44 @@ public class FleetTests
         Assert.True(fleet.Current.Settings.AutoUpdate);
         Assert.True(fleet.Current.Settings.PersonalFolderAllowed);
     }
+
+    /// <summary>Parc neuf (0.46.0) : protection post-quantique activée d'emblée, et l'installateur peut toujours la couper.</summary>
+    [Fact]
+    public void NewFleetTurnsPostQuantumOnAndInstallerCanTurnItOff()
+    {
+        using var inst = new User("S-1-5-21-7-7-7-710");
+        var (fleet, pins) = NewFleet(inst);
+        Assert.True(fleet.Current.Settings.PostQuantum);
+        Assert.True(fleet.Current.For("S-1-5-21-7-7-7-999").PostQuantum);
+        Assert.False(FleetRules.PostQuantumUndecided(fleet.Current));
+        Assert.Contains("protection post-quantique oui", fleet.Current.Change);
+
+        fleet.Append(FleetRules.SetSettings(fleet.Current, fleet.Current.Settings with { PostQuantum = false }, inst.Key, inst.Sid));
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.False(reloaded.Current.Settings.PostQuantum);
+        Assert.False(FleetRules.PostQuantumUndecided(reloaded.Current)); // « Non » choisi : plus d'invitation
+    }
+
+    /// <summary>
+    /// Parc d'avant 0.46.0 (réglages figés d'un agent 0.4.1) : rien décidé pour le post-quantique, donc invitation ; l'activation
+    /// rapide garde les autres réglages et la chaîne reste vérifiable.
+    /// </summary>
+    [Fact]
+    public void OlderFleetIsInvitedAndQuickActivationKeepsOtherSettings()
+    {
+        var old = FleetDirectory.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "parc-0.4.1"));
+        Assert.True(FleetRules.PostQuantumUndecided(old.Current));
+
+        using var inst = new User("S-1-5-21-7-7-7-711");
+        var (fleet, pins) = NewFleet(inst);
+        fleet.Append(FleetRules.SetSettings(fleet.Current, new FleetSettings(AutoUpdate: true) { AutoStart = false }, inst.Key, inst.Sid));
+        Assert.True(FleetRules.PostQuantumUndecided(fleet.Current));
+        fleet.Append(FleetRules.EnablePostQuantum(fleet.Current, inst.Key, inst.Sid));
+        var reloaded = FleetDirectory.LoadPinned(fleet.Path, pins)!;
+        Assert.Equal(new FleetSettings(AutoUpdate: true) { AutoStart = false, PostQuantum = true }, reloaded.Current.Settings);
+        Assert.False(FleetRules.PostQuantumUndecided(reloaded.Current));
+
+        using var other = new User("S-1-5-21-7-7-7-712");
+        Assert.Throws<UnauthorizedAccessException>(() => FleetRules.EnablePostQuantum(reloaded.Current, other.Key, other.Sid));
+    }
 }

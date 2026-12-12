@@ -45,7 +45,7 @@
         48-digit paper code (Argon2id), kept on paper or on a USB stick, and optionally by a YubiKey (FIDO2 hmac-secret,
         PIN and touch; the paper code stays the fallback). Every use is reported to the folder's
         administrators.</td></tr>
-      <tr><th>Post-quantum</th><td>Optional, off by default (fleet settings), following the ANSSI guide (March 2026): folder
+      <tr><th>Post-quantum</th><td>On from the start in fleets created since 0.46.0, can be turned off (fleet settings), following the ANSSI guide (March 2026): folder
         keys wrapped with ECDH P-384 + ML-KEM-1024, ECDSA P-384 + ML-DSA-87 signatures, SHA-384 fingerprints. For a domain
         account, the hybrid envelope wraps the DPAPI-NG envelope: it takes the account and its post-quantum key. Folders
         migrate on their own (new key, then re-encryption); old files stay readable. The AES-256 content does not need

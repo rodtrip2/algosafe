@@ -312,12 +312,17 @@ app (and copies it to the clipboard): Algosafe itself sends nothing. The email h
 block that the publisher pastes into the "Requests" section of the signing page; "Accept" prefills the licence to sign,
 which is sent back by email.
 
-### Post-quantum protection (optional, 0.31.0)
+### Post-quantum protection (0.31.0, on from the start since 0.46.0)
 
 For files that must stay confidential after 2030, ANSSI recommends adding a post-quantum algorithm to the current ones
 (hybrid approach). Algosafe does so when the installer ticks **Post-quantum protection** in the fleet settings
 (`algosafe parc regler --post-quantique oui`). First check in the fleet window that every PC runs agent 0.31.0 or
 later: an older agent refuses these settings.
+
+Since 0.46.0, a **new fleet** is created with post-quantum protection already on. For a **fleet created earlier**, the
+installer's agent shows an invitation with a **Turn it on now** button (which signs the settings right away), **Later**
+(asked again in 7 days) or **Don't ask again**. In every case, "Manage the fleet…" lets you turn it off ("No") or leave it
+free. Without a fleet, nothing changes: domain account keys stay classical.
 
 Once the box is ticked:
 

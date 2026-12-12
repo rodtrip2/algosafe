@@ -33,6 +33,13 @@ public sealed class AgentConfig
     public string? CertificationCodeShown { get; set; }
     /// <summary>Ancienne protection de clé de sécurité déjà signalée (0.45.0, revue du 12/12 F1) : une fois par protection.</summary>
     public string? LegacyProtectionNoticeShown { get; set; }
+    /// <summary>
+    /// Invitation de l'installateur à activer la protection post-quantique d'un parc d'avant 0.46.0 : empreinte du parc pour
+    /// lequel il a choisi « Ne plus demander » (null : on peut demander).
+    /// </summary>
+    public string? PostQuantumInviteDeclined { get; set; }
+    /// <summary>« Plus tard » : pas de nouvelle invitation avant cette date.</summary>
+    public DateTimeOffset? PostQuantumInviteAfter { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }

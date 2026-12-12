@@ -54,7 +54,7 @@
         ouvertes par un code papier de 48 chiffres (Argon2id), à garder sur papier ou sur une clé USB, et en option par
         une YubiKey (FIDO2 hmac-secret, code PIN et toucher ; le code papier reste le secours). Chaque usage est
         signalé aux administrateurs du dossier.</td></tr>
-      <tr><th>Post-quantique</th><td>En option, coupée par défaut (réglages du parc), selon le guide de l'ANSSI (mars 2026) :
+      <tr><th>Post-quantique</th><td>Activée d'emblée dans les parcs créés depuis 0.46.0, désactivable (réglages du parc), selon le guide de l'ANSSI (mars 2026) :
         clés de dossier emballées en ECDH P-384 + ML-KEM-1024, signatures ECDSA P-384 + ML-DSA-87, empreintes SHA-384.
         Pour un compte du domaine, l'enveloppe hybride entoure l'enveloppe DPAPI-NG : il faut le compte et sa clé
         post-quantique. Les dossiers migrent d'eux-mêmes (nouvelle clé puis rechiffrement) ; les anciens fichiers restent

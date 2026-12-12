@@ -40,6 +40,7 @@ internal sealed partial class TrayApp
             _fleet = s;
             _fleetRole = ComputeFleetRole();
             if (s.PostQuantum == true) _ui.Post(_ => PostQuantumService.Ensure(_config, _log), null);
+            if (_fleetRole == FleetRole.Installer) _ui.Post(_ => OfferPostQuantum(), null);
             RefreshFolderIcons();
             RefreshShareRedirect();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
@@ -85,6 +86,83 @@ internal sealed partial class TrayApp
         var fleet = Algosafe.Agent.FleetService.Load(_config);
         if (fleet is not null) return fleet.Current.Installer(Algosafe.Agent.FleetService.CurrentSid(_config)) is not null ? FleetRole.Installer : FleetRole.None;
         return path is not null && !Algosafe.Core.Fleet.FleetDirectory.Exists(path) ? FleetRole.CanCreate : FleetRole.None;
+    }
+
+    private bool _postQuantumOffered; // invitation montrée une fois par lancement de l'agent au plus
+
+    /// <summary>
+    /// Parc créé avant 0.46.0, où rien n'est décidé pour la protection post-quantique (les parcs neufs l'ont d'emblée) :
+    /// l'agent de l'installateur l'invite à l'activer, avec un bouton qui signe tout de suite la nouvelle version des
+    /// réglages. « Plus tard » : nouvelle invitation dans 7 jours ; « Ne plus demander » : plus rien pour ce parc. Elle reste
+    /// réglable à tout moment dans « Gérer le parc… », y compris pour la couper.
+    /// </summary>
+    private void OfferPostQuantum()
+    {
+        if (_postQuantumOffered || _fleetRole != FleetRole.Installer) return;
+        if (_config.PostQuantumInviteAfter is { } after && DateTimeOffset.UtcNow < after) return;
+        try
+        {
+            var fleet = Algosafe.Agent.FleetService.Load(_config);
+            if (fleet is null || !Algosafe.Core.Fleet.FleetRules.PostQuantumUndecided(fleet.Current) || _config.PostQuantumInviteDeclined == fleet.Fingerprint) return;
+            if (fleet.Current.Installer(Algosafe.Agent.FleetService.CurrentSid(_config)) is null) return;
+            _postQuantumOffered = true;
+            int old = Algosafe.Agent.FleetService.OlderThan(Algosafe.Agent.FleetService.Survey(_config, fleet), new Version(0, 31));
+            var enable = new TaskDialogCommandLinkButton(T("Activer maintenant", "Turn it on now"),
+                T("Signe tout de suite les réglages du parc avec « Protection post-quantique : Oui ». Chaque compte du domaine recevra une clé " +
+                  "post-quantique et un code papier à garder ; les dossiers passent ensuite en post-quantique d'eux-mêmes.",
+                  "Signs the fleet settings right away with \"Post-quantum protection: Yes\". Every domain account will get a post-quantum key " +
+                  "and a paper code to keep; folders then switch to post-quantum on their own."));
+            var later = new TaskDialogCommandLinkButton(T("Plus tard", "Later"), T("Nouvelle invitation dans 7 jours.", "Asked again in 7 days."));
+            var never = new TaskDialogCommandLinkButton(T("Ne plus demander", "Don't ask again"),
+                T("Vous pourrez l'activer à tout moment dans « Gérer le parc… » > Protection post-quantique.",
+                  "You can turn it on at any time in \"Manage the fleet…\" > Post-quantum protection."));
+            var page = new TaskDialogPage
+            {
+                Caption = "Algosafe",
+                Heading = T("Activer la protection post-quantique du parc ?", "Turn on the fleet's post-quantum protection?"),
+                Text = T("Les nouveaux parcs ont désormais la protection post-quantique d'emblée (clés hybrides recommandées par l'ANSSI). " +
+                         "Votre parc a été créé avant : elle n'y est pas encore activée. Vous pourrez toujours la couper dans « Gérer le parc… ».",
+                         "New fleets now get post-quantum protection from the start (hybrid keys recommended by ANSSI). " +
+                         "Your fleet was created before: it is not turned on yet. You can always turn it off in \"Manage the fleet…\".")
+                       + (old == 0 ? "" : T($"\n\nAttention : {old} poste(s) de ce parc ont un agent antérieur à 0.31.0. Ils refuseront ces réglages " +
+                                            "(et les mises à jour que vous validez) tant qu'ils ne sont pas mis à jour : mieux vaut attendre.",
+                                            $"\n\nWarning: {old} PC(s) in this fleet run an agent older than 0.31.0. They will refuse these settings " +
+                                            "(and the updates you approve) until they are updated: better wait.")),
+                Icon = new TaskDialogIcon(AppIcons.Main),
+                AllowCancel = true,
+                Buttons = { enable, later, never },
+            };
+            var choice = TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen);
+            if (choice == never)
+            {
+                _config.PostQuantumInviteDeclined = fleet.Fingerprint;
+                SaveConfig();
+                return;
+            }
+            if (choice != enable)
+            {
+                _config.PostQuantumInviteAfter = DateTimeOffset.UtcNow.AddDays(7);
+                SaveConfig();
+                return;
+            }
+            var (installerKey, sid) = OpenInstallerKey(fleet.Current);
+            using (installerKey)
+            {
+                var next = Algosafe.Core.Fleet.FleetRules.EnablePostQuantum(fleet.Current, installerKey, sid);
+                fleet.Append(next);
+                _log($"[Parc] Version {next.Sequence} : {next.Change}");
+            }
+            _icon.ShowBalloonTip(10000, "Algosafe", T("Protection post-quantique activée pour tout le parc. Les agents l'appliqueront dans l'heure.",
+                "Post-quantum protection turned on for the whole fleet. The agents will apply it within the hour."), ToolTipIcon.Info);
+            Task.Run(() => ApplyFleet());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                                       or ArgumentException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+        {
+            _log("[Parc] Activation post-quantique : " + ex);
+            MessageBox.Show(T("La protection post-quantique n'a pas pu être activée : ", "Post-quantum protection could not be turned on: ") + ex.Message
+                + T("\n\nVous pouvez réessayer dans « Gérer le parc… ».", "\n\nYou can try again in \"Manage the fleet…\"."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     /// <summary>Crée les réglages du parc : cette personne en devient le premier installateur.</summary>

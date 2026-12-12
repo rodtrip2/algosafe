@@ -1,4 +1,4 @@
-using Algosafe.Core.Fleet;
+﻿using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
 using static Algosafe.Core.Text.Lang;
 
@@ -78,6 +78,10 @@ internal static class FleetService
         }
         return FleetSurvey.Of(fleet.Fingerprint, records);
     }
+
+    /// <summary>Postes du parc dont l'agent est antérieur à <paramref name="min"/> (version illisible comptée comme ancienne).</summary>
+    public static int OlderThan(FleetSurvey survey, Version min) =>
+        survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min).Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
 
     /// <summary>Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter).</summary>
     public static IdentityStore? Identities(AgentConfig c) =>
