@@ -276,6 +276,14 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   Windows (« Sélectionnez des utilisateurs »). Il faut ensuite son
   **empreinte** : la personne l'affiche par « Mon empreinte… » et vous la lit de vive voix ou au téléphone.
   Ne l'acceptez jamais par messagerie : c'est ce contrôle qui empêche qu'une autre clé soit glissée à sa place.
+  Le code n'est demandé qu'**une fois** : votre poste retient l'empreinte vérifiée (0.42.0) et ne la redemande plus
+  tant que la clé de la personne ne change pas.
+- **Identités certifiées dans le parc** (0.43.0) : un installateur du parc, le responsable des services, un responsable
+  de pôle ou de service (pour ses membres) vérifie l'empreinte d'une personne une seule fois, par « Partager… » >
+  « Certifier une identité… » ou la case « Certifier aussi son identité pour tout le parc » à l'ajout. Ensuite, tous les
+  membres du parc l'ajoutent sans code (« Identité certifiée par … »). Le certificat ne vaut que pour sa clé actuelle et
+  tant que son auteur garde son rôle dans les réglages du parc ou la liste des services épinglés. Garde-fou : chaque agent
+  prévient son utilisateur si la clé notée pour lui dans un dossier n'est pas la sienne.
 - **Inviter à distance** (0.25.0, personne sans domaine) : « Partager… » > « Inviter par message… ». Indiquez son nom
   (pour vous), son rôle et où trouver le stockage, puis « Créer l'invitation ». Envoyez le **fichier d'invitation** par
   e-mail (ou déposez-le dans un dossier partagé) et donnez le **code** (5 groupes de 5 caractères) par un **autre

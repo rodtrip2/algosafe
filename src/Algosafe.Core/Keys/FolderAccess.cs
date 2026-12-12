@@ -96,6 +96,55 @@ public sealed class FolderAccess(Func<FolderJournal> loadJournal, IMemberKeyProt
         return Add(sid, role, Fingerprint(publicKey!), expires);
     }
 
+    /// <summary>Certificats d'identité rangés avec l'annuaire de ce dossier.</summary>
+    public CertificateStore Certificates => CertificateStore.For(identities);
+
+    /// <summary>Certificat valide (et rôle de son auteur) de la clé actuelle de <paramref name="sid"/> dans l'annuaire, ou null.</summary>
+    public (IdentityCertificate Certificate, string Role)? CertificateOf(string sid, CertificationTrust trust) =>
+        Certificates.Valid(sid, PublicKeyOf(sid), trust);
+
+    /// <summary>
+    /// Ajout sans code d'une personne dont la clé actuelle est certifiée par un installateur ou un responsable reconnu
+    /// par <paramref name="trust"/> (réglages du parc et liste des services épinglés). Refusé sinon.
+    /// </summary>
+    public FolderKeyRecord AddCertified(string sid, Role role, CertificationTrust trust, DateTimeOffset? expires = null)
+    {
+        var publicKey = PublicKeyOf(sid);
+        if (Certificates.Valid(sid, publicKey, trust) is null)
+            throw new UnauthorizedAccessException(T("L'identité de cette personne n'est pas (ou plus) certifiée dans le parc : demandez-lui son empreinte.",
+                "This person's identity is not (or no longer) certified in the fleet: ask them for their fingerprint."));
+        return Add(sid, role, Fingerprint(publicKey!), expires);
+    }
+
+    /// <summary>
+    /// Certifie pour tout le parc la clé actuelle de <paramref name="sid"/>, après vérification de l'empreinte lue de vive
+    /// voix. Seulement pour un installateur ou un responsable de cette personne (voir <see cref="CertificationTrust"/>).
+    /// </summary>
+    public IdentityCertificate Certify(string sid, string spokenFingerprint, CertificationTrust trust, DateTimeOffset now)
+    {
+        var publicKey = PublicKeyOf(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé de signature Algosafe.", "This person has no Algosafe signing key yet."));
+        if (!FingerprintMatches(publicKey, spokenFingerprint))
+            throw new UnauthorizedAccessException(T("L'empreinte ne correspond pas à la clé de cette personne dans l'annuaire : ne la certifiez pas.", "The fingerprint does not match this person's key in the directory: do not certify it."));
+        using var key = identities.OpenOwn(protector);
+        if (!trust.CanCertify(protector.CurrentUserSid, key.PublicKey, sid))
+            throw new UnauthorizedAccessException(T("Seuls un installateur du parc ou un responsable de cette personne peuvent certifier son identité.", "Only a fleet installer or one of this person's managers can certify their identity."));
+        return Certificates.Certify(sid, publicKey, key, protector.CurrentUserSid, now);
+    }
+
+    /// <summary>Le compte courant peut-il certifier <paramref name="sid"/> ? (Faux si sa clé ne s'ouvre pas.)</summary>
+    public bool CanCertify(string sid, CertificationTrust trust)
+    {
+        var me = identities.Find(protector.CurrentUserSid);
+        return me is not null && trust.CanCertify(protector.CurrentUserSid, me.PublicKey, sid);
+    }
+
+    /// <summary>
+    /// Garde-fou : vrai si la clé notée pour le compte courant dans ce dossier n'est pas la sienne (un administrateur, ou un
+    /// certificat, a fait entrer une autre clé à son nom). Le compte doit alors prévenir les administrateurs.
+    /// </summary>
+    public bool OwnKeyMismatch(byte[] myPublicKey) =>
+        Current.Member(protector.CurrentUserSid) is { } me && !me.SigningPublicKey.AsSpan().SequenceEqual(myPublicKey);
+
     /// <summary>
     /// Invitation à distance (0.25.0) d'une personne sans domaine : administrateur seulement, refusée quand la liste des
     /// services n'autorise que les comptes du domaine. Le code est à envoyer par un autre canal que le fichier.

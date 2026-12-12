@@ -1787,11 +1787,23 @@ internal sealed partial class TrayApp : IDisposable
         Refresh();
     }
 
+    /// <summary>
+    /// Qui peut certifier les identités pour ce dossier : installateurs des réglages du parc et responsables de la liste des
+    /// services, tels qu'épinglés sur ce poste (aucun si rien n'est épinglé : l'empreinte reste alors demandée).
+    /// </summary>
+    private CertificationTrust CertificationTrustFor(FolderAgent a)
+    {
+        Algosafe.Core.Fleet.FleetRecord? fleet = null;
+        try { fleet = Algosafe.Agent.FleetService.Load(_config)?.Current; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { _log("[Certification] Réglages du parc illisibles : " + ex.Message); }
+        return new CertificationTrust(fleet, a.ServicesRecord);
+    }
+
     private void ShowShare(FolderAgent a)
     {
         try
         {
-            using var form = new ShareForm(a.Name, a.Access(), a.MySid, () => Task.Run(a.SyncNow));
+            using var form = new ShareForm(a.Name, a.Access(), a.MySid, () => Task.Run(a.SyncNow), CertificationTrustFor(a));
             form.ShowDialog();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)

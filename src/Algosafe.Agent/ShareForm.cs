@@ -22,12 +22,15 @@ internal sealed class ShareForm : Form
     private readonly Button _transfer = new() { Text = T("Transmettre la propriété…", "Transfer ownership…"), AutoSize = true };
     private readonly Button _invite = new() { Text = T("Inviter par message…", "Invite by message…"), AutoSize = true };
     private readonly Button _import = new() { Text = T("Importer une réponse…", "Import an answer…"), AutoSize = true };
+    private readonly Button _certify = new() { Text = T("Certifier une identité…", "Certify an identity…"), AutoSize = true, Visible = false };
     private readonly string _folderName;
+    private readonly CertificationTrust _trust;
     private FolderKeyRecord? _current;
 
-    public ShareForm(string folderName, FolderAccess access, string mySid, Action changed)
+    public ShareForm(string folderName, FolderAccess access, string mySid, Action changed, CertificationTrust? trust = null)
     {
         _access = access;
+        _trust = trust ?? CertificationTrust.None;
         _folderName = folderName;
         _mySid = mySid;
         _changed = changed;
@@ -45,7 +48,7 @@ internal sealed class ShareForm : Form
         // Les boutons passent à la ligne si la fenêtre est étroite, au lieu d'être coupés.
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight, WrapContents = true };
         var close = new Button { Text = T("Fermer", "Close"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([_add, _invite, _import, _role, _expiry, _remove, _transfer, close]);
+        buttons.Controls.AddRange([_add, _invite, _import, _role, _expiry, _remove, _transfer, _certify, close]);
         Controls.Add(_list);
         Controls.Add(buttons);
         Controls.Add(_header);
@@ -57,6 +60,10 @@ internal sealed class ShareForm : Form
         _transfer.Click += (_, _) => Guarded(Transfer);
         _invite.Click += (_, _) => Guarded(Invite);
         _import.Click += (_, _) => Guarded(ImportAnswer);
+        _certify.Click += (_, _) => Guarded(Certify);
+        // Installateurs et responsables : certifier une identité pour tout le parc (0.43.0).
+        try { _certify.Visible = access.Identities.Find(mySid) is { } me && _trust.IsCertifier(mySid, me.PublicKey); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         _header.SizeChanged += (_, _) => FitHeader();
         _list.Resize += (_, _) => FitColumns();
@@ -123,16 +130,35 @@ internal sealed class ShareForm : Form
     private void AddMember()
     {
         var verified = VerifiedPeople.Default();
-        using var dlg = new AddMemberDialog(_access, verified);
+        using var dlg = new AddMemberDialog(_access, verified, _trust);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string? certified = null;
         if (dlg.AlreadyVerified) _access.AddKnown(dlg.Sid!, dlg.Role, verified, dlg.Expires);
+        else if (dlg.Certified) _access.AddCertified(dlg.Sid!, dlg.Role, _trust, dlg.Expires);
         else
         {
             _access.Add(dlg.Sid!, dlg.Role, dlg.SpokenFingerprint, dlg.Expires);
             Remember(verified, dlg.Sid!);
+            if (dlg.CertifyToo)
+            {
+                _access.Certify(dlg.Sid!, dlg.SpokenFingerprint, _trust, DateTimeOffset.UtcNow);
+                certified = T(" Son identité est aussi certifiée pour tout le parc.", " Their identity is also certified for the whole fleet.");
+            }
         }
         Done(T($"{NameOf(dlg.Sid!)} a été ajouté(e) comme {dlg.Role.ToDisplay()}", $"{NameOf(dlg.Sid!)} was added as {dlg.Role.ToDisplay()}")
-            + (dlg.Expires is { } end ? T($", jusqu'au {end.LocalDateTime:dd/MM/yyyy} (accès retiré automatiquement ensuite).", $", until {end.LocalDateTime:dd/MM/yyyy} (access removed automatically afterwards).") : "."));
+            + (dlg.Expires is { } end ? T($", jusqu'au {end.LocalDateTime:dd/MM/yyyy} (accès retiré automatiquement ensuite).", $", until {end.LocalDateTime:dd/MM/yyyy} (access removed automatically afterwards).") : ".")
+            + certified);
+    }
+
+    /// <summary>Certifier, pour tout le parc, l'identité d'une personne (membre du dossier ou non), après lecture de son empreinte.</summary>
+    private void Certify()
+    {
+        using var dlg = new CertifyDialog(_access, _trust);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _access.Certify(dlg.Sid!, dlg.SpokenFingerprint, _trust, DateTimeOffset.UtcNow);
+        Remember(VerifiedPeople.Default(), dlg.Sid!);
+        MessageBox.Show(this, T($"L'identité de {NameOf(dlg.Sid!)} est certifiée : les membres du parc pourront lui partager des dossiers sans lui demander son empreinte.",
+            $"{NameOf(dlg.Sid!)}'s identity is certified: fleet members can share folders with them without asking for their fingerprint."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     /// <summary>Retient la clé qui vient d'être vérifiée : le code ne sera plus redemandé pour cette personne sur ce poste.</summary>
@@ -262,6 +288,8 @@ internal sealed class AddMemberDialog : Form
 {
     private readonly FolderAccess _access;
     private readonly VerifiedPeople _verified;
+    private readonly CertificationTrust _trust;
+    private readonly CheckBox _certifyToo = new() { Text = T("Certifier aussi son identité pour tout le parc", "Also certify their identity for the whole fleet"), AutoSize = true, Checked = true, Visible = false };
     private readonly PersonPicker _picker;
     private readonly Label _known = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkGreen, Visible = false };
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
@@ -270,10 +298,11 @@ internal sealed class AddMemberDialog : Form
     private readonly DateTimePicker _until = new() { Format = DateTimePickerFormat.Short, Enabled = false, MinDate = DateTime.Today, Value = DateTime.Today.AddMonths(1) };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
 
-    public AddMemberDialog(FolderAccess access, VerifiedPeople verified)
+    public AddMemberDialog(FolderAccess access, VerifiedPeople verified, CertificationTrust? trust = null)
     {
         _access = access;
         _verified = verified;
+        _trust = trust ?? CertificationTrust.None;
         Text = T("Ajouter une personne", "Add a person");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         Icon = AppIcons.Main;
@@ -313,11 +342,13 @@ internal sealed class AddMemberDialog : Form
         layout.SetColumnSpan(help, 2);
         layout.Controls.Add(_known, 0, 6);
         layout.SetColumnSpan(_known, 2);
-        layout.Controls.Add(_status, 0, 7);
+        layout.Controls.Add(_certifyToo, 0, 7);
+        layout.SetColumnSpan(_certifyToo, 2);
+        layout.Controls.Add(_status, 0, 8);
         layout.SetColumnSpan(_status, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
-        layout.Controls.Add(buttons, 0, 8);
+        layout.Controls.Add(buttons, 0, 9);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -332,6 +363,12 @@ internal sealed class AddMemberDialog : Form
     /// <summary>La clé de la personne choisie est celle déjà vérifiée par ce compte : pas de code à redemander.</summary>
     public bool AlreadyVerified { get; private set; }
 
+    /// <summary>La clé de la personne choisie est certifiée dans le parc (installateur ou responsable) : pas de code.</summary>
+    public bool Certified { get; private set; }
+
+    /// <summary>Après l'ajout avec code, certifier aussi l'identité pour tout le parc (installateurs et responsables).</summary>
+    public bool CertifyToo => _certifyToo.Visible && _certifyToo.Checked;
+
     private bool IsKnown(string? sid)
     {
         if (sid is null) return false;
@@ -339,15 +376,41 @@ internal sealed class AddMemberDialog : Form
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Security.Cryptography.CryptographicException) { return false; }
     }
 
-    /// <summary>Personne choisie dans la liste dont l'empreinte a déjà été vérifiée : le champ du code est inutile.</summary>
+    private (IdentityCertificate Certificate, string Role)? CertificateOf(string? sid)
+    {
+        if (sid is null) return null;
+        try { return _access.CertificateOf(sid, _trust); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Security.Cryptography.CryptographicException) { return null; }
+    }
+
+    private bool CanCertify(string? sid)
+    {
+        if (sid is null) return false;
+        try { return _access.CanCertify(sid, _trust); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    /// <summary>
+    /// Personne choisie dans la liste dont l'empreinte a déjà été vérifiée par ce compte, ou dont l'identité est certifiée
+    /// dans le parc : le champ du code est inutile. Sinon, un installateur ou responsable peut certifier en même temps.
+    /// </summary>
     private void ShowKnown()
     {
-        bool known = _picker.Selected is { } s && IsKnown(s.Sid);
-        _fingerprint.Enabled = !known;
-        if (known) _fingerprint.Text = "";
-        _known.Visible = known;
-        _known.Text = known ? T("Vous avez déjà vérifié l'empreinte de cette personne et sa clé n'a pas changé : inutile de la redemander.",
-            "You have already checked this person's fingerprint and their key has not changed: no need to ask again.") : "";
+        var sid = _picker.Selected?.Sid;
+        bool known = IsKnown(sid);
+        var cert = known ? null : CertificateOf(sid);
+        bool noCode = known || cert is not null;
+        _fingerprint.Enabled = !noCode;
+        if (noCode) _fingerprint.Text = "";
+        _known.Visible = noCode;
+        _known.Text = known
+            ? T("Vous avez déjà vérifié l'empreinte de cette personne et sa clé n'a pas changé : inutile de la redemander.",
+                "You have already checked this person's fingerprint and their key has not changed: no need to ask again.")
+            : cert is { } c
+                ? T($"Identité certifiée par {People.Name(c.Certificate.CertifierSid)} ({c.Role}) le {c.Certificate.Timestamp.LocalDateTime:dd/MM/yyyy} : inutile de demander son empreinte.",
+                    $"Identity certified by {People.Name(c.Certificate.CertifierSid)} ({c.Role}) on {c.Certificate.Timestamp.LocalDateTime:dd/MM/yyyy}: no need to ask for their fingerprint.")
+                : "";
+        _certifyToo.Visible = !noCode && CanCertify(sid);
     }
     public DateTimeOffset? Expires => _temporary.Checked ? ShareForm.EndOfDay(_until.Value) : null;
 
@@ -362,7 +425,8 @@ internal sealed class AddMemberDialog : Form
         if (_access.Current.Member(Sid) is not null) { _status.Text = T("Cette personne est déjà membre du dossier.", "This person is already a member of the folder."); return; }
         if (_access.PublicKeyOf(Sid) is null) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe : elle doit d'abord installer Algosafe et ouvrir « Mon empreinte ».", "This person has no Algosafe key yet: they must first install Algosafe and open \"My fingerprint\"."); return; }
         AlreadyVerified = IsKnown(Sid);
-        if (!AlreadyVerified && new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
+        Certified = !AlreadyVerified && CertificateOf(Sid) is not null;
+        if (!AlreadyVerified && !Certified && new string(_fingerprint.Text.Where(char.IsAsciiHexDigit).ToArray()).Length < FolderAccess.MinSpokenLength) { _status.Text = T("Saisissez au moins 16 caractères de l'empreinte (4 groupes).", "Enter at least 16 characters of the fingerprint (4 groups)."); return; }
         if (_temporary.Checked && Role.IsAdmin()) { _status.Text = T("Un co-administrateur ne peut pas avoir d'accès temporaire.", "A co-administrator cannot have temporary access."); return; }
         if (People.IsShared(Sid))
         {
@@ -371,6 +435,77 @@ internal sealed class AddMemberDialog : Form
                     $"{People.Name(Sid)} is a shared account of the department.\n\nEveryone who signs in with this account will see the folder, and the activity log will not be able to tell which of them acted.\n\nAdd anyway?"),
                     "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         }
+        DialogResult = DialogResult.OK;
+    }
+}
+
+/// <summary>
+/// Certification d'une identité pour tout le parc (0.43.0) : installateur ou responsable, une seule fois par personne, après
+/// lecture de son empreinte de vive voix. Les membres du parc lui partagent ensuite des dossiers sans redemander le code.
+/// </summary>
+internal sealed class CertifyDialog : Form
+{
+    private readonly FolderAccess _access;
+    private readonly CertificationTrust _trust;
+    private readonly PersonPicker _picker;
+    private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
+    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
+
+    public CertifyDialog(FolderAccess access, CertificationTrust trust)
+    {
+        _access = access;
+        _trust = trust;
+        Text = T("Certifier une identité", "Certify an identity");
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        _picker = new PersonPicker(access.Identities, _ => false, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed && access.DomainRule is null);
+        _picker.SelectionChanged += () => _status.Text = "";
+        _picker.Chosen += () => _fingerprint.Focus();
+        var ok = new Button { Text = T("Certifier", "Certify"), AutoSize = true };
+        var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        var layout = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
+        var help = new Label
+        {
+            AutoSize = true, MaximumSize = new Size(520, 0),
+            Text = T("Une seule fois par personne : demandez-lui d'ouvrir le menu de l'icône Algosafe > « Mon empreinte » et de vous lire, de vive voix " +
+                     "ou en face à face, au moins les 16 premiers caractères. Ensuite, les membres du parc lui partagent des dossiers sans lui redemander. " +
+                     "Si sa clé change (nouveau poste sans domaine, fiche recréée), il faudra la certifier de nouveau.",
+                     "Once per person: ask them to open the Algosafe icon menu > \"My fingerprint\" and to read you, aloud or face to face, " +
+                     "at least the first 16 characters. Fleet members can then share folders with them without asking again. " +
+                     "If their key changes (new PC without a domain, record recreated), it must be certified again."),
+        };
+        layout.Controls.Add(help, 0, 0);
+        layout.SetColumnSpan(help, 2);
+        layout.Controls.Add(_picker, 0, 1);
+        layout.SetColumnSpan(_picker, 2);
+        layout.Controls.Add(new Label { Text = T("Empreinte lue par la personne :", "Fingerprint read by the person:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        layout.Controls.Add(_fingerprint, 1, 2);
+        layout.Controls.Add(_status, 0, 3);
+        layout.SetColumnSpan(_status, 2);
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+        buttons.Controls.AddRange([cancel, ok]);
+        layout.Controls.Add(buttons, 0, 4);
+        layout.SetColumnSpan(buttons, 2);
+        Controls.Add(layout);
+        AcceptButton = ok;
+        CancelButton = cancel;
+        ok.Click += (_, _) => Check();
+    }
+
+    public string? Sid { get; private set; }
+    public string SpokenFingerprint => _fingerprint.Text;
+
+    private void Check()
+    {
+        Sid = _picker.ResolveSid();
+        if (Sid is null) { _status.Text = T("Choisissez une personne dans la liste.", "Choose a person from the list."); return; }
+        if (_access.PublicKeyOf(Sid) is not { } key) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."); return; }
+        if (!_access.CanCertify(Sid, _trust)) { _status.Text = T("Vous n'êtes ni installateur du parc ni responsable de cette personne : vous ne pouvez pas la certifier.", "You are neither a fleet installer nor one of this person's managers: you cannot certify them."); return; }
+        if (!FolderAccess.FingerprintMatches(key, _fingerprint.Text)) { _status.Text = T("L'empreinte ne correspond pas (16 caractères au moins). Ne certifiez pas cette personne et vérifiez avec elle.", "The fingerprint does not match (16 characters at least). Do not certify this person; check with them."); return; }
         DialogResult = DialogResult.OK;
     }
 }
