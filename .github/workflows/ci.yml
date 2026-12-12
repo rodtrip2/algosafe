@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+      # Paquets NuGet conformes aux packages.lock.json (empreintes) : un paquet modifié fait échouer la CI.
+      - name: Restauration verrouillée
+        run: dotnet restore --locked-mode
       - name: Tests (noyau et Cloud Files)
         run: dotnet test --configuration Release --logger "console;verbosity=normal"
         env:
