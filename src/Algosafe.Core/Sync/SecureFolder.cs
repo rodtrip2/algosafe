@@ -347,7 +347,7 @@ public sealed class SecureFolder : IDisposable
         if (pins is null) return FolderJournal.Load(path, null, services);
         var first = FolderJournal.Load(path, null, services);
         var pinned = pins.Get(first.Current.FolderId);
-        if (pinned is null) { pinned = first.Entries[0].Hash(); pins.Set(first.Current.FolderId, pinned); }
+        if (pinned is null) { CheckNotTruncated(path, first); pinned = first.Entries[0].Hash(); pins.Set(first.Current.FolderId, pinned); }
         else first = FolderJournal.Load(path, pinned, services);
         if (!trackLatest) return first;
         return ChainCopies.LoadRepairing(pins, first.Current.FolderId.ToString(), FolderJournal.JournalDirectory(path), first,
@@ -1372,15 +1372,48 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>Fichiers chiffrés du dossier : fichiers, en-têtes des sous-dossiers, versions précédentes et corbeille.</summary>
-    private IEnumerable<string> EncryptedItems()
+    private IEnumerable<string> EncryptedItems() => EncryptedItemsIn(Path);
+
+    private static IEnumerable<string> EncryptedItemsIn(string path)
     {
-        var meta = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory);
-        foreach (var f in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+        var meta = System.IO.Path.Combine(path, FolderJournal.MetaDirectory);
+        foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
         {
             var name = System.IO.Path.GetFileName(f);
             if (!name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) && !name.Equals(DirectoryMetaFile, StringComparison.OrdinalIgnoreCase)) continue;
-            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(Path))) continue;
+            if (IsUnder(f, System.IO.Path.Combine(meta, "tmp")) || IsUnder(f, FolderJournal.JournalDirectory(path))) continue;
             yield return f;
+        }
+    }
+
+    /// <summary>
+    /// Première ouverture d'un dossier sur ce poste (rien d'épinglé) : le journal du partage ne doit pas être plus court
+    /// que ce que montrent les fichiers. Un fichier signé par un rédacteur de la dernière entrée avec une version de clé
+    /// plus récente que celle du journal prouve que des entrées ont été retirées (partage restauré, ou retour en arrière
+    /// volontaire pour faire revenir un ancien membre) : le poste refuse alors d'épingler ce journal (revue du 12/12, M4).
+    /// Seuls les en-têtes sont lus, sauf pour les fichiers suspects dont la signature est vérifiée en entier.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Le journal du partage semble raccourci.</exception>
+    public static void CheckNotTruncated(string path, FolderJournal journal)
+    {
+        var current = journal.Current;
+        byte[]? Writer(byte[] fp) => current.Members
+            .FirstOrDefault(m => m.Role.CanWrite() && m.Fingerprint.AsSpan().SequenceEqual(fp))?.SigningPublicKey;
+        foreach (var f in EncryptedItemsIn(path))
+        {
+            uint? newer = null;
+            try
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (s.Length < 28 || KeyVersionOf(s) <= current.KeyVersion) continue;
+                newer = EncryptedFile.SignedKeyVersion(s, Writer);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException
+                                         or ArgumentException or InvalidDataException) { continue; }
+            if (newer is { } v && v > current.KeyVersion)
+                throw new InvalidDataException(T(
+                    $"Le journal de clés de ce dossier semble raccourci : un fichier signé utilise la version de clé {v}, le journal s'arrête à la version {current.KeyVersion}. Ce poste ne l'adopte pas ; demandez à un administrateur du dossier de réparer le journal depuis son poste.",
+                    $"This folder's key journal seems truncated: a signed file uses key version {v}, the journal stops at version {current.KeyVersion}. This PC does not adopt it; ask a folder administrator to repair the journal from their PC."));
         }
     }
 

@@ -174,6 +174,10 @@ partage sont conservés ; réinstaller retrouve tout.
   chaque compte reçoit Algosafe dans son profil, avec ces options, et garde ensuite ses propres réglages et mises à jour
   automatiques. Un compte qui désinstalle Algosafe n'est plus réinstallé. Retrait : `algosafe-agent desinstaller
   --tous-les-comptes` (ou « Algosafe (tous les comptes) » dans Applications installées) ; les comptes gardent leur copie.
+  Recommandée quand c'est possible (0.44.5) : les empreintes données à l'installation restent dans `%ProgramFiles%\Algosafe`,
+  où seuls les administrateurs écrivent. Au démarrage puis toutes les heures, l'agent y compare ses épingles et ses
+  emplacements (liste des services, parc), gardés dans le profil de l'utilisateur, et remet ceux de l'installation s'ils
+  ont été changés (alerte à l'écran : programme indésirable possible sous le compte de l'utilisateur).
 
 ## 6. Installateur et mises à jour
 

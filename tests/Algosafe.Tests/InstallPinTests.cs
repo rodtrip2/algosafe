@@ -101,4 +101,30 @@ public class InstallPinTests
         CopyTo(fake.Path, other);
         Assert.Throws<InvalidDataException>(() => ServiceDirectory.LoadPinned(other, pins));
     }
+
+    [Fact]
+    public void APinReplacedInTheProfileIsSeenAndCanBePutBack()
+    {
+        using var pole = new User("S-1-5-21-9-9-9-640");
+        using var other = new User("S-1-5-21-9-9-9-641");
+        var list = NewList(pole);
+        var fp = Convert.ToHexString(list.Versions[0].Hash());
+        var pins = new PinStore(TestData.TempDir());
+        var name = ServiceDirectory.PinName(list.Path);
+        Assert.Equal(InstallPin.State.Absent, InstallPin.Compare(pins, name, fp));
+        ServiceDirectory.PinAtInstall(list.Path, pins, fp[..16]);
+        Assert.Equal(InstallPin.State.Matches, InstallPin.Compare(pins, name, fp[..16]));
+        Assert.Equal(InstallPin.State.Matches, InstallPin.Compare(pins, name, fp));
+
+        // Un programme lancé sous le compte de l'utilisateur remplace l'épingle par celle d'une autre liste (revue du 12/12, M3).
+        var fake = NewList(other);
+        pins.SetNamed(name, fake.Versions[0].Hash());
+        Assert.Equal(InstallPin.State.Differs, InstallPin.Compare(pins, name, fp[..16]));
+
+        // L'agent la retire (avec la marque de sa chaîne) et remet celle de l'installation.
+        pins.RemoveNamed(name);
+        ServiceDirectory.PinAtInstall(list.Path, pins, fp);
+        Assert.Equal(InstallPin.State.Matches, InstallPin.Compare(pins, name, fp));
+        Assert.NotNull(ServiceDirectory.LoadPinned(list.Path, pins));
+    }
 }

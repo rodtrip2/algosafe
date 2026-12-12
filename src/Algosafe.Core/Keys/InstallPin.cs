@@ -16,6 +16,22 @@ public static class InstallPin
 
     public static string Normalize(string fingerprint) => fingerprint.Replace(" ", "").Replace("-", "").Trim().ToUpperInvariant();
 
+    public enum State { Absent, Matches, Differs }
+
+    /// <summary>
+    /// Compare l'épingle du profil à l'empreinte notée à l'installation (complète ou début d'au moins 16 caractères).
+    /// Les épingles sont dans le profil de l'utilisateur, où un programme lancé sous son compte peut les remplacer ;
+    /// l'empreinte de l'installation pour tous les comptes est dans un dossier où seuls les administrateurs écrivent
+    /// (revue du 12/12, M3).
+    /// </summary>
+    public static State Compare(PinStore pins, string pinName, string fingerprint)
+    {
+        if (pins.GetNamed(pinName) is not { } pinned) return State.Absent;
+        var expected = Normalize(fingerprint);
+        if (expected.Length < 16) return State.Matches; // empreinte trop courte pour conclure (refusée à l'installation de toute façon)
+        return Convert.ToHexString(pinned).StartsWith(expected, StringComparison.Ordinal) ? State.Matches : State.Differs;
+    }
+
     /// <summary>L'emplacement répond-il ? Faux s'il est absent, injoignable ou refusé.</summary>
     public static bool Reachable(Func<bool> exists)
     {

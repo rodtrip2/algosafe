@@ -249,6 +249,13 @@ public sealed class PinStore(string directory)
         File.WriteAllText(Path.Combine(directory, name + ".pin"), Convert.ToHexString(hash));
     }
 
+    /// <summary>Retire une épingle nommée, avec la marque et les copies de sa chaîne (épingle remplacée, à reposer).</summary>
+    public void RemoveNamed(string name)
+    {
+        File.Delete(Path.Combine(directory, name + ".pin"));
+        ForgetLatest(name);
+    }
+
     /// <summary>
     /// Marque de la dernière entrée vérifiée d'une chaîne signée (journal de clés, liste des services, réglages du parc) :
     /// seule la première entrée est épinglée, donc un journal raccourci par la suppression de ses dernières entrées reste

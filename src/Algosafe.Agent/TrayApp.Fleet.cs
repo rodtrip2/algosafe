@@ -11,6 +11,16 @@ internal sealed partial class TrayApp
 {
     private static string Imposed => T(" — imposé par l'installateur ou votre responsable", " — set by the installer or your manager");
 
+    /// <summary>Épingles et emplacements comparés à ceux de l'installation pour tous les comptes (revue du 12/12, M3).</summary>
+    private void CheckInstallPins()
+    {
+        var alerts = MachineInstall.CheckPins(_config, PinStore.Default(), _log);
+        if (alerts.Count == 0) return;
+        SaveConfig();
+        foreach (var a in alerts)
+            _ui.Post(_ => _icon.ShowBalloonTip(20000, T("Algosafe — épingle remise", "Algosafe — pin put back"), a, ToolTipIcon.Warning), null);
+    }
+
     /// <summary>
     /// Relit les réglages du parc (au démarrage, puis toutes les heures) et les applique aux dossiers ouverts :
     /// hors ligne interdit, mode parano imposé ou interdit, durée hors ligne maximale.
@@ -22,6 +32,7 @@ internal sealed partial class TrayApp
             bool offDomainBefore = PcIdentity.OffDomainAllowed;
             var othersBefore = Algosafe.Agent.FleetService.OtherFleets.Select(f => f.Fingerprint).ToHashSet();
             Algosafe.Agent.LicenceService.Restore();
+            CheckInstallPins();
             var blockedBefore = Algosafe.Core.Sync.SecureFolder.WriteBlocked;
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
             if (Algosafe.Core.Sync.SecureFolder.WriteBlocked is { } blockedNow && blockedNow != blockedBefore)
