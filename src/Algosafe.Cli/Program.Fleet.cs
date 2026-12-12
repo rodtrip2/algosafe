@@ -140,4 +140,64 @@ public static partial class Program
             },
         };
     }
+
+    /// <summary>Commandes « algosafe parc … ».</summary>
+    private static int RunFleet(Args a)
+    {
+        switch (a.Positional(1))
+        {
+            case "creer": return CreateFleet(a);
+            case "afficher": return ShowFleet(a);
+            case "epingler":
+            {
+                var d = FleetDirectory.PinExplicit(FleetPath(a), PinStore.Default(), a.Require("empreinte"));
+                Console.WriteLine(T($"Réglages du parc épinglés sur ce poste ({d.Path}, version {d.Current.Sequence}). L'agent les applique dans l'heure.", $"Fleet settings pinned on this PC ({d.Path}, version {d.Current.Sequence}). The agent applies them within the hour."));
+                return 0;
+            }
+            case "regler": return EditFleet(a, (r, k, me) => FleetRules.SetSettings(r, FleetOptions(a, r.Settings), k, me));
+            case "exception":
+            {
+                var name = a.RequirePositional(2, T("nom de l'exception", "exception name"));
+                var existing = LoadFleet(a).Current.Exceptions.FirstOrDefault(e => string.Equals(e.Label, name, StringComparison.OrdinalIgnoreCase));
+                if (a.Option("retirer") is "oui" or "1")
+                    return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, [], FleetSettings.None, k, me));
+                var sids = a.Option("personnes") is { } list ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+                    : existing?.Sids.ToList() ?? throw new ArgumentException(T("Option manquante : --personnes.", "Missing option: --personnes."));
+                return EditFleet(a, (r, k, me) => FleetRules.SetException(r, name, sids, FleetOptions(a, existing?.Settings ?? FleetSettings.None), k, me));
+            }
+            case "personne":
+            {
+                var sid = a.Require("sid");
+                var current = LoadFleet(a).Current.Person(sid)?.Settings ?? FleetSettings.None;
+                var settings = a.Option("retirer") is "oui" or "1" ? FleetSettings.None : FleetOptions(a, current);
+                return EditFleet(a, (r, k, me) => FleetRules.SetPerson(r, sid, sid, settings, k, me));
+            }
+            case "installateur" when a.Positional(2) == "ajouter":
+                return EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r,
+                    FleetRules.InstallerFromStore(FleetIdentities(a), a.Require("sid"), a.Require("sid"), a.Require("empreinte")), k, me));
+            case "postes": return FleetPosts(a);
+            case "licence":
+                return EditFleet(a, (r, k, me) => FleetRules.SetRequiredLicence(r, a.Option("titulaire") is { } t ? t
+                    : a.Flag("aucune") ? null : throw new ArgumentException(T("Option manquante : --titulaire <nom> ou --aucune.", "Missing option: --titulaire <name> or --aucune.")), k, me));
+            case "rattacher":
+            {
+                var target = FleetDirectory.Load(a.Require("vers"));
+                var current = LoadFleet(a);
+                return EditFleet(a, (r, k, me) => FleetRules.MergeInto(current, target, a.Require("empreinte"), k, me));
+            }
+            case "reprendre":
+            {
+                var merged = FleetDirectory.Load(a.Require("depuis"));
+                var mine = LoadFleet(a);
+                if (merged.Current.MergedInto?.Fingerprint != mine.Fingerprint)
+                    throw new InvalidOperationException(T("Ce parc n'est pas rattaché au vôtre : seul un parc rattaché par un de ses installateurs peut être repris.", "This fleet is not attached to yours: only a fleet attached by one of its installers can be taken over."));
+                foreach (var i in merged.Current.Installers.Where(i => mine.Current.Installer(i.Sid) is null))
+                    EditFleet(a, (r, k, me) => FleetRules.AddInstaller(r, i, k, me));
+                return merged.Current.Exceptions.Count == 0 ? 0 : EditFleet(a, (r, k, me) => FleetRules.ImportExceptions(r, merged.Current, k, me));
+            }
+            case "installateur" when a.Positional(2) == "retirer":
+                return EditFleet(a, (r, k, me) => FleetRules.RemoveInstaller(r, a.Require("sid"), k, me));
+            default: Console.WriteLine(English ? UsageEnglish : Usage); return 2;
+        }
+    }
 }

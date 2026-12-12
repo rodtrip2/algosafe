@@ -83,43 +83,65 @@ internal sealed partial class ServicesForm : SectionForm
         int width = S(520);
         if (Listing is not { } l)
         {
-            var emptyCards = new List<Control>();
-            if (SavedLists() is { Count: > 0 } saved)
-            {
-                var card = Theme.Card(T("Liste des services gardée par ce poste", "Department list kept by this PC"), width + S(28),
-                    Theme.Label(T("Il n'y a plus de liste des services à cet emplacement, mais ce poste garde une copie complète d'une liste qu'il a déjà vérifiée. " +
-                                  "La remettre rend les mêmes pôles, services, responsables et clés de récupération, avec la même empreinte : les autres postes la reconnaissent sans rien ressaisir.",
-                                  "There is no department list at this location any more, but this PC keeps a full copy of a list it has already verified. " +
-                                  "Putting it back restores the same poles, departments, managers and recovery keys, with the same fingerprint: the other PCs recognise it without re-entering anything."), maxWidth: width));
-                foreach (var copy in saved.Take(3))
-                {
-                    var c = copy.Latest;
-                    card.Controls.Add(Theme.Label(T($"Version {c.Sequence} du {c.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — responsable des services : {People.Name(c.PoleSid)} — {c.PoleList.Count} pôle(s), {c.Services.Count} service(s)",
-                                                    $"Version {c.Sequence} of {c.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — departments manager: {People.Name(c.PoleSid)} — {c.PoleList.Count} pole(s), {c.Services.Count} department(s)"), font: Theme.Bold, maxWidth: width));
-                    card.Controls.Add(Theme.Row(Theme.Button(T("Remettre la liste ici", "Put the list back here"), () => Restore(copy, _path), primary: true),
-                                                Theme.Button(T("Remettre ailleurs…", "Put it back elsewhere…"), () => { if (ChooseLocation() is { } p) Restore(copy, p); })));
-                }
-                emptyCards.Add(card);
-            }
-            emptyCards.Add(Theme.Card(T("Aucune liste des services sur ce partage", "No department list on this share"), width + S(28),
-                Theme.Label(T("La liste des services dit qui peut récupérer les dossiers de chaque service : le responsable du service et le responsable des services. " +
-                              "Sans elle, chaque créateur de dossier donne lui-même les clés de récupération, et seuls les dossiers personnels sont simples à créer.",
-                              "The department list says who can recover each department's folders: the department manager and the departments manager. " +
-                              "Without it, each folder creator gives the recovery keys themselves, and only personal folders are simple to create."), Theme.Muted, maxWidth: width),
-                Theme.Label(T("La personne qui la crée devient responsable des services. Il lui faut d'abord sa clé de récupération (bouton en bas à gauche).",
-                              "The person who creates it becomes the departments manager. They first need their recovery key (button at the bottom left)."), maxWidth: width),
-                Theme.Label(T("Vous pouvez aussi la créer à titre provisoire, pour démarrer avec vos propres services, puis transmettre ce rôle plus tard à la personne prévue : l'empreinte de la liste ne changera pas.",
-                              "You can also create it provisionally, to start with your own departments, then hand this role over later to the intended person: the list fingerprint will not change."), Theme.Muted, maxWidth: width),
-                Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
-            emptyCards.Add(LocationCard(width));
-            var intro = Stack([.. emptyCards]);
-            AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
-            AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
-            if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
-            Select(0);
+            ShowEmptyList(width);
             return;
         }
 
+        var general = Stack([.. GeneralCards(l, width)]);
+        AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => general)
+        {
+            Subtitle = T("Liste signée par le responsable des services ; chaque poste la vérifie.", "List signed by the departments manager; every PC verifies it."),
+        });
+
+        AddRoleSections(l);
+        AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
+        NavFooter = (l.Organisation is { } org ? org + " · " : "") + T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
+        Select(keep);
+    }
+
+    /// <summary>Aucune liste à cet emplacement : copie gardée par ce poste, création, emplacement.</summary>
+    private void ShowEmptyList(int width)
+    {
+        var emptyCards = new List<Control>();
+        if (SavedLists() is { Count: > 0 } saved)
+        {
+            var card = Theme.Card(T("Liste des services gardée par ce poste", "Department list kept by this PC"), width + S(28),
+                Theme.Label(T("Il n'y a plus de liste des services à cet emplacement, mais ce poste garde une copie complète d'une liste qu'il a déjà vérifiée. " +
+                              "La remettre rend les mêmes pôles, services, responsables et clés de récupération, avec la même empreinte : les autres postes la reconnaissent sans rien ressaisir.",
+                              "There is no department list at this location any more, but this PC keeps a full copy of a list it has already verified. " +
+                              "Putting it back restores the same poles, departments, managers and recovery keys, with the same fingerprint: the other PCs recognise it without re-entering anything."), maxWidth: width));
+            foreach (var copy in saved.Take(3))
+            {
+                var c = copy.Latest;
+                card.Controls.Add(Theme.Label(T($"Version {c.Sequence} du {c.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — responsable des services : {People.Name(c.PoleSid)} — {c.PoleList.Count} pôle(s), {c.Services.Count} service(s)",
+                                                $"Version {c.Sequence} of {c.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — departments manager: {People.Name(c.PoleSid)} — {c.PoleList.Count} pole(s), {c.Services.Count} department(s)"), font: Theme.Bold, maxWidth: width));
+                card.Controls.Add(Theme.Row(Theme.Button(T("Remettre la liste ici", "Put the list back here"), () => Restore(copy, _path), primary: true),
+                                            Theme.Button(T("Remettre ailleurs…", "Put it back elsewhere…"), () => { if (ChooseLocation() is { } p) Restore(copy, p); })));
+            }
+            emptyCards.Add(card);
+        }
+        emptyCards.Add(Theme.Card(T("Aucune liste des services sur ce partage", "No department list on this share"), width + S(28),
+            Theme.Label(T("La liste des services dit qui peut récupérer les dossiers de chaque service : le responsable du service et le responsable des services. " +
+                          "Sans elle, chaque créateur de dossier donne lui-même les clés de récupération, et seuls les dossiers personnels sont simples à créer.",
+                          "The department list says who can recover each department's folders: the department manager and the departments manager. " +
+                          "Without it, each folder creator gives the recovery keys themselves, and only personal folders are simple to create."), Theme.Muted, maxWidth: width),
+            Theme.Label(T("La personne qui la crée devient responsable des services. Il lui faut d'abord sa clé de récupération (bouton en bas à gauche).",
+                          "The person who creates it becomes the departments manager. They first need their recovery key (button at the bottom left)."), maxWidth: width),
+            Theme.Label(T("Vous pouvez aussi la créer à titre provisoire, pour démarrer avec vos propres services, puis transmettre ce rôle plus tard à la personne prévue : l'empreinte de la liste ne changera pas.",
+                          "You can also create it provisionally, to start with your own departments, then hand this role over later to the intended person: the list fingerprint will not change."), Theme.Muted, maxWidth: width),
+            Theme.Row(Theme.Button(T("Créer la liste des services…", "Create the department list…"), Create, primary: true))));
+        emptyCards.Add(LocationCard(width));
+        var intro = Stack([.. emptyCards]);
+        AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => intro));
+        AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
+        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
+        Select(0);
+    }
+
+    /// <summary>Cartes de la section « Général » : organisation, rôle, responsable des services, dernier recours, empreinte, version.</summary>
+    private List<Control> GeneralCards(ServiceListRecord l, int width)
+    {
         var myRoles = new List<string>();
         if (IsPole) myRoles.Add(T("responsable des services", "departments manager"));
         foreach (var po in l.PolesManagedBy(_mySid)) myRoles.Add(T($"responsable du pôle « {po.Name} »", $"manager of the \"{po.Name}\" pole"));
@@ -162,12 +184,12 @@ internal sealed partial class ServicesForm : SectionForm
             cards.Insert(1, Theme.Card(T("En attente d'une seconde signature", "Waiting for a second signature"), width + S(28),
                 Theme.Label(T($"{p.Change}, signée par {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Un autre responsable de service la contresigne avec « algosafe services pole ».",
                               $"{p.Change}, signed by {string.Join(", ", p.Signatures.Select(x => People.Name(x.Sid)))}. Another department manager countersigns it with \"algosafe services pole\"."), Theme.Warning, maxWidth: width)));
-        var general = Stack([.. cards]);
-        AddSection(new Section("general", Theme.Icon.Home, T("Général", "General"), T("Services et responsables", "Departments and managers"), () => general)
-        {
-            Subtitle = T("Liste signée par le responsable des services ; chaque poste la vérifie.", "List signed by the departments manager; every PC verifies it."),
-        });
+        return cards;
+    }
 
+    /// <summary>Sections « Organisation », « Pôles » et « Services ».</summary>
+    private void AddRoleSections(ServiceListRecord l)
+    {
         AddSection(new Section("organisation", Theme.Icon.Fleet, T("Organisation", "Organisation"), T("Organisation des rôles", "Organisation of roles"), () => OrganisationView(l))
         {
             Fill = true, Dynamic = true,
@@ -206,10 +228,6 @@ internal sealed partial class ServicesForm : SectionForm
                 ? [Theme.Button(T("Ajouter un service…", "Add a department…"), AddService, primary: true), Theme.Button(T("Changer de responsable…", "Change manager…"), ChangeCadre), Theme.Button(T("Membres…", "Members…"), Members)]
                 : [Theme.Button(T("Membres…", "Members…"), Members)],
         });
-        AddNavAction(Theme.Icon.Key, T("Créer ma clé de récupération…", "Create my recovery key…"), () => RecoveryKeyDialog.Run(this, People.Name(_mySid)), bottom: true);
-        if (_recover is not null) AddNavAction(Theme.Icon.Folder, T("Récupérer des fichiers…", "Recover files…"), () => _recover(this), bottom: true);
-        NavFooter = (l.Organisation is { } org ? org + " · " : "") + T($"Version {l.Sequence} de la liste", $"List version {l.Sequence}");
-        Select(keep);
     }
 
     /// <summary>

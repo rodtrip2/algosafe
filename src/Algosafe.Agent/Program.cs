@@ -247,162 +247,33 @@ internal static class Program
             switch (args[0])
             {
                 case "ajouter" when args.Length >= 2:
-                {
-                    var share = Path.GetFullPath(args[1]);
-                    if (!FolderJournal.Exists(share)) throw new InvalidOperationException(T("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.", "This is not an Algosafe folder: create it first with algosafe dossier creer."));
-                    var name = args.Length >= 3 && !args[2].StartsWith("--") ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
-                    if (config.Folders.Any(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidOperationException(T($"Un dossier local « {name} » existe déjà.", $"A local folder \"{name}\" already exists."));
-                    // Vérifie tout de suite que le compte peut ouvrir le dossier.
-                    Guid folderId;
-                    var shareIdentities = ShareLayout.Identities(config, share);
-                    using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, PcIdentity.For(shareIdentities), shareIdentities, PinStore.Default()))
-                    {
-                        Console.WriteLine(T($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).", $"Access checked ({(test.CanWrite ? "read and write" : "read only")})."));
-                        folderId = test.Journal.Current.FolderId;
-                    }
-                    config.Folders.Add(new FolderLink(share, name) { FolderId = folderId, Offline = args.Contains("--hors-ligne") });
-                    config.Save();
-                    EnableAutostart();
-                    Console.WriteLine(T($"Dossier ajouté : {Path.Combine(config.Root, name)}", $"Folder added: {Path.Combine(config.Root, name)}"));
-                    Console.WriteLine(T("Relancez l'agent (icône près de l'horloge, Quitter, puis algosafe-agent) pour l'activer.", "Restart the agent (icon next to the clock, Quit, then algosafe-agent) to activate it."));
-                    return 0;
-                }
+                    return AddFolder(config, args);
                 case "retirer" when args.Length >= 2:
-                {
-                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
-                    config.Folders.Remove(link);
-                    config.Save();
-                    try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
-                    link.DeleteMirror();
-                    try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                    try { if (link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                    Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
-                    return 0;
-                }
+                    return RemoveFolder(config, args);
                 case "emplacement" when args.Length >= 3:
-                {
-                    // Dossier déplacé sur le partage (0.38.0) : nouveau chemin réseau, même identifiant exigé.
-                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
-                    var id = link.FolderId ?? throw new InvalidOperationException(T("Identifiant du dossier inconnu sur ce poste.", "Folder identifier unknown on this PC."));
-                    var target = Path.GetFullPath(args[2]).TrimEnd('\\', '/');
-                    if (!FolderJournal.Exists(target))
-                    {
-                        var found = Algosafe.Core.Sync.ShareMove.FindById([target], id);
-                        if (found.Count != 1)
-                            throw new InvalidOperationException(found.Count == 0 ? T("Dossier introuvable à cet endroit.", "Folder not found there.")
-                                : T("Plusieurs copies trouvées : indiquez l'une d'elles.\n", "Several copies found: give one of them.\n") + string.Join("\n", found));
-                        target = found[0];
-                    }
-                    else if (FolderJournal.FolderIdOnDisk(target) != id)
-                        throw new InvalidOperationException(T("C'est un autre dossier Algosafe.", "This is another Algosafe folder."));
-                    var moved = link with { SharePath = target };
-                    FolderRelocation.FollowRelatedPaths(config, moved, link.SharePath, target, msg => Console.WriteLine(msg));
-                    config.Folders[config.Folders.IndexOf(link)] = moved;
-                    config.Save();
-                    Console.WriteLine(T($"Emplacement réseau de « {link.LocalName} » : {target}", $"Network location of \"{link.LocalName}\": {target}"));
-                    Console.WriteLine(T("Relancez l'agent pour l'appliquer.", "Restart the agent to apply it."));
-                    return 0;
-                }
+                    return ChangeLocation(config, args);
                 case "icone-partage" when args.Length >= 2:
-                {
-                    // Icône « dossier Algosafe » aussi sur les dossiers du partage (desktop.ini visible sur le serveur).
-                    bool on = args[1] is "oui" or "on" or "1";
-                    FolderIcon.OnShare = on;
-                    if (on) foreach (var l in config.Folders) FolderIcon.ApplyTo(Path.Combine(config.Root, l.LocalName), l.SharePath, Log);
-                    else FolderIcon.RemoveFromShares(config.Folders.Select(l => l.SharePath), Log);
-                    Console.WriteLine(on ? T("Icône posée sur les dossiers du partage reliés à ce poste.", "Icon set on the share folders linked to this PC.")
-                                         : T("Icône retirée des dossiers du partage reliés à ce poste.", "Icon removed from the share folders linked to this PC."));
-                    return 0;
-                }
+                    return SetShareIcon(config, args);
                 case "partage-transparent" when args.Length >= 2:
-                {
-                    // Dossier du partage « transparent » : raccourci de dossier de Windows vers la copie du poste.
-                    bool on = args[1] is "oui" or "on" or "1";
-                    if (ShareRedirect.Imposed is { } imposed && imposed != on)
-                        throw new InvalidOperationException(T("Réglage imposé par l'installateur du parc.", "Setting enforced by the fleet installer."));
-                    ShareRedirect.UserChoice = on;
-                    foreach (var l in config.Folders)
-                    {
-                        if (on) { FolderIcon.EnsureIconFile(); ShareRedirect.ApplyTo(l, Path.Combine(config.Root, l.LocalName), Log); }
-                        else try { if (Directory.Exists(l.SharePath)) ShareRedirect.RemoveFromShare(l.SharePath); }
-                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{l.SharePath} : {ex.Message}"); }
-                    }
-                    Console.WriteLine(on ? T("Dossiers du partage reliés à ce poste rendus transparents (ils s'ouvrent en clair dans l'Explorateur).", "Share folders linked to this PC made transparent (they open in clear in Explorer).")
-                                         : T("Dossiers du partage reliés à ce poste redevenus ordinaires.", "Share folders linked to this PC are ordinary again."));
-                    return 0;
-                }
+                    return SetTransparentShare(config, args);
                 case "hors-ligne" when args.Length >= 3:
-                {
-                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
-                    link.Offline = args[2] is "oui" or "on" or "1";
-                    var j = Array.IndexOf(args, "--jours");
-                    if (j > 0 && j + 1 < args.Length)
-                        link.OfflineDays = args[j + 1] switch { "7" => null, "14" => 14, "30" => 30, "illimite" or "sans-limite" => 0,
-                            _ => throw new ArgumentException(T("Durée : 7, 14, 30 ou illimite.", "Duration: 7, 14, 30 or illimite.")) };
-                    config.Save();
-                    Console.WriteLine(T($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": available offline {(link.Offline ? "yes" : "no")}, duration {link.OfflineLabel}. Restart the agent to apply it (or use the icon menu)."));
-                    return 0;
-                }
+                    return SetOffline(config, args);
                 case "parano" when args.Length >= 3:
-                {
-                    var link = config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, args[1], StringComparison.OrdinalIgnoreCase))
-                        ?? throw new InvalidOperationException(T($"Aucun dossier local « {args[1]} ».", $"No local folder \"{args[1]}\"."));
-                    link.Paranoid = args[2] is "oui" or "on" or "1";
-                    config.Save();
-                    Console.WriteLine(T($"« {link.LocalName} » : mode parano {(link.Paranoid ? "oui (aucune copie en clair gardée sur ce poste ; hors ligne = copie chiffrée)" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": paranoid mode {(link.Paranoid ? "on (no plaintext copy kept on this PC; offline = encrypted copy)" : "off")}. Restart the agent to apply it (or use the icon menu)."));
-                    return 0;
-                }
+                    return SetParanoid(config, args);
                 case "diagnostic":
                     return Diagnose(config);
                 case "rapport":
-                {
-                    var zip = DiagnosticReport.Create(config, LogPath, args.Length >= 2 ? args[1] : null);
-                    Console.WriteLine(T($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}", $"Report created (names, paths, SIDs and codes masked): {zip}"));
-                    return 0;
-                }
+                    return Report(config, args);
                 case "installer" when args.Contains(MachineInstall.Option):
                     return MachineInstall.Install(args, Console.WriteLine);
                 case "desinstaller" when args.Contains(MachineInstall.Option):
                     return MachineInstall.Uninstall(Console.WriteLine);
                 case "installer":
-                {
-                    if (OptionValue(args, "--dossier-local") is { } root)
-                    {
-                        if (config.Folders.Count > 0) throw new InvalidOperationException(T("Des dossiers sont déjà reliés : le dossier local ne peut pas changer.", "Folders are already linked: the local folder cannot change."));
-                        config.LocalRoot = SetupDialog.CheckRoot(root);
-                        config.Save();
-                    }
-                    if (OptionValue(args, "--parc-empreinte") is { } fleetFingerprint)
-                        FleetService.Pin(config, OptionValue(args, "--parc"), fleetFingerprint, Console.WriteLine);
-                    else if (OptionValue(args, "--parc") is not null) throw new ArgumentException(T("--parc demande aussi --parc-empreinte (donnée par l'installateur).", "--parc also requires --parc-empreinte (given by the installer)."));
-                    if (OptionValue(args, "--sans-domaine") is { } off)
-                    {
-                        if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine(T($"Mode sans domaine réglé par {by} : option ignorée.", $"No-domain mode set by {by}: option ignored."));
-                        else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
-                    }
-                    if (OptionValue(args, "--demarrage-auto") is { } auto)
-                    {
-                        if (Startup.AutoStartImposedBy is { } by) Console.WriteLine(T($"Lancement automatique réglé par {by} : option ignorée.", $"Automatic start set by {by}: option ignored."));
-                        else Startup.SetAutoStart(auto is not ("non" or "no" or "0"));
-                    }
-                    return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"),
-                        desktopShortcut: OptionValue(args, "--bureau") is "oui" or "yes" or "1");
-                }
+                    return Install(config, args);
                 case "desinstaller":
                     return args.Contains("--fenetre") ? Installer.UninstallWithWindow(config) : Installer.Uninstall(config, Console.WriteLine);
                 case "sauvegarde" when args.Length >= 2:
-                {
-                    config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
-                    config.Save();
-                    Console.WriteLine(config.Backup is null ? T("Sauvegarde automatique désactivée.", "Automatic backup disabled.")
-                        : T($"Sauvegarde quotidienne sur {config.Backup} dès que le disque est branché. Relancez l'agent pour l'appliquer.",
-                            $"Daily backup to {config.Backup} whenever the disk is plugged in. Restart the agent to apply it."));
-                    return 0;
-                }
+                    return SetBackup(config, args);
                 case "liste":
                     foreach (var f in config.Folders) Console.WriteLine($"{f.LocalName,-25} {f.SharePath}{(f.Offline ? T("  (hors ligne)", "  (offline)") : "")}{(f.Paranoid ? "  (parano)" : "")}");
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
@@ -419,6 +290,176 @@ internal static class Program
             return 1;
         }
     }
+
+    /// <summary>Relie un dossier du partage à ce poste (après vérification de l'accès).</summary>
+    private static int AddFolder(AgentConfig config, string[] args)
+    {
+        var share = Path.GetFullPath(args[1]);
+        if (!FolderJournal.Exists(share)) throw new InvalidOperationException(T("Ce dossier n'est pas un dossier Algosafe : créez-le d'abord avec algosafe dossier creer.", "This is not an Algosafe folder: create it first with algosafe dossier creer."));
+        var name = args.Length >= 3 && !args[2].StartsWith("--") ? args[2] : Path.GetFileName(share.TrimEnd('\\', '/'));
+        if (config.Folders.Any(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException(T($"Un dossier local « {name} » existe déjà.", $"A local folder \"{name}\" already exists."));
+        // Vérifie tout de suite que le compte peut ouvrir le dossier.
+        Guid folderId;
+        var shareIdentities = ShareLayout.Identities(config, share);
+        using (var test = Algosafe.Core.Sync.SecureFolder.Open(share, PcIdentity.For(shareIdentities), shareIdentities, PinStore.Default()))
+        {
+            Console.WriteLine(T($"Accès vérifié ({(test.CanWrite ? "lecture et écriture" : "lecture seule")}).", $"Access checked ({(test.CanWrite ? "read and write" : "read only")})."));
+            folderId = test.Journal.Current.FolderId;
+        }
+        config.Folders.Add(new FolderLink(share, name) { FolderId = folderId, Offline = args.Contains("--hors-ligne") });
+        config.Save();
+        EnableAutostart();
+        Console.WriteLine(T($"Dossier ajouté : {Path.Combine(config.Root, name)}", $"Folder added: {Path.Combine(config.Root, name)}"));
+        Console.WriteLine(T("Relancez l'agent (icône près de l'horloge, Quitter, puis algosafe-agent) pour l'activer.", "Restart the agent (icon next to the clock, Quit, then algosafe-agent) to activate it."));
+        return 0;
+    }
+
+    /// <summary>Retire un dossier de ce poste sans toucher au partage.</summary>
+    private static int RemoveFolder(AgentConfig config, string[] args)
+    {
+        var link = FindLink(config, args[1]);
+        config.Folders.Remove(link);
+        config.Save();
+        try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
+        link.DeleteMirror();
+        try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        try { if (link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        Console.WriteLine("Dossier retiré. Les fichiers chiffrés du partage ne sont pas touchés ; vous pouvez supprimer le dossier local.");
+        return 0;
+    }
+
+    /// <summary>Nouvel emplacement réseau d'un dossier déplacé sur le partage (même identifiant exigé).</summary>
+    private static int ChangeLocation(AgentConfig config, string[] args)
+    {
+        // Dossier déplacé sur le partage (0.38.0) : nouveau chemin réseau, même identifiant exigé.
+        var link = FindLink(config, args[1]);
+        var id = link.FolderId ?? throw new InvalidOperationException(T("Identifiant du dossier inconnu sur ce poste.", "Folder identifier unknown on this PC."));
+        var target = Path.GetFullPath(args[2]).TrimEnd('\\', '/');
+        if (!FolderJournal.Exists(target))
+        {
+            var found = Algosafe.Core.Sync.ShareMove.FindById([target], id);
+            if (found.Count != 1)
+                throw new InvalidOperationException(found.Count == 0 ? T("Dossier introuvable à cet endroit.", "Folder not found there.")
+                    : T("Plusieurs copies trouvées : indiquez l'une d'elles.\n", "Several copies found: give one of them.\n") + string.Join("\n", found));
+            target = found[0];
+        }
+        else if (FolderJournal.FolderIdOnDisk(target) != id)
+            throw new InvalidOperationException(T("C'est un autre dossier Algosafe.", "This is another Algosafe folder."));
+        var moved = link with { SharePath = target };
+        FolderRelocation.FollowRelatedPaths(config, moved, link.SharePath, target, msg => Console.WriteLine(msg));
+        config.Folders[config.Folders.IndexOf(link)] = moved;
+        config.Save();
+        Console.WriteLine(T($"Emplacement réseau de « {link.LocalName} » : {target}", $"Network location of \"{link.LocalName}\": {target}"));
+        Console.WriteLine(T("Relancez l'agent pour l'appliquer.", "Restart the agent to apply it."));
+        return 0;
+    }
+
+    /// <summary>Icône « dossier Algosafe » sur les dossiers du partage, ou retrait.</summary>
+    private static int SetShareIcon(AgentConfig config, string[] args)
+    {
+        // Icône « dossier Algosafe » aussi sur les dossiers du partage (desktop.ini visible sur le serveur).
+        bool on = args[1] is "oui" or "on" or "1";
+        FolderIcon.OnShare = on;
+        if (on) foreach (var l in config.Folders) FolderIcon.ApplyTo(Path.Combine(config.Root, l.LocalName), l.SharePath, Log);
+        else FolderIcon.RemoveFromShares(config.Folders.Select(l => l.SharePath), Log);
+        Console.WriteLine(on ? T("Icône posée sur les dossiers du partage reliés à ce poste.", "Icon set on the share folders linked to this PC.")
+                             : T("Icône retirée des dossiers du partage reliés à ce poste.", "Icon removed from the share folders linked to this PC."));
+        return 0;
+    }
+
+    /// <summary>Dossiers du partage « transparents » (raccourci vers la copie du poste), ou retour à la normale.</summary>
+    private static int SetTransparentShare(AgentConfig config, string[] args)
+    {
+        // Dossier du partage « transparent » : raccourci de dossier de Windows vers la copie du poste.
+        bool on = args[1] is "oui" or "on" or "1";
+        if (ShareRedirect.Imposed is { } imposed && imposed != on)
+            throw new InvalidOperationException(T("Réglage imposé par l'installateur du parc.", "Setting enforced by the fleet installer."));
+        ShareRedirect.UserChoice = on;
+        foreach (var l in config.Folders)
+        {
+            if (on) { FolderIcon.EnsureIconFile(); ShareRedirect.ApplyTo(l, Path.Combine(config.Root, l.LocalName), Log); }
+            else try { if (Directory.Exists(l.SharePath)) ShareRedirect.RemoveFromShare(l.SharePath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{l.SharePath} : {ex.Message}"); }
+        }
+        Console.WriteLine(on ? T("Dossiers du partage reliés à ce poste rendus transparents (ils s'ouvrent en clair dans l'Explorateur).", "Share folders linked to this PC made transparent (they open in clear in Explorer).")
+                             : T("Dossiers du partage reliés à ce poste redevenus ordinaires.", "Share folders linked to this PC are ordinary again."));
+        return 0;
+    }
+
+    /// <summary>Disponible hors ligne et durée sans contact avec le partage.</summary>
+    private static int SetOffline(AgentConfig config, string[] args)
+    {
+        var link = FindLink(config, args[1]);
+        link.Offline = args[2] is "oui" or "on" or "1";
+        var j = Array.IndexOf(args, "--jours");
+        if (j > 0 && j + 1 < args.Length)
+            link.OfflineDays = args[j + 1] switch { "7" => null, "14" => 14, "30" => 30, "illimite" or "sans-limite" => 0,
+                _ => throw new ArgumentException(T("Durée : 7, 14, 30 ou illimite.", "Duration: 7, 14, 30 or illimite.")) };
+        config.Save();
+        Console.WriteLine(T($"« {link.LocalName} » : disponible hors ligne {(link.Offline ? "oui" : "non")}, durée {link.OfflineLabel}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": available offline {(link.Offline ? "yes" : "no")}, duration {link.OfflineLabel}. Restart the agent to apply it (or use the icon menu)."));
+        return 0;
+    }
+
+    /// <summary>Mode parano d'un dossier.</summary>
+    private static int SetParanoid(AgentConfig config, string[] args)
+    {
+        var link = FindLink(config, args[1]);
+        link.Paranoid = args[2] is "oui" or "on" or "1";
+        config.Save();
+        Console.WriteLine(T($"« {link.LocalName} » : mode parano {(link.Paranoid ? "oui (aucune copie en clair gardée sur ce poste ; hors ligne = copie chiffrée)" : "non")}. Relancez l'agent pour l'appliquer (ou utilisez le menu de l'icône).", $"\"{link.LocalName}\": paranoid mode {(link.Paranoid ? "on (no plaintext copy kept on this PC; offline = encrypted copy)" : "off")}. Restart the agent to apply it (or use the icon menu)."));
+        return 0;
+    }
+
+    /// <summary>Rapport de diagnostic masqué.</summary>
+    private static int Report(AgentConfig config, string[] args)
+    {
+        var zip = DiagnosticReport.Create(config, LogPath, args.Length >= 2 ? args[1] : null);
+        Console.WriteLine(T($"Rapport créé (noms, chemins, SID et codes masqués) : {zip}", $"Report created (names, paths, SIDs and codes masked): {zip}"));
+        return 0;
+    }
+
+    /// <summary>Installation sur ce poste avec ses options (dossier local, parc, sans domaine, lancement automatique).</summary>
+    private static int Install(AgentConfig config, string[] args)
+    {
+        if (OptionValue(args, "--dossier-local") is { } root)
+        {
+            if (config.Folders.Count > 0) throw new InvalidOperationException(T("Des dossiers sont déjà reliés : le dossier local ne peut pas changer.", "Folders are already linked: the local folder cannot change."));
+            config.LocalRoot = SetupDialog.CheckRoot(root);
+            config.Save();
+        }
+        if (OptionValue(args, "--parc-empreinte") is { } fleetFingerprint)
+            FleetService.Pin(config, OptionValue(args, "--parc"), fleetFingerprint, Console.WriteLine);
+        else if (OptionValue(args, "--parc") is not null) throw new ArgumentException(T("--parc demande aussi --parc-empreinte (donnée par l'installateur).", "--parc also requires --parc-empreinte (given by the installer)."));
+        if (OptionValue(args, "--sans-domaine") is { } off)
+        {
+            if (PcIdentity.OffDomainImposedBy is { } by) Console.WriteLine(T($"Mode sans domaine réglé par {by} : option ignorée.", $"No-domain mode set by {by}: option ignored."));
+            else PcIdentity.SetOffDomainAllowed(off is not ("non" or "no" or "0"));
+        }
+        if (OptionValue(args, "--demarrage-auto") is { } auto)
+        {
+            if (Startup.AutoStartImposedBy is { } by) Console.WriteLine(T($"Lancement automatique réglé par {by} : option ignorée.", $"Automatic start set by {by}: option ignored."));
+            else Startup.SetAutoStart(auto is not ("non" or "no" or "0"));
+        }
+        return Installer.Install(args.Contains("--forcer"), Console.WriteLine, OptionValue(args, "--services"), OptionValue(args, "--empreinte"),
+            desktopShortcut: OptionValue(args, "--bureau") is "oui" or "yes" or "1");
+    }
+
+    /// <summary>Disque de sauvegarde quotidienne, ou arrêt.</summary>
+    private static int SetBackup(AgentConfig config, string[] args)
+    {
+        config.Backup = args[1] is "non" or "aucun" ? null : Path.GetFullPath(args[1]);
+        config.Save();
+        Console.WriteLine(config.Backup is null ? T("Sauvegarde automatique désactivée.", "Automatic backup disabled.")
+            : T($"Sauvegarde quotidienne sur {config.Backup} dès que le disque est branché. Relancez l'agent pour l'appliquer.",
+                $"Daily backup to {config.Backup} whenever the disk is plugged in. Restart the agent to apply it."));
+        return 0;
+    }
+
+    /// <summary>Dossier relié à ce poste, par son nom local.</summary>
+    private static FolderLink FindLink(AgentConfig config, string name) =>
+        config.Folders.FirstOrDefault(f => string.Equals(f.LocalName, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException(T($"Aucun dossier local « {name} ».", $"No local folder \"{name}\"."));
 
     private static string? OptionValue(string[] args, string name)
     {
