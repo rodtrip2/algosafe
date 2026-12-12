@@ -516,6 +516,8 @@ est prévue. Windows SmartScreen peut donc afficher un avertissement au premier 
   dépôt, à partir du code publié ici. Aucun binaire construit à la main n'est publié.
 - Chaque version est signée par l'éditeur avec sa clé de sécurité (empreintes SHA-256 du `manifeste.json` de la CI) ;
   les agents n'installent une mise à jour qu'avec cette signature (voir [Mises à jour signées](#mises-à-jour-signées)).
+- Chaque exécutable publié porte une attestation de provenance GitHub qui le relie au commit, au workflow et à
+  l'exécution de la CI qui l'ont produit : `gh attestation verify algosafe-agent.exe -R rodtrip2/algosafe`.
 - Committers and reviewers (auteurs et relecteurs) : [rodtrip2](https://github.com/rodtrip2). Toute modification
   passe par une pull request relue et fusionnée par le propriétaire.
 - Approvers : chaque version est signée à la main par [rodtrip2](https://github.com/rodtrip2).

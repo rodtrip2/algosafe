@@ -24,9 +24,6 @@ jobs:
       - name: Contrôle du style
         shell: bash
         run: bash .github/scripts/verifier-style.sh
-      # Temporaire : relève l'empreinte de l'action d'attestation dans le journal (« Download action repository »).
-      - uses: actions/attest-build-provenance@v3
-        if: false
       # Paquets NuGet conformes aux packages.lock.json (empreintes) : un paquet modifié fait échouer la CI.
       - name: Restauration verrouillée
         run: dotnet restore --locked-mode
@@ -73,6 +70,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Attestation de provenance : jeton OIDC de l'exécution et écriture des attestations du dépôt.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,6 +83,13 @@ jobs:
         with:
           name: algosafe-win-x64
           path: publish
+      # Attestation de provenance (revue du 12/12) : GitHub signe le lien entre chaque exécutable et le commit, le workflow
+      # et l'exécution qui l'ont produit. Vérification : gh attestation verify algosafe-agent.exe -R rodtrip2/algosafe
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            publish/algosafe.exe
+            publish/algosafe-agent.exe
       - name: Version publiée
         env:
           GH_TOKEN: ${{ github.token }}

@@ -504,6 +504,8 @@ may therefore show a warning on first launch. Meanwhile:
   from the code published here. No binary built by hand is published.
 - Each version is signed by the publisher with their security key (SHA-256 hashes of the CI's `manifeste.json`); the
   agents install an update only with that signature (see [Signed updates](#signed-updates)).
+- Each published executable carries a GitHub build provenance attestation linking it to the commit, workflow and
+  CI run that produced it: `gh attestation verify algosafe-agent.exe -R rodtrip2/algosafe`.
 - Committers and reviewers: [rodtrip2](https://github.com/rodtrip2). Every change
   goes through a pull request reviewed and merged by the owner.
 - Approvers: each version is signed by hand by [rodtrip2](https://github.com/rodtrip2).
