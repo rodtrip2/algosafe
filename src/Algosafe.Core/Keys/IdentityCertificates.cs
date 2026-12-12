@@ -53,6 +53,9 @@ public sealed class CertificationTrust(FleetRecord? fleet, ServiceListRecord? se
         if (fleet?.Installer(certifierSid) is { } installer && Same(installer.SigningKey)) return T("installateur du parc", "fleet installer");
         if (services is null) return null;
         if (services.PoleSid == certifierSid && Same(services.PoleSigningKey)) return T("responsable des services", "head of departments");
+        // Un responsable de pôle ou de service ne certifie pas quelqu'un qui a lui-même un rôle (installateur, responsable) :
+        // il pourrait l'inscrire dans son service puis certifier une fausse clé à son nom (revue du 12/12, M2).
+        if (HoldsRole(sid)) return null;
         foreach (var s in services.Services.Where(s => s.CadreSid == sid || s.Members.Contains(sid)))
         {
             if (s.CadreSid == certifierSid && Same(s.CadreSigningKey) && s.CadreSid != sid) return T($"responsable du service {s.Name}", $"manager of the {s.Name} department");
@@ -61,6 +64,11 @@ public sealed class CertificationTrust(FleetRecord? fleet, ServiceListRecord? se
         }
         return null;
     }
+
+    /// <summary><paramref name="sid"/> est-il installateur ou responsable (services, pôle, service) ?</summary>
+    private bool HoldsRole(string sid) =>
+        fleet?.Installer(sid) is not null
+        || services is not null && (services.PoleSid == sid || services.PoleList.Any(p => p.CadreSid == sid) || services.Services.Any(s => s.CadreSid == sid));
 
     /// <summary>Le compte courant (clé <paramref name="myKey"/>) peut-il certifier <paramref name="sid"/> ?</summary>
     public bool CanCertify(string mySid, byte[] myKey, string sid) => mySid != sid && RoleFor(mySid, myKey, sid) is not null;

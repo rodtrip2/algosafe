@@ -114,4 +114,17 @@ public class IdentityCertificateTests
         // Le responsable n'est plus celui du service : son certificat ne vaut plus.
         Assert.Null(e.As(e.Owner).CertificateOf(e.Colleague.Sid, new CertificationTrust(null, e.ServicesWith(e.Other, e.Colleague))));
     }
+
+    [Fact]
+    public void AManagerCannotCertifySomeoneWhoHoldsARole()
+    {
+        using var e = new Env();
+        // Le responsable du service inscrit l'installateur (Other) comme membre de son service : son certificat ne vaut pas.
+        var fleet = e.FleetOf(e.Other);
+        var trust = new CertificationTrust(fleet, e.ServicesWith(e.Manager, e.Colleague, e.Other));
+        Assert.True(e.As(e.Manager).CanCertify(e.Colleague.Sid, trust));
+        Assert.False(e.As(e.Manager).CanCertify(e.Other.Sid, trust));
+        // Le responsable des services et l'installateur, eux, le peuvent.
+        Assert.True(e.As(e.Owner).CanCertify(e.Other.Sid, trust));
+    }
 }

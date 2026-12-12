@@ -356,5 +356,5 @@ retrouve tout).
 | Un utilisateur a perdu l'accès (compte recréé, autre SID) | un administrateur du dossier le retire puis l'ajoute avec son nouveau compte |
 | Fichiers à récupérer sans l'utilisateur | « Services et responsables… », « Récupérer des fichiers… » (ou `algosafe dechiffrer … --recuperation <clé>.prive.json --motif "…"`) : un avis est déposé pour les administrateurs |
 | Dossier vidé ou abîmé sur le serveur | l'agent garde les copies du poste (« Suppressions suspectes ») ; restaurer depuis les disques USB : « Réglages… », « Sauvegarde », « Restaurer depuis une sauvegarde… » (ou `algosafe sauvegarde restaurer`) |
-| Responsable de service remplacé | le responsable des services lance `algosafe services cadre …` ; les agents des administrateurs ré-emballent les dossiers du service |
+| Responsable de service remplacé | le responsable des services lance `algosafe services cadre …` ; un administrateur de chaque dossier confirme les nouvelles clés (menu « Clés de récupération à confirmer… »), puis son agent ré-emballe |
 | Clé du responsable des services perdue | deux responsables de service signent ensemble `algosafe services pole …` |

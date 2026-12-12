@@ -172,7 +172,7 @@ choisit seulement le service par défaut d'un nouveau dossier.
 
 `algosafe dossier creer <dossier> [--service X]` prend les clés de récupération dans la liste : responsable
 du service, responsable des services et clé de dernier recours. Quand la liste change, l'agent d'un
-administrateur du dossier ré-emballe automatiquement (nouvelle version de clé, pour que l'ancienne clé de
+administrateur du dossier ré-emballe après sa confirmation (menu « Clés de récupération à confirmer… », depuis 0.44.2 ; nouvelle version de clé, pour que l'ancienne clé de
 récupération n'ouvre pas les fichiers écrits ensuite) ; `algosafe dossier service <dossier>` fait de même
 à la main, et `--service Y` rattache le dossier à un autre service (propriétaire seulement). Le journal du
 dossier refuse des clés de récupération qui ne correspondent pas à la liste.

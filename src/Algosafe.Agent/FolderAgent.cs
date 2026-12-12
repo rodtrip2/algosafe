@@ -937,6 +937,7 @@ internal sealed class FolderAgent : IDisposable
     }
 
     private DateTimeOffset _lastOwnKeyCheck = DateTimeOffset.MinValue;
+    private readonly HashSet<string> _foreignCertWarned = [];
 
     /// <summary>
     /// Garde-fou des identités certifiées (0.43.0), une fois par jour : la clé notée pour ce compte dans la liste d'accès
@@ -944,12 +945,22 @@ internal sealed class FolderAgent : IDisposable
     /// </summary>
     private void CheckOwnKey()
     {
-        if (_folder is null || DateTimeOffset.UtcNow - _lastOwnKeyCheck < TimeSpan.FromDays(1)) return;
+        if (_folder is null || DateTimeOffset.UtcNow - _lastOwnKeyCheck < TimeSpan.FromHours(1)) return;
         _lastOwnKeyCheck = DateTimeOffset.UtcNow;
         try
         {
             using var key = _identities.OpenOwn(_protector);
-            if (!Access().OwnKeyMismatch(key.PublicKey)) return;
+            var access = Access();
+            // Certificat d'une autre clé à mon nom (revue du 12/12, M2) : un responsable a pu certifier une fausse clé.
+            var foreign = access.Certificates.Find(_folder.MySid).Where(c => !c.Covers(key.PublicKey)).Select(c => c.CertifierSid).Distinct().ToList();
+            if (foreign.Count > 0 && _foreignCertWarned.Add(string.Join(",", foreign)))
+            {
+                _log("[Garde-fou] Certificat d'une autre clé à votre nom, déposé par " + string.Join(", ", foreign));
+                Notify?.Invoke(T("Fausse identité certifiée à votre nom ?", "Fake identity certified in your name?"),
+                    T($"Une clé qui n'est pas la vôtre a été certifiée à votre nom par {string.Join(", ", foreign.Select(People.Name))}. Prévenez l'installateur du parc tout de suite.",
+                      $"A key that is not yours was certified in your name by {string.Join(", ", foreign.Select(People.Name))}. Tell the fleet installer right away."));
+            }
+            if (!access.OwnKeyMismatch(key.PublicKey)) return;
             _log("[Garde-fou] La clé de signature notée pour ce compte dans la liste d'accès n'est pas la sienne.");
             Notify?.Invoke(T("Clé inattendue à votre nom", "Unexpected key in your name"),
                 T($"Dans « {Name} », la clé notée pour vous n'est pas la vôtre. Prévenez l'administrateur du dossier : quelqu'un a peut-être ajouté une fausse clé à votre nom.",
@@ -1275,12 +1286,35 @@ internal sealed class FolderAgent : IDisposable
     private ServiceListRecord? ServiceVersion(long sequence) => _services?.At(sequence);
 
     /// <summary>Liste des services (facultative) : sert à vérifier et appliquer les clés de récupération des cadres.</summary>
+    private bool _unpinnedServicesWarned;
+
+    /// <summary>Ce poste suit-il des réglages du parc épinglés ?</summary>
+    private bool InFleet()
+    {
+        try { return FleetService.Load(_config) is not null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { return false; }
+    }
+
     private void LoadServices()
     {
         if (!ServiceDirectory.Exists(_servicesPath)) { _services = null; return; }
         // Une liste trouvée plus haut dans le partage n'est jamais épinglée sans empreinte en arrière-plan : n'importe qui
         // peut en déposer une. Elle sert dès que ce poste l'a vérifiée (fenêtres de l'agent, Réglages).
         if (!_servicesChosen && !ServiceDirectory.IsPinned(_servicesPath, PinStore.Default())) { _services = null; return; }
+        // Dans un parc, la liste n'est jamais épinglée à l'aveugle à la première ouverture : seulement avec l'empreinte du
+        // programme d'installation des postes (ou saisie dans Réglages). Une liste déposée avant elle par quelqu'un d'autre
+        // ne serait sinon jamais détectée sur ce poste (revue du 12/12, M1).
+        if (!ServiceDirectory.IsPinned(_servicesPath, PinStore.Default()) && InFleet())
+        {
+            if (!_unpinnedServicesWarned)
+            {
+                _unpinnedServicesWarned = true;
+                Warn(T("Liste des services non épinglée sur ce poste : elle n'est pas utilisée. Indiquez son empreinte dans « Réglages… » (ou réinstallez avec le programme d'installation du parc).",
+                       "Department list not pinned on this PC: it is not used. Enter its fingerprint in \"Settings…\" (or reinstall with the fleet installation program)."));
+            }
+            _services = null;
+            return;
+        }
         _services = ServiceDirectory.LoadPinned(_servicesPath, PinStore.Default());
         People.SetShared("services:" + _servicesPath, _services.Current.SharedAccounts());
     }
@@ -1310,6 +1344,44 @@ internal sealed class FolderAgent : IDisposable
     /// Agent d'un administrateur : si la liste des services a changé (nouveau responsable de service ou des services, clé de dernier
     /// recours), les clés de récupération du dossier sont ré-emballées (nouvelle version de clé).
     /// </summary>
+    /// <summary>
+    /// Le responsable des services a changé depuis la dernière fois que ce poste a lu la liste (deux responsables peuvent le
+    /// remplacer) : tout le monde est prévenu, une fois (revue du 12/12, E2).
+    /// </summary>
+    private void CheckServicesHead()
+    {
+        if (_services is null) return;
+        try
+        {
+            var pins = PinStore.Default();
+            var file = "responsable-" + ServiceDirectory.PinName(_servicesPath) + ".txt";
+            var path = pins.PathOf(file);
+            var head = _services.Current.PoleSid;
+            var known = File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            if (known == head) return;
+            pins.SaveText(file, head);
+            if (known is null) return;
+            _log($"Responsable des services changé : {known} -> {head}.");
+            Notify?.Invoke(T("Nouveau responsable des services", "New head of departments"),
+                T($"La liste des services désigne maintenant {People.Name(head)} comme responsable des services, à la place de {People.Name(known)}. Si ce n'était pas prévu, prévenez la direction.",
+                  $"The department list now names {People.Name(head)} as head of departments, instead of {People.Name(known)}. If this was not planned, tell the management."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private string? _recoveryConfirmed, _pendingRecoveryChange;
+
+    /// <summary>Changement des clés de récupération demandé par la liste des services, en attente de confirmation (null : aucun).</summary>
+    public string? PendingRecovery { get; private set; }
+
+    /// <summary>Un administrateur confirme le changement affiché par <see cref="PendingRecovery"/> : il est appliqué tout de suite.</summary>
+    public void ConfirmRecovery()
+    {
+        if (_pendingRecoveryChange is null) return;
+        _recoveryConfirmed = _pendingRecoveryChange;
+        lock (_syncLock) ApplyServiceList();
+    }
+
     private void ApplyServiceList()
     {
         if (_folder is null || !IsAdmin) return;
@@ -1335,7 +1407,37 @@ internal sealed class FolderAgent : IDisposable
             expected = list.RecoveryFor(service);
             if (expected is null) { Warn(T($"Le service « {service} » n'est pas dans la liste des services.", $"The service \"{service}\" is not in the service list.")); return; }
         }
-        if (FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), current.Recovery.Select(r => r.PublicKey))) return;
+        if (FolderKeys.SameRecovery(expected.Select(r => r.PublicKey), current.Recovery.Select(r => r.PublicKey)))
+        {
+            PendingRecovery = null;
+            return;
+        }
+        // Nouveaux détenteurs de récupération : appliqués seulement après la confirmation d'un administrateur du dossier, qui
+        // les voit (revue du 12/12, E2). Sinon le responsable des services, ou une session volée, ouvrait tous les dossiers.
+        var added = expected.Where(e => !current.Recovery.Any(r => r.PublicKey.AsSpan().SequenceEqual(e.PublicKey))).ToList();
+        var removed = current.Recovery.Where(r => !expected.Any(e => e.PublicKey.AsSpan().SequenceEqual(r.PublicKey))).ToList();
+        var change = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Algosafe.Core.Crypto.Primitives.Concat(
+            [.. expected.Select(e => e.PublicKey), BitConverter.GetBytes(list.Sequence)])));
+        if (change != _recoveryConfirmed)
+        {
+            var who = string.Join(", ", added.Select(a => $"{a.Label} ({Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(a.PublicKey))[..16]})"));
+            var text = T($"Nouvelles clés de récupération demandées par la liste des services v{list.Sequence} : {(who.Length > 0 ? who : "aucune")}"
+                         + (removed.Count > 0 ? $" ; retirées : {string.Join(", ", removed.Select(r => r.Label))}" : "") + ".",
+                         $"New recovery keys requested by department list v{list.Sequence}: {(who.Length > 0 ? who : "none")}"
+                         + (removed.Count > 0 ? $"; removed: {string.Join(", ", removed.Select(r => r.Label))}" : "") + ".");
+            bool fresh = PendingRecovery != text;
+            PendingRecovery = text;
+            _pendingRecoveryChange = change;
+            if (fresh)
+            {
+                _log("Changement des clés de récupération en attente de confirmation : " + text);
+                Notify?.Invoke(T("Clés de récupération à confirmer", "Recovery keys to confirm"),
+                    T($"{Name} : {text} Vérifiez-le auprès du responsable, puis menu Algosafe > ce dossier > « Clés de récupération à confirmer ».",
+                      $"{Name}: {text} Check it with the manager, then Algosafe menu > this folder > \"Recovery keys to confirm\"."));
+                StatusChanged?.Invoke();
+            }
+            return;
+        }
         try
         {
             using var key = _identities.OpenOwn(_protector);
@@ -1345,6 +1447,7 @@ internal sealed class FolderAgent : IDisposable
                 : FolderKeys.Rewrap(current, ring, expected, list.Service(service)!.Name, list.Sequence, _protector, key);
             newRing.Dispose();
             _folder.Journal.Append(record);
+            PendingRecovery = null;
             var text = $"Récupération par {string.Join(", ", expected.Select(r => r.Label))} (liste des services v{list.Sequence}).";
             _log("Clés de récupération mises à jour : " + text);
             Notify?.Invoke(T("Clés de récupération mises à jour", "Recovery keys updated"),
@@ -1505,6 +1608,7 @@ internal sealed class FolderAgent : IDisposable
             if (CheckPlace()) return;
             MergeLostBranches();
             ApplyServiceList();
+            CheckServicesHead();
             RemoveExpiredMembers();
             RemoveOutOfDomainMembers();
             UpgradeToPostQuantum();

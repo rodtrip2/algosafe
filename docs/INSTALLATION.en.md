@@ -356,5 +356,5 @@ finds everything again).
 | A user lost access (account recreated, different SID) | a folder administrator removes them, then adds them with their new account |
 | Files to recover without the user | "Departments and managers…", "Recover files…" (or `algosafe dechiffrer … --recuperation <key>.prive.json --motif "…"`): a notice is left for the administrators |
 | Folder emptied or damaged on the server | the agent keeps the PC's copies ("Suspicious deletions"); restore from the USB drives: "Settings…", "Backup", "Restore from a backup…" (or `algosafe sauvegarde restaurer`) |
-| Department manager replaced | the departments manager runs `algosafe services cadre …`; the administrators' agents re-wrap the department's folders |
+| Department manager replaced | the departments manager runs `algosafe services cadre …`; an administrator of each folder confirms the new keys (menu "Recovery keys to confirm…"), then their agent re-wraps |
 | Departments manager's key lost | two department managers sign `algosafe services pole …` together |
