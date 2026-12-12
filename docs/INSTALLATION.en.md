@@ -178,6 +178,10 @@ share are kept; reinstalling finds everything again.
   options, and then keeps its own settings and automatic updates. An account that uninstalls Algosafe is not reinstalled.
   Removal: `algosafe-agent desinstaller --tous-les-comptes` (or "Algosafe (all accounts)" in Installed apps); accounts
   keep their copy.
+  Recommended when possible (0.44.5): the fingerprints given at installation stay in `%ProgramFiles%\Algosafe`, where
+  only administrators write. At startup then every hour, the agent compares its pins and locations (service list, fleet),
+  kept in the user's profile, with them, and puts back those of the installation if they were changed (on-screen alert:
+  possible unwanted program running under the user's account).
 
 ## 6. Installer and updates
 

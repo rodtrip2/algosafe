@@ -164,6 +164,39 @@ public static class EncryptedFile
         return Convert.ToHexString(Primitives.Sha256(Primitives.Concat(fixedPart, encMeta)));
     }
 
+    /// <summary>
+    /// Version de clé de dossier d'un fichier .sec dont la signature de l'auteur est valide, sans aucune clé de dossier
+    /// (null si l'auteur est inconnu ou la signature invalide). Sert à repérer, à la première ouverture sur un poste,
+    /// un journal raccourci : un fichier signé par un rédacteur avec une version de clé que le journal ne connaît pas encore.
+    /// </summary>
+    public static uint? SignedKeyVersion(Stream input, Func<byte[], byte[]?> authorPublicKey)
+    {
+        var (fixedPart, layout) = ReadFixed(input);
+        var metaLen = BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(layout.MetaLengthOffset));
+        if (metaLen > 64 * 1024) return null;
+        var encMeta = new byte[metaLen];
+        input.ReadExactly(encMeta);
+        var pub = authorPublicKey(fixedPart.AsSpan(100, layout.FingerprintSize).ToArray());
+        if (pub is null || !SigningPublicKey.FingerprintOf(pub).AsSpan().SequenceEqual(fixedPart.AsSpan(100, layout.FingerprintSize))) return null;
+        long bodyLength = input.Length - input.Position - layout.SignatureSize;
+        if (bodyLength < Primitives.TagSize) return null;
+        using var bodyHash = IncrementalHash.CreateHash(layout.Hash);
+        var buffer = new byte[81920];
+        while (bodyLength > 0)
+        {
+            int n = input.Read(buffer, 0, (int)Math.Min(buffer.Length, bodyLength));
+            if (n == 0) return null;
+            bodyHash.AppendData(buffer, 0, n);
+            bodyLength -= n;
+        }
+        var signature = new byte[layout.SignatureSize];
+        input.ReadExactly(signature);
+        var headerHash = layout.HashOf(Primitives.Concat(fixedPart, encMeta));
+        return SigningPublicKey.Verify(pub, SignedData(layout, headerHash, bodyHash.GetHashAndReset()), signature)
+            ? BinaryPrimitives.ReadUInt32BigEndian(fixedPart.AsSpan(24))
+            : null;
+    }
+
     /// <summary>Lit la partie fixe de l'en-tête, dont la taille dépend de la version du format.</summary>
     private static (byte[] Fixed, Layout Layout) ReadFixed(Stream input)
     {

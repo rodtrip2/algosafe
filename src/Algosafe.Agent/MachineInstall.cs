@@ -1,4 +1,6 @@
 using System.Security.Principal;
+using Algosafe.Core.Fleet;
+using Algosafe.Core.Keys;
 using Microsoft.Win32;
 using static Algosafe.Core.Text.Lang;
 
@@ -112,6 +114,99 @@ internal static class MachineInstall
         var options = File.Exists(OptionsFile) ? Filter(File.ReadAllLines(OptionsFile).Where(l => l.Length > 0).ToArray()) : [];
         log($"Installation pour tous les comptes : installation pour ce compte ({string.Join(' ', options)}).");
         return runCommand(["installer", .. options]);
+    }
+
+    /// <summary>Options de l'administrateur (installation pour tous les comptes), vides sans elle.</summary>
+    internal static List<string> AdminOptions()
+    {
+        try { return File.Exists(OptionsFile) ? Filter(File.ReadAllLines(OptionsFile).Where(l => l.Length > 0).ToArray()) : []; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return []; }
+    }
+
+    private static string? Value(List<string> options, string name)
+    {
+        int i = options.IndexOf(name);
+        return i >= 0 && i + 1 < options.Count ? options[i + 1] : null;
+    }
+
+    /// <summary>
+    /// Revue du 12/12, M3 : les épingles (liste des services, réglages du parc) sont dans le profil de l'utilisateur, où un
+    /// programme lancé sous son compte peut les remplacer. Avec l'installation pour tous les comptes, les empreintes données
+    /// par l'administrateur sont dans <c>%ProgramFiles%\Algosafe</c>, où seuls les administrateurs écrivent : au démarrage
+    /// puis toutes les heures, l'agent y compare ses épingles et ses emplacements, et remet ceux de l'administrateur.
+    /// Renvoie les alertes à montrer (vide si tout correspond) ; les réglages modifiés sont à enregistrer par l'appelant.
+    /// </summary>
+    internal static List<string> CheckPins(AgentConfig c, PinStore pins, Action<string> log) => CheckPins(c, pins, AdminOptions(), log);
+
+    internal static List<string> CheckPins(AgentConfig c, PinStore pins, List<string> options, Action<string> log)
+    {
+        var alerts = new List<string>();
+        if (Value(options, "--services") is { } services && Value(options, "--empreinte") is { } servicesFp)
+        {
+            var name = Core.Services.ServiceDirectory.PinName(services);
+            if (InstallPin.Compare(pins, name, servicesFp) == InstallPin.State.Differs)
+            {
+                alerts.Add(T("L'épingle de la liste des services a été remplacée sur ce poste : celle de l'installation est remise. Prévenez votre service informatique (programme indésirable possible).",
+                             "The department list pin was replaced on this PC: the one from the installation is put back. Tell your IT department (possible unwanted program)."));
+                log($"[Épingles] Liste des services : épingle différente de l'installation ({services}), remise.");
+                pins.RemoveNamed(name);
+                Repin(() => Core.Services.ServiceDirectory.PinAtInstall(services, pins, servicesFp), log);
+            }
+            if (c.Services is { } chosen && !SamePath(chosen, services))
+            {
+                alerts.Add(T("L'emplacement de la liste des services avait été changé sur ce poste : celui de l'installation est remis.",
+                             "The department list location had been changed on this PC: the one from the installation is put back."));
+                log($"[Épingles] Liste des services : emplacement {chosen} remplacé par celui de l'installation ({services}).");
+                c.Services = services;
+            }
+        }
+        if (Value(options, "--parc") is { } fleet && Value(options, "--parc-empreinte") is { } fleetFp)
+        {
+            var name = FleetDirectory.PinName(fleet);
+            if (InstallPin.Compare(pins, name, fleetFp) == InstallPin.State.Differs)
+            {
+                alerts.Add(T("L'épingle des réglages du parc a été remplacée sur ce poste : celle de l'installation est remise. Prévenez votre service informatique (programme indésirable possible).",
+                             "The fleet settings pin was replaced on this PC: the one from the installation is put back. Tell your IT department (possible unwanted program)."));
+                log($"[Épingles] Réglages du parc : épingle différente de l'installation ({fleet}), remise.");
+                pins.RemoveNamed(name);
+                Repin(() => FleetDirectory.PinAtInstall(fleet, pins, fleetFp), log);
+            }
+            // Un autre emplacement n'est accepté que s'il est atteint par les rattachements signés du parc de l'installation.
+            if (c.Fleet is { } chosen && !SamePath(chosen, fleet) && LeadsElsewhere(fleet, chosen, pins) == true)
+            {
+                alerts.Add(T("L'emplacement des réglages du parc avait été changé sur ce poste : celui de l'installation est remis.",
+                             "The fleet settings location had been changed on this PC: the one from the installation is put back."));
+                log($"[Épingles] Réglages du parc : emplacement {chosen} remplacé par celui de l'installation ({fleet}).");
+                c.Fleet = fleet;
+            }
+        }
+        return alerts;
+    }
+
+    /// <summary>Vrai si le parc de l'installation ne mène pas à <paramref name="chosen"/> ; null si on ne peut pas le savoir (partage injoignable).</summary>
+    private static bool? LeadsElsewhere(string installed, string chosen, PinStore pins)
+    {
+        try
+        {
+            if (FleetDirectory.LoadPinned(installed, pins) is not { } d) return null;
+            var end = d.FollowMerges(pins);
+            return !SamePath(end.Path, chosen);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException
+                                       or System.Security.Cryptography.CryptographicException or ArgumentException) { return null; }
+    }
+
+    private static void Repin(Action pin, Action<string> log)
+    {
+        try { pin(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or System.Text.Json.JsonException)
+        { log("[Épingles] Épingle de l'installation pas encore remise : " + e.Message); }
+    }
+
+    private static bool SamePath(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
     }
 
     /// <summary>Ce compte a désinstallé Algosafe alors qu'il était installé pour tous les comptes.</summary>
