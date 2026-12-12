@@ -223,6 +223,14 @@ public static class FleetRules
             "Création des réglages du parc : " + NewFleetSettings.DescribeIn(false), null, DateTimeOffset.UtcNow, sid, []), sid, key);
 
     /// <summary>
+    /// Poste qui ne suit aucun parc (0.47.0, décision du 12/12) : la protection post-quantique y est activée par défaut,
+    /// sauf si la personne l'a coupée dans ses réglages (<paramref name="postQuantumOff"/>) ou qu'un responsable de service
+    /// en a décidé autrement.
+    /// </summary>
+    public static FleetSettings WithoutFleet(FleetSettings fromServices, bool postQuantumOff) =>
+        fromServices.PostQuantum is null ? fromServices with { PostQuantum = !postQuantumOff } : fromServices;
+
+    /// <summary>
     /// Parc dont l'installateur n'a encore rien décidé pour la protection post-quantique (ni « Oui » ni « Non » dans les
     /// réglages communs) : parc créé avant 0.46.0, à qui l'agent de l'installateur propose de l'activer.
     /// </summary>

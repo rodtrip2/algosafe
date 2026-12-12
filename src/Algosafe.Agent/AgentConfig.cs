@@ -40,6 +40,11 @@ public sealed class AgentConfig
     public string? PostQuantumInviteDeclined { get; set; }
     /// <summary>« Plus tard » : pas de nouvelle invitation avant cette date.</summary>
     public DateTimeOffset? PostQuantumInviteAfter { get; set; }
+    /// <summary>
+    /// Protection post-quantique coupée par la personne (0.47.0) : ne compte que sur un poste qui ne suit aucun parc, où elle
+    /// est activée par défaut. Dans un parc, c'est le réglage de l'installateur qui s'applique.
+    /// </summary>
+    public bool PostQuantumOff { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }

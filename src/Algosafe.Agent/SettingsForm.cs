@@ -381,9 +381,24 @@ internal sealed class SettingsForm : SectionForm
                 PcIdentity.SetOffDomainAllowed(on);
                 Saved(restart: true);
             });
+        bool inFleet;
+        try { inFleet = FleetService.Load(_config) is not null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { inFleet = true; }
+        var postQuantum = Check(T("Protection post-quantique (clés hybrides recommandées par l'ANSSI, code papier à garder)", "Post-quantum protection (hybrid keys recommended by ANSSI, paper code to keep)"),
+            FleetCache.Read().PostQuantum == true, inFleet ? T("l'installateur du parc", "the fleet installer") : null, on =>
+            {
+                _config.PostQuantumOff = !on;
+                Saved();
+                _actions.Fleet();
+            });
         return Stack(
             ServicesCard(),
             FleetCard(),
+            Theme.Card(T("Protection post-quantique", "Post-quantum protection"), CardWidth, postQuantum,
+                Note(inFleet
+                    ? T("Dans un parc, l'installateur active ou coupe cette protection pour tous (« Gérer le parc… »).", "In a fleet, the installer turns this protection on or off for everyone (\"Manage the fleet…\").")
+                    : T("Activée par défaut. Les clés déjà créées le restent si vous la coupez. Les personnes avec qui vous partagez des dossiers doivent avoir Algosafe 0.31.0 ou plus.",
+                        "On by default. Keys already created stay if you turn it off. People you share folders with need Algosafe 0.31.0 or later."))),
             Theme.Card(T("Repartir de zéro", "Start from scratch"), CardWidth,
                 Note(T("Oublie sur ce poste la liste des services, les réglages du parc et leurs empreintes ; au choix, met de côté ceux du partage et efface votre clé de signature. " +
                        "Les dossiers chiffrés restent reliés.",

@@ -119,7 +119,8 @@ internal static class FleetService
             People.SetShared("parc", fleet?.Current.SharedAccounts() ?? []);
             var sid = CurrentSid(c);
             // Réglages des responsables de service (0.17.0) d'abord, puis ceux de l'installateur, qui ont le dernier mot.
-            var now = ServiceSettings(c, sid, log).With(fleet?.Current.For(sid) ?? FleetSettings.None);
+            var now = fleet is null ? FleetRules.WithoutFleet(ServiceSettings(c, sid, log), c.PostQuantumOff)
+                : ServiceSettings(c, sid, log).With(fleet.Current.For(sid));
             if (now != before)
             {
                 FleetCache.Write(now);
