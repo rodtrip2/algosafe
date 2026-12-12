@@ -1,9 +1,11 @@
 <Project>
   <!-- Numéro de version de l'outil et de l'agent : à augmenter avant chaque « algosafe publier ». -->
   <PropertyGroup>
-    <Version>0.44.2</Version>
+    <Version>0.44.3</Version>
     <Product>Algosafe</Product>
     <Copyright>Copyright les auteurs d'Algosafe, licence EUPL 1.2</Copyright>
     <PackageLicenseExpression>EUPL-1.2</PackageLicenseExpression>
+    <!-- Paquets NuGet verrouillés par leur empreinte (packages.lock.json) ; la CI restaure en mode verrouillé (revue du 12/12, F4). -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 </Project>
