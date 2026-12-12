@@ -372,7 +372,7 @@ services, le responsable de chaque service et ses membres, et son propre rôle.
   responsable (cadre de pôle), et rattache chaque service à un pôle (« Services » > « Pôle… »). Le **responsable de
   pôle** ajoute des services à son pôle, change leurs responsables et leurs membres ; il ne touche ni aux autres pôles,
   ni aux services sans pôle. Les dossiers d'un service rattaché sont récupérables par son responsable et par le
-  responsable du pôle (et non plus par le responsable des services) ; les agents les ré-emballent d'eux-mêmes. Un
+  responsable du pôle (et non plus par le responsable des services) ; un administrateur de chaque dossier confirme le changement (menu « Clés de récupération à confirmer… »), puis son agent ré-emballe. Un
   service sans pôle reste récupérable par le responsable des services. Pour construire un pôle avant d'avoir la clé
   de son futur cadre de pôle, cliquez sur « Créer une clé provisoire et attribuer plus tard… » (pôle ou
   service) : vous en devenez responsable avec une clé « … - provisoire », signalée « (provisoire) » dans les listes, puis « Changer de responsable… » le moment venu et détruisez cette clé une fois les dossiers ré-emballés. L'empreinte de la liste ne change pas. Les

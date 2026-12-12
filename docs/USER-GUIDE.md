@@ -359,7 +359,7 @@ department's manager and members, and their own role.
   and attaches each department to a pole ("Departments" > "Pole…"). The **pole manager** adds departments to their
   pole, changes their managers and members; they touch neither other poles nor departments without a pole. The
   folders of an attached department are recoverable by its manager and by the pole manager (no longer by the
-  departments manager); the agents re-wrap them by themselves. A department without a pole stays recoverable by the
+  departments manager); an administrator of each folder confirms the change (menu "Recovery keys to confirm…"), then their agent re-wraps. A department without a pole stays recoverable by the
   departments manager. To build a pole before you have its future manager's key, click "Create a provisional
   key and assign later…" (pole or department): you become its manager with a "… - provisoire" key, shown as
   "(provisional)" in the lists, then "Change manager…" when the time comes

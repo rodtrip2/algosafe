@@ -1064,6 +1064,8 @@ internal sealed partial class TrayApp : IDisposable
             }
             if (a.HeldDeletions > 0)
                 folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+            if (a.PendingRecovery is not null && a.IsAdmin)
+                folder.DropDownItems.Add(T("Clés de récupération à confirmer…", "Recovery keys to confirm…"), null, (_, _) => ConfirmRecovery(a));
             if (a.ReplayedFiles > 0)
                 folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
             if (a.PlainFiles.Count > 0)
@@ -1469,6 +1471,25 @@ internal sealed partial class TrayApp : IDisposable
                 _log($"[{a.Name}] Réparation du journal : {ex}");
                 MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        });
+    }
+
+    private void ConfirmRecovery(FolderAgent a)
+    {
+        if (a.PendingRecovery is not { } pending) return;
+        var text = T($"« {a.Name} » : {pending}\n\n"
+            + "Les détenteurs des clés de récupération peuvent ouvrir tout le dossier. Ce changement vient de la liste des services "
+            + "(nouveau responsable, nouvelle clé de dernier recours…). Vérifiez-le de vive voix auprès du responsable des services, "
+            + "empreinte comprise.\n\nAppliquer ces clés de récupération à ce dossier ?",
+            $"\"{a.Name}\": {pending}\n\n"
+            + "Holders of recovery keys can open the whole folder. This change comes from the department list "
+            + "(new manager, new last-resort key…). Check it in person with the head of departments, fingerprint included.\n\n"
+            + "Apply these recovery keys to this folder?");
+        if (MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        Task.Run(() =>
+        {
+            try { a.ConfirmRecovery(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { _log($"[{a.Name}] Clés de récupération : {ex}"); }
         });
     }
 

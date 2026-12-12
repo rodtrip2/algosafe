@@ -173,7 +173,7 @@ chooses the default department of a new folder.
 
 `algosafe dossier creer <folder> [--service X]` takes the recovery keys from the list: the department's
 manager, the departments manager and the last-resort key. When the list changes, the agent of a
-folder administrator re-wraps automatically (new key version, so that the old recovery key does not open
+folder administrator re-wraps once they confirm it (menu "Recovery keys to confirm…", since 0.44.2; new key version, so that the old recovery key does not open
 files written afterwards); `algosafe dossier service <folder>` does the same by hand, and `--service Y`
 moves the folder to another department (owner only). The folder's journal refuses recovery keys that do not
 match the list.
