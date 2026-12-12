@@ -147,8 +147,10 @@ algosafe dossier ajouter D:\essai\Compta --sid K-… --role lecteur --empreinte 
 ```
 
 Les clés privées restent sur le poste (`%LOCALAPPDATA%\Algosafe\identite-sans-domaine.json`), protégées par le compte
-Windows par défaut, ou par la puce TPM, ou par une clé de sécurité (YubiKey en mode PIV : clé RSA 2048 et certificat dans
-l'emplacement 9d, code PIN demandé par Windows). Le « partage » peut être un dossier réseau (NAS, PC qui partage un
+Windows par défaut, ou par la puce TPM, ou par une clé de sécurité (YubiKey en mode PIV : clé ECC P-256 et certificat dans
+l'emplacement 9d, code PIN demandé par Windows). Depuis 0.45.0, le TPM et les certificats à courbe elliptique
+protègent les clés par un échange ECDH ; une ancienne protection TPM (RSA OAEP-SHA1) est modernisée automatiquement,
+une clé de sécurité RSA passe en OAEP-SHA256 depuis « Protection de mon identité… ». Le « partage » peut être un dossier réseau (NAS, PC qui partage un
 dossier) ou tout dossier commun aux personnes.
 
 Essai avec deux comptes Windows locaux : `essais/essai-sans-domaine.ps1` (étapes 1 à 6, une par compte à tour de rôle).
@@ -479,7 +481,7 @@ rattaché n'accepte plus de version.
   ne sont pas concernées. Avec la protection post-quantique, l'enveloppe DPAPI-NG d'un compte est elle-même chiffrée
   pour sa clé post-quantique, gardée sur son poste : la clé racine KDS ne suffit plus.
 - Post-quantique : même quand le parc l'impose, restent classiques pour l'instant les identités sans domaine et clés de
-  signature déjà créées (ECDSA et ECDH P-256), les protections par puce TPM ou clé de sécurité (RSA 2048), les avis de
+  signature déjà créées (ECDSA et ECDH P-256), les protections par puce TPM ou clé de sécurité (ECDH P-256 ou RSA), les avis de
   récupération (RSA-PSS) et les signatures des versions et des licences (ES256). Ces algorithmes restent conformes au
   guide de l'ANSSI ; leur remplacement est prévu (voir le [guide d'installation](docs/INSTALLATION.md)).
 - Métadonnées en clair sur le partage : les noms et le contenu sont chiffrés, mais restent lisibles par qui lit le

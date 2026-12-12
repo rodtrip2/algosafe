@@ -14,6 +14,7 @@ internal sealed class ProtectionDialog : SimpleDialog
     private readonly RadioButton _card = new() { Text = T("Clé de sécurité ou carte à puce (code PIN demandé à l'ouverture)", "Security key or smart card (PIN asked at start)"), AutoSize = true };
     private readonly ComboBox _cert = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
     private readonly List<string> _thumbprints = [];
+    private readonly List<bool> _ec = [];
 
     public ProtectionDialog() : base(T("Algosafe — protection de mon identité", "Algosafe — protect my identity"), T("Appliquer", "Apply"))
     {
@@ -33,25 +34,36 @@ internal sealed class ProtectionDialog : SimpleDialog
         AddFull(_tpm);
         AddFull(_card);
         AddRow(T("Certificat :", "Certificate:"), _cert);
-        foreach (var (thumb, subject, notAfter) in SmartCardKeyProtection.Candidates())
+        foreach (var (thumb, subject, notAfter, ec) in SmartCardKeyProtection.Candidates())
         {
             _thumbprints.Add(thumb);
-            _cert.Items.Add(T($"{subject} (jusqu'au {notAfter:dd/MM/yyyy}, {thumb[..8]}…)", $"{subject} (until {notAfter:dd/MM/yyyy}, {thumb[..8]}…)"));
+            _ec.Add(ec);
+            var kind = ec ? T("courbe elliptique", "elliptic curve") : "RSA";
+            _cert.Items.Add(T($"{subject} ({kind}, jusqu'au {notAfter:dd/MM/yyyy}, {thumb[..8]}…)", $"{subject} ({kind}, until {notAfter:dd/MM/yyyy}, {thumb[..8]}…)"));
         }
         _card.Enabled = _thumbprints.Count > 0;
         if (_thumbprints.Count == 0)
             AddFull(new Label
             {
                 AutoSize = true, MaximumSize = new Size(560, 0),
-                Text = T("Aucune clé de sécurité trouvée. Pour une YubiKey : créez une clé RSA 2048 et un certificat dans l'emplacement PIV 9d " +
+                Text = T("Aucune clé de sécurité trouvée. Pour une YubiKey : créez une clé ECC P-256 et un certificat dans l'emplacement PIV 9d " +
                        "(YubiKey Manager), branchez la clé, puis rouvrez cette fenêtre.",
-                       "No security key found. For a YubiKey: create an RSA 2048 key and a certificate in PIV slot 9d " +
+                       "No security key found. For a YubiKey: create an ECC P-256 key and a certificate in PIV slot 9d " +
                        "(YubiKey Manager), plug in the key, then reopen this window."),
             });
         else _cert.SelectedIndex = 0;
-        if (current == TpmKeyProtection.KindName && tpm) _tpm.Checked = true;
-        else if (current.StartsWith(SmartCardKeyProtection.KindPrefix) && _thumbprints.IndexOf(current[SmartCardKeyProtection.KindPrefix.Length..]) is >= 0 and var i)
+        if (current.StartsWith("tpm", StringComparison.Ordinal) && tpm) _tpm.Checked = true;
+        else if (current.StartsWith("cle-de-securite", StringComparison.Ordinal) && _thumbprints.IndexOf(current[(current.IndexOf(':') + 1)..]) is >= 0 and var i)
         { _card.Checked = true; _cert.SelectedIndex = i; }
+        if (HardwareProtection.IsLegacy(current) && current != TpmKeyProtection.KindName)
+            AddFull(new Label
+            {
+                AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Color.DarkOrange,
+                Text = T("Votre clé de sécurité utilise un ancien chiffrement (RSA PKCS#1 v1.5). Cliquez sur « Appliquer » pour passer à OAEP-SHA256 si la clé l'accepte, " +
+                       "ou mieux, choisissez un certificat à courbe elliptique.",
+                       "Your security key uses an old encryption (RSA PKCS#1 v1.5). Click \"Apply\" to move to OAEP-SHA256 if the key accepts it, " +
+                       "or better, choose an elliptic-curve certificate."),
+            });
         else _windows.Checked = true;
         _card.CheckedChanged += (_, _) => _cert.Enabled = _card.Checked;
         Load += (_, _) => _cert.Enabled = _card.Checked;
@@ -61,10 +73,15 @@ internal sealed class ProtectionDialog : SimpleDialog
 
     protected override bool Accept()
     {
-        ILocalKeyProtection to = _tpm.Checked ? new TpmKeyProtection()
-            : _card.Checked ? new SmartCardKeyProtection(_thumbprints[_cert.SelectedIndex])
+        var current = PcIdentity.CurrentProtection;
+        // Même choix qu'avant, protection déjà moderne : rien à faire (sans essai, donc sans code PIN).
+        if (_windows.Checked && current == "compte-windows") return true;
+        if (_tpm.Checked && current is not null && current.StartsWith("tpm", StringComparison.Ordinal) && !HardwareProtection.IsLegacy(current)) return true;
+        if (_card.Checked && current is not null && current.EndsWith(_thumbprints[_cert.SelectedIndex], StringComparison.Ordinal) && !HardwareProtection.IsLegacy(current)) return true;
+        ILocalKeyProtection to = _tpm.Checked ? TpmKeyProtection.Best()
+            : _card.Checked ? SmartCardKeyProtection.For(_thumbprints[_cert.SelectedIndex], _ec[_cert.SelectedIndex])
             : new WindowsAccountKeyProtection();
-        if (to.Kind == PcIdentity.CurrentProtection) return true;
+        if (to.Kind == current) return true;
         PcIdentity.ChangeProtection(to);
         Applied = to.Kind;
         Program.Log($"Protection de l'identité sans domaine changée : {to.Kind}.");

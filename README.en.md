@@ -148,8 +148,10 @@ algosafe dossier ajouter D:\test\Accounts --sid K-… --role lecteur --empreinte
 ```
 
 The private keys stay on the PC (`%LOCALAPPDATA%\Algosafe\identite-sans-domaine.json`), protected by the Windows
-account by default, or by the TPM chip, or by a security key (YubiKey in PIV mode: RSA 2048 key and certificate in
-slot 9d, PIN requested by Windows). The "share" can be a network folder (NAS, a PC sharing a
+account by default, or by the TPM chip, or by a security key (YubiKey in PIV mode: ECC P-256 key and certificate in
+slot 9d, PIN requested by Windows). Since 0.45.0, the TPM and elliptic-curve certificates protect the keys with an
+ECDH exchange; an old TPM protection (RSA OAEP-SHA1) is modernized automatically, an RSA security key moves to
+OAEP-SHA256 from "Protect my identity…". The "share" can be a network folder (NAS, a PC sharing a
 folder) or any folder common to the people involved.
 
 Test with two local Windows accounts: `essais/essai-sans-domaine.ps1` (steps 1 to 6, one account at a time).
@@ -467,7 +469,7 @@ fleet no longer accepts versions.
   protection, an account's DPAPI-NG envelope is itself encrypted for its post-quantum key, kept on its PC: the KDS
   root key is no longer enough.
 - Post-quantum: even when the fleet requires it, the following remain classical for now: no-domain identities and
-  signing keys created earlier (ECDSA and ECDH P-256), protection by TPM chip or security key (RSA 2048), recovery
+  signing keys created earlier (ECDSA and ECDH P-256), protection by TPM chip or security key (ECDH P-256 or RSA), recovery
   notices (RSA-PSS) and the signatures of releases and licences (ES256). These algorithms remain compliant with the
   ANSSI guide; their replacement is planned (see the [installation guide](docs/INSTALLATION.en.md)).
 - Metadata readable on the share: names and content are encrypted, but anyone who can read the share can see the

@@ -34,6 +34,7 @@ internal sealed partial class TrayApp : IDisposable
         _icon = new NotifyIcon { Icon = AppIcons.TrayMain, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
         _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowDashboard(); };
         WatchAdministratorsOwnedRecords();
+        _ui.Post(_ => NoticeIdentityProtection(), null);
         var failed = new List<string>();
         foreach (var link in config.Folders)
         {
@@ -131,6 +132,23 @@ internal sealed partial class TrayApp : IDisposable
     /// un administrateur du poste ou du serveur a pu la fabriquer avant la première utilisation. Elle reste utilisée
     /// (copie par le service informatique), mais l'utilisateur est invité à vérifier son empreinte de vive voix.
     /// </summary>
+    /// <summary>
+    /// Revue du 12/12, F1 : passage automatique du TPM à l'ECDH (fait à l'ouverture de l'identité) noté dans le journal ;
+    /// une clé de sécurité encore en RSA PKCS#1 v1.5 est signalée une fois, avec le menu pour la changer.
+    /// </summary>
+    private void NoticeIdentityProtection()
+    {
+        if (PcIdentity.ProtectionUpgraded is { } done) _log($"Protection de l'identité sans domaine modernisée : {done}.");
+        var current = PcIdentity.CurrentProtection;
+        if (current is null || !HardwareProtection.IsLegacy(current) || current == TpmKeyProtection.KindName || _config.LegacyProtectionNoticeShown == current) return;
+        _config.LegacyProtectionNoticeShown = current;
+        SaveConfig();
+        _icon.ShowBalloonTip(20000, T("Algosafe — clé de sécurité", "Algosafe — security key"),
+            T("Votre identité est protégée par un ancien chiffrement de votre clé de sécurité (RSA PKCS#1 v1.5). Ouvrez « Protection de mon identité… » et cliquez sur « Appliquer » pour la moderniser.",
+              "Your identity is protected by an old encryption of your security key (RSA PKCS#1 v1.5). Open \"Protect my identity…\" and click \"Apply\" to modernize it."),
+            ToolTipIcon.Info);
+    }
+
     private void WatchAdministratorsOwnedRecords()
     {
         if (IdentityStore.Guard is not { } guard) return;
