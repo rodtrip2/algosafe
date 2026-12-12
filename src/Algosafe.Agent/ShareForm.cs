@@ -153,7 +153,7 @@ internal sealed class ShareForm : Form
     /// <summary>Certifier, pour tout le parc, l'identité d'une personne (membre du dossier ou non), après lecture de son empreinte.</summary>
     private void Certify()
     {
-        using var dlg = new CertifyDialog(_access, _trust);
+        using var dlg = new CertifyDialog(_access.Identities, sid => _access.CanCertify(sid, _trust), _access.DomainRule is null);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _access.Certify(dlg.Sid!, dlg.SpokenFingerprint, _trust, DateTimeOffset.UtcNow);
         Remember(VerifiedPeople.Default(), dlg.Sid!);
@@ -445,16 +445,18 @@ internal sealed class AddMemberDialog : Form
 /// </summary>
 internal sealed class CertifyDialog : Form
 {
-    private readonly FolderAccess _access;
-    private readonly CertificationTrust _trust;
+    private readonly IdentityStore _store;
+    private readonly Func<string, bool> _canCertify;
     private readonly PersonPicker _picker;
     private readonly TextBox _fingerprint = new() { Width = 300, CharacterCasing = CharacterCasing.Upper };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
 
-    public CertifyDialog(FolderAccess access, CertificationTrust trust)
+    /// <param name="canCertify">Le compte courant peut-il certifier cette personne (installateur, ou un de ses responsables) ?</param>
+    /// <param name="offDomain">Proposer aussi les personnes sans domaine de l'annuaire.</param>
+    public CertifyDialog(IdentityStore store, Func<string, bool> canCertify, bool offDomain)
     {
-        _access = access;
-        _trust = trust;
+        _store = store;
+        _canCertify = canCertify;
         Text = T("Certifier une identité", "Certify an identity");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         Icon = AppIcons.Main;
@@ -462,7 +464,7 @@ internal sealed class CertifyDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(12);
-        _picker = new PersonPicker(access.Identities, _ => false, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed && access.DomainRule is null);
+        _picker = new PersonPicker(store, _ => false, domain: !PcIdentity.HasOffDomainIdentity, offDomain: PcIdentity.OffDomainAllowed && offDomain);
         _picker.SelectionChanged += () => _status.Text = "";
         _picker.Chosen += () => _fingerprint.Focus();
         var ok = new Button { Text = T("Certifier", "Certify"), AutoSize = true };
@@ -499,12 +501,24 @@ internal sealed class CertifyDialog : Form
     public string? Sid { get; private set; }
     public string SpokenFingerprint => _fingerprint.Text;
 
+    /// <summary>Clé de signature de la personne dans l'annuaire (fiche sans domaine vérifiée), ou null.</summary>
+    private byte[]? PublicKeyOf(string sid)
+    {
+        try
+        {
+            var record = _store.Find(sid);
+            if (record is not null && OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
+            return record?.PublicKey;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException) { return null; }
+    }
+
     private void Check()
     {
         Sid = _picker.ResolveSid();
         if (Sid is null) { _status.Text = T("Choisissez une personne dans la liste.", "Choose a person from the list."); return; }
-        if (_access.PublicKeyOf(Sid) is not { } key) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."); return; }
-        if (!_access.CanCertify(Sid, _trust)) { _status.Text = T("Vous n'êtes ni installateur du parc ni responsable de cette personne : vous ne pouvez pas la certifier.", "You are neither a fleet installer nor one of this person's managers: you cannot certify them."); return; }
+        if (PublicKeyOf(Sid) is not { } key) { _status.Text = T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."); return; }
+        if (!_canCertify(Sid)) { _status.Text = T("Vous n'êtes ni installateur du parc ni responsable de cette personne : vous ne pouvez pas la certifier.", "You are neither a fleet installer nor one of this person's managers: you cannot certify them."); return; }
         if (!FolderAccess.FingerprintMatches(key, _fingerprint.Text)) { _status.Text = T("L'empreinte ne correspond pas (16 caractères au moins). Ne certifiez pas cette personne et vérifiez avec elle.", "The fingerprint does not match (16 characters at least). Do not certify this person; check with them."); return; }
         DialogResult = DialogResult.OK;
     }

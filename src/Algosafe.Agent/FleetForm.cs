@@ -29,12 +29,20 @@ internal sealed class FleetForm : SectionForm
     private readonly List<string> _memberSids = [];
     private readonly Label _memberDetail = Theme.Label("");
     private readonly Func<FleetRecord, (SigningKey Key, string Sid)> _openKey;
+    private readonly Algosafe.Core.Services.ServiceListRecord? _services;
+    private readonly ListBox _people;
+    private readonly List<string> _peopleSids = [];
 
     /// <param name="openKey">Clé d'installateur enregistrée pour cette personne, cherchée dans tous les annuaires connus (0.36.5).</param>
-    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config, Func<FleetRecord, (SigningKey Key, string Sid)> openKey)
+    /// <param name="services">Liste des services épinglée (null : aucune), pour reconnaître les certificats des responsables.</param>
+    public FleetForm(FleetDirectory fleet, IdentityStore store, FleetSurvey survey, AgentConfig config, Func<FleetRecord, (SigningKey Key, string Sid)> openKey,
+        Algosafe.Core.Services.ServiceListRecord? services = null)
         : base(T("Algosafe — gérer le parc", "Algosafe — manage the fleet"), new Size(860, 560))
     {
         _openKey = openKey;
+        _services = services;
+        _people = Theme.List(S(30));
+        _people.DoubleClick += (_, _) => CertifySelected();
         _config = config;
         _fleet = fleet;
         _store = store;
@@ -101,6 +109,15 @@ internal sealed class FleetForm : SectionForm
         };
         AddSection(_installersSection);
 
+        // Identités (0.44.0) : personnes de l'annuaire, certifiées ou non. L'installateur note à l'installation de chaque poste
+        // le code affiché par l'agent de la personne, puis les certifie ici en une fois, sans passer par un dossier.
+        AddSection(new Section("identities", Theme.Icon.Key, T("Identités", "Identities"), T("Identités certifiées", "Certified identities"), () => _people)
+        {
+            Subtitle = T("Une personne certifiée est ajoutée aux dossiers du parc sans qu'on lui demande son empreinte. Code : celui affiché par son agent à l'installation (ou « Mon empreinte… »).",
+                "A certified person is added to the fleet's folders without being asked for their fingerprint. Code: the one shown by their agent at setup (or \"My fingerprint…\")."), Fill = true,
+            Actions = () => [Theme.Button(T("Certifier…", "Certify…"), CertifySelected, primary: true), Theme.Button(T("Autre personne…", "Another person…"), CertifyOther), Theme.Button(T("Actualiser", "Refresh"), ShowPeople)],
+        });
+
         var posts = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, BackColor = Theme.Surface };
         posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -117,7 +134,91 @@ internal sealed class FleetForm : SectionForm
         });
 
         Show(fleet.Current);
+        ShowPeople();
         Select(0);
+    }
+
+    private CertificationTrust Trust => new(_fleet.Current, _services);
+
+    /// <summary>Personnes de l'annuaire : à certifier d'abord, puis certifiées (par qui, quand).</summary>
+    private void ShowPeople()
+    {
+        _people.Items.Clear();
+        _peopleSids.Clear();
+        try
+        {
+            var trust = Trust;
+            var certificates = CertificateStore.For(_store);
+            var rows = new List<(string Sid, string Text, bool Done)>();
+            foreach (var sid in _store.ListDomainSids().Concat(_store.ListOffDomain().Select(r => r.Sid)).Distinct())
+            {
+                byte[]? key;
+                try { key = _store.Find(sid)?.PublicKey; }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { continue; }
+                if (key is null) continue;
+                var cert = certificates.Valid(sid, key, trust);
+                rows.Add((sid, cert is { } c
+                    ? T($"{People.Name(sid)} — certifiée par {People.Name(c.Certificate.CertifierSid)} le {c.Certificate.Timestamp.LocalDateTime:dd/MM/yyyy}",
+                        $"{People.Name(sid)} — certified by {People.Name(c.Certificate.CertifierSid)} on {c.Certificate.Timestamp.LocalDateTime:dd/MM/yyyy}")
+                    : T($"{People.Name(sid)} — à certifier", $"{People.Name(sid)} — to certify"), cert is not null));
+            }
+            foreach (var r in rows.OrderBy(r => r.Done).ThenBy(r => r.Text, StringComparer.CurrentCultureIgnoreCase))
+            {
+                _peopleSids.Add(r.Sid);
+                _people.Items.Add(r.Text);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _status.ForeColor = Color.DarkRed;
+            _status.Text = T("Annuaire illisible : ", "Directory unreadable: ") + ex.Message;
+        }
+    }
+
+    private void CertifySelected()
+    {
+        if (_people.SelectedIndex < 0) { CertifyOther(); return; }
+        var sid = _peopleSids[_people.SelectedIndex];
+        using var dlg = new CertifyCodeDialog(People.Name(sid));
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Certify(sid, dlg.Code);
+    }
+
+    private void CertifyOther()
+    {
+        using var dlg = new CertifyDialog(_store, _ => true, offDomain: true);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Certify(dlg.Sid!, dlg.SpokenFingerprint);
+    }
+
+    /// <summary>Certifie la clé actuelle de <paramref name="sid"/> avec la clé d'installateur, après vérification du code.</summary>
+    private void Certify(string sid, string code)
+    {
+        _status.ForeColor = SystemColors.ControlText;
+        try
+        {
+            var record = _store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."));
+            if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
+            if (!FolderAccess.FingerprintMatches(record.PublicKey, code))
+                throw new UnauthorizedAccessException(T("Le code ne correspond pas à la clé de cette personne (16 caractères au moins) : ne la certifiez pas et vérifiez avec elle.",
+                    "The code does not match this person's key (16 characters at least): do not certify them; check with them."));
+            var (installerKey, mySid) = _openKey(_fleet.Current);
+            using var key = installerKey;
+            if (!Trust.CanCertify(mySid, key.PublicKey, sid))
+                throw new UnauthorizedAccessException(T("Vous ne pouvez pas certifier cette personne (installateur seulement, et pas soi-même).", "You cannot certify this person (installers only, and not yourself)."));
+            CertificateStore.For(_store).Certify(sid, record.PublicKey, key, mySid, DateTimeOffset.UtcNow);
+            Program.Log($"[Parc] Identité certifiée : {sid}");
+            ShowPeople();
+            _status.Text = T($"{People.Name(sid)} est certifiée : les membres du parc pourront lui partager des dossiers sans lui demander son empreinte.",
+                $"{People.Name(sid)} is certified: fleet members can share folders with them without asking for their fingerprint.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                       or ArgumentException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+        {
+            Program.Log("[Parc] " + ex.Message);
+            _status.ForeColor = Color.DarkRed;
+            _status.Text = ex.Message;
+        }
     }
 
     /// <summary>
@@ -966,4 +1067,39 @@ internal sealed class InstallKitDialog : SimpleDialog
 
     [System.Runtime.InteropServices.DllImport("mpr.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int WNetGetConnection(string localName, System.Text.StringBuilder remoteName, ref int length);
+}
+
+/// <summary>Code de certification d'une personne déjà choisie : celui que son agent a affiché (16 caractères au moins).</summary>
+internal sealed class CertifyCodeDialog : Form
+{
+    private readonly TextBox _code = new() { Width = 320, CharacterCasing = CharacterCasing.Upper };
+
+    public CertifyCodeDialog(string person)
+    {
+        Text = T("Certifier une identité", "Certify an identity");
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Icon = AppIcons.Main;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(12);
+        var ok = new Button { Text = T("Certifier", "Certify"), AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        var layout = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(480, 0),
+            Text = T($"Code de certification de {person}, tel que vous l'avez vu sur son poste (fin d'installation ou « Mon empreinte… ») ou qu'elle vous le lit de vive voix, au moins les 16 premiers caractères. Jamais par courriel.",
+                     $"Certification code of {person}, as you saw it on their PC (end of setup or \"My fingerprint…\") or as they read it to you aloud, at least the first 16 characters. Never by email."),
+        });
+        layout.Controls.Add(_code);
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+        buttons.Controls.AddRange([cancel, ok]);
+        layout.Controls.Add(buttons);
+        Controls.Add(layout);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    public string Code => _code.Text;
 }

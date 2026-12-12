@@ -284,6 +284,9 @@ La personne qui crée un dossier en est la propriétaire. Elle peut désigner de
   membres du parc l'ajoutent sans code (« Identité certifiée par … »). Le certificat ne vaut que pour sa clé actuelle et
   tant que son auteur garde son rôle dans les réglages du parc ou la liste des services épinglés. Garde-fou : chaque agent
   prévient son utilisateur si la clé notée pour lui dans un dossier n'est pas la sienne.
+  **À l'installation** (0.44.0) : sur un poste du parc, l'agent affiche à sa première ouverture le **code de
+  certification** de la personne. L'installateur, sur place, le note ou le photographie, puis certifie tout le monde
+  depuis son poste : « Gérer le parc… » > « Identités » (personnes « à certifier » en tête) > « Certifier… ».
 - **Inviter à distance** (0.25.0, personne sans domaine) : « Partager… » > « Inviter par message… ». Indiquez son nom
   (pour vous), son rôle et où trouver le stockage, puis « Créer l'invitation ». Envoyez le **fichier d'invitation** par
   e-mail (ou déposez-le dans un dossier partagé) et donnez le **code** (5 groupes de 5 caractères) par un **autre

@@ -276,6 +276,9 @@ The person who creates a folder is its owner. They can designate co-administrato
   a code ("Identity certified by …"). A certificate only covers the person's current key, and only while its author
   keeps their role in the pinned fleet settings or department list. Safeguard: each agent warns its user if the key
   recorded for them in a folder is not theirs.
+  **At setup** (0.44.0): on a fleet PC, the agent shows the person's **certification code** the first time it opens.
+  The installer, on site, notes it or takes a photo, then certifies everyone from their own PC: "Manage the fleet…" >
+  "Identities" (people "to certify" first) > "Certify…".
 - **Inviting from afar** (0.25.0, person without a domain): "Share…" > "Invite by message…". Enter their name (for
   you), their role and where to find the storage, then "Create the invitation". Send the **invitation file** by email
   (or drop it in a shared folder) and give the **code** (5 groups of 5 characters) through **another channel**: text
