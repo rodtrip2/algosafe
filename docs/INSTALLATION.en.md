@@ -322,7 +322,8 @@ later: an older agent refuses these settings.
 Since 0.46.0, a **new fleet** is created with post-quantum protection already on. For a **fleet created earlier**, the
 installer's agent shows an invitation with a **Turn it on now** button (which signs the settings right away), **Later**
 (asked again in 7 days) or **Don't ask again**. In every case, "Manage the fleet…" lets you turn it off ("No") or leave it
-free. Without a fleet, nothing changes: domain account keys stay classical.
+free. On a PC that follows **no fleet** (0.47.0), it is also on by default; the person can turn it off in "Settings…" >
+Organisation. The people they share folders with then need agent 0.31.0 or later.
 
 Once the box is ticked:
 

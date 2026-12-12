@@ -37,7 +37,7 @@ Guide for users, folder administrators and managers (including the recovery proc
   YubiKey…", or `algosafe recuperation cle-de-securite`. Nothing changes in the folders.
 - **Hybrid post-quantum encryption** (0.31): "Post-quantum protection" box in the fleet settings, on from the
   start in fleets created since 0.46.0 (the installer of an older fleet is invited to turn it on in one click; it can still be
-  turned off).
+  turned off), and on by default on PCs without a fleet since 0.47.0 (box in "Settings…").
   ECDH P-384 + ML-KEM-1024 key exchange, ECDSA P-384 + ML-DSA-87 signatures, following the ANSSI guide (March 2026).
   A folder administrator's agent moves folders to post-quantum on its own; older files stay readable. See
   [Principles](#principles) and the [installation guide](docs/INSTALLATION.en.md).

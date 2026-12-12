@@ -60,10 +60,10 @@ internal static class PostQuantumService
             return;
         }
         if (MessageBox.Show(T(
-                "Votre organisation a activé la protection post-quantique d'Algosafe.\n\n" +
+                "La protection post-quantique d'Algosafe est activée pour votre compte.\n\n" +
                 "Une clé supplémentaire va être créée pour votre compte. Un code papier vous sera remis : il servira à retrouver cette clé " +
                 "sur un autre poste. Sans lui, vous ne pourriez plus ouvrir vos dossiers depuis un nouveau poste.",
-                "Your organization has turned on Algosafe's post-quantum protection.\n\n" +
+                "Algosafe's post-quantum protection is turned on for your account.\n\n" +
                 "An additional key will be created for your account. You will be given a paper code: it will let you recover this key " +
                 "on another PC. Without it, you could no longer open your folders from a new PC."),
                 T("Algosafe — protection post-quantique", "Algosafe — post-quantum protection"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)

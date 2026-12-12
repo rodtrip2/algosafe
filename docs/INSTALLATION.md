@@ -320,7 +320,8 @@ tous les postes ont un agent 0.31.0 ou plus récent : un agent antérieur refuse
 Depuis 0.46.0, un **parc neuf** est créé avec la protection post-quantique déjà activée. Pour un **parc créé avant**,
 l'agent de l'installateur affiche une invitation avec un bouton **Activer maintenant** (qui signe aussitôt les réglages),
 **Plus tard** (rappel dans 7 jours) ou **Ne plus demander**. Dans tous les cas, « Gérer le parc… » permet de la couper
-(« Non ») ou de la laisser libre. Sans parc, rien ne change : les clés des comptes du domaine restent classiques.
+(« Non ») ou de la laisser libre. Sur un poste qui ne suit **aucun parc** (0.47.0), elle est aussi activée par défaut ; la personne peut la couper dans
+« Réglages… » > Organisation. Les personnes avec qui elle partage des dossiers doivent alors avoir un agent 0.31.0 ou plus.
 
 Une fois la case cochée :
 

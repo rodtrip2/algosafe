@@ -37,7 +37,7 @@ Guide pour les utilisateurs, les administrateurs de dossier et les cadres (dont 
   les dossiers.
 - **Chiffrement post-quantique hybride** (0.31) : case « Protection post-quantique » des réglages du parc, activée
   d'emblée dans les parcs créés depuis 0.46.0 (l'installateur d'un parc plus ancien est invité à l'activer d'un clic ; elle
-  reste désactivable). Échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 + ML-DSA-87, selon le guide de l'ANSSI (mars 2026).
+  reste désactivable), et par défaut sur les postes sans parc depuis 0.47.0 (case dans « Réglages… »). Échange ECDH P-384 + ML-KEM-1024, signature ECDSA P-384 + ML-DSA-87, selon le guide de l'ANSSI (mars 2026).
   L'agent d'un administrateur fait passer les dossiers en post-quantique de lui-même ; les anciens fichiers restent
   lisibles. Voir [Principes](#principes) et le [guide d'installation](docs/INSTALLATION.md).
 - **Versions signées par la clé de sécurité de l'éditeur** (0.16, clés épinglées depuis 0.33) : chaque version est

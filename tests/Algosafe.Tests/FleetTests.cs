@@ -307,4 +307,15 @@ public class FleetTests
         using var other = new User("S-1-5-21-7-7-7-712");
         Assert.Throws<UnauthorizedAccessException>(() => FleetRules.EnablePostQuantum(reloaded.Current, other.Key, other.Sid));
     }
+
+    /// <summary>Poste sans parc (0.47.0) : post-quantique activé par défaut, coupé au choix de la personne, et un responsable garde le dernier mot.</summary>
+    [Fact]
+    public void WithoutFleetPostQuantumIsOnUnlessTurnedOff()
+    {
+        Assert.True(FleetRules.WithoutFleet(FleetSettings.None, postQuantumOff: false).PostQuantum);
+        Assert.False(FleetRules.WithoutFleet(FleetSettings.None, postQuantumOff: true).PostQuantum);
+        var fromManager = new FleetSettings(Paranoid: true) { PostQuantum = false };
+        Assert.Equal(fromManager, FleetRules.WithoutFleet(fromManager, postQuantumOff: false));
+        Assert.True(FleetRules.WithoutFleet(new FleetSettings(Paranoid: true), postQuantumOff: false).Paranoid);
+    }
 }
