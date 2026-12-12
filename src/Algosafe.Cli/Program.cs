@@ -753,7 +753,14 @@ public static class Program
         using var key = identities.OpenOwn(protector);
         using var ring = FolderKeys.Unlock(journal.Current, protector);
         var until = a.Option("jusqu-au") is { } d ? EndOfDay(d) : (DateTimeOffset?)null;
-        journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key, until));
+        if (journal.Current.Member(sid) is not null)
+        {
+            // Déjà membre : changement de rôle, avec une nouvelle version de clé s'il perd le droit d'écrire (revue du 12/12, E1).
+            var (changed, newRing) = FolderKeys.ChangeRole(journal.Current, ring, sid, role, protector, key);
+            newRing?.Dispose();
+            journal.Append(changed);
+        }
+        else journal.Append(FolderKeys.AddMember(journal.Current, ring, sid, role, member.PublicKey, protector, key, until));
         Console.WriteLine(T($"{sid} : {role.ToDisplay()}{(until is { } u ? $" jusqu'au {u.LocalDateTime:dd/MM/yyyy}" : "")}. Empreinte de sa clé : {Fingerprint(member.PublicKey)}",
             $"{sid}: {role.ToDisplay()}{(until is { } u2 ? $" until {u2.LocalDateTime:yyyy-MM-dd}" : "")}. Fingerprint of their key: {Fingerprint(member.PublicKey)}"));
         return 0;

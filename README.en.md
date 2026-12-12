@@ -323,7 +323,7 @@ without a backup.
 - **Cloud storage** (0.26): an Algosafe folder can sit in the folder synced by kDrive, Google Drive, OneDrive, iCloud
   Drive, Proton Drive, Nextcloud or Dropbox ("Online storage…" button). The provider sees only encrypted files. Its
   conflict copies become previous versions, and two simultaneous changes to the access list are merged automatically
-  (a removal is always redone).
+  (a removal is always redone; an addition or a promotion is only reported, to redo with "Share").
 - **WebDAV without an app** (0.27): kDrive, Nextcloud, ownCloud, pCloud, NAS… with an app password, protected by the
   Windows account. Algosafe keeps an encrypted copy on the PC and syncs it.
 - **Android app** (being tested, separate repository): off-domain identity of its own (key protected by the Android

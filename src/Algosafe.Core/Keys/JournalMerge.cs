@@ -34,10 +34,16 @@ public sealed record MergePlan(IReadOnlyList<MemberEntry> Members, bool Rotate, 
 /// modification perdue est refaite par une nouvelle entrée ordinaire, signée par un administrateur, et les fichiers
 /// chiffrés entre-temps avec une version de clé perdue sont rechiffrés avec la clé actuelle.
 /// <para>
-/// Règles : un retrait est toujours refait (le plus sûr l'emporte) ; un ajout est refait si la personne n'est pas déjà
-/// membre ; si les deux administrateurs ont changé le rôle ou la date de fin d'accès d'une même personne, le plus
-/// restrictif l'emporte. Les clés de récupération suivent la liste des services (réappliquées par l'agent), et une
-/// transmission de propriété perdue est à refaire par le propriétaire.
+/// Règles : un retrait est toujours refait (le plus sûr l'emporte) ; si les deux administrateurs ont changé le rôle ou la
+/// date de fin d'accès d'une même personne, le plus restrictif l'emporte. Rien n'est jamais élargi automatiquement
+/// (revue du 12/12, C1) : un ajout, une promotion ou une prolongation de la branche est seulement signalé, à refaire par
+/// un administrateur avec « Partager ». Les clés de récupération suivent la liste des services (réappliquées par l'agent),
+/// et une transmission de propriété perdue est à refaire par le propriétaire.
+/// <para>
+/// Une branche n'est retenue que si elle est récente (l'entrée du journal qui suit son point commun a moins de
+/// <see cref="MaxForkAge"/>) et si tous ses auteurs sont encore administrateurs du journal actuel : un administrateur
+/// retiré ne peut pas fabriquer une « modification simultanée » à partir d'une entrée où il l'était encore.
+/// </para>
 /// </para>
 /// </summary>
 public static class JournalMerge
@@ -49,11 +55,42 @@ public static class JournalMerge
     public const string ReplacedSuffix = "-remplace";
     /// <summary>Branches déjà réunies (gardées pour mémoire).</summary>
     public const string MergedSuffix = "-reunie";
+    /// <summary>
+    /// Âge maximal d'une modification simultanée : au-delà, l'entrée du journal qui a remplacé la branche a été vue par
+    /// tous les postes synchronisés depuis longtemps, et une « branche perdue » ne peut être qu'une fabrication.
+    /// </summary>
+    public static readonly TimeSpan MaxForkAge = TimeSpan.FromDays(7);
 
     public static string AsideRoot(string folder) => Path.Combine(folder, FolderJournal.MetaDirectory, AsideDirectory);
 
     private static string NewAside(string folder, string suffix) =>
         Path.Combine(AsideRoot(folder), DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + suffix);
+
+    /// <summary>
+    /// Stockage en ligne : le journal du partage a-t-il pu être remplacé par une vraie modification simultanée ? Faux si une
+    /// entrée qui a pris la place de celles de ce poste est signée par quelqu'un qui n'est plus administrateur dans la dernière
+    /// entrée vérifiée par ce poste (un administrateur retiré qui remplace l'entrée de son retrait), ou si les entrées
+    /// remplacées sont plus anciennes que <see cref="MaxForkAge"/> (revue du 12/12, C1). Le poste garde alors sa marque de
+    /// dernière entrée et refuse le journal du partage.
+    /// </summary>
+    /// <param name="onShare">Entrées du partage qui divergent de celles vérifiées par ce poste.</param>
+    /// <param name="replaced">Entrées vérifiées par ce poste qu'elles remplacent (la dernière est la plus récente vue).</param>
+    public static bool ReplacementAcceptable(IReadOnlyList<byte[]> onShare, IReadOnlyList<byte[]> replaced, DateTimeOffset now)
+    {
+        if (onShare.Count == 0 || replaced.Count == 0) return false;
+        try
+        {
+            var lastSeen = FolderKeyRecord.FromJson(replaced[^1]);
+            if (FolderKeyRecord.FromJson(replaced[0]).Timestamp < now - MaxForkAge) return false;
+            foreach (var bytes in onShare)
+            {
+                var r = FolderKeyRecord.FromJson(bytes);
+                if (r.FolderId != lastSeen.FolderId || lastSeen.Member(r.AuthorSid)?.Role.IsAdmin() != true) return false;
+            }
+            return true;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException or NotSupportedException) { return false; }
+    }
 
     /// <summary>
     /// Garde dans <c>journal-ecarte\&lt;date&gt;-remplace</c> des entrées vérifiées par ce poste qui ne sont plus sur le partage
@@ -77,8 +114,9 @@ public static class JournalMerge
     /// Branches perdues encore à réunir : entrées mises de côté qui suivent légitimement une entrée du journal (signées par
     /// un administrateur de celle-ci, chaînées) sans y figurer. Les fichiers illisibles ou falsifiés sont ignorés.
     /// </summary>
-    public static IReadOnlyList<LostBranch> Find(FolderJournal journal, Func<long, Services.ServiceListRecord?>? services = null)
+    public static IReadOnlyList<LostBranch> Find(FolderJournal journal, Func<long, Services.ServiceListRecord?>? services = null, DateTimeOffset? now = null)
     {
+        var at = now ?? DateTimeOffset.UtcNow;
         var root = AsideRoot(journal.Folder);
         if (!Directory.Exists(root)) return [];
         var inJournal = journal.Entries.ToDictionary(e => Convert.ToHexString(e.Hash()));
@@ -108,6 +146,8 @@ public static class JournalMerge
             if (used.Contains(hash) || c.Record.PreviousHash is null) continue;
             if (!inJournal.TryGetValue(Convert.ToHexString(c.Record.PreviousHash), out var fork)) continue;
             if (!Verifies(fork, c.Record, services)) continue;
+            // Branche trop ancienne : l'entrée gardée après le point commun date de plus de MaxForkAge.
+            if (journal.Entries.FirstOrDefault(e => e.Sequence == fork.Sequence + 1) is { } keptAfter && keptAfter.Timestamp < at - MaxForkAge) continue;
             var entries = new List<FolderKeyRecord> { c.Record };
             var files = new List<string>(c.Files);
             used.Add(hash);
@@ -121,6 +161,8 @@ public static class JournalMerge
                 entries.Add(next.Value.Record);
                 files.AddRange(next.Value.Files);
             }
+            // Chaque auteur de la branche doit être encore administrateur aujourd'hui (pas un administrateur retiré depuis).
+            if (!entries.All(e => journal.Current.Member(e.AuthorSid)?.Role.IsAdmin() == true)) continue;
             branches.Add(new LostBranch(fork, entries, files));
         }
         return branches;
@@ -171,9 +213,8 @@ public static class JournalMerge
                 changed.Add(t.Sid);
                 continue;
             }
-            var newRole = t.Role == Role.Owner ? Role.CoAdmin : t.Role;
-            members.Add(new MemberEntry(t.Sid, newRole, t.SigningPublicKey, []) { Expires = newRole.IsAdmin() ? null : t.Expires });
-            added.Add(t.Sid);
+            // Jamais d'ajout automatique : la clé et le rôle viennent de la branche, qu'un administrateur doit confirmer.
+            notReplayed.Add(T($"ajout de {t.Sid} ({t.Role.ToDisplay()}), à refaire avec « Partager »", $"addition of {t.Sid} ({t.Role.ToDisplay()}), to redo with \"Share\""));
         }
         // Rôles et dates de fin d'accès changés des deux côtés : le plus restrictif l'emporte.
         foreach (var t in tip.Members)
@@ -184,9 +225,26 @@ public static class JournalMerge
             var c = members[i];
             var role = c.Role;
             if (f.Role != t.Role && f.Role != Role.Owner && t.Role != Role.Owner && c.Role != Role.Owner)
+            {
                 role = c.Role == f.Role ? t.Role : Stricter(c.Role, t.Role);
+                // Jamais de promotion automatique.
+                if (Rank(role) > Rank(c.Role))
+                {
+                    notReplayed.Add(T($"rôle {t.Role.ToDisplay()} pour {t.Sid}, à refaire avec « Partager »", $"{t.Role.ToDisplay()} role for {t.Sid}, to redo with \"Share\""));
+                    role = c.Role;
+                }
+            }
             var expires = c.Expires;
-            if (f.Expires != t.Expires) expires = c.Expires == f.Expires ? t.Expires : Earlier(c.Expires, t.Expires);
+            if (f.Expires != t.Expires)
+            {
+                expires = c.Expires == f.Expires ? t.Expires : Earlier(c.Expires, t.Expires);
+                // Jamais de prolongation automatique (date plus lointaine, ou fin d'accès retirée).
+                if (c.Expires is { } ce && (expires is null || expires > ce))
+                {
+                    notReplayed.Add(T($"fin d'accès de {t.Sid} repoussée, à refaire avec « Partager »", $"access end of {t.Sid} postponed, to redo with \"Share\""));
+                    expires = c.Expires;
+                }
+            }
             if (role.IsAdmin()) expires = null;
             if (role == c.Role && expires == c.Expires) continue;
             if (c.Expires is not null && role.IsAdmin()) continue; // un accès temporaire ne devient pas administrateur
