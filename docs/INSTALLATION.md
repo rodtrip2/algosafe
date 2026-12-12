@@ -310,12 +310,17 @@ support@algosafe.fr dans la messagerie de la personne (et le copie dans le press
 Algosafe. L'e-mail contient un bloc « DEMANDE DE LICENCE ALGOSAFE » que l'éditeur colle dans la section « Demandes »
 de sa page de signature ; « Accepter » préremplit la licence à signer, qu'il renvoie par e-mail.
 
-### Protection post-quantique (facultative, 0.31.0)
+### Protection post-quantique (0.31.0, activée d'emblée depuis 0.46.0)
 
 Pour des fichiers qui doivent rester confidentiels après 2030, l'ANSSI recommande d'ajouter aux algorithmes actuels un
 algorithme post-quantique (approche hybride). Algosafe le fait quand l'installateur coche **Protection post-quantique**
 dans les réglages du parc (`algosafe parc regler --post-quantique oui`). Vérifiez d'abord, dans la fenêtre du parc, que
 tous les postes ont un agent 0.31.0 ou plus récent : un agent antérieur refuse ces réglages.
+
+Depuis 0.46.0, un **parc neuf** est créé avec la protection post-quantique déjà activée. Pour un **parc créé avant**,
+l'agent de l'installateur affiche une invitation avec un bouton **Activer maintenant** (qui signe aussitôt les réglages),
+**Plus tard** (rappel dans 7 jours) ou **Ne plus demander**. Dans tous les cas, « Gérer le parc… » permet de la couper
+(« Non ») ou de la laisser libre. Sans parc, rien ne change : les clés des comptes du domaine restent classiques.
 
 Une fois la case cochée :
 

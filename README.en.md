@@ -35,7 +35,9 @@ Guide for users, folder administrators and managers (including the recovery proc
 - **Recovery YubiKey** (0.36): a recovery key (managers, last resort) or a personal folder's personal code also opens
   with a FIDO2 YubiKey (PIN and touch), in addition to the paper code, which stays the fallback. "My keys…" > "Recovery
   YubiKey…", or `algosafe recuperation cle-de-securite`. Nothing changes in the folders.
-- **Hybrid post-quantum encryption** (0.31): "Post-quantum protection" box in the fleet settings, off by default.
+- **Hybrid post-quantum encryption** (0.31): "Post-quantum protection" box in the fleet settings, on from the
+  start in fleets created since 0.46.0 (the installer of an older fleet is invited to turn it on in one click; it can still be
+  turned off).
   ECDH P-384 + ML-KEM-1024 key exchange, ECDSA P-384 + ML-DSA-87 signatures, following the ANSSI guide (March 2026).
   A folder administrator's agent moves folders to post-quantum on its own; older files stay readable. See
   [Principles](#principles) and the [installation guide](docs/INSTALLATION.en.md).
@@ -75,7 +77,7 @@ Details of each version are on the [releases page](https://github.com/rodtrip2/a
 | Integrity | every file version is signed by its author (ECDSA P-256, or ECDSA P-384 + ML-DSA-87 for an author with a post-quantum key, `.sec` format 2) and carries a signed version number, increased at every save: a PC refuses a version older than the latest it has received (old version put back on the share); every change to the access list is signed by an administrator and chained to the previous one |
 | Signing key | on the share, protected by DPAPI-NG for the user's account only (follows the user from one PC to another) |
 | Recovery | RSA-OAEP 3072 envelopes; private key encrypted with a 48-digit paper code (Argon2id), and optionally (0.36.0) also by one or more FIDO2 YubiKeys (hmac-secret / PRF secret, PIN + touch, HKDF-SHA256 then AES-256-GCM); the paper code stays valid |
-| Post-quantum (0.31.0, fleet setting "Post-quantum protection", off by default) | hybrid keys following the ANSSI guide (March 2026): ECDH P-384 + ML-KEM-1024 exchange combined with HKDF-SHA384, ECDSA P-384 + ML-DSA-87 signature, SHA-384 fingerprints. Domain account: hybrid envelope around the DPAPI-NG envelope (it takes the account **and** its post-quantum key, kept on the PC, backed up by a paper code). New no-domain identities and recovery keys become hybrid; files by a hybrid author use `.sec` format 2. Migration: an administrator's agent renews the folder key as soon as a member has a post-quantum key, then re-encrypts existing files; a recovery key is upgraded without changing its code (`algosafe recuperation post-quantique`). Old files stay readable |
+| Post-quantum (0.31.0, fleet setting "Post-quantum protection", on from the start in fleets created since 0.46.0) | hybrid keys following the ANSSI guide (March 2026): ECDH P-384 + ML-KEM-1024 exchange combined with HKDF-SHA384, ECDSA P-384 + ML-DSA-87 signature, SHA-384 fingerprints. Domain account: hybrid envelope around the DPAPI-NG envelope (it takes the account **and** its post-quantum key, kept on the PC, backed up by a paper code). New no-domain identities and recovery keys become hybrid; files by a hybrid author use `.sec` format 2. Migration: an administrator's agent renews the folder key as soon as a member has a post-quantum key, then re-encrypts existing files; a recovery key is upgraded without changing its code (`algosafe recuperation post-quantique`). Old files stay readable |
 
 ## Layout of a folder on the share
 

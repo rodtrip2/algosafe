@@ -211,9 +211,26 @@ public static class FleetRules
     public const int CurrentFormat = 1;
     public static readonly int[] OfflineDayChoices = [7, 14, 30];
 
+    /// <summary>
+    /// Réglages d'un parc neuf (0.46.0) : protection post-quantique activée d'emblée (décision du 12/12). L'installateur peut
+    /// toujours la couper (« Non ») ou la rendre libre dans « Gérer le parc… ». Les parcs créés avant gardent leurs réglages :
+    /// leur installateur est invité à l'activer (<see cref="PostQuantumUndecided"/>).
+    /// </summary>
+    public static readonly FleetSettings NewFleetSettings = new() { PostQuantum = true };
+
     public static FleetRecord Create(SigningKey key, string sid, string name) =>
-        Sign(new FleetRecord(CurrentFormat, 1, [new FleetInstaller(sid, name, key.PublicKey)], FleetSettings.None, [],
-            "Création des réglages du parc", null, DateTimeOffset.UtcNow, sid, []), sid, key);
+        Sign(new FleetRecord(CurrentFormat, 1, [new FleetInstaller(sid, name, key.PublicKey)], NewFleetSettings, [],
+            "Création des réglages du parc : " + NewFleetSettings.DescribeIn(false), null, DateTimeOffset.UtcNow, sid, []), sid, key);
+
+    /// <summary>
+    /// Parc dont l'installateur n'a encore rien décidé pour la protection post-quantique (ni « Oui » ni « Non » dans les
+    /// réglages communs) : parc créé avant 0.46.0, à qui l'agent de l'installateur propose de l'activer.
+    /// </summary>
+    public static bool PostQuantumUndecided(FleetRecord r) => r.MergedInto is null && r.Settings.PostQuantum is null;
+
+    /// <summary>Activation rapide de la protection post-quantique pour tout le parc (les autres réglages sont gardés).</summary>
+    public static FleetRecord EnablePostQuantum(FleetRecord current, SigningKey key, string sid) =>
+        SetSettings(current, current.Settings with { PostQuantum = true }, key, sid);
 
     /// <summary>Version suivante, signée par un installateur de la version courante.</summary>
     public static FleetRecord Next(FleetRecord current, string change, SigningKey key, string sid, Func<FleetRecord, FleetRecord> edit)
