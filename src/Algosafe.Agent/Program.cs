@@ -315,10 +315,25 @@ internal static class Program
         return 0;
     }
 
+    private static bool OtherAgentRunning()
+    {
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Installer.AgentExe)))
+            using (p) if (p.Id != Environment.ProcessId && p.SessionId == System.Diagnostics.Process.GetCurrentProcess().SessionId) return true;
+        return false;
+    }
+
     /// <summary>Retire un dossier de ce poste sans toucher au partage.</summary>
     private static int RemoveFolder(AgentConfig config, string[] args)
     {
         var link = FindLink(config, args[1]);
+        // Retirer désinscrit la racine, ce qui efface les fichiers jamais ouverts : l'agent en cours les croirait supprimés
+        // et les supprimerait du partage. Le retrait passe donc par l'agent lui-même, ou se fait agent arrêté.
+        if (OtherAgentRunning())
+        {
+            Console.WriteLine(T("L'agent Algosafe est en cours d'exécution : retirez le dossier depuis son menu (icône près de l'horloge, ce dossier, « Retirer de cet ordinateur… »), ou quittez l'agent puis relancez cette commande.",
+                "The Algosafe agent is running: remove the folder from its menu (icon next to the clock, this folder, \"Remove from this computer…\"), or quit the agent and run this command again."));
+            return 1;
+        }
         config.Folders.Remove(link);
         config.Save();
         try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }

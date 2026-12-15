@@ -95,6 +95,16 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         _agent.SyncNow();
         Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
         Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
+
+        // Retrait du dossier de ce poste : l'agent est arrêté, puis la racine désinscrite (Windows efface alors les
+        // fichiers jamais ouverts). Un passage demandé ensuite ne doit rien supprimer du partage.
+        _agent.SyncNow(); // copie en clair effacée (délai 0) : le fichier restant redevient un espace réservé
+        _agent.Dispose();
+        CloudFiles.SyncRoot.Unregister(Path.Combine(_base, "local", "Essai"));
+        _agent.SyncNow();
+        Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
+        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
+        _agent = null;
     }
 
     [Fact]
