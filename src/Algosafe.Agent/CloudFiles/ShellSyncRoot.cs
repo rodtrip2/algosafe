@@ -16,6 +16,8 @@ namespace Algosafe.Agent.CloudFiles;
 internal static class ShellSyncRoot
 {
     private const string Prefix = "Algosafe!";
+    /// <summary>Icône de dossier de Windows, si celle de l'agent est inconnue.</summary>
+    private const string FallbackIcon = @"%SystemRoot%\system32\imageres.dll,-3";
     private const string SyncRootManagerKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
 
     /// <summary>Identifiant « fournisseur!SID!compte » attendu par Windows : un par dossier et par utilisateur.</summary>
@@ -27,6 +29,9 @@ internal static class ShellSyncRoot
     /// </summary>
     public static bool Register(string path, Guid folderId, string displayName, string version, string icon, Action<string> log)
     {
+        // Une icône vide fait planter Windows dans Register (violation d'accès, impossible à rattraper).
+        if (string.IsNullOrWhiteSpace(icon) || icon.StartsWith(",", StringComparison.Ordinal)) icon = FallbackIcon;
+        if (string.IsNullOrWhiteSpace(displayName)) displayName = "Algosafe";
         try
         {
             var id = IdFor(folderId);

@@ -69,7 +69,7 @@ internal sealed unsafe class SyncRoot : IDisposable
     {
         Directory.CreateDirectory(Path);
         if (displayName is not null && ShellSyncRoot.Register(Path, folderId, displayName, displayVersion,
-                icon ?? $"{Environment.ProcessPath},0", _log)) return;
+                icon ?? (Environment.ProcessPath is { } exe ? $"{exe},0" : ""), _log)) return;
         var identity = folderId.ToByteArray();
         fixed (char* name = "Algosafe")
         fixed (char* version = displayVersion)
