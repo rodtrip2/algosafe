@@ -14,3 +14,4 @@ CF_PLACEHOLDER_STANDARD_INFO
 CF_CALLBACK_REGISTRATION
 CfHydratePlaceholder
 CfSetPinState
+CfGetSyncRootInfoByPath

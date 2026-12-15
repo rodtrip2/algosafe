@@ -51,6 +51,46 @@ public class ZzShellRootExperiment(ITestOutputHelper output)
         output.WriteLine($"[{name}]   chemin attendu : {root} / complet {Path.GetFullPath(root)}");
     }
 
+    private void Direct(string root, Guid id)
+    {
+        var folder = StorageFolder.GetFolderFromPathAsync(root).AsTask().GetAwaiter().GetResult();
+        StorageProviderSyncRootManager.Register(new StorageProviderSyncRootInfo
+        {
+            Id = CloudFiles.ShellSyncRoot.IdFor(id), ProviderId = CloudFiles.SyncRoot.ProviderId, Path = folder, DisplayNameResource = "Algosafe essai",
+            IconResource = Icon, Version = "1.0", HydrationPolicy = StorageProviderHydrationPolicy.Full,
+            PopulationPolicy = StorageProviderPopulationPolicy.AlwaysFull, HardlinkPolicy = StorageProviderHardlinkPolicy.None,
+            InSyncPolicy = StorageProviderInSyncPolicy.FileLastWriteTime,
+            Context = Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(id.ToByteArray()),
+        });
+    }
+
+    private void Reg(string name)
+    {
+        foreach (var hive in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+        {
+            using var k = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager");
+            if (k is null) { output.WriteLine($"[{name}] {hive.Name} : pas de clé SyncRootManager"); continue; }
+            foreach (var sub in k.GetSubKeyNames().Where(n => n.StartsWith("Algosafe")))
+            {
+                using var s = k.OpenSubKey(sub);
+                using var u = s?.OpenSubKey("UserSyncRoots");
+                var vals = u is null ? "" : string.Join(" ; ", u.GetValueNames().Select(v => v + "=" + u.GetValue(v)));
+                output.WriteLine($"[{name}] {hive.Name}\\{sub} NamespaceCLSID={s?.GetValue("NamespaceCLSID")} UserSyncRoots: {vals}");
+            }
+        }
+        try { output.WriteLine($"[{name}] GetCurrentSyncRoots : {string.Join(", ", StorageProviderSyncRootManager.GetCurrentSyncRoots().Select(r => r.Id))}"); }
+        catch (Exception ex) { output.WriteLine($"[{name}] GetCurrentSyncRoots EXC {ex.Message}"); }
+    }
+
+    private void Cf(string name, string root)
+    {
+        var buf = new byte[4096];
+        uint len = 0;
+        Windows.Win32.Foundation.HRESULT hr;
+        unsafe { fixed (byte* p = buf) hr = Windows.Win32.PInvoke.CfGetSyncRootInfoByPath(root, Windows.Win32.Storage.CloudFilters.CF_SYNC_ROOT_INFO_CLASS.CF_SYNC_ROOT_INFO_BASIC, p, 4096, out len); }
+        output.WriteLine($"[{name}] CfGetSyncRootInfoByPath : {hr} ({len} o)");
+    }
+
     [Fact]
     public void Experiment()
     {
@@ -58,48 +98,36 @@ public class ZzShellRootExperiment(ITestOutputHelper output)
         Directory.CreateDirectory(_base);
         try
         {
-            // E1 : racine Cloud Files seule (ancienne version) puis passage à la déclaration Explorateur.
-            var (r1, id1, f1) = Fresh("E1", shell: false);
-            Info("E1", r1);
-            Step("E1", "ShellSyncRoot.Register sur racine Cf seule", f1, () => output.WriteLine("  résultat " + CloudFiles.ShellSyncRoot.Register(r1, id1, "Algosafe - E1", "1.0", Icon, output.WriteLine)));
-            Info("E1", r1);
+            Reg("début");
+            // X1 : racine Cloud Files seule (ancienne version), puis Register direct SANS désinscrire.
+            var (r1, id1, f1) = Fresh("X1", shell: false);
+            Cf("X1", r1);
+            Step("X1", "Register direct sur racine Cf seule", f1, () => Direct(r1, id1));
+            Cf("X1", r1);
+            Reg("X1");
+            Step("X1", "Register direct encore (redémarrage)", f1, () => Direct(r1, id1));
+            Step("X1", "CfRegisterSyncRoot UPDATE (ancien code) sur racine Explorateur", f1, () =>
+                new CloudFiles.SyncRoot(r1, (_, _, _) => 0, () => { }, output.WriteLine).Register(id1, "1.0", null));
 
-            // E2 : déclarée Explorateur, nouvelle déclaration identique (redémarrage de l'agent).
-            var (r2, id2, f2) = Fresh("E2", shell: true);
-            Info("E2", r2);
-            Step("E2", "ShellSyncRoot.Register de nouveau", f2, () => output.WriteLine("  résultat " + CloudFiles.ShellSyncRoot.Register(r2, id2, "Algosafe - E2", "1.0", Icon, output.WriteLine)));
-            Step("E2", "StorageProviderSyncRootManager.Register direct de nouveau", f2, () =>
-            {
-                var folder = StorageFolder.GetFolderFromPathAsync(r2).AsTask().GetAwaiter().GetResult();
-                StorageProviderSyncRootManager.Register(new StorageProviderSyncRootInfo
-                {
-                    Id = CloudFiles.ShellSyncRoot.IdFor(id2), ProviderId = CloudFiles.SyncRoot.ProviderId, Path = folder, DisplayNameResource = "x",
-                    IconResource = Icon, Version = "1.0", HydrationPolicy = StorageProviderHydrationPolicy.Full,
-                    PopulationPolicy = StorageProviderPopulationPolicy.AlwaysFull, HardlinkPolicy = StorageProviderHardlinkPolicy.None,
-                    Context = Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(id2.ToByteArray()),
-                });
-            });
+            // X2 : dossier neuf déclaré directement à l'Explorateur, espace réservé, puis Register direct de nouveau.
+            var r2 = Path.Combine(_base, "X2");
+            Directory.CreateDirectory(r2);
+            var id2 = Guid.NewGuid();
+            Step("X2", "Register direct dossier neuf", Path.Combine(r2, "a.txt"), () => Direct(r2, id2));
+            new CloudFiles.CloudFilesView(r2, () => false).CreatePlaceholder(new RemoteEntry(Guid.NewGuid(), "a.txt", 5, DateTimeOffset.UtcNow, 1, null, "t", "x"));
+            var f2 = Path.Combine(r2, "a.txt");
+            Cf("X2", r2);
+            Reg("X2");
+            Step("X2", "Register direct de nouveau", f2, () => Direct(r2, id2));
 
-            // E3 : déclarée Explorateur, CfUnregisterSyncRoot.
-            var (r3, _, f3) = Fresh("E3", shell: true);
-            Step("E3", "CfUnregisterSyncRoot", f3, () => CloudFiles.SyncRoot.Check(Windows.Win32.PInvoke.CfUnregisterSyncRoot(r3), "Cf"));
-
-            // E4 : déclarée Explorateur, StorageProviderSyncRootManager.Unregister.
-            var (r4, id4, f4) = Fresh("E4", shell: true);
-            Step("E4", "StorageProviderSyncRootManager.Unregister", f4, () => StorageProviderSyncRootManager.Unregister(CloudFiles.ShellSyncRoot.IdFor(id4)));
-
-            // E5 : déclarée Explorateur, dossier déplacé puis redéclaré au nouvel endroit.
-            var (r5, id5, f5) = Fresh("E5", shell: true);
-            var r5b = r5 + "-renomme";
-            var f5b = Path.Combine(r5b, "a.txt");
-            Step("E5", "Directory.Move", f5b, () => Directory.Move(r5, r5b));
-            Info("E5", r5b);
-            Step("E5", "ShellSyncRoot.Register au nouvel endroit", f5b, () => output.WriteLine("  résultat " + CloudFiles.ShellSyncRoot.Register(r5b, id5, "Algosafe - E5", "1.0", Icon, output.WriteLine)));
-
-            // E6 : racine Cf seule, CfUnregisterSyncRoot (ancien comportement du renommage).
-            var (r6, _, f6) = Fresh("E6", shell: false);
-            Step("E6", "CfUnregisterSyncRoot sur racine Cf seule", f6, () => CloudFiles.SyncRoot.Check(Windows.Win32.PInvoke.CfUnregisterSyncRoot(r6), "Cf"));
-
+            // X3 : déplacé puis Register direct au nouvel endroit (même Id).
+            var r3 = r2 + "-renomme";
+            var f3 = Path.Combine(r3, "a.txt");
+            Step("X3", "Directory.Move", f3, () => Directory.Move(r2, r3));
+            Cf("X3", r3);
+            Step("X3", "Register direct au nouvel endroit", f3, () => Direct(r3, id2));
+            Cf("X3", r3);
+            Reg("X3");
             foreach (var d in Directory.GetDirectories(_base)) try { CloudFiles.SyncRoot.Unregister(d); } catch (Exception) { }
         }
         catch (Exception ex) { output.WriteLine("EXPÉRIENCE : " + ex); }
