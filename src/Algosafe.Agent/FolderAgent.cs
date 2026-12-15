@@ -33,6 +33,8 @@ internal sealed partial class FolderAgent : IDisposable
     private readonly System.Threading.Timer _debounce;
     private readonly FileSystemWatcher _localWatcher;
     private readonly object _syncLock = new();
+    /// <summary>Agent arrêté : plus aucun passage, même déjà programmé par une minuterie.</summary>
+    private volatile bool _disposed;
     private readonly string _servicesPath;
     /// <summary>Faux si la liste a été trouvée par recherche (dossier parent, autre dossier relié) : elle n'est alors suivie que déjà épinglée.</summary>
     private readonly bool _servicesChosen;
@@ -355,6 +357,7 @@ internal sealed partial class FolderAgent : IDisposable
     {
         try
         {
+            if (_disposed) return;
             if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
             if (CheckDecryption()) return;
             ApplyPinState();
@@ -557,6 +560,9 @@ internal sealed partial class FolderAgent : IDisposable
         _debounce.Dispose();
         _localWatcher.Dispose();
         _shareWatcher?.Dispose();
+        // Attendre la fin d'un passage en cours, et empêcher les suivants : retirer le dossier désinscrit ensuite la
+        // racine, ce qui efface les espaces réservés. Un passage qui les verrait disparaître les supprimerait du partage.
+        lock (_syncLock) _disposed = true;
         try { PurgePlainCopiesNow("arrêt de l'agent"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         _root.Dispose();
         CloseMirror();
