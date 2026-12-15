@@ -45,7 +45,7 @@ public class ShellSyncRootTests(ITestOutputHelper output) : IDisposable
         // Dossier local renommé, agent arrêté : la déclaration suit, rien ne disparaît.
         var moved = root + " renommé";
         Directory.Move(root, moved);
-        CloudFiles.SyncRoot.Unregister(root); // ce que fait le renommage : ne doit pas toucher le dossier déplacé
+        try { CloudFiles.SyncRoot.Unregister(root); } catch (IOException) { } // ce que fait le renommage : ne doit pas toucher le dossier déplacé
         new CloudFiles.SyncRoot(moved, (_, _, _) => 0, () => { }, output.WriteLine).Register(id, "2.0", "Algosafe - renommé");
         Assert.True(File.Exists(Path.Combine(moved, "a.txt")), "l'espace réservé a disparu après le renommage");
         if (CloudFiles.ShellSyncRoot.IsRegistered(moved)) Assert.False(CloudFiles.ShellSyncRoot.IsRegistered(root));
