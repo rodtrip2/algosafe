@@ -166,6 +166,7 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         _agent = new FolderAgent(new FolderLink(folderPath, "Essai"), new AgentConfig { LocalRoot = Path.Combine(_base, "local"), PurgeMinutes = 0 },
             protector, output.WriteLine);
         _agent.SyncNow();
+        output.WriteLine("Déclarée à l'Explorateur (états sur les icônes) : " + CloudFiles.ShellSyncRoot.IsRegistered(root));
         var view = new CloudFiles.CloudFilesView(root, () => false);
         Assert.Equal(["Comptes rendus"], view.EnumerateDirectories().Select(d => d.Path));
         Assert.NotNull(view.EnumerateDirectories().Single().DirId);
@@ -205,6 +206,9 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
             Assert.True(_agent.Paranoid);
             _agent.SyncNow();
             Assert.All(view.Enumerate(), x => Assert.False(x.IsHydrated, x.Name + " ne devrait pas être en clair (disque sans BitLocker)"));
+            // Rien n'est gardé en clair : pas de coche verte pleine dans l'Explorateur.
+            Assert.All(view.Enumerate(), x => Assert.False(x.Pinned, x.Name + " ne devrait pas être « toujours conservé » en mode parano"));
+            Assert.False(view.RootPinned);
             _agent.KeepOffline = false;
 
             // Avec BitLocker : tout est déchiffré sur le poste et y reste.
@@ -215,7 +219,13 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
             Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated, x.Name + " devrait être disponible hors ligne"));
             _agent.SyncNow();
             Assert.All(view.Enumerate(), x => Assert.True(x.IsHydrated));
+            // Icône « toujours conservé sur cet appareil » (coche verte pleine) sur le dossier et ses fichiers.
+            Assert.True(view.RootPinned, "le dossier disponible hors ligne doit être « toujours conservé »");
+            Assert.All(view.Enumerate(), x => Assert.True(x.Pinned, x.Name + " devrait être « toujours conservé »"));
             _agent.KeepOffline = false;
+            _agent.SyncNow();
+            Assert.False(view.RootPinned, "plus hors ligne : « toujours conserver » doit être retiré");
+            Assert.All(view.Enumerate(), x => Assert.False(x.Pinned, x.Name + " ne devrait plus être « toujours conservé »"));
         }
         finally { DiskEncryption.TestOverride = null; }
 

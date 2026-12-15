@@ -61,10 +61,15 @@ internal sealed unsafe class SyncRoot : IDisposable
         return FolderAgent.Names.Of(rel);
     }
 
-    /// <summary>Déclare le dossier comme racine de synchronisation (ou met à jour la déclaration).</summary>
-    public void Register(Guid folderId, string displayVersion)
+    /// <summary>
+    /// Déclare le dossier comme racine de synchronisation (ou met à jour la déclaration) : auprès de l'Explorateur si
+    /// possible (états sur les icônes, voir <see cref="ShellSyncRoot"/>), sinon auprès de Cloud Files seul.
+    /// </summary>
+    public void Register(Guid folderId, string displayVersion, string? displayName = null, string? icon = null)
     {
         Directory.CreateDirectory(Path);
+        if (displayName is not null && ShellSyncRoot.Register(Path, folderId, displayName, displayVersion,
+                icon ?? $"{Environment.ProcessPath},0", _log)) return;
         var identity = folderId.ToByteArray();
         fixed (char* name = "Algosafe")
         fixed (char* version = displayVersion)
@@ -105,7 +110,14 @@ internal sealed unsafe class SyncRoot : IDisposable
         _connected = true;
     }
 
-    public static void Unregister(string path) => Check(PInvoke.CfUnregisterSyncRoot(System.IO.Path.GetFullPath(path)), "CfUnregisterSyncRoot");
+    public static void Unregister(string path)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        // Déclaration à l'Explorateur d'abord : elle retire aussi celle de Cloud Files.
+        bool shell = ShellSyncRoot.Unregister(full);
+        try { Check(PInvoke.CfUnregisterSyncRoot(full), "CfUnregisterSyncRoot"); }
+        catch (IOException) when (shell) { }
+    }
 
     /// <summary>Rappel de Windows : une application lit un fichier dont le contenu n'est pas sur le disque.</summary>
     private void OnFetchData(CF_CALLBACK_INFO* info, CF_CALLBACK_PARAMETERS* parameters)

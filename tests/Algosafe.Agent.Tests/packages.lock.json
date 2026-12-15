@@ -1,7 +1,7 @@
 {
   "version": 1,
   "dependencies": {
-    "net10.0-windows7.0": {
+    "net10.0-windows10.0.19041": {
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
         "requested": "[18.12.0, )",
@@ -108,7 +108,7 @@
       "algosafe-agent": {
         "type": "Project",
         "dependencies": {
-          "Algosafe.Core": "[0.44.3, )"
+          "Algosafe.Core": "[0.47.1, )"
         }
       },
       "algosafe.core": {
