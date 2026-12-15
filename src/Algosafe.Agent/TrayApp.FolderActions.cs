@@ -16,15 +16,31 @@ internal sealed partial class TrayApp
         var text = T($"Ces fichiers ont été déposés directement sur le partage de « {a.Name} », sans chiffrement : quiconque a les droits du serveur peut les lire.\n\n{list}", $"These files were put directly on the share of \"{a.Name}\", unencrypted: anyone with rights on the server can read them.\n\n{list}");
         if (!a.CanWrite) { MessageBox.Show(text + T("\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "\n\nYou are a reader: tell an editor or an administrator of the folder."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (MessageBox.Show(text + T("\n\nLes chiffrer maintenant et retirer les copies en clair du partage ?", "\n\nEncrypt them now and remove the plaintext copies from the share?"), "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        WorkProgressForm.Start(T($"Chiffrement des fichiers en clair de « {a.Name} »", $"Encrypting the plaintext files of \"{a.Name}\""), null, f =>
+        WorkProgressForm.Start(T($"Chiffrement des fichiers en clair de « {a.Name} »", $"Encrypting the plaintext files of \"{a.Name}\""),
+            T("Vous pouvez arrêter à tout moment : les fichiers déjà chiffrés le restent, les autres restent en clair et pourront être repris.",
+              "You can stop at any time: files already encrypted stay encrypted, the others stay unencrypted and can be taken again."), f =>
         {
-            try { var n = a.EncryptPlainFiles(f.Display); _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{n} fichier(s) chiffré(s) et retiré(s) du partage.", $"{n} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null); }
+            try
+            {
+                var r = a.EncryptPlainFiles(f.Display, f.Token);
+                if (r.Failed.Count == 0 && r.NotDone == 0)
+                {
+                    _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{r.Encrypted} fichier(s) chiffré(s) et retiré(s) du partage.", $"{r.Encrypted} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null);
+                    return;
+                }
+                var failed = string.Join("\n", r.Failed.Take(10).Select(x => $"• {x.Path} : {x.Reason}")) + (r.Failed.Count > 10 ? T($"\n… et {r.Failed.Count - 10} autre(s)", $"\n… and {r.Failed.Count - 10} more") : "");
+                var text = T($"{r.Encrypted} fichier(s) chiffré(s) et retiré(s) du partage.", $"{r.Encrypted} file(s) encrypted and removed from the share.")
+                    + (r.NotDone > 0 ? T($"\n{r.NotDone} fichier(s) pas encore traité(s) (arrêt demandé) : ils restent en clair.", $"\n{r.NotDone} file(s) not processed yet (stopped): they stay unencrypted.") : "")
+                    + (r.Failed.Count > 0 ? T($"\n\n{r.Failed.Count} fichier(s) restent en clair, rien n'est perdu :\n{failed}\n\nUn fichier ouvert ailleurs pourra être repris plus tard. Si le serveur refuse l'effacement, demandez au service informatique le droit de supprimer dans ce dossier, puis relancez.",
+                                            $"\n\n{r.Failed.Count} file(s) stay unencrypted, nothing is lost:\n{failed}\n\nA file open elsewhere can be taken again later. If the server refuses the deletion, ask IT for the right to delete in this folder, then try again.") : "");
+                _ui.Post(_ => MessageBox.Show(text, "Algosafe", MessageBoxButtons.OK, r.Failed.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information), null);
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 _log($"[{a.Name}] Chiffrement des fichiers en clair : {ex}");
                 _ui.Post(_ => MessageBox.Show(T("Chiffrement impossible : ", "Encryption failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
             }
-        }, _ => { });
+        }, _ => { }, canStop: true);
     }
 
     /// <summary>Choix d'un fichier du dossier local, puis ses versions précédentes.</summary>

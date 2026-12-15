@@ -95,6 +95,7 @@ public static class FolderImport
     public static Result Run(SecureFolder folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         var plain = folder.FindPlainFiles();
+        var batch = folder.StartPlainBatch();
         var failed = new List<(string, string)>();
         int done = 0;
         long bytes = 0;
@@ -106,7 +107,7 @@ public static class FolderImport
             if (cancel.IsCancellationRequested) break; // arrêt entre deux fichiers : le reste attend un prochain passage
             try
             {
-                folder.EncryptPlainFile(p, counter.Add);
+                folder.EncryptPlainFile(p, counter.Add, batch);
                 done++;
                 bytes += p.Length;
             }
