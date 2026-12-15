@@ -34,15 +34,11 @@ internal static class ShellSyncRoot
         if (string.IsNullOrWhiteSpace(displayName)) displayName = "Algosafe";
         try
         {
+            // Jamais de désinscription ici : Windows efface alors les espaces réservés non téléchargés, que le moteur
+            // prendrait pour des suppressions. Une nouvelle déclaration (même identifiant) les garde tous : racine
+            // Cloud Files d'une version précédente, redémarrage de l'agent, dossier local renommé (essai de la CI).
             var id = IdFor(folderId);
-            var existing = Find(r => r.Id == id);
-            if (existing is not null && SamePath(existing, path)) return true; // déjà déclarée ici
-            if (existing is not null) StorageProviderSyncRootManager.Unregister(id); // dossier local déplacé ou renommé
-            else
-            {
-                // Racine déclarée par une version précédente (Cloud Files seul) : on la reprend. Les espaces réservés restent.
-                try { SyncRoot.Check(Windows.Win32.PInvoke.CfUnregisterSyncRoot(path), "CfUnregisterSyncRoot"); } catch (IOException) { }
-            }
+            bool already = string.Equals(RegisteredPath(id), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
             var folder = Task.Run(async () => await StorageFolder.GetFolderFromPathAsync(path)).GetAwaiter().GetResult();
             var info = new StorageProviderSyncRootInfo
             {
@@ -62,7 +58,7 @@ internal static class ShellSyncRoot
             };
             StorageProviderSyncRootManager.Register(info);
             HideFromNavigationPane(id, log);
-            log("Racine déclarée à l'Explorateur : états de synchronisation affichés sur les icônes.");
+            if (!already) log("Racine déclarée à l'Explorateur : états de synchronisation affichés sur les icônes.");
             return true;
         }
         catch (Exception ex)
@@ -72,24 +68,59 @@ internal static class ShellSyncRoot
         }
     }
 
-    /// <summary>Retire la déclaration de l'Explorateur faite pour <paramref name="path"/>, s'il y en a une. Renvoie true si retirée.</summary>
+    /// <summary>
+    /// Retire la déclaration de l'Explorateur faite pour <paramref name="path"/>, s'il y en a une. Renvoie true si retirée.
+    /// Windows efface alors les espaces réservés non téléchargés : seulement pour un dossier qu'on retire. Un dossier déjà
+    /// déplacé (renommage) n'est pas touché : sa déclaration suit l'identifiant et l'agent la met à jour au démarrage.
+    /// </summary>
     public static bool Unregister(string path)
     {
         try
         {
-            var found = Find(r => r.Id.StartsWith(Prefix, StringComparison.Ordinal) && SamePath(r, path));
-            if (found is null) return false;
-            StorageProviderSyncRootManager.Unregister(found.Id);
+            if (!Directory.Exists(path)) return false;
+            var id = IdAt(path);
+            if (id is null) return false;
+            StorageProviderSyncRootManager.Unregister(id);
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }
 
     /// <summary>Le dossier est-il déclaré à l'Explorateur (essais, diagnostic) ?</summary>
-    public static bool IsRegistered(string path)
+    public static bool IsRegistered(string path) => IdAt(path) is not null;
+
+    /// <summary>
+    /// Déclarations d'Algosafe pour ce compte, lues dans le registre (lisible sans droits) : l'API qui les liste ne renvoie
+    /// rien à un programme non empaqueté.
+    /// </summary>
+    private static IEnumerable<(string Id, string? Path)> Registered()
     {
-        try { return Find(r => r.Id.StartsWith(Prefix, StringComparison.Ordinal) && SamePath(r, path)) is not null; }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+        var sid = WindowsIdentity.GetCurrent().User?.Value;
+        using var root = Registry.LocalMachine.OpenSubKey(SyncRootManagerKey);
+        if (root is null || sid is null) yield break;
+        foreach (var name in root.GetSubKeyNames())
+        {
+            if (!name.StartsWith($"{Prefix}{sid}!", StringComparison.OrdinalIgnoreCase)) continue;
+            using var users = root.OpenSubKey($@"{name}\UserSyncRoots");
+            yield return (name, users?.GetValue(sid) as string);
+        }
+    }
+
+    private static string? RegisteredPath(string id)
+    {
+        try { return Registered().FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)).Path; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+    }
+
+    private static string? IdAt(string path)
+    {
+        try
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            return Registered().FirstOrDefault(r => r.Path is not null
+                && string.Equals(Path.TrimEndingDirectorySeparator(r.Path), full, StringComparison.OrdinalIgnoreCase)).Id;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException) { return null; }
     }
 
     /// <summary>Toutes les règles « à jour » de Cloud Files (CF_INSYNC_POLICY_TRACK_ALL), comme la déclaration d'origine.</summary>
@@ -99,19 +130,6 @@ internal static class ShellSyncRoot
         | StorageProviderInSyncPolicy.DirectoryCreationTime | StorageProviderInSyncPolicy.DirectoryReadOnlyAttribute
         | StorageProviderInSyncPolicy.DirectoryHiddenAttribute | StorageProviderInSyncPolicy.DirectorySystemAttribute
         | StorageProviderInSyncPolicy.FileLastWriteTime | StorageProviderInSyncPolicy.DirectoryLastWriteTime;
-
-    private static StorageProviderSyncRootInfo? Find(Func<StorageProviderSyncRootInfo, bool> match)
-    {
-        foreach (var r in StorageProviderSyncRootManager.GetCurrentSyncRoots())
-        {
-            try { if (match(r)) return r; }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { } // dossier d'une racine disparu
-        }
-        return null;
-    }
-
-    private static bool SamePath(StorageProviderSyncRootInfo r, string path) =>
-        r.Path is { } p && string.Equals(Path.TrimEndingDirectorySeparator(p.Path), Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Windows ajouterait chaque dossier au volet de navigation : l'entrée unique « Algosafe » (<see cref="NavigationPane"/>)
