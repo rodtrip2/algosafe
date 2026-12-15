@@ -35,7 +35,12 @@ choose another one in "Settings…"; it applies the next time the agent starts.
 | Cloud | The file is only on the share. It is decrypted when opened (a network is needed). |
 | Green check mark on white | A decrypted copy is on the PC. It is erased one hour after it is closed. |
 | White check mark on green | The file is kept on the PC ("Always keep on this device" or offline folder). |
-| Blue arrows | Upload or download in progress. |
+| Blue arrows | Not synced yet: changed or created on the PC, encrypted upload waiting (or in progress). |
+
+The small mark shows at the bottom left of the icon (icon views) or in the "Status" column (Details view), on files
+**and on folders**: an offline folder carries the white check mark on green. Right-click a file or a subfolder: "Always
+keep on this device" keeps it on the PC, "Free up space" gives it back to the share (decrypted copy erased after the usual delay). A folder set to "Available
+offline" keeps all its content on the PC.
 
 Algosafe folders have their own icon (by default a yellow folder with a small shield; three other variants can be
 chosen in "Settings…", or imposed on the whole fleet by the installer), so you can tell them from ordinary folders at a

@@ -32,7 +32,12 @@ injoignable, fichier refusé…) : une pastille orange sur l'icône (par défaut
 | Nuage | Le fichier est sur le partage seulement. Il se déchiffre à l'ouverture (il faut le réseau). |
 | Coche verte sur fond blanc | Une copie déchiffrée est sur le poste. Elle est effacée une heure après la fermeture. |
 | Coche blanche sur fond vert | Le fichier est gardé sur le poste (« Toujours conserver sur cet appareil » ou dossier hors ligne). |
-| Flèches bleues | Envoi ou réception en cours. |
+| Flèches bleues | Pas encore synchronisé : modifié ou créé sur le poste, envoi chiffré en attente (ou en cours). |
+
+Le petit dessin s'affiche en bas à gauche de l'icône (affichage en icônes) ou dans la colonne « Statut » (affichage
+Détails), sur les fichiers **et sur les dossiers** : un dossier disponible hors ligne porte la coche blanche sur fond vert.
+Clic droit sur un fichier ou un sous-dossier : « Toujours conserver sur cet appareil » le garde sur le poste, « Libérer de
+l'espace » le rend au partage (copie en clair effacée après le délai habituel). Un dossier coché « Disponible hors ligne » garde tout son contenu sur le poste.
 
 Les dossiers Algosafe ont leur propre icône (par défaut, un dossier jaune avec un petit bouclier ; trois autres
 variantes au choix dans « Réglages… », ou imposées à tout le parc par l'installateur) : on les distingue d'un coup

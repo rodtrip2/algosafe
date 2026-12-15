@@ -209,6 +209,64 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     }
 
     /// <summary>
+    /// Dossier disponible hors ligne : tout est marqué « Toujours conserver sur cet appareil », ce que l'Explorateur montre
+    /// par une coche verte pleine sur l'icône (le dossier lui-même compris). Seuls les éléments pas encore marqués sont
+    /// touchés (nouveaux fichiers, « Libérer de l'espace » demandé à la main). Renvoie le nombre d'éléments marqués.
+    /// </summary>
+    public int PinAll()
+    {
+        int changed = 0;
+        foreach (var dir in AllDirectories().Prepend(""))
+        {
+            var full = Full(dir);
+            if (Pin(full)) changed++;
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(full, "*", Listing).ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var f in files) if (Pin(f)) changed++;
+        }
+        return changed;
+
+        bool Pin(string path)
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & Pinned) != 0) return false; // ne fait pas venir le contenu
+                if (path != root && PlaceholderInfo(path).Kind != Kind.Placeholder) return false; // pas encore envoyé : marqué au passage suivant
+                SetPinState(path, CF_PIN_STATE.CF_PIN_STATE_PINNED, CF_SET_PIN_FLAGS.CF_SET_PIN_FLAG_NONE);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log?.Invoke($"« Toujours conserver » non appliqué à {FolderAgent.Names.Of(Path.GetRelativePath(root, path).Replace('\\', '/'))} ({ex.Message}) : repris au passage suivant.");
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Le dossier lui-même est-il marqué « Toujours conserver sur cet appareil » ?</summary>
+    public bool RootPinned
+    {
+        get
+        {
+            try { return (File.GetAttributes(root) & Pinned) != 0; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
+
+    /// <summary>
+    /// Plus disponible hors ligne : on retire « Toujours conserver » du dossier et de tout son contenu. Les copies en clair
+    /// sont ensuite effacées comme ailleurs (après le délai), et l'icône passe de la coche verte au nuage.
+    /// </summary>
+    public void UnpinAll() => SetPinState(root, CF_PIN_STATE.CF_PIN_STATE_UNSPECIFIED, CF_SET_PIN_FLAGS.CF_SET_PIN_FLAG_RECURSE);
+
+    private static void SetPinState(string path, CF_PIN_STATE state, CF_SET_PIN_FLAGS flags)
+    {
+        using var h = OpenNoRecall(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
+        SyncRoot.Check(PInvoke.CfSetPinState(h, state, flags), $"CfSetPinState({Path.GetFileName(path)})");
+    }
+
+    /// <summary>
     /// Applique le réglage d'indexation du contenu (<see cref="NoContentIndex"/>) au dossier, à ses sous-dossiers et à ses
     /// fichiers, sans rien télécharger. Un élément « à jour » le reste : changer un attribut le marquerait sinon à envoyer.
     /// Renvoie le nombre d'éléments changés.

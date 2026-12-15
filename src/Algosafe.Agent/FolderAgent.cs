@@ -134,7 +134,8 @@ internal sealed partial class FolderAgent : IDisposable
 
         _root = new SyncRoot(LocalPath, Hydrate, () => Trigger(), _log);
         _log("Déclaration de la racine Cloud Files : " + LocalPath);
-        _root.Register(folderId, typeof(FolderAgent).Assembly.GetName().Version?.ToString() ?? "0.1");
+        _root.Register(folderId, typeof(FolderAgent).Assembly.GetName().Version?.ToString() ?? "0.1", $"Algosafe - {link.LocalName}",
+            Installer.IsInstalledCopy ? NavigationPane.Icon : null);
         _log("Connexion de la racine Cloud Files");
         _root.Connect();
         _log("Racine connectée");
@@ -188,9 +189,36 @@ internal sealed partial class FolderAgent : IDisposable
     {
         bool now = Paranoid;
         if (_engine is not null) _engine.Paranoid = now;
+        _ = Task.Run(() => { lock (_syncLock) ApplyPinState(); });
         if (now == before) return;
         _ = Task.Run(ApplyContentIndexing);
         if (now) { DropIndex(); _ = Task.Run(() => PurgePlainCopiesNow(ParanoidForced ? "disque sans BitLocker" : "activation")); }
+    }
+
+    /// <summary>
+    /// État « Toujours conserver sur cet appareil » des fichiers, montré par l'Explorateur sur les icônes : coche verte
+    /// pleine pour un dossier disponible hors ligne (en clair sur ce poste), nuage sinon. En mode parano, rien n'est gardé
+    /// en clair : pas de coche pleine. Sans partage aussi : ce n'est qu'un marquage local.
+    /// </summary>
+    private void ApplyPinState()
+    {
+        try
+        {
+            if (KeepOffline && !Paranoid)
+            {
+                int n = _view.PinAll();
+                if (n > 0) _log($"« Toujours conserver sur cet appareil » : {n} élément(s) marqué(s).");
+            }
+            else if (_view.RootPinned)
+            {
+                _view.UnpinAll();
+                _log("Plus disponible hors ligne : « Toujours conserver sur cet appareil » retiré.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log("État « Toujours conserver » non appliqué : " + ex.Message);
+        }
     }
 
     private void OpenFolder()
@@ -329,6 +357,7 @@ internal sealed partial class FolderAgent : IDisposable
         {
             if (_removingHere) { HasProblem = false; LastStatus = T("retrait du chiffrement en cours", "removing encryption"); return; }
             if (CheckDecryption()) return;
+            ApplyPinState();
             Connect();
             if (CheckPlace()) return;
             MaintainFolder();
