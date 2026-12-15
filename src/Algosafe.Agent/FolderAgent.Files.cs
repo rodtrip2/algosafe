@@ -206,29 +206,61 @@ internal sealed partial class FolderAgent
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Corbeille non vidée : " + ex.Message); }
     }
 
-    /// <summary>Chiffre les fichiers en clair signalés et les retire du partage. Renvoie le nombre de fichiers chiffrés.</summary>
-    public int EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
+    /// <summary>
+    /// Chiffre les fichiers en clair signalés et les retire du partage. Un fichier qui échoue (effacement refusé par le
+    /// serveur, fichier ouvert…) reste en clair et figure dans <see cref="Algosafe.Core.Sync.FolderImport.Result.Failed"/> :
+    /// les suivants sont quand même traités. Le verrou des passages est relâché entre deux fichiers, pour que l'agent
+    /// continue de synchroniser et de répondre pendant un long chiffrement ; un arrêt prend effet entre deux fichiers.
+    /// </summary>
+    public Algosafe.Core.Sync.FolderImport.Result EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null, CancellationToken cancel = default)
     {
+        SecureFolder? folder;
+        List<SecureFolder.PlainFile> plain;
+        SecureFolder.PlainBatch batch;
         lock (_syncLock)
         {
-            if (_folder is null || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
-            int n = 0;
-            var plain = _folder.FindPlainFiles();
-            long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
-            var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
-            foreach (var p in plain)
+            folder = _folder;
+            if (folder is null || !folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            plain = folder.FindPlainFiles();
+            batch = folder.StartPlainBatch();
+        }
+        int n = 0;
+        long bytes = 0;
+        var failed = new List<(string Path, string Reason)>();
+        long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
+        var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
+        for (int i = 0; i < plain.Count; i++)
+        {
+            if (cancel.IsCancellationRequested) break;
+            var p = plain[i];
+            counter.Begin(i, p.LogicalPath, p.Length, Weight(p));
+            lock (_syncLock)
             {
-                counter.Begin(n, p.LogicalPath, p.Length, Weight(p));
-                _folder.EncryptPlainFile(p, counter.Add);
-                counter.End();
-                _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
-                n++;
+                if (!ReferenceEquals(_folder, folder)) break; // dossier fermé ou rouvert entre-temps
+                try
+                {
+                    folder.EncryptPlainFile(p, counter.Add, batch);
+                    _log("Chiffré et retiré du partage : " + Names.Of(p.PhysicalPath));
+                    n++;
+                    bytes += p.Length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                {
+                    // Le message cite le chemin en clair : seuls le type et le code de la cause vont au journal.
+                    var cause = ex.InnerException ?? ex;
+                    _log($"Resté en clair : {Names.Of(p.PhysicalPath)} — {cause.GetType().Name} (0x{cause.HResult:X8})");
+                    failed.Add((p.LogicalPath, ex.Message));
+                }
             }
-            counter.Finish(plain.Count);
+            counter.End();
+        }
+        if (!cancel.IsCancellationRequested) counter.Finish(plain.Count);
+        lock (_syncLock)
+        {
             _lastPlainCheck = DateTimeOffset.MinValue;
             PlainFiles = [];
             Run();
-            return n;
         }
+        return new Algosafe.Core.Sync.FolderImport.Result(n, bytes, failed, plain.Count - n - failed.Count);
     }
 }

@@ -138,12 +138,23 @@ public static partial class Program
             encrypt ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
         var plain = folder.FindPlainFiles();
         if (plain.Count == 0) { Console.WriteLine(T("Aucun fichier en clair sur le partage.", "No unencrypted file on the share.")); return 0; }
+        var batch = encrypt ? folder.StartPlainBatch() : null;
+        int failed = 0;
         foreach (var p in plain)
         {
-            if (encrypt) { folder.EncryptPlainFile(p); Console.WriteLine(T($"chiffré et retiré : {p.LogicalPath}", $"encrypted and removed: {p.LogicalPath}")); }
+            if (encrypt)
+            {
+                // Un fichier refusé (ouvert ailleurs, effacement refusé par le serveur) reste en clair ; on passe au suivant.
+                try { folder.EncryptPlainFile(p, null, batch); Console.WriteLine(T($"chiffré et retiré : {p.LogicalPath}", $"encrypted and removed: {p.LogicalPath}")); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                {
+                    failed++;
+                    Console.WriteLine(T($"RESTÉ EN CLAIR : {p.LogicalPath} : {ex.Message}", $"STILL UNENCRYPTED: {p.LogicalPath}: {ex.Message}"));
+                }
+            }
             else Console.WriteLine(T($"EN CLAIR : {p.LogicalPath}  ({p.Length:N0} o, {p.PhysicalPath})", $"UNENCRYPTED: {p.LogicalPath}  ({p.Length:N0} B, {p.PhysicalPath})"));
         }
-        return encrypt ? 0 : 1;
+        return encrypt ? (failed == 0 ? 0 : 1) : 1;
     }
 
     private static int ShowActivity(Args a)

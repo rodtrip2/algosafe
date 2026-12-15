@@ -225,6 +225,29 @@ public sealed class SecureFolder : IDisposable
     /// <summary>Un fichier déposé en clair sur le partage, sans passer par Algosafe.</summary>
     public sealed record PlainFile(string PhysicalPath, string LogicalPath, long Length);
 
+    /// <summary>
+    /// Fichiers du dossier lus une seule fois, pour chiffrer une série de fichiers en clair sans reparcourir tout le
+    /// partage à chaque fichier (des milliers de répertoires sur un serveur : plusieurs secondes par parcours).
+    /// Tenue à jour par <see cref="EncryptPlainFile"/>.
+    /// </summary>
+    public sealed class PlainBatch
+    {
+        private readonly Dictionary<string, RemoteEntry> _byName = new(StringComparer.OrdinalIgnoreCase);
+
+        public PlainBatch(IEnumerable<RemoteEntry> entries)
+        {
+            foreach (var e in entries) _byName.TryAdd(e.Name, e);
+        }
+
+        internal RemoteEntry? Find(string name) => _byName.GetValueOrDefault(name);
+        internal bool Contains(string name) => _byName.ContainsKey(name);
+        internal void Add(RemoteEntry e) => _byName[e.Name] = e;
+        internal void Remove(RemoteEntry e) { if (_byName.TryGetValue(e.Name, out var x) && x.FileId == e.FileId) _byName.Remove(e.Name); }
+    }
+
+    /// <summary>Prépare une série de <see cref="EncryptPlainFile"/> (un seul parcours du partage).</summary>
+    public PlainBatch StartPlainBatch() => new(List());
+
     /// <summary>Raccourci de dossier posé à la racine du partage par l'option « dossier du partage transparent ».</summary>
     public const string FolderShortcutFile = "target.lnk";
 
@@ -268,11 +291,18 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>Chiffre un fichier déposé en clair à son emplacement logique, puis efface la copie en clair du partage.</summary>
+    /// <remarks>
+    /// Tout ou rien : si l'original ne peut pas être effacé du partage (droits du serveur, fichier ouvert ailleurs), la
+    /// copie chiffrée qui vient d'être écrite est retirée et le fichier reste en clair, sans doublon. Un original en
+    /// lecture seule perd cet attribut juste avant d'être effacé. Une copie chiffrée identique laissée par un passage
+    /// interrompu (même nom, même contenu) est reprise telle quelle au lieu d'une copie « (déposé en clair 2) ».
+    /// </remarks>
     /// <param name="progress">
     /// Reçoit chaque bloc traité : le fichier est lu une fois pour son empreinte, une fois pour le chiffrer, puis relu
     /// déchiffré pour vérification, soit trois fois sa longueur en tout (<see cref="EncryptPasses"/>).
     /// </param>
-    public RemoteEntry EncryptPlainFile(PlainFile plain, Action<long>? progress = null)
+    /// <param name="batch">Série en cours (<see cref="StartPlainBatch"/>) ; sans elle, tout le partage est parcouru.</param>
+    public RemoteEntry EncryptPlainFile(PlainFile plain, Action<long>? progress = null, PlainBatch? batch = null)
     {
         var parent = "";
         foreach (var part in FolderPaths.Parent(plain.LogicalPath).Split('/', StringSplitOptions.RemoveEmptyEntries))
@@ -280,8 +310,10 @@ public sealed class SecureFolder : IDisposable
             parent = FolderPaths.Combine(parent, part);
             if (FindDirectory(parent) is null) CreateDirectory(parent);
         }
-        var existing = List().FirstOrDefault(e => FolderPaths.Same(e.Name, plain.LogicalPath));
+        var existing = batch is not null ? batch.Find(plain.LogicalPath) : List().FirstOrDefault(e => FolderPaths.Same(e.Name, plain.LogicalPath));
         RemoteEntry entry;
+        bool reused = false;
+        void Undo() { if (reused) return; Delete(entry.FileId); batch?.Remove(entry); }
         var info = new FileInfo(plain.PhysicalPath);
         var (length, written) = (info.Length, info.LastWriteTimeUtc);
         // Personne ne peut écrire dans le fichier pendant qu'il est lu, haché, chiffré puis vérifié ; un fichier ouvert
@@ -291,37 +323,79 @@ public sealed class SecureFolder : IDisposable
             Stream source = progress is null ? input : new ProgressReadStream(input, progress);
             var expected = System.Security.Cryptography.SHA256.HashData(source);
             input.Position = 0;
-            entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath), source, written);
-            // Relu et déchiffré avant d'effacer l'original : la copie en clair ne disparaît qu'une fois la copie chiffrée prouvée.
-            using var check = new HashingSink();
-            DecryptTo(entry.FileId, progress is null ? check : new ProgressWriteStream(check, progress));
-            if (!check.Hash().AsSpan().SequenceEqual(expected))
+            if (existing is not null && existing.Length == length && SameContent(existing.FileId, expected, progress))
             {
-                Delete(entry.FileId);
-                throw new InvalidDataException(T($"La copie chiffrée de {plain.LogicalPath} ne correspond pas à l'original : l'original est gardé.",
-                                                 $"The encrypted copy of {plain.LogicalPath} does not match the original: the original is kept."));
+                // Déjà chiffré par un passage interrompu avant l'effacement de l'original : rien à réécrire.
+                entry = existing;
+                reused = true;
+            }
+            else
+            {
+                entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath, batch), source, written);
+                batch?.Add(entry);
+                // Relu et déchiffré avant d'effacer l'original : la copie en clair ne disparaît qu'une fois la copie chiffrée prouvée.
+                if (!SameContent(entry.FileId, expected, progress))
+                {
+                    Undo();
+                    throw new InvalidDataException(T($"La copie chiffrée de {plain.LogicalPath} ne correspond pas à l'original : l'original est gardé.",
+                                                     $"The encrypted copy of {plain.LogicalPath} does not match the original: the original is kept."));
+                }
             }
         }
         info.Refresh();
         if (info.Length != length || info.LastWriteTimeUtc != written)
+        {
+            Undo();
             throw new IOException(T($"{plain.LogicalPath} a changé pendant son chiffrement : l'original est gardé, il sera repris au prochain passage.",
                                     $"{plain.LogicalPath} changed while it was being encrypted: the original is kept and will be taken again next time."));
-        File.Delete(plain.PhysicalPath);
+        }
+        try { DeletePlain(plain.PhysicalPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Sans cela, le fichier existerait deux fois (chiffré et en clair) et le passage suivant en ferait un doublon.
+            Undo();
+            throw new IOException(T($"Le partage refuse d'effacer l'original de {plain.LogicalPath} (droits du serveur, ou fichier ouvert par quelqu'un) : il reste en clair, sans copie chiffrée en double. ({ex.Message})",
+                                    $"The share refuses to delete the original of {plain.LogicalPath} (server rights, or file open by someone): it stays unencrypted, with no duplicate encrypted copy. ({ex.Message})"), ex);
+        }
         // Répertoire en clair devenu vide : retiré aussi.
         var dir = System.IO.Path.GetDirectoryName(plain.PhysicalPath)!;
         while (!string.Equals(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar), Path.TrimEnd(System.IO.Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
                && !Guid.TryParse(System.IO.Path.GetFileName(dir), out _) && Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
         {
-            Directory.Delete(dir);
+            try { Directory.Delete(dir); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { break; } // le fichier est chiffré : un répertoire vide qui reste n'est pas une erreur
             dir = System.IO.Path.GetDirectoryName(dir)!;
         }
         return entry;
     }
 
+    /// <summary>Le contenu déchiffré de <paramref name="fileId"/> a-t-il l'empreinte <paramref name="expected"/> ?</summary>
+    private bool SameContent(Guid fileId, byte[] expected, Action<long>? progress)
+    {
+        using var check = new HashingSink();
+        try { DecryptTo(fileId, progress is null ? check : new ProgressWriteStream(check, progress)); }
+        catch (Exception ex) when (IsReadError(ex)) { return false; }
+        return check.Hash().AsSpan().SequenceEqual(expected);
+    }
+
+    /// <summary>Efface l'original en clair, même marqué en lecture seule (attribut remis si l'effacement échoue).</summary>
+    private static void DeletePlain(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        var blocking = attributes & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System);
+        if (blocking != 0) File.SetAttributes(path, attributes & ~blocking);
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (blocking != 0) try { File.SetAttributes(path, attributes); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
     /// <summary>Nombre de passages sur le contenu d'un fichier chiffré par <see cref="EncryptPlainFile"/> (empreinte, chiffrement, vérification).</summary>
     public const int EncryptPasses = 3;
 
-    private string ConflictFree(string path)
+    private string ConflictFree(string path, PlainBatch? batch = null)
     {
         var parent = FolderPaths.Parent(path);
         var stem = System.IO.Path.GetFileNameWithoutExtension(FolderPaths.Leaf(path));
@@ -329,7 +403,7 @@ public sealed class SecureFolder : IDisposable
         for (int i = 2; ; i++)
         {
             var candidate = FolderPaths.Combine(parent, $"{stem} (déposé en clair {i}){ext}");
-            if (!List().Any(e => FolderPaths.Same(e.Name, candidate))) return candidate;
+            if (batch is not null ? !batch.Contains(candidate) : !List().Any(e => FolderPaths.Same(e.Name, candidate))) return candidate;
         }
     }
 
