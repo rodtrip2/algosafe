@@ -51,6 +51,7 @@ public partial class SyncEngineTests
         marc.Reconcile();
 
         for (int i = 0; i < 12; i++) cv.Files.Remove($"Fiche {i}.txt");
+        claire.ConfirmLocalMassDeletion = true; // suppression massive voulue, confirmée par Claire
         claire.Reconcile(); // passe par la corbeille du dossier
 
         marc.Reconcile();
@@ -72,5 +73,102 @@ public partial class SyncEngineTests
         Assert.Equal(0, marc.HeldDeletions);
         Assert.False(mv.Files.ContainsKey("Fiche 7.txt"));
         Assert.Equal(19, mv.Files.Count);
+    }
+
+    [Fact]
+    public void ManyFilesVanishingFromThisPcStayOnTheShareUntilDecided()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        for (int i = 0; i < 5; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        cv.UserCreatesDir("Notes");
+        cv.UserWrites("Notes/n.txt", "note");
+        claire.Reconcile();
+        marc.Reconcile();
+
+        // Les espaces réservés jamais ouverts disparaissent de chez Marc (réinstallation, dossier retiré puis remis).
+        foreach (var name in mv.Files.Keys.ToList()) mv.Files.Remove(name);
+        mv.Dirs.Remove("Notes");
+
+        var actions = marc.Reconcile();
+        Assert.Equal(7, marc.HeldLocalDeletions);
+        Assert.Contains(actions, a => a.Kind == SyncActionKind.Error && a.Name.Length == 0);
+        Assert.Equal(6, _marcFolder.List().Count); // rien n'est parti dans la corbeille du partage
+        Assert.Empty(_marcFolder.TrashedIds());
+        claire.Reconcile();
+        Assert.Equal(6, cv.Files.Count); // Claire garde tout
+
+        // Un deuxième passage retient toujours.
+        marc.Reconcile();
+        Assert.Equal(6, _marcFolder.List().Count);
+
+        // Marc refuse : tout est remis sur son poste depuis le partage.
+        marc.RestoreLocalMassDeletion = true;
+        marc.Reconcile();
+        Assert.Equal(0, marc.HeldLocalDeletions);
+        Assert.False(marc.RestoreLocalMassDeletion);
+        Assert.Equal(6, mv.Files.Count);
+        Assert.True(mv.Dirs.ContainsKey("Notes"));
+        Assert.True(mv.Files.ContainsKey("Notes/n.txt"));
+        mv.Open(marc, "Fiche 3.txt");
+        Assert.Equal("contenu 3", mv.Text("Fiche 3.txt"));
+        Assert.DoesNotContain(marc.Reconcile(), a => a.Kind is SyncActionKind.DeletedRemote or SyncActionKind.Error);
+    }
+
+    [Fact]
+    public void ConfirmedLocalMassDeletionGoesToTheRecycleBin()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        for (int i = 0; i < 4; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        claire.Reconcile();
+        marc.Reconcile();
+
+        for (int i = 0; i < 4; i++) cv.Files.Remove($"Fiche {i}.txt");
+        claire.Reconcile();
+        Assert.Equal(4, claire.HeldLocalDeletions);
+        Assert.Equal(4, _claireFolder.List().Count);
+
+        claire.ConfirmLocalMassDeletion = true;
+        claire.Reconcile();
+        Assert.Equal(0, claire.HeldLocalDeletions);
+        Assert.False(claire.ConfirmLocalMassDeletion);
+        Assert.Empty(_claireFolder.List());
+        Assert.Equal(4, _claireFolder.TrashedIds().Count);
+        marc.Reconcile();
+        Assert.Equal(0, marc.HeldDeletions); // passées par la corbeille : rien de suspect chez Marc
+        Assert.Empty(mv.Files);
+    }
+
+    [Fact]
+    public void DeletingASmallSubfolderOnThisPcIsNotHeld()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        for (int i = 0; i < 3; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        cv.UserCreatesDir("Notes");
+        cv.UserWrites("Notes/a.txt", "a");
+        cv.UserWrites("Notes/b.txt", "b");
+        claire.Reconcile();
+
+        cv.RemoveDirectory("Notes"); // 2 fichiers + le dossier : sous le seuil, aucune question
+        claire.Reconcile();
+        Assert.Equal(0, claire.HeldLocalDeletions);
+        Assert.Empty(_claireFolder.ListDirectories());
+        Assert.Equal(3, _claireFolder.List().Count);
+    }
+
+    [Fact]
+    public void AFewFilesDeletedOnThisPcAreNotHeld()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        for (int i = 0; i < 20; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        claire.Reconcile();
+
+        cv.Files.Remove("Fiche 1.txt");
+        cv.Files.Remove("Fiche 2.txt");
+        cv.Files.Remove("Fiche 3.txt");
+        claire.Reconcile();
+        Assert.Equal(0, claire.HeldLocalDeletions);
+        Assert.Equal(17, _claireFolder.List().Count);
     }
 }

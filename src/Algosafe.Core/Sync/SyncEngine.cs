@@ -51,6 +51,11 @@ public interface ILocalView
     void MoveDirectory(string from, string to);
     /// <summary>Supprime un sous-dossier et tout son contenu.</summary>
     void RemoveDirectory(string path);
+    /// <summary>
+    /// Copie le contenu (présent sur le poste) de <paramref name="name"/> dans un nouveau fichier ordinaire
+    /// <paramref name="copyName"/>, qui n'existe pas encore : ce n'est pas un espace réservé.
+    /// </summary>
+    void CopyToPlain(string name, string copyName);
 }
 
 /// <summary>Ce que le moteur sait d'un fichier synchronisé.</summary>
@@ -188,6 +193,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public const string HeldText = "absent du partage sans passer par la corbeille : conservé sur ce poste en attente de confirmation";
     private HashSet<Guid> _held = [];
 
+    /// <summary>
+    /// Garde-fou symétrique : beaucoup d'éléments disparus de CE poste d'un coup (suppression par erreur, réinstallation,
+    /// dossier local retiré puis remis) ne sont pas supprimés du partage, donc chez tout le monde, sans confirmation.
+    /// Ils restent sur le partage en attente de <see cref="ConfirmLocalMassDeletion"/> ou <see cref="RestoreLocalMassDeletion"/>.
+    /// </summary>
+    public int HeldLocalDeletions { get; private set; }
+    /// <summary>L'utilisateur confirme : le prochain passage met les éléments retenus dans la corbeille du partage.</summary>
+    public bool ConfirmLocalMassDeletion { get; set; }
+    /// <summary>L'utilisateur refuse : le prochain passage remet les éléments retenus sur ce poste, depuis le partage.</summary>
+    public bool RestoreLocalMassDeletion { get; set; }
+    public const string HeldLocalText = "supprimé sur ce poste : gardé sur le partage en attente de confirmation";
+    private HashSet<Guid> _heldLocal = [];
+
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
     public void SaveState(string path)
     {
@@ -262,6 +280,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var (remoteDirs, remoteFiles) = folder.Scan(errors);
             state.LastOnline = now;
             HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
+            HoldSuspiciousLocalDeletions(remoteDirs, remoteFiles, actions);
 
             var structure = ReconcileDirectories(remoteDirs, actions);
 
@@ -296,6 +315,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (r is null && Held(item.FileId, item.Name))
             {
                 actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
+                continue;
+            }
+            if (_heldLocal.Contains(item.FileId))
+            {
+                actions.Add(new(SyncActionKind.Skipped, item.Name, HeldLocalText));
+                remote.Remove(item.FileId); // ni supprimé du partage, ni recréé ici tant que l'utilisateur n'a pas choisi
                 continue;
             }
             if (r is not null && r.VersionTag != item.BaseTag && StaleWriter(r) is { } why)
@@ -439,6 +464,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             {
                 if (ld is not null) claimed.Add(id);
                 actions.Add(new(SyncActionKind.Skipped, item.Path, HeldText));
+                continue;
+            }
+            if (_heldLocal.Contains(id))
+            {
+                actions.Add(new(SyncActionKind.Skipped, item.Path, HeldLocalText));
                 continue;
             }
             if (ld is not null) claimed.Add(id);
@@ -718,6 +748,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             actions.Add(new(SyncActionKind.Uploaded, lf.Name, "supprimé ailleurs mais modifié ici : conservé"));
             return;
         }
+        if (localChanged) KeepLocalCopy(lf.Name, actions); // lecture seule : la modification n'est pas effacée avec le fichier
         local.Remove(lf.Name);
         state.Items.Remove(item.FileId);
         actions.Add(new(SyncActionKind.DeletedLocal, lf.Name));
@@ -879,6 +910,62 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             + "Rien n'est effacé sur ce poste tant que vous n'avez pas confirmé."));
     }
 
+    /// <summary>
+    /// Éléments connus, absents de ce poste, encore sur le partage à la version connue : le passage les mettrait dans la
+    /// corbeille du partage. Nombreux d'un coup, ils sont retenus jusqu'à la décision de l'utilisateur.
+    /// </summary>
+    private void HoldSuspiciousLocalDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
+    {
+        _heldLocal = [];
+        HeldLocalDeletions = 0;
+        var gone = new HashSet<Guid>();
+        int goneFiles = 0;
+        if (folder.CanWrite) // en lecture seule, rien n'est supprimé du partage : les éléments sont simplement remis
+        {
+            var localFiles = local.Enumerate();
+            var localIds = localFiles.Where(f => f.FileId is not null).Select(f => f.FileId!.Value).ToHashSet();
+            var localNames = new HashSet<string>(localFiles.Where(f => f.FileId is null).Select(f => f.Name), FolderPaths.Comparer);
+            var localDirIds = local.EnumerateDirectories().Where(d => d.DirId is not null).Select(d => d.DirId!.Value).ToHashSet();
+            var rFiles = remoteFiles.GroupBy(f => f.FileId).ToDictionary(g => g.Key, g => g.First());
+            var rDirs = remoteDirs.GroupBy(d => d.DirId).ToDictionary(g => g.Key, g => g.First());
+            foreach (var item in state.Items.Values)
+                if (!localIds.Contains(item.FileId) && !localNames.Contains(item.Name)
+                    && rFiles.TryGetValue(item.FileId, out var r) && r.VersionTag == item.BaseTag)
+                    gone.Add(item.FileId);
+            goneFiles = gone.Count;
+            foreach (var d in state.Directories.Values)
+                if (!localDirIds.Contains(d.DirId) && rDirs.TryGetValue(d.DirId, out var rd)
+                    && rd.VersionTag == d.BaseTag && string.Equals(rd.Path, d.Path, StringComparison.Ordinal))
+                    gone.Add(d.DirId);
+        }
+        // Seuls les fichiers comptent pour décider (supprimer un petit sous-dossier ne demande rien) ; les sous-dossiers
+        // disparus suivent la décision.
+        int known = state.Items.Count;
+        if (goneFiles < MassDeletionMin || (goneFiles < MassDeletionAlways && goneFiles * 5 < known))
+        {
+            ConfirmLocalMassDeletion = RestoreLocalMassDeletion = false;
+            return;
+        }
+        if (RestoreLocalMassDeletion)
+        {
+            RestoreLocalMassDeletion = ConfirmLocalMassDeletion = false;
+            // Oubliés, ils sont recréés depuis le partage par ce même passage, comme des nouveautés.
+            foreach (var id in gone) { state.Items.Remove(id); state.Directories.Remove(id); }
+            actions.Add(new(SyncActionKind.Skipped, "", $"{gone.Count} élément(s) supprimé(s) sur ce poste : remis depuis le partage à la demande de l'utilisateur"));
+            return;
+        }
+        if (ConfirmLocalMassDeletion)
+        {
+            ConfirmLocalMassDeletion = false;
+            actions.Add(new(SyncActionKind.Skipped, "", $"{gone.Count} suppression(s) faites sur ce poste, confirmées : mises dans la corbeille du partage"));
+            return;
+        }
+        _heldLocal = gone;
+        HeldLocalDeletions = gone.Count;
+        actions.Add(new(SyncActionKind.Error, "", $"{gone.Count} élément(s) ont disparu de ce poste. "
+            + "Ils restent sur le partage, pour tout le monde, tant que vous n'avez pas confirmé."));
+    }
+
     /// <summary>Retenu par le garde-fou, directement ou parce que rangé dans un sous-dossier retenu.</summary>
     private bool Held(Guid id, string path)
     {
@@ -982,13 +1069,29 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         if (!folder.CanWrite)
         {
-            actions.Add(new(SyncActionKind.Error, localName, T("conflit en lecture seule : copie locale non envoyée", "conflict in read-only mode: local copy not sent")));
+            KeepLocalCopy(localName, actions);
             return;
         }
         var conflictName = ConflictName(localName, userLabel, _clock.GetLocalNow());
         using var s = local.OpenRead(localName);
         Upload(conflictName, s, _clock.GetUtcNow(), null, null);
         actions.Add(new(SyncActionKind.Conflict, localName, T($"votre version est enregistrée sous « {FolderPaths.Leaf(conflictName)} »", $"your version is saved as \"{FolderPaths.Leaf(conflictName)}\"")));
+    }
+
+    /// <summary>
+    /// Lecture seule : la version modifiée sur ce poste ne peut pas être envoyée. Plutôt que de l'effacer, elle est
+    /// gardée sur ce poste seulement, en fichier ordinaire « nom (conflit …) », avant que le fichier ne soit remplacé ou retiré.
+    /// </summary>
+    private void KeepLocalCopy(string localName, List<SyncAction> actions)
+    {
+        var names = new HashSet<string>(local.Enumerate().Select(f => f.Name), FolderPaths.Comparer);
+        var copy = ConflictName(localName, userLabel, _clock.GetLocalNow());
+        var stem = FolderPaths.Combine(FolderPaths.Parent(copy), Path.GetFileNameWithoutExtension(FolderPaths.Leaf(copy)));
+        var ext = Path.GetExtension(copy);
+        for (int i = 2; names.Contains(copy); i++) copy = $"{stem} {i}{ext}";
+        local.CopyToPlain(localName, copy);
+        actions.Add(new(SyncActionKind.Conflict, localName, T($"lecture seule : votre version est gardée sur ce poste seulement, sous « {FolderPaths.Leaf(copy)} » (non envoyée)",
+            $"read-only: your version is kept on this PC only, as \"{FolderPaths.Leaf(copy)}\" (not sent)")));
     }
 
     /// <summary>« nom (conflit Utilisateur date).ext », dans le même sous-dossier.</summary>

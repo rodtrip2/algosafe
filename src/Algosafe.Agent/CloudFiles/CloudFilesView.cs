@@ -154,6 +154,16 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
 
     public void Move(string from, string to) => File.Move(Full(from), Full(to));
 
+    public void CopyToPlain(string name, string copyName)
+    {
+        // Copie octet par octet (pas File.Copy) : la copie est un fichier ordinaire, sans l'identité de l'espace réservé.
+        var dest = Full(copyName);
+        using (var src = OpenRead(name))
+        using (var dst = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            src.CopyTo(dst);
+        File.SetLastWriteTimeUtc(dest, File.GetLastWriteTimeUtc(Full(name)));
+    }
+
     public void MoveDirectory(string from, string to) => Directory.Move(Full(from), Full(to));
 
     public void RemoveDirectory(string path)

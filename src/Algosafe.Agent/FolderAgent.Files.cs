@@ -57,6 +57,26 @@ internal sealed partial class FolderAgent
         }
     }
 
+    /// <summary>Éléments disparus de ce poste d'un coup, gardés sur le partage par le garde-fou (dernier passage).</summary>
+    public int HeldLocalDeletions => _engine?.HeldLocalDeletions ?? 0;
+
+    private int _heldLocalNotified;
+
+    /// <summary>
+    /// Décision sur les suppressions faites sur ce poste : <paramref name="deleteFromShare"/> les met dans la corbeille du
+    /// partage (pour tout le monde), sinon les éléments sont remis sur ce poste depuis le partage.
+    /// </summary>
+    public void DecideLocalDeletions(bool deleteFromShare)
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            if (deleteFromShare) _engine.ConfirmLocalMassDeletion = true; else _engine.RestoreLocalMassDeletion = true;
+            _log($"Suppressions faites sur ce poste ({HeldLocalDeletions}) : {(deleteFromShare ? "confirmées par l'utilisateur" : "à remettre depuis le partage")}.");
+            Run();
+        }
+    }
+
     /// <summary>Fichiers dont le partage présente une version plus ancienne que celle déjà reçue (dernier passage).</summary>
     public int ReplayedFiles => _engine?.ReplayedFiles.Count ?? 0;
 

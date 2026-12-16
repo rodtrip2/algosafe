@@ -252,6 +252,8 @@ internal sealed partial class TrayApp : IDisposable
         }
         if (a.HeldDeletions > 0)
             folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+        if (a.HeldLocalDeletions > 0)
+            folder.DropDownItems.Add(T($"Suppressions sur ce poste ({a.HeldLocalDeletions})…", $"Deletions on this PC ({a.HeldLocalDeletions})…"), null, (_, _) => ConfirmHeldLocal(a));
         if (a.PendingRecovery is not null && a.IsAdmin)
             folder.DropDownItems.Add(T("Clés de récupération à confirmer…", "Recovery keys to confirm…"), null, (_, _) => ConfirmRecovery(a));
         if (a.ReplayedFiles > 0)

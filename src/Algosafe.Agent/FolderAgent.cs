@@ -489,6 +489,13 @@ internal sealed partial class FolderAgent : IDisposable
                 + "(direct deletion on the server, rights changed, or ransomware). They stay on this PC. "
                 + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
         _heldNotified = _engine.HeldDeletions;
+        if (_engine.HeldLocalDeletions > 0 && _engine.HeldLocalDeletions != _heldLocalNotified)
+            Notify?.Invoke(T("Suppressions sur ce poste", "Deletions on this PC"),
+                T($"{_engine.HeldLocalDeletions} élément(s) de « {Name} » ont disparu de ce poste d'un coup. Ils ne sont pas supprimés "
+                + "du partage tant que vous n'avez pas confirmé. Menu Algosafe > ce dossier > « Suppressions sur ce poste » pour décider.",
+                $"{_engine.HeldLocalDeletions} item(s) of \"{Name}\" disappeared from this PC at once. They are not deleted "
+                + "from the share until you confirm. Algosafe menu > this folder > \"Deletions on this PC\" to decide."));
+        _heldLocalNotified = _engine.HeldLocalDeletions;
         int replayed = _engine.ReplayedFiles.Count;
         if (replayed > 0 && replayed != _replayedNotified)
             Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),

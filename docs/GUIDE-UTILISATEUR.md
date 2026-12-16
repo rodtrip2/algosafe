@@ -185,6 +185,7 @@ puis reliez-les avec « Ajouter un dossier… ».
 | Message de l'agent | Que faire |
 | --- | --- |
 | « Suppressions suspectes » | Beaucoup de fichiers ont disparu du serveur sans passer par Algosafe. L'agent les a gardés sur votre poste. Ne confirmez pas la suppression : prévenez un administrateur du dossier. |
+| « Suppressions sur ce poste » | Beaucoup de fichiers ont disparu de votre poste d'un coup (suppression par erreur, Algosafe réinstallé). Ils restent sur le partage pour tout le monde tant que vous n'avez pas choisi : « Non » les remet sur votre poste, « Oui » les met dans la corbeille du dossier. |
 | « Fichiers en clair sur le partage » | Quelqu'un a déposé un fichier directement sur le serveur. Un rédacteur peut le chiffrer par ce menu. |
 | « emplacement non signé » ou « version refusée » | Un fichier a été modifié ou déplacé sur le serveur hors d'Algosafe. Votre copie est gardée. Prévenez un administrateur du dossier. |
 | « Versions plus anciennes refusées » | Un fichier a été remplacé sur le serveur par une version plus ancienne que celle que votre poste a déjà reçue. Si vous avez la dernière version et le droit d'écrire, Algosafe la renvoie tout seul. Sinon, n'acceptez ces versions (menu du dossier) que si le serveur a été restauré depuis une sauvegarde ; dans le doute, prévenez un administrateur du dossier. |

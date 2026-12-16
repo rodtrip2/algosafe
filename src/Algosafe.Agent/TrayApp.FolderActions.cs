@@ -145,6 +145,34 @@ internal sealed partial class TrayApp
         });
     }
 
+    internal void ConfirmHeldLocal(FolderAgent a)
+    {
+        var text = T($"{a.HeldLocalDeletions} élément(s) de « {a.Name} » ont disparu de ce poste d'un coup.\n\n"
+            + "Causes possibles : suppression par erreur, Algosafe réinstallé, ou dossier retiré puis remis sur ce poste.\n"
+            + "Pour l'instant, ils sont toujours sur le partage, pour tout le monde.\n\n"
+            + "Voulez-vous vraiment les supprimer pour tout le monde ?\n\n"
+            + "Oui : les mettre dans la corbeille du dossier (90 jours), pour tout le monde.\n"
+            + "Non : les remettre sur ce poste depuis le partage.\n"
+            + "Annuler : décider plus tard (rien ne change).",
+            $"{a.HeldLocalDeletions} item(s) of \"{a.Name}\" disappeared from this PC at once.\n\n"
+            + "Possible causes: deleted by mistake, Algosafe reinstalled, or folder removed then added back on this PC.\n"
+            + "For now, they are still on the share, for everyone.\n\n"
+            + "Do you really want to delete them for everyone?\n\n"
+            + "Yes: move them to the folder's recycle bin (90 days), for everyone.\n"
+            + "No: put them back on this PC from the share.\n"
+            + "Cancel: decide later (nothing changes).");
+        var answer = MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.Cancel) return;
+        Task.Run(() =>
+        {
+            try { a.DecideLocalDeletions(deleteFromShare: answer == DialogResult.Yes); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log($"[{a.Name}] Suppressions sur ce poste : {ex}");
+            }
+        });
+    }
+
     private void ConfirmHeld(FolderAgent a)
     {
         var text = T($"{a.HeldDeletions} élément(s) de « {a.Name} » ont disparu du partage sans passer par la corbeille d'Algosafe.\n\n"
