@@ -112,7 +112,7 @@ public partial class SyncEngineTests
         Assert.True(mv.Files.ContainsKey("Notes/n.txt"));
         mv.Open(marc, "Fiche 3.txt");
         Assert.Equal("contenu 3", mv.Text("Fiche 3.txt"));
-        Assert.Empty(marc.Reconcile().Where(a => a.Kind is SyncActionKind.DeletedRemote or SyncActionKind.Error));
+        Assert.DoesNotContain(marc.Reconcile(), a => a.Kind is SyncActionKind.DeletedRemote or SyncActionKind.Error);
     }
 
     [Fact]
@@ -138,6 +138,23 @@ public partial class SyncEngineTests
         marc.Reconcile();
         Assert.Equal(0, marc.HeldDeletions); // passées par la corbeille : rien de suspect chez Marc
         Assert.Empty(mv.Files);
+    }
+
+    [Fact]
+    public void DeletingASmallSubfolderOnThisPcIsNotHeld()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        for (int i = 0; i < 3; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        cv.UserCreatesDir("Notes");
+        cv.UserWrites("Notes/a.txt", "a");
+        cv.UserWrites("Notes/b.txt", "b");
+        claire.Reconcile();
+
+        cv.RemoveDirectory("Notes"); // 2 fichiers + le dossier : sous le seuil, aucune question
+        claire.Reconcile();
+        Assert.Equal(0, claire.HeldLocalDeletions);
+        Assert.Empty(_claireFolder.ListDirectories());
+        Assert.Equal(3, _claireFolder.List().Count);
     }
 
     [Fact]

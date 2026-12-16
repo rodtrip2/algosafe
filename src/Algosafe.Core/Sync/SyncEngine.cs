@@ -919,6 +919,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         _heldLocal = [];
         HeldLocalDeletions = 0;
         var gone = new HashSet<Guid>();
+        int goneFiles = 0;
         if (folder.CanWrite) // en lecture seule, rien n'est supprimé du partage : les éléments sont simplement remis
         {
             var localFiles = local.Enumerate();
@@ -931,13 +932,16 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 if (!localIds.Contains(item.FileId) && !localNames.Contains(item.Name)
                     && rFiles.TryGetValue(item.FileId, out var r) && r.VersionTag == item.BaseTag)
                     gone.Add(item.FileId);
+            goneFiles = gone.Count;
             foreach (var d in state.Directories.Values)
                 if (!localDirIds.Contains(d.DirId) && rDirs.TryGetValue(d.DirId, out var rd)
                     && rd.VersionTag == d.BaseTag && string.Equals(rd.Path, d.Path, StringComparison.Ordinal))
                     gone.Add(d.DirId);
         }
-        int known = state.Items.Count + state.Directories.Count;
-        if (gone.Count < MassDeletionMin || (gone.Count < MassDeletionAlways && gone.Count * 5 < known))
+        // Seuls les fichiers comptent pour décider (supprimer un petit sous-dossier ne demande rien) ; les sous-dossiers
+        // disparus suivent la décision.
+        int known = state.Items.Count;
+        if (goneFiles < MassDeletionMin || (goneFiles < MassDeletionAlways && goneFiles * 5 < known))
         {
             ConfirmLocalMassDeletion = RestoreLocalMassDeletion = false;
             return;
