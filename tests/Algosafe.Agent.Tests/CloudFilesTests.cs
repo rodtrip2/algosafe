@@ -45,7 +45,8 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
 
         CloudFiles.SyncRoot.AllowOwnProcessReads = true; // ici, c'est l'essai lui-même qui ouvre les fichiers
         var config = new AgentConfig { LocalRoot = Path.Combine(_base, "local"), PurgeMinutes = 0 };
-        _agent = new FolderAgent(new FolderLink(folderPath, "Essai"), config, protector, output.WriteLine);
+        var link = new FolderLink(folderPath, "Essai");
+        _agent = new FolderAgent(link, config, protector, output.WriteLine);
         _agent.SyncNow();
         var local = Path.Combine(_base, "local", "Essai", "Bonjour été.txt");
         Assert.True(File.Exists(local), "l'espace réservé doit apparaître");
@@ -104,7 +105,17 @@ public class CloudFilesTests(ITestOutputHelper output) : IDisposable
         _agent.SyncNow();
         Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
         Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
-        _agent = null;
+
+        // Le dossier revient sur ce poste (ré-ajout, réinstallation) : les fichiers effacés par Windows sont recréés
+        // depuis le partage, jamais mis dans la corbeille du partage.
+        link.ForgetRemovedPlaceholders(Path.Combine(_base, "local", "Essai"));
+        _agent = new FolderAgent(link, config, protector, output.WriteLine);
+        _agent.SyncNow();
+        output.WriteLine("Statut après retour : " + _agent.LastStatus);
+        Assert.Single(Directory.GetFiles(folderPath, "*.sec"));
+        Assert.Single(Directory.GetFiles(Path.Combine(folderPath, ".algosafe", "corbeille"), "*.sec"));
+        Assert.True(File.Exists(Path.Combine(_base, "local", "Essai", "Nouveau.txt")), "le fichier doit revenir sur le poste");
+        Assert.Equal("créé localement", File.ReadAllText(Path.Combine(_base, "local", "Essai", "Nouveau.txt")));
     }
 
     [Fact]

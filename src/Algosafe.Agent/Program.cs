@@ -337,6 +337,7 @@ internal static class Program
         config.Folders.Remove(link);
         config.Save();
         try { CloudFiles.SyncRoot.Unregister(Path.Combine(config.Root, link.LocalName)); } catch (IOException) { }
+        link.ForgetRemovedPlaceholders(Path.Combine(config.Root, link.LocalName));
         link.DeleteMirror();
         try { FolderIcon.Remove(Path.Combine(config.Root, link.LocalName)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try { if (link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

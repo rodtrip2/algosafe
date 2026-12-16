@@ -231,6 +231,8 @@ internal sealed partial class TrayApp
         lock (_agents) if (!_agents.Remove(a)) return;
         try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); }
         try { CloudFiles.SyncRoot.Unregister(a.LocalPath); } catch (IOException ex) { _log("Désinscription : " + ex.Message); }
+        if (a.Link.ForgetRemovedPlaceholders(a.LocalPath) is > 0 and var forgotten)
+            _log($"[{a.Name}] {forgotten} fichier(s) jamais ouvert(s) retiré(s) par Windows : à recréer depuis le partage si le dossier revient.");
         a.Link.DeleteMirror();
         try { FolderIcon.Remove(a.LocalPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Icône de dossier : " + ex.Message); }
         try { if (a.Link.FolderId is { } lid) ShareRedirect.RemoveJunction(lid); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Lien du dossier transparent : " + ex.Message); }

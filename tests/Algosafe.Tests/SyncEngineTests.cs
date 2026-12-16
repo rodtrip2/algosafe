@@ -40,6 +40,14 @@ public sealed class FakeLocalView : ILocalView
         foreach (var k in Dirs.Keys.Where(k => FolderPaths.IsUnder(k, from)).ToList()) { var v = Dirs[k]; Dirs.Remove(k); Dirs[Map(k)] = v; }
         foreach (var k in Files.Keys.Where(k => FolderPaths.IsUnder(k, from)).ToList()) { var v = Files[k]; Files.Remove(k); Files[Map(k)] = v; }
     }
+    public void CopyToPlain(string name, string copyName)
+    {
+        RequireParent(copyName);
+        if (Files.ContainsKey(copyName)) throw new IOException("existe déjà : " + copyName);
+        var f = Files[name];
+        var bytes = (f.Content ?? throw new IOException("non téléchargé")).ToArray();
+        Files[copyName] = new Entry { Id = null, Content = bytes, Length = bytes.Length, LastWrite = f.LastWrite };
+    }
     public void RemoveDirectory(string path)
     {
         foreach (var k in Dirs.Keys.Where(k => FolderPaths.IsUnder(k, path)).ToList()) Dirs.Remove(k);
@@ -295,6 +303,48 @@ public partial class SyncEngineTests : IDisposable
         using var ms = new MemoryStream();
         _claireFolder.DecryptTo(_claireFolder.List().Single().FileId, ms);
         Assert.Equal("à lire", Encoding.UTF8.GetString(ms.ToArray()));
+    }
+
+    /// <summary>Lecteur (ou rédacteur repassé lecteur) qui a modifié un fichier : sa version n'est jamais effacée.</summary>
+    [Fact]
+    public void ReaderChangesAreKeptWhenTheShareChangesOrDeletes()
+    {
+        var lea = new User("S-1-5-21-1-1-1-1004");
+        var journal = FolderJournal.Load(_dir);
+        using (var ring = FolderKeys.Unlock(journal.Current, _claire.Protector))
+            journal.Append(FolderKeys.AddMember(journal.Current, ring, lea.Sid, Role.Reader, lea.Key.PublicKey, _claire.Protector, _claire.Key));
+        var leaFolder = new SecureFolder(_dir, FolderJournal.Load(_dir), FolderKeys.Unlock(journal.Current, lea.Protector), lea.Key, lea.Sid);
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (leaAgent, lv) = Agent(leaFolder, "Léa");
+        cv.UserWrites("Note.txt", "v1");
+        cv.UserWrites("Plan.txt", "plan v1");
+        claire.Reconcile();
+        leaAgent.Reconcile();
+        lv.Open(leaAgent, "Note.txt");
+        lv.Open(leaAgent, "Plan.txt");
+        lv.UserWrites("Note.txt", "travail de Léa");
+        lv.UserWrites("Plan.txt", "plan de Léa");
+
+        // Le partage change un fichier et en supprime un autre.
+        cv.UserWrites("Note.txt", "v2 de Claire");
+        cv.Files.Remove("Plan.txt");
+        claire.Reconcile();
+
+        var actions = leaAgent.Reconcile();
+        Assert.Equal(2, actions.Count(a => a.Kind == SyncActionKind.Conflict));
+        var copies = lv.Files.Keys.Where(k => k.Contains("(conflit Léa")).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        Assert.Equal(2, copies.Count);
+        Assert.Equal("travail de Léa", lv.Text(copies.Single(k => k.StartsWith("Note"))));
+        Assert.Equal("plan de Léa", lv.Text(copies.Single(k => k.StartsWith("Plan"))));
+        Assert.All(copies, k => Assert.Null(lv.Files[k].Id)); // fichiers ordinaires, gardés sur ce poste seulement
+        Assert.False(lv.Files.ContainsKey("Plan.txt"));
+        lv.Open(leaAgent, "Note.txt");
+        Assert.Equal("v2 de Claire", lv.Text("Note.txt"));
+
+        // Les passages suivants ne les effacent pas et n'envoient rien.
+        leaAgent.Reconcile();
+        Assert.Equal(2, lv.Files.Keys.Count(k => k.Contains("(conflit Léa")));
+        Assert.Single(_claireFolder.List());
     }
 
     [Fact]

@@ -40,6 +40,27 @@ public sealed record FolderLink(string SharePath, string LocalName)
     public string MirrorPath => Path.Combine(AgentConfig.AppData, "copie-chiffree", (FolderId ?? Guid.Empty).ToString());
 
     /// <summary>Efface la copie chiffrée (dossier retiré du poste, désinstallation).</summary>
+    /// <summary>
+    /// À appeler juste après avoir désinscrit la racine Cloud Files (retrait du dossier, désinstallation) : Windows efface
+    /// alors les espaces réservés jamais ouverts. Ils sont oubliés de l'état de synchronisation, pour que le dossier, s'il
+    /// revient sur ce poste (réinstallation, ré-ajout), les recrée depuis le partage au lieu de les croire supprimés par
+    /// l'utilisateur et de les mettre dans la corbeille du partage. Renvoie le nombre d'éléments oubliés.
+    /// </summary>
+    public int ForgetRemovedPlaceholders(string localPath)
+    {
+        if (FolderId is not { } id) return 0;
+        var statePath = Path.Combine(AgentConfig.AppData, "etat", id + ".json");
+        try
+        {
+            if (!File.Exists(statePath)) return 0;
+            var state = SyncState.Load(statePath);
+            int n = state.ForgetMissing(localPath);
+            if (n > 0) state.Save(statePath);
+            return n;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return 0; }
+    }
+
     public void DeleteMirror() { try { EncryptedMirror.Delete(MirrorPath); } catch (IOException) { } DeleteIndex(); }
 
     /// <summary>Index de recherche dans le contenu, chiffré, sur ce poste seulement (jamais en mode parano).</summary>
