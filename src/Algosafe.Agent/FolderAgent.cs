@@ -132,6 +132,7 @@ internal sealed partial class FolderAgent : IDisposable
         _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
         _known = KnownVersions.For(folderId);
         _state = SyncState.Load(_statePath);
+        if (_state.Recovered is { } recovered) _log("Attention : " + recovered + ".");
         if (_folder is not null) CreateEngine();
 
         _root = new SyncRoot(LocalPath, Hydrate, () => Trigger(), _log);

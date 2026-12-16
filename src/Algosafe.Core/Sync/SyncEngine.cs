@@ -99,8 +99,42 @@ public sealed class SyncState
     /// <summary>Dernier passage réussi avec le partage (sert au délai hors ligne).</summary>
     public DateTimeOffset? LastOnline { get; set; }
 
-    public static SyncState Load(string path) =>
-        File.Exists(path) ? JsonSerializer.Deserialize<SyncState>(File.ReadAllText(path), Json.Options) ?? new() : new();
+    /// <summary>
+    /// Comment l'état a été lu : null s'il était intact (ou absent), sinon ce qui s'est passé (copie de secours reprise, ou
+    /// état reconstruit à partir du poste et du partage). Pas enregistré.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Recovered { get; private set; }
+
+    /// <summary>
+    /// Lit l'état. S'il est abîmé (coupure de courant pendant l'enregistrement), la copie de secours du précédent
+    /// enregistrement est reprise ; sans elle, un état vide est rendu : le moteur reconnaît alors les fichiers du poste
+    /// sans rien perdre (voir <see cref="SyncEngine"/>, fichiers à adopter).
+    /// </summary>
+    public static SyncState Load(string path)
+    {
+        if (!File.Exists(path)) return new();
+        if (TryRead(path, out var state)) return state;
+        if (File.Exists(path + ".bak") && TryRead(path + ".bak", out var backup))
+        {
+            backup.Recovered = "état de synchronisation abîmé : copie de secours reprise";
+            return backup;
+        }
+        return new() { Recovered = "état de synchronisation abîmé et sans copie de secours : reconstruit à partir du poste et du partage" };
+    }
+
+    private static bool TryRead(string path, out SyncState state)
+    {
+        state = new();
+        try
+        {
+            var text = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(text) || text.Contains('\0')) return false;
+            state = JsonSerializer.Deserialize<SyncState>(text, Json.Options) ?? new();
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException) { return false; }
+    }
 
     /// <summary>
     /// Oublie les éléments absents de la copie locale <paramref name="localRoot"/> (0.37.0). Après un renommage de la
@@ -123,7 +157,18 @@ public sealed class SyncState
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json.Options));
+        // Écrit jusqu'au disque avant de remplacer : une coupure de courant ne laisse jamais un état vide ou tronqué.
+        using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(f, this, Json.Options);
+            f.Flush(flushToDisk: true);
+        }
+        // L'enregistrement précédent devient la copie de secours (lue si le fichier principal est illisible).
+        if (File.Exists(path))
+        {
+            try { File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true); return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        }
         File.Move(tmp, path, overwrite: true);
     }
 }
@@ -354,6 +399,15 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         foreach (var r in remote.Values)
         {
             if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
+            var mine = localFiles.FirstOrDefault(f => f.FileId == r.FileId && !claimed.Contains(f.Name));
+            if (mine is not null)
+            {
+                claimed.Add(mine.Name);
+                try { Adopt(mine, r, actions); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || SecureFolder.IsReadError(ex))
+                { actions.Add(new(SyncActionKind.Error, r.Name, ex.Message)); }
+                continue;
+            }
             var clash = localFiles.FirstOrDefault(f => !claimed.Contains(f.Name) && f.FileId is null && FolderPaths.Same(f.Name, r.Name));
             try
             {
@@ -376,10 +430,38 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     }
     }
 
+    /// <summary>
+    /// Fichier du poste déjà relié à ce fichier du partage, mais inconnu de l'état (état perdu ou abîmé) : il est repris
+    /// sans rien perdre. Espace réservé : simplement adopté. Contenu présent : comparé à la version du partage ; s'il
+    /// diffère, il sera envoyé comme une modification (la version du partage reste dans les versions précédentes).
+    /// </summary>
+    private void Adopt(LocalFile lf, RemoteEntry r, List<SyncAction> actions)
+    {
+        var item = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag, Revision = r.Revision };
+        if (lf.IsHydrated)
+        {
+            string remoteHash;
+            using (var sink = new HashingStream(Stream.Null))
+            {
+                folder.DecryptTo(r.FileId, sink);
+                remoteHash = sink.Hash();
+            }
+            item.LocalHash = remoteHash; // si le contenu local diffère, le passage suivant l'envoie comme une modification
+            item.HydratedAt = _clock.GetUtcNow();
+        }
+        state.Items[r.FileId] = item;
+        actions.Add(new(SyncActionKind.Skipped, lf.Name, "fichier du poste repris (état de synchronisation reconstruit)"));
+    }
+
     /// <summary>3. Nouveaux fichiers créés par l'utilisateur : envoyés chiffrés sur le partage.</summary>
     private void UploadNewLocalFiles(List<LocalFile> localFiles, HashSet<string> claimed, List<SyncAction> actions, DateTimeOffset now)
     {
-        foreach (var lf in localFiles.Where(f => f.FileId is null && !claimed.Contains(f.Name)))
+        // État reconstruit : un fichier du poste dont le contenu est là, relié à un fichier qui n'est plus sur le partage,
+        // est renvoyé comme nouveau plutôt que laissé de côté (il pourrait porter des modifications jamais envoyées).
+        var unreadable = folder.Unreadable;
+        var orphans = state.Recovered is null ? new List<LocalFile>() : localFiles.Where(f => f.FileId is { } id && f.IsHydrated && !claimed.Contains(f.Name)
+            && !state.Items.ContainsKey(id) && !unreadable.Contains(id)).ToList();
+        foreach (var lf in localFiles.Where(f => f.FileId is null && !claimed.Contains(f.Name)).Concat(orphans))
         {
             if (lf.InUse) { actions.Add(new(SyncActionKind.Skipped, lf.Name, "ouvert")); continue; }
             if (!folder.CanWrite) { actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : non envoyé")); continue; }
