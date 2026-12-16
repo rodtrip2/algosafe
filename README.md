@@ -271,6 +271,7 @@ Règles de synchronisation (`src/Algosafe.Core/Sync/SyncEngine.cs`) :
 | Version refusée sur le partage (signée par un lecteur, fichier ou sous-dossier altéré) | pas prise pour une suppression : la version précédente reste sur le poste, l'utilisateur est prévenu |
 | Nombreux éléments disparus du partage sans passer par la corbeille d'Algosafe (au moins 3, et au moins 10 ou 20 % du dossier) | garde-fou : rien n'est effacé du poste ; menu « Suppressions suspectes (N) » pour confirmer ou garder |
 | Nombreux éléments disparus du poste d'un coup (suppression par erreur, réinstallation ; mêmes seuils) | garde-fou : rien n'est supprimé du partage ; menu « Suppressions sur ce poste (N) » pour les remettre ou confirmer |
+| Nombreux fichiers modifiés sur le poste d'un coup (au moins 10 et 20 % du dossier, ou 50 ; rançongiciel ?) | garde-fou : rien n'est envoyé ; menu « Modifications en attente (N) » ; « Remettre le dossier à une date… » pour tout le dossier |
 | Lecteur dont le fichier modifié change ou disparaît sur le partage | sa version est gardée sur son poste seulement, sous « nom (conflit …) » |
 | Sous-dossier créé, renommé, déplacé | répercuté sur le partage ; seul son nom et son emplacement signé sont réécrits, aucun fichier rechiffré |
 | Fichier ou sous-dossier déplacé à la main sur le partage (hors d'Algosafe) | refusé : son emplacement n'est pas celui signé par son auteur ; la copie du poste est gardée |

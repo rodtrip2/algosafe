@@ -185,6 +185,7 @@ copy them to the share (or ask IT to), then link them with "Add a folder…".
 | --- | --- |
 | "Suspicious deletions" | Many files disappeared from the server without going through Algosafe. The agent kept them on your PC. Do not confirm the deletion: tell a folder administrator. |
 | "Deletions on this PC" | Many files disappeared from your PC at once (deleted by mistake, Algosafe reinstalled). They stay on the share for everyone until you choose: "No" puts them back on your PC, "Yes" moves them to the folder's recycle bin. |
+| "Pending changes" | Many files were changed on your PC at once (ransomware?). Nothing is sent until you choose: "No" puts back the share's version (your files are set aside), "Yes" sends them. After ransomware, an editor can also use "Put the folder back to a date…" in the folder menu. |
 | "Unencrypted files on the share" | Someone dropped a file directly on the server. An editor can encrypt it from this menu. |
 | "unsigned location" or "version refused" | A file was modified or moved on the server outside Algosafe. Your copy is kept. Tell a folder administrator. |
 | "Older versions refused" | A file was replaced on the server by an older version than the one your PC already received. If you have the latest version and may write, Algosafe sends it back by itself. Otherwise, accept these versions (folder menu) only if the server was restored from a backup; if in doubt, tell a folder administrator. |

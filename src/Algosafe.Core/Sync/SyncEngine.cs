@@ -254,6 +254,24 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public const string HeldLocalText = "supprimé sur ce poste : gardé sur le partage en attente de confirmation";
     private HashSet<Guid> _heldLocal = [];
 
+    /// <summary>
+    /// Garde-fou rançongiciel : beaucoup de fichiers modifiés sur ce poste en un passage (au moins
+    /// <see cref="MassModificationMin"/> et 20 % du dossier, ou <see cref="MassModificationAlways"/>) ne sont pas envoyés
+    /// sans confirmation : un rançongiciel qui chiffre les fichiers du poste remplacerait sinon les versions de tout le monde.
+    /// </summary>
+    public int HeldModifications { get; private set; }
+    /// <summary>L'utilisateur confirme : les modifications retenues sont envoyées au prochain passage.</summary>
+    public bool ConfirmModifications { get; set; }
+    /// <summary>L'utilisateur refuse : les fichiers retenus reprennent la version du partage ; ceux du poste sont mis de côté.</summary>
+    public bool RevertModifications { get; set; }
+    /// <summary>Où mettre de côté les fichiers du poste remplacés par la version du partage (hors du dossier synchronisé).</summary>
+    public string? AsideDirectory { get; set; }
+    public const int MassModificationMin = 10, MassModificationAlways = 50;
+    public const string HeldModificationText = "modifié sur ce poste en même temps que beaucoup d'autres : pas envoyé avant confirmation";
+    private HashSet<Guid> _heldModified = [];
+    /// <summary>Résultat de <see cref="LocallyModified"/> pendant ce passage (le contenu n'est lu qu'une fois).</summary>
+    private readonly Dictionary<Guid, bool> _modifiedThisPass = [];
+
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
     public void SaveState(string path)
     {
@@ -329,6 +347,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             state.LastOnline = now;
             HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
             HoldSuspiciousLocalDeletions(remoteDirs, remoteFiles, actions);
+            _modifiedThisPass.Clear();
+            HoldMassModifications(remoteFiles, actions);
 
             var structure = ReconcileDirectories(remoteDirs, actions);
 
@@ -364,6 +384,13 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (r is null && Held(item.FileId, item.Name))
             {
                 actions.Add(new(SyncActionKind.Skipped, item.Name, HeldText));
+                continue;
+            }
+            if (_heldModified.Contains(item.FileId))
+            {
+                if (lf is not null) claimed.Add(lf.Name);
+                actions.Add(new(SyncActionKind.Skipped, item.Name, HeldModificationText));
+                remote.Remove(item.FileId);
                 continue;
             }
             if (_heldLocal.Contains(item.FileId))
@@ -1150,10 +1177,82 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
         if (!lf.IsHydrated) return false;
+        if (_modifiedThisPass.TryGetValue(item.FileId, out var known)) return known;
         if (item.LocalHash is null) ApplyHydrated(); // ouvert pendant ce passage
         if (item.LocalHash is null) return true;
-        using var s = local.OpenRead(lf.Name);
-        return HashOf(s) != item.LocalHash;
+        bool modified;
+        using (var s = local.OpenRead(lf.Name)) modified = HashOf(s) != item.LocalHash;
+        _modifiedThisPass[item.FileId] = modified;
+        return modified;
+    }
+
+    /// <summary>
+    /// Fichiers connus, encore sur le partage à la version connue, modifiés sur ce poste. Nombreux d'un coup (rançongiciel ?),
+    /// ils ne sont pas envoyés tant que l'utilisateur n'a pas choisi.
+    /// </summary>
+    private void HoldMassModifications(List<RemoteEntry> remoteFiles, List<SyncAction> actions)
+    {
+        _heldModified = [];
+        HeldModifications = 0;
+        if (!folder.CanWrite) { ConfirmModifications = RevertModifications = false; return; }
+        var rFiles = remoteFiles.GroupBy(f => f.FileId).ToDictionary(g => g.Key, g => g.First());
+        var byId = new Dictionary<Guid, LocalFile>();
+        foreach (var f in local.Enumerate()) if (f.FileId is { } id) byId.TryAdd(id, f);
+        var modified = new List<(SyncItem Item, LocalFile File, RemoteEntry Remote)>();
+        foreach (var item in state.Items.Values)
+        {
+            if (!byId.TryGetValue(item.FileId, out var lf) || lf.InUse || !lf.IsHydrated || IsIgnored(lf.Name)) continue;
+            if (!rFiles.TryGetValue(item.FileId, out var r) || r.VersionTag != item.BaseTag) continue;
+            try { if (LocallyModified(item, lf)) modified.Add((item, lf, r)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        int n = modified.Count;
+        if (n < MassModificationMin || (n < MassModificationAlways && n * 5 < state.Items.Count))
+        {
+            ConfirmModifications = RevertModifications = false;
+            return;
+        }
+        if (ConfirmModifications)
+        {
+            ConfirmModifications = RevertModifications = false;
+            actions.Add(new(SyncActionKind.Skipped, "", $"{n} fichier(s) modifiés sur ce poste d'un coup, confirmés : envoyés"));
+            return;
+        }
+        if (RevertModifications)
+        {
+            RevertModifications = false;
+            var aside = AsideDirectory is null ? null : Path.Combine(AsideDirectory, _clock.GetLocalNow().ToString("yyyy-MM-dd HH'h'mm'm'ss", System.Globalization.CultureInfo.InvariantCulture));
+            int done = 0;
+            foreach (var (item, lf, r) in modified)
+            {
+                try
+                {
+                    if (aside is not null)
+                    {
+                        var target = Path.Combine(aside, lf.Name.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        using (var src = local.OpenRead(lf.Name))
+                        using (var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
+                            src.CopyTo(dst);
+                    }
+                    local.ReplacePlaceholder(lf.Name, r);
+                    Reset(item, r);
+                    _modifiedThisPass[item.FileId] = false;
+                    done++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    actions.Add(new(SyncActionKind.Error, lf.Name, ex.Message));
+                }
+            }
+            actions.Add(new(SyncActionKind.Skipped, "", $"{done} fichier(s) modifiés sur ce poste d'un coup : version du partage remise"
+                + (aside is null ? "" : $", fichiers du poste mis de côté dans {aside}")));
+            return;
+        }
+        _heldModified = modified.Select(m => m.Item.FileId).ToHashSet();
+        HeldModifications = n;
+        actions.Add(new(SyncActionKind.Error, "", $"{n} fichier(s) ont été modifiés sur ce poste d'un coup (rançongiciel ?). "
+            + "Ils ne sont pas envoyés sur le partage tant que vous n'avez pas confirmé."));
     }
 
     private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)

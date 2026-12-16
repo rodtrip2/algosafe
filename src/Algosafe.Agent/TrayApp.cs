@@ -214,6 +214,7 @@ internal sealed partial class TrayApp : IDisposable
         if (a.IsAdmin)
             folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
         folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
+        if (a.CanWrite) folder.DropDownItems.Add(T("Remettre le dossier à une date…", "Put the folder back to a date…"), null, (_, _) => RollbackFolder(a));
         folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
         return folder;
     }
@@ -252,6 +253,8 @@ internal sealed partial class TrayApp : IDisposable
         }
         if (a.HeldDeletions > 0)
             folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+        if (a.HeldModifications > 0)
+            folder.DropDownItems.Add(T($"Modifications en attente ({a.HeldModifications})…", $"Pending changes ({a.HeldModifications})…"), null, (_, _) => ConfirmModifications(a));
         if (a.HeldLocalDeletions > 0)
             folder.DropDownItems.Add(T($"Suppressions sur ce poste ({a.HeldLocalDeletions})…", $"Deletions on this PC ({a.HeldLocalDeletions})…"), null, (_, _) => ConfirmHeldLocal(a));
         if (a.PendingRecovery is not null && a.IsAdmin)

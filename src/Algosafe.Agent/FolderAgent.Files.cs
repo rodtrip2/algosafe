@@ -57,6 +57,47 @@ internal sealed partial class FolderAgent
         }
     }
 
+    /// <summary>Fichiers modifiés sur ce poste d'un coup, pas envoyés par le garde-fou rançongiciel (dernier passage).</summary>
+    public int HeldModifications => _engine?.HeldModifications ?? 0;
+
+    private int _heldModifiedNotified;
+
+    /// <summary>Où sont mis de côté les fichiers du poste quand la version du partage est remise.</summary>
+    public string? AsideDirectory => _engine?.AsideDirectory;
+
+    /// <summary>Décision sur les modifications retenues : les envoyer, ou remettre la version du partage (fichiers du poste mis de côté).</summary>
+    public void DecideModifications(bool send)
+    {
+        lock (_syncLock)
+        {
+            if (_engine is null) return;
+            if (send) _engine.ConfirmModifications = true; else _engine.RevertModifications = true;
+            _log($"Modifications en attente ({HeldModifications}) : {(send ? "envoi confirmé par l'utilisateur" : "version du partage à remettre")}.");
+            Run();
+        }
+    }
+
+    /// <summary>Ce que donnerait « Remettre le dossier à une date » (null si le partage est injoignable).</summary>
+    public RollbackPlan? PlanRollback(DateTimeOffset at)
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        return folder is null ? null : FolderRollback.Plan(folder, at);
+    }
+
+    /// <summary>Remet le dossier à la date du plan ; renvoie les problèmes. À lancer hors du fil de l'interface.</summary>
+    public List<string> ApplyRollback(RollbackPlan plan)
+    {
+        SecureFolder? folder;
+        lock (_syncLock) folder = _folder;
+        if (folder is null) throw new IOException(T("Partage injoignable.", "Share unreachable."));
+        _log($"Dossier remis au {plan.At.ToLocalTime():dd/MM/yyyy HH:mm} : {plan.Versions.Count} version(s), {plan.FromTrash.Count} élément(s) de la corbeille.");
+        var problems = FolderRollback.Apply(folder, plan);
+        foreach (var p in problems) _log("  problème : " + p);
+        Run();
+        return problems;
+    }
+
     /// <summary>Éléments disparus de ce poste d'un coup, gardés sur le partage par le garde-fou (dernier passage).</summary>
     public int HeldLocalDeletions => _engine?.HeldLocalDeletions ?? 0;
 

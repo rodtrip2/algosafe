@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Algosafe.Core.Keys;
+using Algosafe.Core.Sync;
 using Microsoft.Win32;
 using static Algosafe.Core.Text.Lang;
 
@@ -143,6 +144,57 @@ internal sealed partial class TrayApp
             try { a.AcceptOlderVersions(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"[{a.Name}] Versions plus anciennes : {ex}"); }
         });
+    }
+
+    internal void ConfirmModifications(FolderAgent a)
+    {
+        var text = T($"{a.HeldModifications} fichier(s) de « {a.Name} » ont été modifiés sur ce poste d'un coup.\n\n"
+            + "Si vous n'avez pas fait ces modifications vous-même (remplacement en série, retour d'une longue période hors ligne…), "
+            + "c'est peut-être un rançongiciel : ouvrez un de ces fichiers pour vérifier. Pour l'instant, rien n'est envoyé sur le partage.\n\n"
+            + "Ces modifications sont-elles normales ?\n\n"
+            + "Oui : les envoyer sur le partage.\n"
+            + "Non : remettre la version du partage ; les fichiers de ce poste sont mis de côté dans " + (a.AsideDirectory ?? "") + ".\n"
+            + "Annuler : décider plus tard (rien n'est envoyé).",
+            $"{a.HeldModifications} file(s) of \"{a.Name}\" were changed on this PC at once.\n\n"
+            + "If you did not make these changes yourself (bulk replace, coming back from a long time offline…), "
+            + "it may be ransomware: open one of these files to check. For now, nothing is sent to the share.\n\n"
+            + "Are these changes normal?\n\n"
+            + "Yes: send them to the share.\n"
+            + "No: put back the share's version; this PC's files are set aside in " + (a.AsideDirectory ?? "") + ".\n"
+            + "Cancel: decide later (nothing is sent).");
+        var answer = MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.Cancel) return;
+        Task.Run(() =>
+        {
+            try { a.DecideModifications(send: answer == DialogResult.Yes); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log($"[{a.Name}] Modifications en attente : {ex}"); }
+        });
+    }
+
+    /// <summary>« Remettre le dossier à une date… » : après un rançongiciel ou une grosse erreur, pour tout le dossier.</summary>
+    private void RollbackFolder(FolderAgent a)
+    {
+        using var dlg = new RollbackDialog(a);
+        if (dlg.ShowDialog() != DialogResult.OK || dlg.Plan is not { } plan) return;
+        string text = "";
+        var icon = MessageBoxIcon.Information;
+        WorkProgressForm.Start(T($"« {a.Name} » remis à une date", $"\"{a.Name}\" put back to a date"),
+            T("Les versions de cette date sont remises et les éléments supprimés depuis sortent de la corbeille. Rien n'est détruit.",
+              "The versions of that date are put back and the items deleted since come out of the recycle bin. Nothing is destroyed."),
+            _ =>
+            {
+                try
+                {
+                    var problems = a.ApplyRollback(plan);
+                    text = FolderRollback.Describe(plan);
+                    if (problems.Count > 0)
+                    {
+                        icon = MessageBoxIcon.Warning;
+                        text += T($"\n\n{problems.Count} problème(s) :\n", $"\n\n{problems.Count} problem(s):\n") + string.Join("\n", problems.Take(10).Select(p => "• " + p));
+                    }
+                }
+                catch (Exception ex) { text = T("Interrompu : ", "Interrupted: ") + ex.Message; icon = MessageBoxIcon.Warning; }
+            }, _ => MessageBox.Show(text, $"Algosafe : {a.Name}", MessageBoxButtons.OK, icon));
     }
 
     internal void ConfirmHeldLocal(FolderAgent a)
