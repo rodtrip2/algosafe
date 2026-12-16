@@ -237,6 +237,9 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public const int MassDeletionMin = 3, MassDeletionAlways = 10;
     public const string HeldText = "absent du partage sans passer par la corbeille : conservé sur ce poste en attente de confirmation";
     private HashSet<Guid> _held = [];
+    /// <summary>Disparus du partage sans passer par la corbeille d'Algosafe (dernier passage), suppression non confirmée.</summary>
+    private HashSet<Guid> _outsideTrash = [];
+    private HashSet<string> _remoteNames = new(FolderPaths.Comparer);
 
     /// <summary>
     /// Garde-fou symétrique : beaucoup d'éléments disparus de CE poste d'un coup (suppression par erreur, réinstallation,
@@ -331,6 +334,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
             // Les chemins des fichiers ne changent que si la structure a changé pendant ce passage : sinon, pas de second parcours.
             var remote = (structure ? folder.List() : remoteFiles).ToDictionary(e => e.FileId);
+            _remoteNames = new HashSet<string>(remote.Values.Select(e => e.Name), FolderPaths.Comparer);
             foreach (var e in errors) actions.Add(new(SyncActionKind.Error, e));
             var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
             var claimed = new HashSet<string>(FolderPaths.Comparer);
@@ -658,7 +662,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             {
                 // Supprimé du partage. On ne supprime chez soi que ce qui n'a pas de modification à envoyer.
                 state.Directories.Remove(id);
-                if (!HasLocalWork(ld.Path))
+                bool keep = HasLocalWork(ld.Path) || (_outsideTrash.Contains(id) && folder.CanWrite && HasLocalContent(ld.Path) && folder.FindDirectory(ld.Path) is null);
+                if (!keep)
                 {
                     local.RemoveDirectory(ld.Path);
                     ForgetUnder(ld.Path);
@@ -695,6 +700,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             f.FileId is null || !state.Items.TryGetValue(f.FileId.Value, out var item) || LocallyModified(item, f))
         || local.EnumerateDirectories().Any(d => FolderPaths.IsUnder(d.Path, path) && !FolderPaths.Same(d.Path, path)
             && (d.DirId is null || !state.Directories.ContainsKey(d.DirId.Value)));
+
+    /// <summary>Le sous-dossier local contient-il des fichiers dont le contenu est sur ce poste ?</summary>
+    private bool HasLocalContent(string path) =>
+        local.Enumerate().Any(f => FolderPaths.IsUnder(f.Name, path) && !IsIgnored(f.Name) && f.IsHydrated);
 
     private void EnsureRemoteParents(string path, List<SyncAction> actions)
     {
@@ -816,8 +825,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// <summary>Supprimé du partage : supprimé ici, sauf modification locale à garder.</summary>
     private void RemotelyDeleted(SyncItem item, LocalFile lf, bool localChanged, List<SyncAction> actions, DateTimeOffset now)
     {
-        // Supprimé du partage.
-        if (localChanged && folder.CanWrite)
+        // Supprimé du partage. Sans passer par la corbeille d'Algosafe (supprimé directement sur le serveur), le contenu
+        // n'est plus nulle part ailleurs : la copie de ce poste est remise, comme une modification.
+        // Déjà remis par un autre poste (même nom sur le partage) : rien à renvoyer, sa version arrive à la place.
+        bool lostElsewhere = _outsideTrash.Contains(item.FileId) && lf.IsHydrated && !_remoteNames.Contains(lf.Name);
+        if ((localChanged || lostElsewhere) && folder.CanWrite)
         {
             using (var s = local.OpenRead(lf.Name))
             {
@@ -827,10 +839,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 local.MarkInSync(lf.Name, entry);
                 state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now, Revision = entry.Revision };
             }
-            actions.Add(new(SyncActionKind.Uploaded, lf.Name, "supprimé ailleurs mais modifié ici : conservé"));
+            actions.Add(new(SyncActionKind.Uploaded, lf.Name, localChanged ? "supprimé ailleurs mais modifié ici : conservé"
+                : "supprimé du partage sans passer par la corbeille d'Algosafe : la copie de ce poste est remise"));
             return;
         }
-        if (localChanged) KeepLocalCopy(lf.Name, actions); // lecture seule : la modification n'est pas effacée avec le fichier
+        if (localChanged || lostElsewhere) KeepLocalCopy(lf.Name, actions); // lecture seule : la modification n'est pas effacée avec le fichier
         local.Remove(lf.Name);
         state.Items.Remove(item.FileId);
         actions.Add(new(SyncActionKind.DeletedLocal, lf.Name));
@@ -971,18 +984,22 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     private void HoldSuspiciousDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
     {
         _held = [];
+        _outsideTrash = [];
         HeldDeletions = 0;
         var present = new HashSet<Guid>(remoteFiles.Select(f => f.FileId).Concat(remoteDirs.Select(d => d.DirId)));
         var known = state.Items.Values.Select(i => (Id: i.FileId, Path: i.Name))
             .Concat(state.Directories.Values.Select(d => (Id: d.DirId, Path: d.Path))).ToList();
         var missing = known.Where(k => !present.Contains(k.Id) && !Rejected(k.Id, k.Path)).ToList();
-        if (missing.Count < MassDeletionMin) return;
+        if (missing.Count == 0) return;
         var trashed = folder.TrashedIds();
         var suspicious = missing.Where(k => !trashed.Contains(k.Id)).Select(k => k.Id).ToHashSet();
+        // Peu nombreux, ils ne sont pas retenus, mais la copie de ce poste, si son contenu est là, est remise sur le partage.
+        _outsideTrash = suspicious;
         if (suspicious.Count < MassDeletionMin || (suspicious.Count < MassDeletionAlways && suspicious.Count * 5 < known.Count)) return;
         if (ConfirmMassDeletion)
         {
             ConfirmMassDeletion = false;
+            _outsideTrash = [];
             actions.Add(new(SyncActionKind.Skipped, "", $"{suspicious.Count} suppression(s) faites hors Algosafe, confirmées : appliquées sur ce poste"));
             return;
         }
