@@ -61,7 +61,7 @@ internal sealed partial class TrayApp : IDisposable
         NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
-        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); RemindCodes(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
@@ -289,6 +289,7 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(T("Mon empreinte…", "My fingerprint…"), null, (_, _) => ShowMyFingerprint());
         menu.Items.Add(T("Mes clés…", "My keys…"), null, (_, _) => ShowKeys());
+        menu.Items.Add(T("Tester mes codes de récupération…", "Test my recovery codes…"), null, (_, _) => TestCodes());
         if (PcIdentity.OffDomainAllowed)
             menu.Items.Add(T("Ouvrir une invitation…", "Open an invitation…"), null, (_, _) => { using var dlg = new OpenInvitationDialog(); dlg.ShowDialog(); });
         if (PcIdentity.HasOffDomainIdentity)

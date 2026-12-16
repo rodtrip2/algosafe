@@ -131,6 +131,8 @@ garder les deux, garder la vôtre, ou garder celle du partage.
 - **Version précédente** : menu du dossier, « Versions précédentes d'un fichier… ». Les 10 dernières versions
   sont toujours gardées, ainsi que toutes celles des dernières 24 h, une par jour pendant 30 jours et une par semaine
   jusqu'à 6 mois. Remettre une version ne détruit pas la version actuelle : elle rejoint l'historique.
+- **Tester ses codes** : menu Algosafe, « Tester mes codes de récupération… ». Le code papier est seulement vérifié (rien
+  n'est ouvert). Algosafe le rappelle un mois après l'installation, puis un an après chaque essai réussi.
 - **Fichier supprimé** : menu du dossier, « Corbeille du dossier… ». Les éléments restent 90 jours. Un fichier
   restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris. Un administrateur du dossier peut
   aussi la vider tout de suite (« Vider la corbeille… ») : plus personne ne peut alors restaurer ces éléments.

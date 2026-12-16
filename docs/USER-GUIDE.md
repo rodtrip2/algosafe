@@ -130,6 +130,8 @@ keep both, keep yours, or keep the share's.
 
 - **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions
   are always kept, plus every version of the last 24 h, one per day for 30 days and one per week up to 6 months. Restoring a version does not destroy the current one: it joins the history.
+- **Testing your codes**: Algosafe menu, "Test my recovery codes…". The paper code is only checked (nothing is
+  opened). Algosafe reminds you a month after installing, then a year after each successful test.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
   goes back to its place, or to "name (restored)" if the name has been taken. A folder administrator can also
   empty it right away ("Empty the recycle bin…"): nobody can restore those items any more.

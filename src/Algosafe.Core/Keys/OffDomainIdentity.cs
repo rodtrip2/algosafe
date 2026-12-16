@@ -176,6 +176,21 @@ public static class OffDomainIdentity
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
+    /// <summary>
+    /// Essaie le code papier de cette fiche sans rien changer sur ce poste (0.50.0, essai des codes). Lève
+    /// <see cref="UnauthorizedAccessException"/> si le code est faux.
+    /// </summary>
+    public static void CheckPaperCode(IdentityRecord record, string code) => Restore(record, code, NoProtection.Instance);
+
+    /// <summary>Protection qui ne garde rien : sert à vérifier un code papier sans enregistrer de clé.</summary>
+    private sealed class NoProtection : ILocalKeyProtection
+    {
+        public static readonly NoProtection Instance = new();
+        public string Kind => "essai";
+        public byte[] Protect(ReadOnlySpan<byte> secret) => [];
+        public byte[] Unprotect(byte[] blob) => throw new NotSupportedException();
+    }
+
     /// <summary>Ouvre l'identité de ce poste.</summary>
     public static OpenedIdentity Open(LocalIdentity local, ILocalKeyProtection protection)
     {
