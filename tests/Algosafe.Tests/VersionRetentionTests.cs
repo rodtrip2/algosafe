@@ -27,7 +27,7 @@ public class VersionRetentionTests
             for (int h = 0; h < 3; h++) names.Add(Name(now.AddDays(-day).AddHours(-h)));
         var kept = names.Except(SecureFolder.VersionsToPrune(names, now)).ToList();
         // Une par jour sur 30 jours (les 10 dernières incluses), une par semaine jusqu'à 6 mois, rien au-delà.
-        Assert.InRange(kept.Count, 30 + 20, 30 + 26);
+        Assert.Equal(59, kept.Count); // 30 jours + 6 de plus parmi les 10 dernières + 23 semaines
         Assert.DoesNotContain(kept, n => now - DateTime.ParseExact(n, "yyyyMMddHHmmssfff", null, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal) > SecureFolder.VersionWeeklyUntil + TimeSpan.FromDays(1));
     }
 
