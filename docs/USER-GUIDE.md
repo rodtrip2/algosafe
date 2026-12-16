@@ -129,7 +129,7 @@ keep both, keep yours, or keep the share's.
 ### Finding a file again
 
 - **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions
-  are kept. Restoring a version does not destroy the current one: it joins the history.
+  are always kept, plus every version of the last 24 h, one per day for 30 days and one per week up to 6 months. Restoring a version does not destroy the current one: it joins the history.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
   goes back to its place, or to "name (restored)" if the name has been taken. A folder administrator can also
   empty it right away ("Empty the recycle bin…"): nobody can restore those items any more.

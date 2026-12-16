@@ -102,7 +102,12 @@ public static class FolderPaths
 /// </summary>
 public sealed class SecureFolder : IDisposable
 {
+    /// <summary>Versions précédentes toujours gardées, quel que soit leur âge.</summary>
     public const int KeptVersions = 10;
+    /// <summary>Au-delà des 10 dernières : toutes celles des dernières 24 h (au plus <see cref="MaxRecentVersions"/>),
+    /// puis une par jour pendant 30 jours, puis une par semaine jusqu'à 6 mois.</summary>
+    public const int MaxRecentVersions = 50;
+    public static readonly TimeSpan VersionDailyUntil = TimeSpan.FromDays(30), VersionWeeklyUntil = TimeSpan.FromDays(183);
     public const string DirectoryMetaFile = ".algosafe-dossier";
     private readonly FolderKeyRing _ring;
     private readonly SigningKey? _me;
@@ -1734,8 +1739,44 @@ public sealed class SecureFolder : IDisposable
         string target;
         while (File.Exists(target = System.IO.Path.Combine(dir, $"{at:yyyyMMddHHmmssfff}.sec"))) at = at.AddMilliseconds(1);
         File.Move(sec, target);
-        foreach (var old in Directory.GetFiles(dir, "*.sec").Order(StringComparer.Ordinal).SkipLast(KeptVersions))
-            File.Delete(old);
+        var names = Directory.GetFiles(dir, "*.sec").Select(f => System.IO.Path.GetFileNameWithoutExtension(f)).ToList();
+        foreach (var old in VersionsToPrune(names, DateTime.UtcNow))
+            File.Delete(System.IO.Path.Combine(dir, old + ".sec"));
+    }
+
+    /// <summary>
+    /// Versions précédentes à effacer (noms horodatés « yyyyMMddHHmmssfff », UTC). L'enregistrement automatique des
+    /// applications pouvant créer des dizaines de versions par jour, la conservation se fait par durée et non par
+    /// nombre seulement : les 10 dernières, toutes celles des dernières 24 h (50 au plus), la dernière de chaque jour
+    /// pendant 30 jours, la dernière de chaque semaine jusqu'à 6 mois.
+    /// </summary>
+    public static List<string> VersionsToPrune(IEnumerable<string> names, DateTime nowUtc)
+    {
+        var dated = new List<(string Name, DateTime At)>();
+        var undated = new List<string>();
+        foreach (var n in names)
+        {
+            if (DateTime.TryParseExact(n, "yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var at))
+                dated.Add((n, at));
+            else undated.Add(n); // nom inattendu : jamais effacé ici
+        }
+        var newestFirst = dated.OrderByDescending(d => d.Name, StringComparer.Ordinal).ToList();
+        var keep = new HashSet<string>(newestFirst.Take(KeptVersions).Select(d => d.Name), StringComparer.Ordinal);
+        foreach (var d in newestFirst.Where(d => nowUtc - d.At <= TimeSpan.FromDays(1)).Take(MaxRecentVersions)) keep.Add(d.Name);
+        var days = new HashSet<DateTime>();
+        var weeks = new HashSet<DateTime>();
+        foreach (var d in newestFirst)
+        {
+            var age = nowUtc - d.At;
+            if (age <= VersionDailyUntil) { if (days.Add(d.At.Date)) keep.Add(d.Name); }
+            else if (age <= VersionWeeklyUntil)
+            {
+                var monday = d.At.Date.AddDays(-(((int)d.At.DayOfWeek + 6) % 7));
+                if (weeks.Add(monday)) keep.Add(d.Name);
+            }
+        }
+        return newestFirst.Where(d => !keep.Contains(d.Name)).Select(d => d.Name).ToList();
     }
 
     private string MetaDir(string sub)
