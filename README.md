@@ -200,6 +200,13 @@ droits du serveur. L'agent le détecte (toutes les 10 minutes) et prévient les 
 chiffre à son emplacement et retire la copie en clair par le menu du dossier, « Fichiers en clair sur le
 partage ». En ligne de commande : `algosafe dossier en-clair <dossier> [--chiffrer oui]`.
 
+Ne sont jamais pris pour des fichiers en clair (0.50.1) : un autre dossier Algosafe rangé dedans (il garde sa place et
+sa propre liste d'accès) et les dossiers techniques posés à côté de lui (`.algosafe-annuaire`, `.algosafe-services`,
+`.algosafe-parc`, `.algosafe-postes`). Jusqu'à la 0.50.0, chiffrer un dossier qui en contenait un autre chiffrait une
+seconde fois les fichiers de celui-ci et le rendait injoignable ; rien n'était perdu. Le menu du dossier englobant
+propose alors « Remettre en place « X » » : les fichiers sont remis tels quels à leur place sur le partage, puis leur
+copie part dans la corbeille du dossier englobant. En ligne de commande : `algosafe dossier remettre <dossier> [--oui]`.
+
 ## Avis d'utilisation d'une clé de récupération
 
 `algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` dépose, **avant** de déchiffrer,

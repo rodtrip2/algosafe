@@ -157,6 +157,32 @@ public static partial class Program
         return encrypt ? (failed == 0 ? 0 : 1) : 1;
     }
 
+    /// <summary>Dossiers Algosafe rangés dans ce dossier et chiffrés par erreur avec lui : liste, et remise en place avec --oui.</summary>
+    private static int PutBackNested(Args a)
+    {
+        var path = a.RequirePositional(2, T("dossier", "folder"));
+        var protector = Protector(a, path);
+        var journal = LoadJournal(path);
+        bool apply = a.Flag("oui");
+        using var folder = new SecureFolder(path, journal, FolderKeys.Unlock(journal.Current, protector),
+            apply ? Identities(a, path).OpenOwn(protector) : null, protector.CurrentUserSid);
+        var nested = NestedFolderRepair.Find(folder.List());
+        if (nested.Count == 0) { Console.WriteLine(T("Aucun dossier Algosafe à remettre en place.", "No Algosafe folder to put back.")); return 0; }
+        int failed = 0;
+        foreach (var n in nested)
+        {
+            var target = NestedFolderRepair.TargetOf(folder, n.LogicalPath);
+            if (!apply) { Console.WriteLine(T($"À REMETTRE : {n.LogicalPath} ({n.Files} fichier(s), {n.Bytes:N0} o) -> {target}", $"TO PUT BACK: {n.LogicalPath} ({n.Files} file(s), {n.Bytes:N0} B) -> {target}")); continue; }
+            var r = NestedFolderRepair.Restore(folder, n);
+            foreach (var (p, reason) in r.Failed) Console.WriteLine(T($"ÉCHEC : {p} : {reason}", $"FAILED: {p}: {reason}"));
+            failed += r.Failed.Count;
+            Console.WriteLine(T($"{n.LogicalPath} : {r.Restored} fichier(s) remis dans {target}", $"{n.LogicalPath}: {r.Restored} file(s) put back in {target}")
+                + (r.Trashed ? T(" ; la copie de ce dossier-ci est dans sa corbeille.", "; the copy in this folder is in its recycle bin.") : ""));
+        }
+        if (!apply) Console.WriteLine(T("Relancez avec --oui pour les remettre en place.", "Run again with --oui to put them back."));
+        return failed == 0 ? 0 : 1;
+    }
+
     private static int ShowActivity(Args a)
     {
         var path = a.RequirePositional(2, T("dossier", "folder"));

@@ -291,6 +291,12 @@ public sealed class SecureFolder : IDisposable
             var name = System.IO.Path.GetFileName(sub);
             if (encryptedDir && (Guid.TryParse(name, out _) || name == FolderJournal.MetaDirectory)) continue; // parcourus à part, ou métadonnées
             if (logical.Length == 0 && name.Equals(FolderDecryption.ArchiveDirectory, StringComparison.OrdinalIgnoreCase)) continue; // reste d'un ancien retrait du chiffrement
+            // Annuaire, liste des services, parc, fiches de présence : déposés par les agents à côté d'un autre dossier Algosafe
+            // rangé ici. Rien de secret, et ils doivent rester lisibles sur le partage : ce ne sont pas des fichiers en clair.
+            if (TechnicalFolders.IsTechnical(name)) continue;
+            // Autre dossier Algosafe rangé ici (relié à part, avec sa propre liste d'accès) : ses fichiers sont déjà chiffrés,
+            // et les déplacer dans ce dossier-ci le rendrait injoignable.
+            if (FolderJournal.Exists(sub)) continue;
             Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found);
         }
     }

@@ -44,6 +44,37 @@ internal sealed partial class TrayApp
         }, _ => { }, canStop: true);
     }
 
+    /// <summary>Dossier Algosafe chiffré par erreur dans celui-ci : explication, puis remise en place sur le partage.</summary>
+    internal void PutBackNested(FolderAgent a, NestedFolderRepair.Nested n)
+    {
+        var target = NestedFolderRepair.TargetOf(a.Link.SharePath, n.LogicalPath);
+        var text = T($"Le dossier Algosafe « {n.LogicalPath} » était rangé dans « {a.Name} » quand celui-ci a été chiffré : ses fichiers (déjà chiffrés) ont été chiffrés une seconde fois ici et retirés de leur place, ce qui le rend injoignable. Rien n'est perdu.\n\n"
+                   + $"Algosafe va remettre ses {n.Files:N0} fichier(s) ({n.Bytes:N0} o) tels quels dans :\n{target}\n\npuis mettre la copie de « {a.Name} » dans sa corbeille. Le dossier redevient joignable avec sa propre liste d'accès.\n\nContinuer ?",
+                     $"The Algosafe folder \"{n.LogicalPath}\" was inside \"{a.Name}\" when that one was encrypted: its files (already encrypted) were encrypted a second time here and removed from their place, which makes it unreachable. Nothing is lost.\n\n"
+                   + $"Algosafe will put its {n.Files:N0} file(s) ({n.Bytes:N0} B) back as they were in:\n{target}\n\nthen put the copy in \"{a.Name}\" in its recycle bin. The folder becomes reachable again with its own access list.\n\nContinue?");
+        if (!a.CanWrite) { MessageBox.Show(text.Split("\n\n")[0] + T("\n\nVous êtes lecteur : prévenez un rédacteur ou un administrateur du dossier.", "\n\nYou are a reader: tell an editor or an administrator of the folder."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (MessageBox.Show(text, "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+        WorkProgressForm.Start(T($"Remise en place de « {n.LogicalPath} »", $"Putting back \"{n.LogicalPath}\""),
+            T("Si vous arrêtez, rien n'est perdu : relancez plus tard.", "If you stop, nothing is lost: try again later."), f =>
+        {
+            try
+            {
+                var r = a.PutBackNested(n, f.Display, f.Token);
+                var msg = r.Trashed
+                    ? T($"« {n.LogicalPath} » est de nouveau à sa place ({r.Restored:N0} fichier(s)). S'il était relié à ce poste, il redevient joignable au prochain passage ; sinon, ajoutez-le avec « Ajouter un dossier existant ».",
+                        $"\"{n.LogicalPath}\" is back in its place ({r.Restored:N0} file(s)). If it was linked on this PC, it becomes reachable at the next pass; otherwise, add it with \"Add an existing folder\".")
+                    : T($"{r.Restored:N0} fichier(s) remis en place, {r.Failed.Count} échec(s) ; la copie de « {a.Name} » est gardée, vous pouvez relancer.", $"{r.Restored:N0} file(s) put back, {r.Failed.Count} failure(s); the copy in \"{a.Name}\" is kept, you can try again.")
+                      + string.Concat(r.Failed.Take(10).Select(x => $"\n• {x.Path} : {x.Reason}"));
+                _ui.Post(_ => MessageBox.Show(msg, "Algosafe", MessageBoxButtons.OK, r.Trashed ? MessageBoxIcon.Information : MessageBoxIcon.Warning), null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                _log($"[{a.Name}] Remise en place d'un dossier rangé dedans : {ex.GetType().Name} (0x{ex.HResult:X8})");
+                _ui.Post(_ => MessageBox.Show(T("Remise en place impossible : ", "Could not put it back: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning), null);
+            }
+        }, _ => { }, canStop: true);
+    }
+
     /// <summary>Choix d'un fichier du dossier local, puis ses versions précédentes.</summary>
     private void ShowVersions(FolderAgent a)
     {

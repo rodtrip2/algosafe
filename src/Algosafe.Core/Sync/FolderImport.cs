@@ -21,6 +21,8 @@ public static class FolderImport
     /// <summary>
     /// Inventaire avant import. Refuse un dossier qui est déjà un dossier Algosafe, qui est dans un dossier Algosafe,
     /// ou dont un élément porterait un nom réservé par le format (sous-dossier nommé comme un identifiant, métadonnées).
+    /// Un dossier Algosafe rangé dedans et les dossiers techniques (annuaire, liste des services, parc, fiches de présence)
+    /// ne sont ni comptés ni chiffrés : ils restent tels quels sur le partage.
     /// </summary>
     public static Survey Inspect(string folder)
     {
@@ -54,6 +56,10 @@ public static class FolderImport
                 var name = Path.GetFileName(d);
                 // Reste d'un retrait du chiffrement (journal et marque) : effacé quand le dossier redevient un dossier Algosafe.
                 if (dir == folder && name.Equals(FolderDecryption.ArchiveDirectory, StringComparison.OrdinalIgnoreCase)) continue;
+                // Annuaire, liste des services, parc, fiches de présence d'un dossier Algosafe rangé ici : laissés en place, pas chiffrés.
+                if (Files.TechnicalFolders.IsTechnical(name)) continue;
+                // Dossier Algosafe déjà chiffré rangé ici : il garde sa place et sa liste d'accès, rien n'y est touché.
+                if (FolderJournal.Exists(d)) continue;
                 // Au premier niveau, ces noms sont ceux du format : ils seraient pris pour des sous-dossiers chiffrés ou des métadonnées.
                 if (dir == folder && (Guid.TryParse(name, out _) || name.Equals(FolderJournal.MetaDirectory, StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, d));

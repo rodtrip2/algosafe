@@ -111,7 +111,8 @@ entry is under "Show more options" (or Shift + right-click).
     encrypted, read back to check it, then its plaintext original is erased from the share. A file someone has open
     stays unencrypted: Algosafe then flags it ("unencrypted files") so you can encrypt it in one click. People who
     used to open this folder lose access until you add them as members. Old plaintext copies may remain in the
-    server's "Previous versions" and backups.
+    server's "Previous versions" and backups. An Algosafe folder already inside it is left alone: it keeps its place
+    and its access list.
   - "Create a secure folder inside": a new, empty Algosafe folder inside this one.
 
 ### Sharing a file

@@ -79,6 +79,8 @@ public static partial class Program
                                                          Corbeille du dossier : voir, restaurer, vider (90 jours par défaut)
           algosafe dossier en-clair <dossier> [--chiffrer oui]
                                                          Fichiers déposés en clair sur le partage (et les chiffrer)
+          algosafe dossier remettre <dossier> [--oui]    Dossier Algosafe rangé dedans chiffré par erreur (0.50 et avant) :
+                                                         le remet à sa place sur le partage
           algosafe dossier rechiffrer <dossier>          Rechiffre avec la clé actuelle après un retrait
           algosafe dossier post-quantique <dossier>      Renouvelle la clé pour les membres qui ont une clé post-quantique,
                                                          puis rechiffre (fait aussi par l'agent d'un administrateur)
@@ -206,6 +208,8 @@ public static partial class Program
                                                          Folder recycle bin: view, restore, empty (90 days by default)
           algosafe dossier en-clair <folder> [--chiffrer oui]
                                                          Files left unencrypted on the share (and encrypt them)
+          algosafe dossier remettre <folder> [--oui]     Algosafe folder stored inside, encrypted by mistake (0.50 and
+                                                         earlier): puts it back in its place on the share
           algosafe dossier rechiffrer <folder>           Re-encrypts with the current key after a removal
           algosafe dossier post-quantique <folder>       Renews the key for members who have a post-quantum key,
                                                          then re-encrypts (also done by an administrator's agent)

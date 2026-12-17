@@ -14,6 +14,12 @@ public static class TechnicalFolders
 
     public static readonly string[] Names = [Directory, ServiceDirectory.DefaultName, FleetDirectory.DefaultName, Presence.DirectoryName];
 
+    /// <summary>
+    /// Nom d'un dossier technique (comparaison sans tenir compte de la casse). Ces dossiers ne sont jamais chiffrés comme
+    /// des fichiers en clair : les agents des autres postes doivent pouvoir les lire sur le partage.
+    /// </summary>
+    public static bool IsTechnical(string name) => Names.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Marque cachés les dossiers techniques présents dans <paramref name="parent"/> ; renvoie le nombre de dossiers changés.</summary>
     public static int Hide(string parent)
     {

@@ -111,7 +111,7 @@ Windows 11, l'entrée est dans « Afficher plus d'options » (ou Maj + clic droi
     Un fichier ouvert par quelqu'un reste en clair : Algosafe le signale ensuite (« fichiers en clair ») pour le
     chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
     comme membres. Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes
-    du serveur.
+    du serveur. Un dossier Algosafe déjà rangé dedans n'est pas touché : il garde sa place et sa liste d'accès.
   - « Créer un dossier sécurisé à l'intérieur » : un nouveau dossier Algosafe, vide, rangé dans celui-ci.
 
 ### Partager un fichier
