@@ -59,6 +59,7 @@ public static partial class Program
                 case ("dossier", "avis"): return ShowNotices(a);
                 case ("dossier", "service"): return ApplyServices(a);
                 case ("dossier", "en-clair"): return PlainFiles(a);
+                case ("dossier", "remettre"): return PutBackNested(a);
                 case ("dossier", "rechiffrer"): return Reencrypt(a);
                 case ("dossier", "post-quantique"): return UpgradeFolderPostQuantum(a);
                 case ("dossier", "activite"): return ShowActivity(a);

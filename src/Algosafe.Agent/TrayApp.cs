@@ -263,6 +263,8 @@ internal sealed partial class TrayApp : IDisposable
             folder.DropDownItems.Add(T($"Versions plus anciennes refusées ({a.ReplayedFiles})…", $"Older versions refused ({a.ReplayedFiles})…"), null, (_, _) => ConfirmOlder(a));
         if (a.PlainFiles.Count > 0)
             folder.DropDownItems.Add(T($"Fichiers en clair sur le partage ({a.PlainFiles.Count})…", $"Unencrypted files on the share ({a.PlainFiles.Count})…"), null, (_, _) => ShowPlainFiles(a));
+        foreach (var n in a.NestedFolders)
+            folder.DropDownItems.Add(T($"Remettre en place « {n.LogicalPath} »…", $"Put back \"{n.LogicalPath}\"…"), null, (_, _) => PutBackNested(a, n));
     }
 
     /// <summary>Renommage, déplacement, emplacement réseau, retrait de ce poste et retrait du chiffrement.</summary>

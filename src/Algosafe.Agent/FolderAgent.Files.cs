@@ -156,12 +156,47 @@ internal sealed partial class FolderAgent
         if (_folder is null || DateTimeOffset.UtcNow - _lastPlainCheck < TimeSpan.FromMinutes(10)) return;
         _lastPlainCheck = DateTimeOffset.UtcNow;
         PlainFiles = _folder.FindPlainFiles();
+        CheckNestedFolders();
         var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
         if (fresh.Count == 0) return;
         foreach (var p in fresh) _log("Fichier en clair sur le partage : " + Names.Of(p.PhysicalPath));
         Notify?.Invoke(T("Fichier en clair sur le partage", "Unencrypted file on the share"),
             $"{Name}: {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? T($" et {fresh.Count - 3} autre(s)", $" and {fresh.Count - 3} more") : "")}. "
             + (CanWrite ? T("Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", "Algosafe menu > folder > \"Unencrypted files\" to encrypt them.") : T("Prévenez un rédacteur du dossier.", "Tell an editor of the folder.")));
+    }
+
+    /// <summary>Dossiers Algosafe rangés dans celui-ci et chiffrés par erreur avec lui (0.50.0 et avant), à remettre en place.</summary>
+    public IReadOnlyList<NestedFolderRepair.Nested> NestedFolders { get; private set; } = [];
+
+    private bool _nestedNotified;
+
+    private void CheckNestedFolders()
+    {
+        if (_folder is null) return;
+        NestedFolders = NestedFolderRepair.Find(_folder.List());
+        if (NestedFolders.Count == 0 || _nestedNotified) return;
+        _nestedNotified = true;
+        foreach (var n in NestedFolders) _log($"Dossier Algosafe chiffré par erreur dans celui-ci : {Names.Of(n.LogicalPath)} ({n.Files} fichier(s)).");
+        Notify?.Invoke(T("Dossier Algosafe à remettre en place", "Algosafe folder to put back"),
+            T($"{Name} : « {NestedFolders[0].LogicalPath} » a été chiffré une seconde fois avec ce dossier. Rien n'est perdu : menu Algosafe > dossier > « Remettre en place » pour le rendre de nouveau joignable.",
+              $"{Name}: \"{NestedFolders[0].LogicalPath}\" was encrypted a second time with this folder. Nothing is lost: Algosafe menu > folder > \"Put back\" to make it reachable again."));
+    }
+
+    /// <summary>Remet en place sur le partage un dossier Algosafe chiffré par erreur dans celui-ci (voir <see cref="NestedFolderRepair"/>).</summary>
+    public NestedFolderRepair.Result PutBackNested(NestedFolderRepair.Nested nested, IProgress<Algosafe.Core.Text.WorkProgress>? progress = null, CancellationToken cancel = default)
+    {
+        NestedFolderRepair.Result r;
+        lock (_syncLock)
+        {
+            var folder = _folder;
+            if (folder is null || !folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
+            r = NestedFolderRepair.Restore(folder, nested, progress, cancel);
+            _log($"Remise en place de {Names.Of(nested.LogicalPath)} : {r.Restored} fichier(s), {r.Failed.Count} échec(s), copie à la corbeille : {r.Trashed}.");
+            NestedFolders = NestedFolderRepair.Find(folder.List());
+            _lastPlainCheck = DateTimeOffset.MinValue;
+            Run();
+        }
+        return r;
     }
 
     /// <summary>Identifiant sur le partage d'un fichier de ce dossier local (null s'il n'en fait pas partie ou n'est pas encore envoyé).</summary>

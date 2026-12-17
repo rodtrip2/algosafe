@@ -119,6 +119,99 @@ public class FolderImportTests
         Assert.Null(FolderImport.EnclosingAlgosafeFolder(plain));
     }
 
+    /// <summary>Contenu brut (octets du partage) de chaque fichier sous <paramref name="root"/>, par chemin relatif.</summary>
+    private static Dictionary<string, byte[]> Snapshot(string root) =>
+        Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(f => Path.GetRelativePath(root, f), File.ReadAllBytes);
+
+    /// <summary>
+    /// Un dossier Algosafe rangé dans le dossier chiffré ensuite, et l'annuaire / les fiches de présence posés à côté de
+    /// lui, restent tels quels : ce ne sont pas des fichiers en clair (jusqu'à la 0.50.0, ils étaient chiffrés une seconde
+    /// fois et retirés, ce qui rendait le dossier rangé dedans injoignable).
+    /// </summary>
+    [Fact]
+    public void ANestedAlgosafeFolderAndTheTechnicalFoldersAreLeftAlone()
+    {
+        var share = TestData.TempDir();
+        var innerPath = Path.Combine(share, "Équipe");
+        Directory.CreateDirectory(innerPath);
+        var (inner, innerOwner) = Secure(innerPath);
+        using var _io = innerOwner;
+        using (inner) inner.Write("protocole.docx", new MemoryStream("version 3"u8.ToArray()), DateTimeOffset.UtcNow);
+        Directory.CreateDirectory(Path.Combine(share, ".algosafe-annuaire"));
+        File.WriteAllText(Path.Combine(share, ".algosafe-annuaire", "S-1-5-21-1-2-3-1001.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(share, ".algosafe-postes"));
+        File.WriteAllText(Path.Combine(share, ".algosafe-postes", "ABCDEF.json"), "{}");
+        File.WriteAllText(Path.Combine(share, "notes.txt"), "à chiffrer");
+        var before = Snapshot(innerPath);
+
+        var survey = FolderImport.Inspect(share);
+        Assert.Empty(survey.Blockers);
+        Assert.Equal(1, survey.Files);
+
+        var (folder, owner) = Secure(share);
+        using var _o = owner;
+        using var _f = folder;
+        Assert.Equal("notes.txt", Assert.Single(folder.FindPlainFiles()).LogicalPath);
+        var result = FolderImport.Run(folder);
+        Assert.Equal(1, result.Encrypted);
+        Assert.Empty(folder.FindPlainFiles());
+        Assert.True(File.Exists(Path.Combine(share, ".algosafe-annuaire", "S-1-5-21-1-2-3-1001.json")));
+        Assert.True(File.Exists(Path.Combine(share, ".algosafe-postes", "ABCDEF.json")));
+        Assert.Equal(before.Keys.Order(), Snapshot(innerPath).Keys.Order());
+        Assert.Empty(NestedFolderRepair.Find(folder.List()));
+    }
+
+    /// <summary>
+    /// Réparation d'un dossier rangé dedans chiffré par erreur par une version précédente : ses fichiers sont remis à
+    /// leur place octet pour octet, il se rouvre, et la copie du dossier englobant part à la corbeille.
+    /// </summary>
+    [Fact]
+    public void ANestedFolderEncryptedByMistakeIsPutBack()
+    {
+        var share = TestData.TempDir();
+        var innerPath = Path.Combine(share, "Équipe");
+        Directory.CreateDirectory(innerPath);
+        var (inner, innerOwner) = Secure(innerPath);
+        using var _io = innerOwner;
+        using (inner)
+        {
+            inner.CreateDirectory("Comptes rendus");
+            inner.Write("Comptes rendus/janvier.docx", new MemoryStream("réunion"u8.ToArray()), DateTimeOffset.UtcNow);
+            inner.Write("protocole.docx", new MemoryStream("version 3"u8.ToArray()), DateTimeOffset.UtcNow);
+        }
+        var before = Snapshot(innerPath);
+        var (folder, owner) = Secure(share);
+        using var _o = owner;
+        using var _f = folder;
+
+        // Ce que faisait la 0.50.0 : chaque fichier du dossier rangé dedans pris pour un fichier en clair.
+        foreach (var f in Directory.GetFiles(innerPath, "*", SearchOption.AllDirectories))
+            folder.EncryptPlainFile(new SecureFolder.PlainFile(f, "Équipe/" + Path.GetRelativePath(innerPath, f).Replace(Path.DirectorySeparatorChar, '/'), new FileInfo(f).Length));
+        Assert.False(FolderJournal.Exists(innerPath));
+
+        var nested = Assert.Single(NestedFolderRepair.Find(folder.List()));
+        Assert.Equal("Équipe", nested.LogicalPath);
+        Assert.Equal(before.Count, nested.Files);
+        var result = NestedFolderRepair.Restore(folder, nested);
+        Assert.Empty(result.Failed);
+        Assert.Equal(before.Count, result.Restored);
+        Assert.True(result.Trashed);
+
+        Assert.True(FolderJournal.Exists(innerPath));
+        var after = Snapshot(innerPath);
+        Assert.Equal(before.Keys.Order(), after.Keys.Order());
+        foreach (var (k, v) in before) Assert.Equal(v, after[k]);
+        Assert.DoesNotContain(folder.List(), e => e.Name.StartsWith("Équipe/", StringComparison.Ordinal));
+        Assert.Contains(folder.ListTrash(), t => t.IsDirectory && t.Name == "Équipe");
+        Assert.Empty(folder.FindPlainFiles());
+
+        var journal = FolderJournal.Load(innerPath);
+        using var reopened = new SecureFolder(innerPath, journal, FolderKeys.Unlock(journal.Current, innerOwner.Protector),
+            Algosafe.Core.Signing.SigningKey.ImportPrivate(innerOwner.Key.ExportPrivate()), innerOwner.Sid);
+        Assert.Equal("version 3", Read(reopened, "protocole.docx"));
+        Assert.Equal("réunion", Read(reopened, "Comptes rendus/janvier.docx"));
+    }
+
     /// <summary>Rappel synchrone (<see cref="Progress{T}"/> passe par le contexte et arriverait trop tard).</summary>
     private sealed class SyncProgress(Action<WorkProgress> report) : IProgress<WorkProgress>
     {

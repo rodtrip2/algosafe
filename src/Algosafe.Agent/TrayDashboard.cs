@@ -170,10 +170,10 @@ internal sealed partial class TrayApp
                 return string.Join("|", Agents.Select(a => $"{a.Name}:{a.HasProblem}:{a.LastStatus == FolderAgent.UpToDate}:{Alerts(a).Count}"))
                        + $"|{BackupService.LastSuccess}|{_app._backup.Blocked}|{_app._config.Backup}";
             var f = Agents.FirstOrDefault(x => "folder:" + x.Name == s.Key);
-            return f is null ? "" : $"{f.KeepOffline}:{f.Paranoid}:{f.Link.OfflineDays}:{f.IsAdmin}:{f.CanWrite}:{f.Conflicts.Count}:{f.HeldDeletions}:{f.HeldLocalDeletions}:{f.HeldModifications}:{f.PlainFiles.Count}:{f.Notices.Count}:{_app._fleet}";
+            return f is null ? "" : $"{f.KeepOffline}:{f.Paranoid}:{f.Link.OfflineDays}:{f.IsAdmin}:{f.CanWrite}:{f.Conflicts.Count}:{f.HeldDeletions}:{f.HeldLocalDeletions}:{f.HeldModifications}:{f.PlainFiles.Count}:{f.NestedFolders.Count}:{f.Notices.Count}:{_app._fleet}";
         }
 
-        private static bool NeedsAttention(FolderAgent a) => a.HasProblem || a.Conflicts.Count > 0 || a.HeldDeletions > 0 || a.HeldLocalDeletions > 0 || a.HeldModifications > 0 || a.PlainFiles.Count > 0;
+        private static bool NeedsAttention(FolderAgent a) => a.HasProblem || a.Conflicts.Count > 0 || a.HeldDeletions > 0 || a.HeldLocalDeletions > 0 || a.HeldModifications > 0 || a.PlainFiles.Count > 0 || a.NestedFolders.Count > 0;
 
         private static Color StateColor(FolderAgent a) =>
             NeedsAttention(a) ? Theme.Warning : a.LastStatus == FolderAgent.UpToDate ? Theme.Ok : Theme.Accent;
@@ -249,6 +249,8 @@ internal sealed partial class TrayApp
         private List<(string Text, Action Action, string Label)> Alerts(FolderAgent a)
         {
             var list = new List<(string, Action, string)>();
+            foreach (var n in a.NestedFolders)
+                list.Add((T($"Le dossier Algosafe « {n.LogicalPath} » a été chiffré par erreur dans celui-ci : rien n'est perdu.", $"The Algosafe folder \"{n.LogicalPath}\" was encrypted by mistake inside this one: nothing is lost."), () => _app.PutBackNested(a, n), T("Remettre en place…", "Put back…")));
             if (a.PlainFiles.Count > 0) list.Add((T($"{a.PlainFiles.Count} fichier(s) en clair déposés sur le partage.", $"{a.PlainFiles.Count} unencrypted file(s) put on the share."), () => _app.ShowPlainFiles(a), T("Les chiffrer…", "Encrypt them…")));
             if (a.HeldModifications > 0) list.Add((T($"{a.HeldModifications} fichier(s) modifiés d'un coup sur ce poste (rançongiciel ?) : pas encore envoyés.", $"{a.HeldModifications} file(s) changed at once on this PC (ransomware?): not sent yet."), () => _app.ConfirmModifications(a), T("Décider…", "Decide…")));
             if (a.HeldLocalDeletions > 0) list.Add((T($"{a.HeldLocalDeletions} élément(s) ont disparu de ce poste d'un coup : pas encore supprimés du partage.", $"{a.HeldLocalDeletions} item(s) disappeared from this PC at once: not yet deleted from the share."), () => _app.ConfirmHeldLocal(a), T("Décider…", "Decide…")));

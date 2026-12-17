@@ -202,6 +202,13 @@ rights on the server. The agent detects it (every 10 minutes) and warns the memb
 encrypts it in place and removes the unencrypted copy from the folder menu, "Unencrypted files on the
 share". From the command line: `algosafe dossier en-clair <folder> [--chiffrer oui]`.
 
+Never taken for unencrypted files (0.50.1): another Algosafe folder stored inside (it keeps its place and its own
+access list) and the technical folders put beside it (`.algosafe-annuaire`, `.algosafe-services`, `.algosafe-parc`,
+`.algosafe-postes`). Up to 0.50.0, encrypting a folder that contained another one encrypted that one's files a second
+time and made it unreachable; nothing was lost. The enclosing folder's menu then offers "Put back "X"": the files are put
+back as they were in their place on the share, then their copy goes to the enclosing folder's recycle bin. From the
+command line: `algosafe dossier remettre <folder> [--oui]`.
+
 ## Notice of recovery key use
 
 `algosafe dechiffrer … --recuperation <x.prive.json> [--motif "…"]` leaves, **before** decrypting,

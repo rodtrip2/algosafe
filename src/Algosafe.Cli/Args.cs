@@ -19,7 +19,7 @@ internal sealed class Args
     private readonly List<(string Name, string Value)> _options = [];
     private readonly HashSet<string> _flags = [];
     /// <summary>Options sans valeur.</summary>
-    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi", "aucune", "cle-de-securite"];
+    private static readonly HashSet<string> FlagNames = ["personnel", "sans-envoi", "aucune", "cle-de-securite", "oui"];
 
     public Args(string[] args)
     {
