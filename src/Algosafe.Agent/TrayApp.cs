@@ -61,7 +61,7 @@ internal sealed partial class TrayApp : IDisposable
         NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
-        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); RemindCodes(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
@@ -214,6 +214,7 @@ internal sealed partial class TrayApp : IDisposable
         if (a.IsAdmin)
             folder.DropDownItems.Add(T("Activité du dossier…", "Folder activity…"), null, (_, _) => { using var f = new ActivityForm(a); f.ShowDialog(); });
         folder.DropDownItems.Add(T("Vérifier l'intégrité du dossier", "Check folder integrity"), null, (_, _) => VerifyFolder(a));
+        if (a.CanWrite) folder.DropDownItems.Add(T("Remettre le dossier à une date…", "Put the folder back to a date…"), null, (_, _) => RollbackFolder(a));
         folder.DoubleClick += (_, _) => Process.Start(new ProcessStartInfo(a.ExplorerPath) { UseShellExecute = true });
         return folder;
     }
@@ -252,6 +253,8 @@ internal sealed partial class TrayApp : IDisposable
         }
         if (a.HeldDeletions > 0)
             folder.DropDownItems.Add(T($"Suppressions suspectes ({a.HeldDeletions})…", $"Suspicious deletions ({a.HeldDeletions})…"), null, (_, _) => ConfirmHeld(a));
+        if (a.HeldModifications > 0)
+            folder.DropDownItems.Add(T($"Modifications en attente ({a.HeldModifications})…", $"Pending changes ({a.HeldModifications})…"), null, (_, _) => ConfirmModifications(a));
         if (a.HeldLocalDeletions > 0)
             folder.DropDownItems.Add(T($"Suppressions sur ce poste ({a.HeldLocalDeletions})…", $"Deletions on this PC ({a.HeldLocalDeletions})…"), null, (_, _) => ConfirmHeldLocal(a));
         if (a.PendingRecovery is not null && a.IsAdmin)
@@ -289,6 +292,7 @@ internal sealed partial class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(T("Mon empreinte…", "My fingerprint…"), null, (_, _) => ShowMyFingerprint());
         menu.Items.Add(T("Mes clés…", "My keys…"), null, (_, _) => ShowKeys());
+        menu.Items.Add(T("Tester mes codes de récupération…", "Test my recovery codes…"), null, (_, _) => TestCodes());
         if (PcIdentity.OffDomainAllowed)
             menu.Items.Add(T("Ouvrir une invitation…", "Open an invitation…"), null, (_, _) => { using var dlg = new OpenInvitationDialog(); dlg.ShowDialog(); });
         if (PcIdentity.HasOffDomainIdentity)

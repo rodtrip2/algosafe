@@ -129,7 +129,9 @@ keep both, keep yours, or keep the share's.
 ### Finding a file again
 
 - **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions
-  are kept. Restoring a version does not destroy the current one: it joins the history.
+  are always kept, plus every version of the last 24 h, one per day for 30 days and one per week up to 6 months. Restoring a version does not destroy the current one: it joins the history.
+- **Testing your codes**: Algosafe menu, "Test my recovery codes…". The paper code is only checked (nothing is
+  opened). Algosafe reminds you a month after installing, then a year after each successful test.
 - **Deleted file**: folder menu, "Folder recycle bin…". Items stay there 90 days. A restored file
   goes back to its place, or to "name (restored)" if the name has been taken. A folder administrator can also
   empty it right away ("Empty the recycle bin…"): nobody can restore those items any more.
@@ -183,6 +185,7 @@ copy them to the share (or ask IT to), then link them with "Add a folder…".
 | --- | --- |
 | "Suspicious deletions" | Many files disappeared from the server without going through Algosafe. The agent kept them on your PC. Do not confirm the deletion: tell a folder administrator. |
 | "Deletions on this PC" | Many files disappeared from your PC at once (deleted by mistake, Algosafe reinstalled). They stay on the share for everyone until you choose: "No" puts them back on your PC, "Yes" moves them to the folder's recycle bin. |
+| "Pending changes" | Many files were changed on your PC at once (ransomware?). Nothing is sent until you choose: "No" puts back the share's version (your files are set aside), "Yes" sends them. After ransomware, an editor can also use "Put the folder back to a date…" in the folder menu. |
 | "Unencrypted files on the share" | Someone dropped a file directly on the server. An editor can encrypt it from this menu. |
 | "unsigned location" or "version refused" | A file was modified or moved on the server outside Algosafe. Your copy is kept. Tell a folder administrator. |
 | "Older versions refused" | A file was replaced on the server by an older version than the one your PC already received. If you have the latest version and may write, Algosafe sends it back by itself. Otherwise, accept these versions (folder menu) only if the server was restored from a backup; if in doubt, tell a folder administrator. |

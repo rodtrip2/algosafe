@@ -40,6 +40,72 @@ internal sealed partial class TrayApp
     private bool _restartAfterReset;
 
     /// <summary>« Mes clés… » (0.22.0) : clés possédées, export individuel ou complet, remise de sa clé de signature.</summary>
+    /// <summary>Codes que la personne peut essayer sur ce poste (0.50.0) : clés de récupération trouvées, dossiers personnels, identité.</summary>
+    private List<CodeTarget> CodeTargets()
+    {
+        var targets = new List<CodeTarget>();
+        try
+        {
+            foreach (var (path, key) in KeyInventory.FindRecoveryFiles(KeyInventory.DefaultSearchFolders([])))
+                targets.Add(new CodeTarget(Algosafe.Core.Recovery.CodeChecks.IdOf(key), T($"Clé de récupération « {key.Label} » ({Path.GetFileName(path)})", $"Recovery key \"{key.Label}\" ({Path.GetFileName(path)})"),
+                    code => Algosafe.Core.Recovery.CodeChecks.TestRecoveryKey(key, code)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("[Codes] " + ex.Message); }
+        List<FolderAgent> agents;
+        lock (_agents) agents = _agents.ToList();
+        foreach (var a in agents)
+        {
+            var share = a.Link.SharePath;
+            try
+            {
+                if (a.Link.FolderId is not { } id || !File.Exists(Algosafe.Core.Recovery.PersonalFolder.PrivatePath(share))) continue;
+                targets.Add(new CodeTarget("personnel:" + id, T($"Code personnel du dossier « {a.Name} »", $"Personal code of folder \"{a.Name}\""),
+                    code => Algosafe.Core.Recovery.CodeChecks.TestRecoveryKey(Algosafe.Core.Recovery.PersonalFolder.LoadPrivate(share), code)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        if (PcIdentity.HasOffDomainIdentity)
+        {
+            try
+            {
+                var sid = Algosafe.Agent.FleetService.CurrentSid(_config);
+                if (Algosafe.Agent.FleetService.Identities(_config)?.Find(sid) is { Backup: not null } record)
+                    targets.Add(new CodeTarget("identite:" + sid, T("Code papier de mon identité Algosafe (poste hors domaine)", "Paper code of my Algosafe identity (PC outside a domain)"),
+                        code => OffDomainIdentity.CheckPaperCode(record, code)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { _log("[Codes] " + ex.Message); }
+        }
+        return targets;
+    }
+
+    private static string CodeChecksPath => Algosafe.Core.Recovery.CodeChecks.DefaultPath(AgentConfig.AppData);
+
+    internal void TestCodes()
+    {
+        var path = CodeChecksPath;
+        using var dlg = new TestCodesDialog(CodeTargets(), Algosafe.Core.Recovery.CodeChecks.Load(path), path);
+        dlg.ShowDialog();
+    }
+
+    /// <summary>Rappel, au plus une fois par semaine, d'essayer les codes jamais essayés ou essayés il y a plus d'un an.</summary>
+    private void RemindCodes()
+    {
+        try
+        {
+            var path = CodeChecksPath;
+            var checks = Algosafe.Core.Recovery.CodeChecks.Load(path);
+            var ids = CodeTargets().Select(t => t.Id).ToList();
+            bool remind = checks.RemindNow(ids, DateTimeOffset.UtcNow);
+            checks.Save(path);
+            if (!remind) return;
+            _ui.Post(_ => _icon.ShowBalloonTip(20000, T("Testez vos codes de récupération", "Test your recovery codes"),
+                T("Un code papier faux ou perdu ne se découvre que le jour où l'on en a besoin. Menu Algosafe > « Tester mes codes de récupération… » (une minute, rien n'est modifié).",
+                  "A wrong or lost paper code is only discovered on the day you need it. Algosafe menu > \"Test my recovery codes…\" (one minute, nothing is changed)."),
+                ToolTipIcon.Info), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("[Codes] " + ex.Message); }
+    }
+
     internal void ShowKeys()
     {
         var store = Algosafe.Agent.FleetService.Identities(_config);

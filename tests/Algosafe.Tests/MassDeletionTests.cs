@@ -171,4 +171,36 @@ public partial class SyncEngineTests
         Assert.Equal(0, claire.HeldLocalDeletions);
         Assert.Equal(17, _claireFolder.List().Count);
     }
+
+    [Fact]
+    public void AFileDeletedOnTheServerComesBackFromAPcThatHasIt()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        for (int i = 0; i < 20; i++) cv.UserWrites($"Fiche {i}.txt", $"contenu {i}");
+        cv.UserCreatesDir("Notes");
+        cv.UserWrites("Notes/n.txt", "note");
+        claire.Reconcile();
+        marc.Reconcile();
+        mv.Open(marc, "Fiche 7.txt");
+        mv.Open(marc, "Notes/n.txt");
+
+        // Supprimés directement sur le serveur, sans Algosafe (sous le seuil du garde-fou).
+        File.Delete(_claireFolder.List().First(e => e.Name == "Fiche 7.txt").SecPath);
+        Directory.Delete(_claireFolder.ListDirectories().Single().PhysicalPath, true);
+
+        var actions = marc.Reconcile();
+        Assert.Equal(0, marc.HeldDeletions);
+        Assert.Contains(actions, a => a.Kind == SyncActionKind.Uploaded && a.Name == "Fiche 7.txt");
+        var back = _marcFolder.List().Single(e => e.Name == "Fiche 7.txt");
+        using (var ms = new MemoryStream())
+        {
+            _marcFolder.DecryptTo(back.FileId, ms);
+            Assert.Equal("contenu 7", System.Text.Encoding.UTF8.GetString(ms.ToArray()));
+        }
+        Assert.Contains(_marcFolder.List(), e => e.Name == "Notes/n.txt");
+        claire.Reconcile();
+        Assert.True(cv.Files.ContainsKey("Fiche 7.txt"));
+        Assert.True(cv.Files.ContainsKey("Notes/n.txt"));
+    }
 }

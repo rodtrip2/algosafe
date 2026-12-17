@@ -132,6 +132,7 @@ internal sealed partial class FolderAgent : IDisposable
         _statePath = Path.Combine(AgentConfig.AppData, "etat", folderId + ".json");
         _known = KnownVersions.For(folderId);
         _state = SyncState.Load(_statePath);
+        if (_state.Recovered is { } recovered) _log("Attention : " + recovered + ".");
         if (_folder is not null) CreateEngine();
 
         _root = new SyncRoot(LocalPath, Hydrate, () => Trigger(), _log);
@@ -265,6 +266,7 @@ internal sealed partial class FolderAgent : IDisposable
             PurgeDelay = TimeSpan.FromMinutes(_config.PurgeMinutes),
             KeepOffline = _link.Offline,
             Paranoid = Paranoid,
+            AsideDirectory = Path.Combine(AgentConfig.AppData, "mis-de-cote", _link.FolderId?.ToString() ?? _link.LocalName),
         };
     }
 
@@ -496,6 +498,13 @@ internal sealed partial class FolderAgent : IDisposable
                 $"{_engine.HeldLocalDeletions} item(s) of \"{Name}\" disappeared from this PC at once. They are not deleted "
                 + "from the share until you confirm. Algosafe menu > this folder > \"Deletions on this PC\" to decide."));
         _heldLocalNotified = _engine.HeldLocalDeletions;
+        if (_engine.HeldModifications > 0 && _engine.HeldModifications != _heldModifiedNotified)
+            Notify?.Invoke(T("Beaucoup de fichiers modifiés d'un coup", "Many files changed at once"),
+                T($"{_engine.HeldModifications} fichier(s) de « {Name} » ont été modifiés sur ce poste d'un coup (rançongiciel ?). Ils ne sont pas "
+                + "envoyés sur le partage tant que vous n'avez pas confirmé. Menu Algosafe > ce dossier > « Modifications en attente » pour décider.",
+                $"{_engine.HeldModifications} file(s) of \"{Name}\" were changed on this PC at once (ransomware?). They are not "
+                + "sent to the share until you confirm. Algosafe menu > this folder > \"Pending changes\" to decide."));
+        _heldModifiedNotified = _engine.HeldModifications;
         int replayed = _engine.ReplayedFiles.Count;
         if (replayed > 0 && replayed != _replayedNotified)
             Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),

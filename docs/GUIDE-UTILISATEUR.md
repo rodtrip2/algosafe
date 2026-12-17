@@ -129,7 +129,10 @@ garder les deux, garder la vôtre, ou garder celle du partage.
 ### Retrouver un fichier
 
 - **Version précédente** : menu du dossier, « Versions précédentes d'un fichier… ». Les 10 dernières versions
-  sont gardées. Remettre une version ne détruit pas la version actuelle : elle rejoint l'historique.
+  sont toujours gardées, ainsi que toutes celles des dernières 24 h, une par jour pendant 30 jours et une par semaine
+  jusqu'à 6 mois. Remettre une version ne détruit pas la version actuelle : elle rejoint l'historique.
+- **Tester ses codes** : menu Algosafe, « Tester mes codes de récupération… ». Le code papier est seulement vérifié (rien
+  n'est ouvert). Algosafe le rappelle un mois après l'installation, puis un an après chaque essai réussi.
 - **Fichier supprimé** : menu du dossier, « Corbeille du dossier… ». Les éléments restent 90 jours. Un fichier
   restauré revient à sa place, ou sous « nom (restauré) » si le nom a été repris. Un administrateur du dossier peut
   aussi la vider tout de suite (« Vider la corbeille… ») : plus personne ne peut alors restaurer ces éléments.
@@ -186,6 +189,7 @@ puis reliez-les avec « Ajouter un dossier… ».
 | --- | --- |
 | « Suppressions suspectes » | Beaucoup de fichiers ont disparu du serveur sans passer par Algosafe. L'agent les a gardés sur votre poste. Ne confirmez pas la suppression : prévenez un administrateur du dossier. |
 | « Suppressions sur ce poste » | Beaucoup de fichiers ont disparu de votre poste d'un coup (suppression par erreur, Algosafe réinstallé). Ils restent sur le partage pour tout le monde tant que vous n'avez pas choisi : « Non » les remet sur votre poste, « Oui » les met dans la corbeille du dossier. |
+| « Modifications en attente » | Beaucoup de fichiers ont été modifiés sur votre poste d'un coup (rançongiciel ?). Rien n'est envoyé tant que vous n'avez pas choisi : « Non » remet la version du partage (vos fichiers sont mis de côté), « Oui » les envoie. Après un rançongiciel, un rédacteur peut aussi utiliser « Remettre le dossier à une date… » dans le menu du dossier. |
 | « Fichiers en clair sur le partage » | Quelqu'un a déposé un fichier directement sur le serveur. Un rédacteur peut le chiffrer par ce menu. |
 | « emplacement non signé » ou « version refusée » | Un fichier a été modifié ou déplacé sur le serveur hors d'Algosafe. Votre copie est gardée. Prévenez un administrateur du dossier. |
 | « Versions plus anciennes refusées » | Un fichier a été remplacé sur le serveur par une version plus ancienne que celle que votre poste a déjà reçue. Si vous avez la dernière version et le droit d'écrire, Algosafe la renvoie tout seul. Sinon, n'acceptez ces versions (menu du dossier) que si le serveur a été restauré depuis une sauvegarde ; dans le doute, prévenez un administrateur du dossier. |

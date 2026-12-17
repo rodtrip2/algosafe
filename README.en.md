@@ -269,6 +269,7 @@ Sync rules (`src/Algosafe.Core/Sync/SyncEngine.cs`):
 | Version refused on the share (signed by a reader, file or subfolder altered) | not taken as a deletion: the previous version stays on the PC, the user is warned |
 | Many items gone from the share without going through Algosafe's recycle bin (at least 3, and at least 10 or 20% of the folder) | safeguard: nothing is erased from the PC; menu "Suspicious deletions (N)" to confirm or keep |
 | Many items gone from the PC at once (deleted by mistake, reinstall; same thresholds) | safeguard: nothing is deleted from the share; menu "Deletions on this PC (N)" to put them back or confirm |
+| Many files changed on the PC at once (at least 10 and 20% of the folder, or 50; ransomware?) | safeguard: nothing is sent; menu "Pending changes (N)"; "Put the folder back to a date…" for the whole folder |
 | Reader whose modified file changes or disappears on the share | their version is kept on their PC only, as "name (conflit …)" |
 | Subfolder created, renamed, moved | applied on the share; only its name and signed location are rewritten, no file re-encrypted |
 | File or subfolder moved by hand on the share (outside Algosafe) | refused: its location is not the one signed by its author; the PC's copy is kept |
