@@ -41,6 +41,13 @@ internal sealed partial class FolderAgent : IDisposable
     private ServiceDirectory? _services;
     private string? _servicesWarning;
     private SecureFolder? _folder;
+
+    /// <summary>
+    /// Dossier ouvert, lu sans attendre la fin d'un passage en cours : un passage tient <see cref="_syncLock"/> pendant
+    /// tout son travail (tout le contenu téléchargé quand le dossier devient disponible hors ligne), et l'interface qui
+    /// attendait ce verrou restait figée.
+    /// </summary>
+    private SecureFolder? CurrentFolder => Volatile.Read(ref _folder);
     private SyncEngine? _engine;
     private FileSystemWatcher? _shareWatcher;
     /// <summary>Mode parano sans partage : moteur de lecture seule sur la copie chiffrée, pour ouvrir les fichiers.</summary>

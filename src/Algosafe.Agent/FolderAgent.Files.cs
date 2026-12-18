@@ -81,7 +81,7 @@ internal sealed partial class FolderAgent
     public RollbackPlan? PlanRollback(DateTimeOffset at)
     {
         SecureFolder? folder;
-        lock (_syncLock) folder = _folder;
+        folder = CurrentFolder;
         return folder is null ? null : FolderRollback.Plan(folder, at);
     }
 
@@ -89,7 +89,7 @@ internal sealed partial class FolderAgent
     public List<string> ApplyRollback(RollbackPlan plan)
     {
         SecureFolder? folder;
-        lock (_syncLock) folder = _folder;
+        folder = CurrentFolder;
         if (folder is null) throw new IOException(T("Partage injoignable.", "Share unreachable."));
         _log($"Dossier remis au {plan.At.ToLocalTime():dd/MM/yyyy HH:mm} : {plan.Versions.Count} version(s), {plan.FromTrash.Count} élément(s) de la corbeille.");
         var problems = FolderRollback.Apply(folder, plan);
@@ -232,7 +232,7 @@ internal sealed partial class FolderAgent
     public SecureFolder.VerifyReport? Verify(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null)
     {
         SecureFolder? folder;
-        lock (_syncLock) folder = _folder;
+        folder = CurrentFolder;
         if (folder is null) return null;
         var r = folder.Verify(work: progress);
         _log($"Vérification complète : {r.Files} fichier(s), {r.Versions} version(s), {r.TrashFiles} en corbeille, {r.ActivityEntries} événement(s) ; {r.Problems.Count} problème(s).");
@@ -244,7 +244,7 @@ internal sealed partial class FolderAgent
     public List<ActivityEntry> Activity(TimeSpan period, List<string>? rejected = null)
     {
         SecureFolder? folder;
-        lock (_syncLock) folder = _folder;
+        folder = CurrentFolder;
         return folder?.ReadActivity(DateTimeOffset.UtcNow - period, rejected) ?? [];
     }
 

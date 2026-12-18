@@ -1127,8 +1127,23 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private readonly HashSet<Guid> _replayed = [];
 
-    /// <summary>Fichiers dont le partage présente une version plus ancienne que celle déjà acceptée (dernier passage).</summary>
-    public IReadOnlyCollection<Guid> ReplayedFiles { get { lock (_gate) return _replayed.ToList(); } }
+    private IReadOnlyCollection<Guid> _replayedSeen = [];
+
+    /// <summary>
+    /// Fichiers dont le partage présente une version plus ancienne que celle déjà acceptée (dernier passage).
+    /// Pendant un passage (qui peut durer longtemps, par exemple quand un dossier devient disponible hors ligne et que tout
+    /// son contenu est téléchargé), on n'attend pas : on rend la liste du dernier passage terminé. L'interface lit cette
+    /// liste pour construire le menu de l'icône, et elle restait figée jusqu'à la fin du passage.
+    /// </summary>
+    public IReadOnlyCollection<Guid> ReplayedFiles
+    {
+        get
+        {
+            if (!Monitor.TryEnter(_gate)) return Volatile.Read(ref _replayedSeen);
+            try { return _replayedSeen = _replayed.ToList(); }
+            finally { Monitor.Exit(_gate); }
+        }
+    }
 
     /// <summary>Le dossier consulte l'état du poste pour refuser une version plus ancienne à l'ouverture.</summary>
     private void Hook() => folder.KnownRevision ??= id => state.Items.TryGetValue(id, out var i) ? i.Revision : null;

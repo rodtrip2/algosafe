@@ -20,7 +20,7 @@ internal sealed partial class FolderAgent
     public RecoveryInfo? Recovery()
     {
         SecureFolder? folder;
-        lock (_syncLock) folder = _folder;
+        folder = CurrentFolder;
         if (folder is null) return null;
         var current = folder.Journal.Current;
         var lastResorts = _services?.Versions.Where(v => v.LastResort is not null).Select(v => Convert.ToBase64String(v.LastResort!.PublicKey)).ToHashSet() ?? [];
