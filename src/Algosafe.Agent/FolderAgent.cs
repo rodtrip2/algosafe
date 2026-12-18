@@ -362,6 +362,34 @@ internal sealed partial class FolderAgent : IDisposable
         lock (_syncLock) Run();
     }
 
+    private IProgress<Algosafe.Core.Text.WorkProgress>? _offlineProgress;
+    private CancellationToken _offlineCancel;
+    private int _lastDownloaded;
+
+    /// <summary>
+    /// Passage qui télécharge le dossier pour le hors ligne, avec son avancement (fenêtre de progression). Arrêt demandé :
+    /// les fichiers pas encore téléchargés restent des espaces réservés. Renvoie le nombre de fichiers téléchargés.
+    /// </summary>
+    public int MakeAvailableOffline(IProgress<Algosafe.Core.Text.WorkProgress> progress, CancellationToken cancel)
+    {
+        lock (_syncLock)
+        {
+            _offlineProgress = progress;
+            _offlineCancel = cancel;
+            try
+            {
+                Run();
+                return _lastDownloaded;
+            }
+            finally
+            {
+                _offlineProgress = null;
+                _offlineCancel = default;
+                if (_engine is { } engine) { engine.OfflineProgress = null; engine.OfflineCancel = default; }
+            }
+        }
+    }
+
     private void Run()
     {
         try
@@ -373,8 +401,11 @@ internal sealed partial class FolderAgent : IDisposable
             Connect();
             if (CheckPlace()) return;
             MaintainFolder();
-            var actions = _engine!.Reconcile();
+            _engine!.OfflineProgress = _offlineProgress;
+            _engine.OfflineCancel = _offlineCancel;
+            var actions = _engine.Reconcile();
             AfterReconcile();
+            _lastDownloaded = actions.Count(a => a.Kind == SyncActionKind.Downloaded);
             Report(actions);
             UpdateStatus(actions);
             // En fin de passage seulement : les changements locaux sont partis avant un éventuel renommage.

@@ -65,6 +65,12 @@ internal sealed class ProgressDisplay : IProgress<WorkProgress>, IDisposable
         lock (_gate) { _step = text; _latest = null; _eta = new RemainingTime(); _lastDone = -1; }
     }
 
+    /// <summary>Plus d'étape affichée (l'avancement chiffré prend le relais).</summary>
+    public void ClearStep()
+    {
+        lock (_gate) _step = null;
+    }
+
     /// <summary>Arrêt demandé : la ligne de l'élément le dit (le traitement s'arrête entre deux fichiers).</summary>
     public void Stopping(string text)
     {
@@ -149,12 +155,7 @@ internal sealed class WorkProgressForm : Form
         if (canStop) buttons.Controls.Add(_stop);
         if (buttons.Controls.Count > 0) layout.Controls.Add(buttons);
         Controls.Add(layout);
-        _stop.Click += (_, _) =>
-        {
-            _cancel.Cancel();
-            _stop.Enabled = false;
-            Display.Stopping(T("Arrêt après le fichier en cours…", "Stopping after the current file…"));
-        };
+        _stop.Click += (_, _) => RequestStop();
         _hide.Click += (_, _) => Hide();
         // Le travail n'est pas interrompu par la croix : la fenêtre se masque seulement (ou reste, si on ne peut pas la masquer).
         FormClosing += (_, e) =>
@@ -196,6 +197,15 @@ internal sealed class WorkProgressForm : Form
         }, sta: false);
         form.Show();
         return form;
+    }
+
+    /// <summary>Arrêt demandé (bouton « Arrêter », ou réglage changé ailleurs) : le travail s'arrête entre deux fichiers.</summary>
+    public void RequestStop()
+    {
+        if (_cancel.IsCancellationRequested) return;
+        _cancel.Cancel();
+        _stop.Enabled = false;
+        Display.Stopping(T("Arrêt après le fichier en cours…", "Stopping after the current file…"));
     }
 
     private bool _started;

@@ -1,4 +1,5 @@
 using Algosafe.Core.Keys;
+using Algosafe.Core.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using static Algosafe.Core.Text.Lang;
@@ -201,6 +202,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public TimeSpan PurgeDelay { get; init; } = TimeSpan.FromHours(1);
     /// <summary>Dossier disponible hors ligne : tous les fichiers restent déchiffrés sur le poste (sauf en mode parano).</summary>
     public bool KeepOffline { get; set; }
+
+    /// <summary>
+    /// Avancement du téléchargement « disponible hors ligne » d'un passage (demande de Roddy, 18/12 : cocher la case
+    /// lançait un long téléchargement sans rien montrer). Compté en octets : fichiers du partage dont ce poste n'a pas
+    /// encore le contenu. Null : rien n'est compté.
+    /// </summary>
+    public IProgress<WorkProgress>? OfflineProgress { get; set; }
+
+    /// <summary>Arrêt demandé : les fichiers pas encore téléchargés pour le hors ligne restent des espaces réservés.</summary>
+    public CancellationToken OfflineCancel { get; set; }
+
+    private ProgressCounter? _offlineCounter;
+    private int _offlineItem, _offlineItems;
     /// <summary>
     /// Mode parano (facultatif, par dossier) : aucune copie en clair n'est gardée sur le poste. Un fichier n'est déchiffré
     /// qu'à l'ouverture et effacé <see cref="ParanoidPurgeDelay"/> après sa fermeture, même « disponible hors ligne » ou
@@ -303,7 +317,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public RemoteEntry Hydrate(Guid fileId, Stream output, bool logOpened = true)
     {
         Hook();
-        using var hashing = new HashingStream(output);
+        // Téléchargement pour le hors ligne (lecture par l'agent) : la barre avance pendant un gros fichier.
+        var counter = logOpened ? null : _offlineCounter;
+        Stream counted = counter is null ? output : new ProgressWriteStream(output, counter.Add); // laisse output ouvert
+        using var hashing = new HashingStream(counted);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
         // Journal d'activité : qui a ouvert quoi (sans effet si le partage refuse l'écriture, par exemple à un lecteur).
@@ -359,10 +376,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
             var claimed = new HashSet<string>(FolderPaths.Comparer);
 
-            ReconcileKnownFiles(remote, localFiles, claimed, actions, now);
-            AddNewRemoteFiles(remote, localFiles, claimed, actions);
-            UploadNewLocalFiles(localFiles, claimed, actions, now);
-            UpdateOpenMarks(localFiles, now);
+            StartOfflineCount(remote.Values, localFiles);
+            try
+            {
+                ReconcileKnownFiles(remote, localFiles, claimed, actions, now);
+                AddNewRemoteFiles(remote, localFiles, claimed, actions);
+                UploadNewLocalFiles(localFiles, claimed, actions, now);
+                UpdateOpenMarks(localFiles, now);
+            }
+            finally
+            {
+                _offlineCounter?.Finish(_offlineItems);
+                _offlineCounter = null;
+            }
             return actions;
         }
     }
@@ -965,9 +991,48 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private void HydrateForOffline(string name, List<SyncAction> actions)
     {
-        local.Hydrate(name);
-        ApplyHydrated();
-        actions.Add(new(SyncActionKind.Downloaded, name, "disponible hors ligne"));
+        if (OfflineCancel.IsCancellationRequested) return; // arrêt demandé : reste un espace réservé
+        var counter = _offlineCounter;
+        long size = _remoteSizes.TryGetValue(name, out var known) ? known : 0;
+        if (counter is not null)
+        {
+            if (_offlineItem >= _offlineItems) { counter.Grow(size); _offlineItems++; } // fichier arrivé pendant le passage
+            counter.Begin(_offlineItem, name, size, size);
+        }
+        try
+        {
+            local.Hydrate(name);
+            ApplyHydrated();
+            actions.Add(new(SyncActionKind.Downloaded, name, "disponible hors ligne"));
+        }
+        finally
+        {
+            if (counter is not null) { counter.End(); _offlineItem++; }
+        }
+    }
+
+    private Dictionary<string, long> _remoteSizes = new(FolderPaths.Comparer);
+
+    /// <summary>
+    /// Début d'un passage d'un dossier disponible hors ligne : compte les fichiers du partage dont ce poste n'a que
+    /// l'espace réservé (ou rien), pour la barre de progression.
+    /// </summary>
+    private void StartOfflineCount(IEnumerable<RemoteEntry> remote, List<LocalFile> localFiles)
+    {
+        _offlineCounter = null;
+        _offlineItem = _offlineItems = 0;
+        if (OfflineProgress is not { } sink || !KeepOffline || Paranoid) return;
+        _remoteSizes = new Dictionary<string, long>(FolderPaths.Comparer);
+        var hydrated = localFiles.Where(f => f.IsHydrated && f.FileId is not null).Select(f => f.FileId!.Value).ToHashSet();
+        long total = 0;
+        foreach (var r in remote)
+        {
+            _remoteSizes[r.Name] = r.Length;
+            if (hydrated.Contains(r.FileId)) continue;
+            total += r.Length;
+            _offlineItems++;
+        }
+        _offlineCounter = new ProgressCounter(sink, total, _offlineItems);
     }
 
     /// <summary>

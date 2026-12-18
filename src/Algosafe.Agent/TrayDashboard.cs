@@ -38,12 +38,63 @@ internal sealed partial class TrayApp
 
     private void SetKeepOffline(FolderAgent a, bool on)
     {
+        if (!on && _offlineWindows.TryGetValue(a, out var downloading)) downloading.RequestStop(); // décoché pendant le téléchargement
         a.KeepOffline = on;
         SaveConfig();
         _log($"[{a.Name}] Disponible hors ligne : {(on ? "oui" : "non")}{(a.ParanoidForced ? " (mode parano imposé : disque sans BitLocker)" : "")}");
         if (on && a.ParanoidForced) WarnNoBitLocker(a);
-        Task.Run(a.SyncNow);
+        if (on && !a.Paranoid) ShowOfflineDownload(a);
+        else Task.Run(a.SyncNow);
         Refresh();
+    }
+
+    private readonly Dictionary<FolderAgent, WorkProgressForm> _offlineWindows = [];
+
+    /// <summary>
+    /// Dossier rendu disponible hors ligne : tout son contenu est téléchargé et déchiffré, ce qui peut être long. Une barre
+    /// de progression le montre (demande de Roddy, 18/12) ; on peut la masquer, ou arrêter, ce qui décoche le hors ligne
+    /// (les fichiers déjà téléchargés sont effacés plus tard, comme pour un dossier en ligne).
+    /// </summary>
+    private void ShowOfflineDownload(FolderAgent a)
+    {
+        if (_offlineWindows.TryGetValue(a, out var open)) { open.Show(); open.Activate(); return; }
+        int downloaded = 0;
+        bool stopped = false;
+        var form = WorkProgressForm.Start(T($"Mise hors ligne de « {a.Name} »", $"Making \"{a.Name}\" available offline"),
+            T("Les fichiers du dossier sont téléchargés et déchiffrés sur ce poste. Vous pouvez masquer cette fenêtre : le téléchargement continue.",
+              "The folder's files are downloaded and decrypted on this PC. You can hide this window: the download goes on."), f =>
+            {
+                f.Display.Step(T("Recherche des fichiers à télécharger…", "Looking for files to download…"));
+                downloaded = a.MakeAvailableOffline(new StepThenProgress(f.Display), f.Token);
+                stopped = f.Stopped;
+            }, error =>
+            {
+                _offlineWindows.Remove(a);
+                if (error is not null) _log($"[{a.Name}] Mise hors ligne : {error}");
+                if (stopped)
+                {
+                    if (a.KeepOffline) SetKeepOffline(a, false);
+                    _icon.ShowBalloonTip(6000, "Algosafe", T($"Mise hors ligne de « {a.Name} » arrêtée : le dossier reste en ligne.", $"Making \"{a.Name}\" available offline stopped: the folder stays online."), ToolTipIcon.Info);
+                }
+                else if (a.KeepOffline)
+                    _icon.ShowBalloonTip(6000, "Algosafe", a.HasProblem
+                        ? T($"« {a.Name} » : téléchargement pour le hors ligne incomplet ({a.LastStatus}). Il sera repris au prochain passage.", $"\"{a.Name}\": offline download incomplete ({a.LastStatus}). It will be resumed on the next pass.")
+                        : T($"« {a.Name} » est disponible hors ligne ({downloaded} fichier(s) téléchargé(s)).", $"\"{a.Name}\" is available offline ({downloaded} file(s) downloaded)."),
+                        a.HasProblem ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                Refresh();
+            }, canStop: true);
+        _offlineWindows[a] = form;
+    }
+
+    /// <summary>Retire l'étape « Recherche des fichiers… » dès que le décompte est connu, puis transmet l'avancement.</summary>
+    private sealed class StepThenProgress(ProgressDisplay display) : IProgress<Algosafe.Core.Text.WorkProgress>
+    {
+        private bool _cleared;
+        public void Report(Algosafe.Core.Text.WorkProgress value)
+        {
+            if (!_cleared) { display.ClearStep(); _cleared = true; }
+            display.Report(value);
+        }
     }
 
     /// <summary>Mode parano imposé par l'absence de BitLocker (dossier hors ligne), ou par l'installateur.</summary>
