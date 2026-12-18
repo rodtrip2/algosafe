@@ -111,13 +111,22 @@ internal sealed partial class ServicesForm : SectionForm
                               "La remettre rend les mêmes pôles, services, responsables et clés de récupération, avec la même empreinte : les autres postes la reconnaissent sans rien ressaisir.",
                               "There is no department list at this location any more, but this PC keeps a full copy of a list it has already verified. " +
                               "Putting it back restores the same poles, departments, managers and recovery keys, with the same fingerprint: the other PCs recognise it without re-entering anything."), maxWidth: width));
-            foreach (var copy in saved.Take(3))
+            // La liste que ce poste a vue à cet emplacement passe en premier ; une autre liste ne peut pas y être remise
+            // (0.50.2 : la plus récente, une liste d'essai, avait été remise à la place de la vraie).
+            var here = ServiceDirectory.PinName(_path);
+            foreach (var copy in saved.OrderByDescending(s => ChainCopies.Fits(PinStore.Default(), s.Chain, here)).Take(3))
             {
                 var c = copy.Latest;
-                card.Controls.Add(Theme.Label(T($"Version {c.Sequence} du {c.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — responsable des services : {People.Name(c.PoleSid)} — {c.PoleList.Count} pôle(s), {c.Services.Count} service(s)",
-                                                $"Version {c.Sequence} of {c.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — departments manager: {People.Name(c.PoleSid)} — {c.PoleList.Count} pole(s), {c.Services.Count} department(s)"), font: Theme.Bold, maxWidth: width));
-                card.Controls.Add(Theme.Row(Theme.Button(T("Remettre la liste ici", "Put the list back here"), () => Restore(copy, _path), primary: true),
-                                            Theme.Button(T("Remettre ailleurs…", "Put it back elsewhere…"), () => { if (ChooseLocation() is { } p) Restore(copy, p); })));
+                var fits = ChainCopies.Fits(PinStore.Default(), copy.Chain, here);
+                card.Controls.Add(Theme.Label(T($"Version {c.Sequence} du {c.Timestamp.ToLocalTime():dd/MM/yyyy HH:mm} — responsable des services : {People.Name(c.PoleSid)} — {c.PoleList.Count} pôle(s), {c.Services.Count} service(s) : {string.Join(", ", c.Services.Select(s => s.Name).Take(6))}",
+                                                $"Version {c.Sequence} of {c.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm} — departments manager: {People.Name(c.PoleSid)} — {c.PoleList.Count} pole(s), {c.Services.Count} department(s): {string.Join(", ", c.Services.Select(s => s.Name).Take(6))}"), font: Theme.Bold, maxWidth: width));
+                if (fits > 0)
+                    card.Controls.Add(Theme.Label(T("C'est la liste que ce poste a vue à cet emplacement.", "This is the list this PC saw at this location."), Theme.Muted, maxWidth: width));
+                else if (fits < 0)
+                    card.Controls.Add(Theme.Label(T("Ce n'est PAS la liste qui était à cet emplacement : elle ne peut être remise qu'ailleurs.", "This is NOT the list that was at this location: it can only be put back elsewhere."), Theme.Muted, maxWidth: width));
+                var elsewhere = Theme.Button(T("Remettre ailleurs…", "Put it back elsewhere…"), () => { if (ChooseLocation() is { } p) Restore(copy, p); });
+                card.Controls.Add(fits < 0 ? Theme.Row(elsewhere)
+                                           : Theme.Row(Theme.Button(T("Remettre la liste ici", "Put the list back here"), () => Restore(copy, _path), primary: true), elsewhere));
             }
             emptyCards.Add(card);
         }

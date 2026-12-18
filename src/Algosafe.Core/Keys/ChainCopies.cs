@@ -187,6 +187,13 @@ public static class ChainCopies
     }
 
     /// <summary>
+    /// Place de <paramref name="saved"/> à l'emplacement d'épingle <paramref name="name"/> : 1 si c'est la chaîne que ce poste
+    /// y a vue, -1 si ce poste y a vu une autre chaîne (la remettre là serait refusé), 0 si rien n'y a été vu.
+    /// </summary>
+    public static int Fits(PinStore pins, Saved saved, string name) =>
+        pins.GetNamed(name) is not { } pinned ? 0 : pinned.AsSpan().SequenceEqual(saved.Genesis) ? 1 : -1;
+
+    /// <summary>
     /// Chaîne trouvée sous un nom d'épingle inconnu (<paramref name="name"/>) mais dont la première entrée est celle d'une chaîne
     /// déjà épinglée ici (<paramref name="prefix"/>*) : c'est la même, déplacée ou remise ailleurs. Elle est épinglée sous ce nom
     /// avec la mémoire de l'autre (dernière entrée vue, copies), pour qu'une copie plus ancienne reste refusée.
@@ -210,8 +217,15 @@ public static class ChainCopies
     /// <paramref name="verify"/> la revérifie depuis la première ; rien ne reste écrit si elle ne se vérifie pas. La chaîne est
     /// épinglée sous <paramref name="newName"/>, avec la mémoire de l'ancien emplacement.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// Une chaîne existe déjà là, ou ce poste a épinglé à cet emplacement une AUTRE chaîne (première entrée différente) :
+    /// la remettre ici la ferait refuser par ce poste et par tous ceux qui ont vu la chaîne d'origine (0.50.2).
+    /// </exception>
     public static void RestoreChain(PinStore pins, Saved saved, string chainDir, string newName, Action verify)
     {
+        if (pins.GetNamed(newName) is { } pinnedHere && !pinnedHere.AsSpan().SequenceEqual(saved.Genesis))
+            throw new InvalidOperationException(T("Ce poste a vu une autre liste (ou d'autres réglages) à cet emplacement : seule celle-là peut y être remise. Choisissez sa copie, ou remettez celle-ci ailleurs.",
+                                                  "This PC saw another list (or other settings) at this location: only that one can be put back there. Choose its copy, or put this one back elsewhere."));
         if (File.Exists(Path.Combine(chainDir, FileName(1)))) throw new InvalidOperationException(T("Une chaîne existe déjà à cet emplacement.", "A chain already exists at this location."));
         Directory.CreateDirectory(chainDir);
         var written = new List<string>();

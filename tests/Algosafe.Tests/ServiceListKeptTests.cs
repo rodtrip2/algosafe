@@ -50,6 +50,46 @@ public class ServiceListKeptTests
         Assert.Throws<InvalidOperationException>(() => ServiceDirectory.RestoreFromCopies(pins, saved, elsewhere)); // jamais par-dessus
     }
 
+    /// <summary>
+    /// 0.50.2 : deux listes gardées par le poste (la vraie, et une liste d'essai plus récente ailleurs). Une fois la vraie
+    /// supprimée, seule sa copie peut être remise à son emplacement ; la liste d'essai y est refusée.
+    /// </summary>
+    [Fact]
+    public void OnlyTheListSeenAtALocationCanBePutBackThere()
+    {
+        using var pole = new User("S-1-5-21-9-9-9-704");
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var recovery = new RecoveryPublicKey("Responsable des services", rsa.ExportSubjectPublicKeyInfo());
+        var pins = new PinStore(TestData.TempDir());
+        ServiceDirectory Make(string service)
+        {
+            var path = Path.Combine(TestData.TempDir(), "partage", ServiceDirectory.DefaultName);
+            var list = ServiceDirectory.Create(path, ServiceRules.Create(pole.Key, pole.Sid, recovery, null));
+            list.Append(ServiceRules.Sign(ServiceRules.AddService(list.Current, service, pole.Sid, pole.Key.PublicKey, recovery with { Label = "Cadre" }), pole.Sid, pole.Key));
+            ServiceDirectory.PinExplicit(path, pins, Convert.ToHexString(list.Versions[0].Hash()));
+            return ServiceDirectory.LoadPinned(path, pins);
+        }
+        var real = Make("UHP");
+        var trial = Make("Essai");
+        File.SetLastWriteTimeUtc(Directory.GetFiles(ChainCopies.CopiesDirectory(pins, ServiceDirectory.PinName(trial.Path))).Max()!, DateTime.UtcNow.AddMinutes(5)); // l'essai est le plus récent
+        Directory.Delete(real.Path, recursive: true);
+
+        var saved = ServiceDirectory.SavedCopies(pins);
+        Assert.Equal(2, saved.Count);
+        var here = ServiceDirectory.PinName(real.Path);
+        var trialCopy = saved.Single(s => s.Latest.Service("Essai") is not null);
+        var realCopy = saved.Single(s => s.Latest.Service("UHP") is not null);
+        Assert.Same(trialCopy, saved[0]); // le plus récent d'abord…
+        Assert.Equal(-1, ChainCopies.Fits(pins, trialCopy.Chain, here));
+        Assert.Equal(1, ChainCopies.Fits(pins, realCopy.Chain, here));
+
+        Assert.Throws<InvalidOperationException>(() => ServiceDirectory.RestoreFromCopies(pins, trialCopy, real.Path)); // … mais refusé ici
+        Assert.False(File.Exists(Path.Combine(real.Path, "000001.json")));
+        var restored = ServiceDirectory.RestoreFromCopies(pins, realCopy, real.Path);
+        Assert.NotNull(restored.Current.Service("UHP"));
+        Assert.Equal(2, ServiceDirectory.LoadPinned(real.Path, pins).Versions.Count);
+    }
+
     [Fact]
     public void MovedListIsRecognisedButAnOlderCopyIsNotAccepted()
     {
