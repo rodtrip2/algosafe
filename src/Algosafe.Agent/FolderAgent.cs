@@ -41,6 +41,13 @@ internal sealed partial class FolderAgent : IDisposable
     private ServiceDirectory? _services;
     private string? _servicesWarning;
     private SecureFolder? _folder;
+
+    /// <summary>
+    /// Dossier ouvert, lu sans attendre la fin d'un passage en cours : un passage tient <see cref="_syncLock"/> pendant
+    /// tout son travail (tout le contenu téléchargé quand le dossier devient disponible hors ligne), et l'interface qui
+    /// attendait ce verrou restait figée.
+    /// </summary>
+    private SecureFolder? CurrentFolder => Volatile.Read(ref _folder);
     private SyncEngine? _engine;
     private FileSystemWatcher? _shareWatcher;
     /// <summary>Mode parano sans partage : moteur de lecture seule sur la copie chiffrée, pour ouvrir les fichiers.</summary>
@@ -355,6 +362,34 @@ internal sealed partial class FolderAgent : IDisposable
         lock (_syncLock) Run();
     }
 
+    private IProgress<Algosafe.Core.Text.WorkProgress>? _offlineProgress;
+    private CancellationToken _offlineCancel;
+    private int _lastDownloaded;
+
+    /// <summary>
+    /// Passage qui télécharge le dossier pour le hors ligne, avec son avancement (fenêtre de progression). Arrêt demandé :
+    /// les fichiers pas encore téléchargés restent des espaces réservés. Renvoie le nombre de fichiers téléchargés.
+    /// </summary>
+    public int MakeAvailableOffline(IProgress<Algosafe.Core.Text.WorkProgress> progress, CancellationToken cancel)
+    {
+        lock (_syncLock)
+        {
+            _offlineProgress = progress;
+            _offlineCancel = cancel;
+            try
+            {
+                Run();
+                return _lastDownloaded;
+            }
+            finally
+            {
+                _offlineProgress = null;
+                _offlineCancel = default;
+                if (_engine is { } engine) { engine.OfflineProgress = null; engine.OfflineCancel = default; }
+            }
+        }
+    }
+
     private void Run()
     {
         try
@@ -366,8 +401,11 @@ internal sealed partial class FolderAgent : IDisposable
             Connect();
             if (CheckPlace()) return;
             MaintainFolder();
-            var actions = _engine!.Reconcile();
+            _engine!.OfflineProgress = _offlineProgress;
+            _engine.OfflineCancel = _offlineCancel;
+            var actions = _engine.Reconcile();
             AfterReconcile();
+            _lastDownloaded = actions.Count(a => a.Kind == SyncActionKind.Downloaded);
             Report(actions);
             UpdateStatus(actions);
             // En fin de passage seulement : les changements locaux sont partis avant un éventuel renommage.

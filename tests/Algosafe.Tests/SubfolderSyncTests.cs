@@ -206,6 +206,64 @@ public partial class SyncEngineTests
         Assert.Equal(2, marc.Reconcile().Count(a => a.Kind == SyncActionKind.Purged));
     }
 
+    private sealed class Reports : IProgress<Algosafe.Core.Text.WorkProgress>
+    {
+        public List<Algosafe.Core.Text.WorkProgress> All { get; } = [];
+        public void Report(Algosafe.Core.Text.WorkProgress value) => All.Add(value);
+    }
+
+    [Fact]
+    public void MakingAFolderAvailableOfflineReportsItsProgress()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        cv.UserCreatesDir("Sous");
+        cv.UserWrites("Sous/a.txt", "aaaa");
+        cv.UserWrites("b.txt", "bb");
+        claire.Reconcile();
+        marc.Reconcile(); // espaces réservés seulement
+        mv.Open(marc, "b.txt"); // déjà là : pas à télécharger
+
+        var reports = new Reports();
+        marc.OfflineProgress = reports;
+        marc.KeepOffline = true;
+        marc.Reconcile();
+        Assert.All(mv.Enumerate(), f => Assert.True(f.IsHydrated));
+        var first = reports.All[0];
+        Assert.Equal(1, first.Items);
+        Assert.True(first.Total > 0);
+        Assert.Equal("Sous/a.txt", reports.All.First(r => r.Name.Length > 0).Name);
+        var last = reports.All[^1];
+        Assert.Equal(last.Total, last.Done);
+        Assert.Equal(1, last.Items);
+
+        // Rien de plus à télécharger : barre pleine tout de suite.
+        reports.All.Clear();
+        marc.Reconcile();
+        Assert.Equal(0, reports.All[^1].Items);
+    }
+
+    [Fact]
+    public void StoppingTheOfflineDownloadLeavesPlaceholders()
+    {
+        var (claire, cv) = Agent(_claireFolder, "Claire");
+        var (marc, mv) = Agent(_marcFolder, "Marc");
+        cv.UserWrites("a.txt", "a");
+        cv.UserWrites("b.txt", "b");
+        claire.Reconcile();
+        marc.Reconcile();
+
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        marc.OfflineCancel = stop.Token;
+        marc.KeepOffline = true;
+        Assert.DoesNotContain(marc.Reconcile(), a => a.Kind == SyncActionKind.Downloaded);
+        Assert.All(mv.Enumerate(), f => Assert.False(f.IsHydrated));
+
+        marc.OfflineCancel = default;
+        Assert.Equal(2, marc.Reconcile().Count(a => a.Kind == SyncActionKind.Downloaded));
+    }
+
     [Fact]
     public void PinnedFileIsKeptAndDownloaded()
     {

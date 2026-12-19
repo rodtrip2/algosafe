@@ -85,4 +85,33 @@ public partial class SyncEngineTests
         Assert.Equal(m, EncryptedFile.ReadInfo(ms, _ => key).Metadata);
         Assert.Throws<ArgumentException>(() => EncryptedFile.Encrypt(new MemoryStream([7]), new MemoryStream(), m with { Revision = 0 }, key, 1, author, Guid.NewGuid()));
     }
+
+    [Fact]
+    public void TheRefusedListIsReadWithoutWaitingForAPassInProgress()
+    {
+        // Un passage peut durer (tout le contenu téléchargé quand un dossier devient disponible hors ligne) : le menu de
+        // l'icône lit cette liste et restait figé jusqu'à la fin du passage. On rend la liste du dernier passage terminé.
+        var (current, oldSec) = TwoVersions();
+        var (marc, _) = Agent(_marcFolder, "Marc");
+        marc.Reconcile();
+        File.Copy(oldSec, current.SecPath, overwrite: true);
+        marc.Reconcile();
+        Assert.Equal([current.FileId], marc.ReplayedFiles);
+
+        var gate = typeof(SyncEngine).GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(marc)!;
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var pass = new Thread(() => { lock (gate) { held.Set(); release.Wait(TimeSpan.FromSeconds(30)); } });
+        pass.Start();
+        Assert.True(held.Wait(TimeSpan.FromSeconds(10)));
+        try
+        {
+            IReadOnlyCollection<Guid>? seen = null;
+            var read = new Thread(() => seen = marc.ReplayedFiles);
+            read.Start();
+            Assert.True(read.Join(TimeSpan.FromSeconds(5)), "la liste attend la fin du passage");
+            Assert.Equal([current.FileId], seen);
+        }
+        finally { release.Set(); pass.Join(); }
+    }
 }
