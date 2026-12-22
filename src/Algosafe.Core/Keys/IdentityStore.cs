@@ -164,6 +164,32 @@ public sealed class IdentityStore(string directory)
         catch (IOException) { return File.Exists(PathFor(sid)); } // remise en même temps par un autre processus
     }
 
+    /// <summary>
+    /// Inscrit aussi dans cet annuaire la fiche que le compte courant a dans un autre (0.52.2) : même clé, et sa clé
+    /// post-quantique si elle a été ajoutée depuis. À n'appeler qu'avec une fiche dont ce compte vient d'ouvrir la clé
+    /// (<see cref="OpenOwn"/>). Une autre clé déjà inscrite ici n'est jamais remplacée. Renvoie vrai si la fiche a été écrite.
+    /// </summary>
+    public bool PublishCopy(IdentityRecord own)
+    {
+        if (Find(own.Sid) is { } existing)
+        {
+            if (!existing.PublicKey.AsSpan().SequenceEqual(own.PublicKey))
+                throw new InvalidOperationException(T($"Une autre clé est déjà inscrite pour ce compte dans {Directory} : elle est gardée.", $"Another key is already registered for this account in {Directory}: it is kept."));
+            if (DomainPostQuantum.VerifiedPublicKey(own) is null || DomainPostQuantum.VerifiedPublicKey(existing) is not null
+                || !existing.ProtectedPrivateKey.AsSpan().SequenceEqual(own.ProtectedPrivateKey)) return false;
+            PublishPostQuantum(own);
+            return true;
+        }
+        var parent = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Directory).TrimEnd('\\', '/'));
+        if (parent is null || !System.IO.Directory.Exists(parent)) throw new IOException(T($"Annuaire injoignable : {Directory}.", $"Directory unreachable: {Directory}."));
+        System.IO.Directory.CreateDirectory(Directory);
+        var path = PathFor(own.Sid);
+        var json = JsonSerializer.Serialize(own, Json.Options);
+        using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) fs.Write(System.Text.Encoding.UTF8.GetBytes(json));
+        OwnGuard?.Created(own.Sid, path, own, json);
+        return true;
+    }
+
     /// <summary>Remet la fiche de ce compte depuis la copie du poste que ce compte sait ouvrir ; null si aucune.</summary>
     private IdentityRecord? RestoreFromCopy(IMemberKeyProtector protector, string sid)
     {

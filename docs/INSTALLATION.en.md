@@ -249,6 +249,11 @@ domain.
 - A PC installed with the installation program but with no linked folder registers in the directory located beside the
   fleet settings (0.52.0): it appears under "Identities", ready to be certified. If access is denied, it tries again
   every hour.
+- A PC whose folders use another directory **also** registers in the fleet's, with the same key (0.52.2). Another key
+  already registered under the same account is not replaced (the PC's log says so).
+- **Updating PCs that are already installed with the USB drive**: first create the installation program again from an
+  up-to-date PC (it contains that PC's version), then run it in each person's session. The identity, keys, linked folders
+  and settings are kept.
 - An installer is told (notification) when their agent finds another fleet. "Manage the fleet…" shows how many PCs
   follow their fleet (and with which version), how many follow none, and the other fleets found (location,
   fingerprint, installers, number of PCs). `algosafe parc postes` gives the same.

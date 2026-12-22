@@ -247,6 +247,11 @@ le domaine.
 - Un poste installé avec le programme d'installation, mais sans aucun dossier relié, s'inscrit dans l'annuaire placé à
   côté des réglages du parc (0.52.0) : il apparaît dans « Identités », prêt à être certifié. Si l'accès lui est refusé,
   il réessaie toutes les heures.
+- Un poste dont les dossiers utilisent un autre annuaire s'inscrit **aussi** dans celui du parc, avec la même clé (0.52.2).
+  Une autre clé déjà inscrite au même nom n'est pas remplacée (le journal du poste le signale).
+- **Mettre à jour des postes déjà installés avec la clé USB** : recréer d'abord le programme d'installation depuis un poste
+  à jour (il contient la version de ce poste), puis le lancer dans la session de chaque personne. L'identité, les clés,
+  les dossiers reliés et les réglages sont conservés.
 - Un installateur est prévenu (bulle) quand son agent repère un autre parc. « Gérer le parc… » montre combien de postes
   suivent son parc (et avec quelle version), combien n'en suivent aucun, et les autres parcs repérés (emplacement,
   empreinte, installateurs, nombre de postes). `algosafe parc postes` donne la même chose.
