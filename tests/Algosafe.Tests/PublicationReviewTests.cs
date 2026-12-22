@@ -229,14 +229,17 @@ public partial class SyncEngineTests
     }
 
     [Fact]
-    public void StateIsReadFromItsBackupWhenTheMainFileIsMissing()
+    public void MissingStateStartsAfreshInsteadOfTakingFilesForDeleted()
     {
         var (claire, cv) = Agent(_claireFolder, "Claire");
         cv.UserWrites("A.txt", "a1");
         claire.Reconcile();
         var path = Path.Combine(_dir, "etat.json");
         claire.SaveState(path);
-        File.Move(path, path + ".bak"); // arrêt brutal pendant le remplacement du fichier
-        Assert.Single(SyncState.Load(path).Items);
+        File.Move(path, path + ".bak"); // état effacé, copie de secours restée là
+        var empty = new FakeLocalView { Now = () => _clock.GetUtcNow() }; // copie locale vide
+        new SyncEngine(_claireFolder, empty, SyncState.Load(path), "Claire", _clock).Reconcile();
+        Assert.Empty(_claireFolder.ListTrash());
+        Assert.Equal(["A.txt"], empty.Files.Keys);
     }
 }

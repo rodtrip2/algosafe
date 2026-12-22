@@ -121,9 +121,10 @@ public sealed class SyncState
     /// </summary>
     public static SyncState Load(string path)
     {
-        // Fichier absent mais copie de secours présente : arrêt brutal pendant le remplacement de l'un par l'autre.
-        if (!File.Exists(path) && !File.Exists(path + ".bak")) return new();
-        if (File.Exists(path) && TryRead(path, out var state)) return state;
+        // Fichier absent : on repart de zéro, même si une copie de secours traîne. Les fichiers du poste sont alors repris un
+        // à un ; un ancien état ferait au contraire passer pour supprimés ceux qui ne sont pas (encore) sur ce poste.
+        if (!File.Exists(path)) return new();
+        if (TryRead(path, out var state)) return state;
         if (File.Exists(path + ".bak") && TryRead(path + ".bak", out var backup))
         {
             backup.Recovered = "état de synchronisation abîmé : copie de secours reprise";
