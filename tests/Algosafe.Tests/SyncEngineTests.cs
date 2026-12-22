@@ -16,9 +16,14 @@ public sealed class FakeLocalView : ILocalView
     public SyncEngine? Engine { get; set; }
 
     public IReadOnlyList<LocalFile> Enumerate() =>
-        Files.Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse, kv.Value.Pinned)).ToList();
+        Files.Where(kv => !Blocked.Any(b => FolderPaths.IsUnder(kv.Key, b))).Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse, kv.Value.Pinned)).ToList();
     public IReadOnlyList<LocalDirectory> EnumerateDirectories() =>
-        Dirs.OrderBy(kv => FolderPaths.Depth(kv.Key)).Select(kv => new LocalDirectory(kv.Key, kv.Value)).ToList();
+        Dirs.Where(kv => !Blocked.Any(b => FolderPaths.IsUnder(kv.Key, b) && !FolderPaths.Same(kv.Key, b)))
+            .OrderBy(kv => FolderPaths.Depth(kv.Key)).Select(kv => new LocalDirectory(kv.Key, Blocked.Contains(kv.Key) ? null : kv.Value)).ToList();
+    /// <summary>Sous-dossiers que Windows refuse de lire (essais).</summary>
+    public HashSet<string> Blocked { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyCollection<string> Unreadable => Blocked;
+    public LocalFile? Refresh(string name) => Enumerate().FirstOrDefault(f => FolderPaths.Same(f.Name, name));
     public void CreatePlaceholder(RemoteEntry e) { RequireParent(e.Name); Files[e.Name] = new Entry { Id = e.FileId, Length = e.Length, LastWrite = e.Modified }; }
     public void ReplacePlaceholder(string localName, RemoteEntry e) { Files.Remove(localName); CreatePlaceholder(e); }
     public void Remove(string name) => Files.Remove(name);

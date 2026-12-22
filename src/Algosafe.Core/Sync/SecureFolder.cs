@@ -122,6 +122,18 @@ public sealed class SecureFolder : IDisposable
     /// </summary>
     public IReadOnlyCollection<Guid> Unreadable { get { lock (_indexGate) return _unreadable; } }
 
+    private HashSet<Guid> _busy = [];
+
+    /// <summary>
+    /// Parmi <see cref="Unreadable"/> : éléments seulement tenus par un autre programme pendant le parcours (antivirus ou
+    /// sauvegarde du serveur). Rien de suspect : ils seront relus au passage suivant.
+    /// </summary>
+    public IReadOnlyCollection<Guid> Busy { get { lock (_indexGate) return _busy; } }
+
+    /// <summary>Violation de partage ou de verrou (sous Windows ; EWOULDBLOCK ailleurs).</summary>
+    private static bool IsHeldElsewhere(IOException ex) =>
+        OperatingSystem.IsWindows() ? (ex.HResult & 0xFFFF) is 32 or 33 : ex.HResult == 11;
+
     /// <param name="me">Clé de signature de l'utilisateur ; null pour une lecture seule (clé de récupération…).</param>
     public SecureFolder(string path, FolderJournal journal, FolderKeyRing ring, SigningKey? me, string mySid)
     {
@@ -487,7 +499,7 @@ public sealed class SecureFolder : IDisposable
                 var (rel, parent) = DirectoryOf(copy);
                 var e = Read(copy, rel, parent);
                 var canonical = Locate(e.FileId);
-                if (canonical is not null && File.Exists(canonical)) ArchiveVersion(e.FileId, copy);
+                if (canonical is not null && File.Exists(canonical)) { ArchiveVersion(e.FileId, copy); PruneVersions(e.FileId); }
                 else
                 {
                     var dest = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(copy)!, $"{e.FileId}.sec");
@@ -508,6 +520,7 @@ public sealed class SecureFolder : IDisposable
         var files = new List<RemoteEntry>();
         var fileIndex = new Dictionary<Guid, string>();
         var unreadable = new HashSet<Guid>();
+        var busy = new HashSet<Guid>();
         var copies = new List<string>();
         var queue = new Queue<(string Phys, string RelPath, Guid? Id)>();
         queue.Enqueue((Path, "", null));
@@ -530,6 +543,12 @@ public sealed class SecureFolder : IDisposable
                     if (fileIndex.TryAdd(e.FileId, sec)) files.Add(e);
                     else errors?.Add(T($"{RelativeShare(sec)} : identifiant en double, ignoré", $"{RelativeShare(sec)}: duplicate identifier, ignored"));
                 }
+                // Un seul fichier déplacé ou tenu ailleurs ne doit pas arrêter la synchronisation de tout le dossier.
+                catch (FileNotFoundException) { } // retiré pendant le parcours
+                catch (IOException ex) when (IsHeldElsewhere(ex))
+                {
+                    if (Guid.TryParse(System.IO.Path.GetFileNameWithoutExtension(sec), out var heldId)) { unreadable.Add(heldId); busy.Add(heldId); }
+                }
                 catch (Exception ex) when (IsReadError(ex))
                 {
                     errors?.Add($"{RelativeShare(sec)} : {ex.Message}");
@@ -548,6 +567,7 @@ public sealed class SecureFolder : IDisposable
                     dirs.Add(d);
                     queue.Enqueue((sub, d.Path, d.DirId));
                 }
+                catch (IOException ex) when (IsHeldElsewhere(ex)) { unreadable.Add(dirId); busy.Add(dirId); }
                 catch (Exception ex) when (IsReadError(ex))
                 {
                     errors?.Add($"{RelativeShare(sub)} (sous-dossier) : {ex.Message}");
@@ -560,6 +580,7 @@ public sealed class SecureFolder : IDisposable
             _files = fileIndex;
             _dirs = dirs.ToDictionary(d => d.DirId);
             _unreadable = unreadable;
+            _busy = busy;
         }
         ProviderCopies = copies;
         return (dirs, files);
@@ -666,17 +687,27 @@ public sealed class SecureFolder : IDisposable
     {
         var leaf = FolderPaths.Leaf(path);
         var existing = replace ? Locate(id) : null;
+        var sec = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{id}.sec");
+        string? archived = null;
         if (existing is not null)
         {
             if (expectedTag is not null && TagOf(existing) != expectedTag)
                 throw new RemoteChangedException(T($"« {leaf} » a été modifié sur le partage entre-temps.", $"\"{leaf}\" was modified on the share in the meantime."));
-            ArchiveVersion(id, existing);
+            archived = ArchiveVersion(id, existing);
         }
         else if (expectedTag is not null)
             throw new RemoteChangedException(T($"« {leaf} » a été supprimé du partage entre-temps.", $"\"{leaf}\" was deleted from the share in the meantime."));
-        var sec = System.IO.Path.Combine(PhysicalDirectory(parentId), $"{id}.sec");
-        File.Move(tmp, sec, overwrite: true);
+        // Rien entre le rangement de l'ancienne version et la mise en place de la nouvelle : le fichier n'est absent du
+        // partage qu'un instant. Si la seconde échoue, l'ancienne version reprend sa place.
+        try { File.Move(tmp, sec, overwrite: true); }
+        catch when (archived is not null)
+        {
+            try { if (!File.Exists(existing!)) File.Move(archived, existing!); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // reste dans l'historique
+            throw;
+        }
         lock (_indexGate) _files[id] = sec;
+        if (archived is not null) PruneVersions(id);
         if (renamedFrom is not null && existing is not null && !FolderPaths.Same(renamedFrom, path)) Activity(ActivityKind.Moved, id, path, renamedFrom);
         else Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
         return Read(sec, FolderPaths.Parent(path), parentId);
@@ -704,7 +735,13 @@ public sealed class SecureFolder : IDisposable
             try
             {
                 File.Move(tmp, dest);
-                File.Delete(sec);
+                try { File.Delete(sec); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Fichier ouvert par quelqu'un : sans cela, il serait à deux endroits à la fois avec le même identifiant.
+                    try { File.Delete(dest); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    throw;
+                }
             }
             finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
@@ -1737,7 +1774,8 @@ public sealed class SecureFolder : IDisposable
 
     private string RelativeShare(string p) => System.IO.Path.GetRelativePath(Path, p);
 
-    private void ArchiveVersion(Guid id, string sec)
+    /// <summary>Range <paramref name="sec"/> dans les versions précédentes ; renvoie son nouvel emplacement.</summary>
+    private string ArchiveVersion(Guid id, string sec)
     {
         var dir = MetaDir(System.IO.Path.Combine("versions", id.ToString()));
         // Deux enregistrements dans la même milliseconde : la version suivante prend la milliseconde d'après.
@@ -1745,9 +1783,22 @@ public sealed class SecureFolder : IDisposable
         string target;
         while (File.Exists(target = System.IO.Path.Combine(dir, $"{at:yyyyMMddHHmmssfff}.sec"))) at = at.AddMilliseconds(1);
         File.Move(sec, target);
-        var names = Directory.GetFiles(dir, "*.sec").Select(f => System.IO.Path.GetFileNameWithoutExtension(f)).ToList();
+        return target;
+    }
+
+    /// <summary>
+    /// Ménage des versions précédentes. Fait une fois la nouvelle version en place, et jamais bloquant : une vieille version
+    /// tenue par une sauvegarde du serveur, ou protégée par ses droits, sera effacée une prochaine fois.
+    /// </summary>
+    private void PruneVersions(Guid id)
+    {
+        var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", id.ToString());
+        List<string> names;
+        try { names = Directory.GetFiles(dir, "*.sec").Select(f => System.IO.Path.GetFileNameWithoutExtension(f)).ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
         foreach (var old in VersionsToPrune(names, DateTime.UtcNow))
-            File.Delete(System.IO.Path.Combine(dir, old + ".sec"));
+            try { File.Delete(System.IO.Path.Combine(dir, old + ".sec")); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>

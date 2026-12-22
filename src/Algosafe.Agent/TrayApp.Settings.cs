@@ -180,9 +180,10 @@ internal sealed partial class TrayApp
                     PcIdentity.Forget();
                 }
                 // Même fiche inscrite aussi dans l'annuaire du parc (0.52.2) : effacée avec elle, sinon la nouvelle clé y serait refusée.
+                bool erased = false;
                 if (fleet is not null && store?.Find(sid) is { } mine && new IdentityStore(Algosafe.Agent.FleetService.FleetIdentitiesPath(fleet.Path)!) is var beside
-                    && beside.Find(sid) is { } copy && copy.PublicKey.AsSpan().SequenceEqual(mine.PublicKey)) beside.DeleteOwn(sid);
-                bool erased = store?.DeleteOwn(sid) == true;
+                    && beside.Find(sid) is { } copy && copy.PublicKey.AsSpan().SequenceEqual(mine.PublicKey)) erased = beside.DeleteOwn(sid);
+                erased |= store?.DeleteOwn(sid) == true; // souvent le même annuaire : la fiche vient alors d'être effacée
                 new OwnIdentityGuard(PinStore.Default()).Forget(sid);
                 done.Add(erased ? T("Votre clé de signature est effacée : une nouvelle sera créée.", "Your signing key is erased: a new one will be created.")
                                 : T("Copies de votre clé effacées sur ce poste (aucune fiche trouvée dans l'annuaire).", "Copies of your key erased on this PC (no record found in the directory)."));

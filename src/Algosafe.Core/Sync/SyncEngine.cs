@@ -57,6 +57,13 @@ public interface ILocalView
     /// <paramref name="copyName"/>, qui n'existe pas encore : ce n'est pas un espace réservé.
     /// </summary>
     void CopyToPlain(string name, string copyName);
+    /// <summary>État actuel d'un fichier (null s'il n'existe plus) : relu juste avant de l'effacer ou de le remplacer.</summary>
+    LocalFile? Refresh(string name);
+    /// <summary>
+    /// Sous-dossiers dont l'état ou le contenu n'a pas pu être lu aux derniers <see cref="Enumerate"/> et
+    /// <see cref="EnumerateDirectories"/> (accès refusé, antivirus…), « » pour la racine : ce qui semble y manquer n'est pas supprimé.
+    /// </summary>
+    IReadOnlyCollection<string> Unreadable { get; }
 }
 
 /// <summary>Ce que le moteur sait d'un fichier synchronisé.</summary>
@@ -114,6 +121,8 @@ public sealed class SyncState
     /// </summary>
     public static SyncState Load(string path)
     {
+        // Fichier absent : on repart de zéro, même si une copie de secours traîne. Les fichiers du poste sont alors repris un
+        // à un ; un ancien état ferait au contraire passer pour supprimés ceux qui ne sont pas (encore) sur ce poste.
         if (!File.Exists(path)) return new();
         if (TryRead(path, out var state)) return state;
         if (File.Exists(path + ".bak") && TryRead(path + ".bak", out var backup))
@@ -283,8 +292,21 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     public const int MassModificationMin = 10, MassModificationAlways = 50;
     public const string HeldModificationText = "modifié sur ce poste en même temps que beaucoup d'autres : pas envoyé avant confirmation";
     private HashSet<Guid> _heldModified = [];
-    /// <summary>Résultat de <see cref="LocallyModified"/> pendant ce passage (le contenu n'est lu qu'une fois).</summary>
-    private readonly Dictionary<Guid, bool> _modifiedThisPass = [];
+    /// <summary>
+    /// Résultat de <see cref="LocallyModified"/> pendant ce passage (le contenu n'est lu qu'une fois), valable tant que le
+    /// fichier garde la même date et la même taille : il peut être enregistré pendant un long passage.
+    /// </summary>
+    private readonly Dictionary<Guid, (bool Modified, Guid? Id, DateTimeOffset LastWrite, long Length)> _modifiedThisPass = [];
+
+    /// <summary>
+    /// Attente avant de relire le partage quand un élément y manque sans être dans la corbeille : un autre poste est
+    /// peut-être en train de le remplacer (l'ancienne version est rangée, puis la nouvelle prend sa place).
+    /// </summary>
+    public Action RecheckWait { get; init; } = () => Thread.Sleep(250);
+
+    public const string ChangedDuringPass = "modifié pendant le passage : repris au passage suivant";
+    public const string LocalUnreadableText = "dossier illisible pour l'instant sur ce poste : repris au passage suivant";
+    public const string BusyText = "occupé sur le partage par un autre programme : repris au passage suivant";
 
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
     public void SaveState(string path)
@@ -361,6 +383,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var errors = new List<string>();
             var now = _clock.GetUtcNow();
             var (remoteDirs, remoteFiles) = folder.Scan(errors);
+            if (NewlyMissing(remoteDirs, remoteFiles))
+            {
+                RecheckWait();
+                errors.Clear();
+                (remoteDirs, remoteFiles) = folder.Scan(errors);
+            }
             state.LastOnline = now;
             HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
             HoldSuspiciousLocalDeletions(remoteDirs, remoteFiles, actions);
@@ -404,7 +432,13 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             remote.TryGetValue(item.FileId, out var r);
             if (r is null && Rejected(item.FileId, item.Name))
             {
-                actions.Add(new(SyncActionKind.Error, item.Name, RejectedText));
+                actions.Add(RejectedAction(item.FileId, item.Name));
+                continue;
+            }
+            if (lf is null && LocallyUnreadable(item.Name))
+            {
+                actions.Add(new(SyncActionKind.Skipped, item.Name, LocalUnreadableText));
+                remote.Remove(item.FileId);
                 continue;
             }
             if (r is null && Held(item.FileId, item.Name))
@@ -456,6 +490,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         foreach (var r in remote.Values)
         {
             if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
+            if (LocallyUnreadable(r.Name)) { actions.Add(new(SyncActionKind.Skipped, r.Name, LocalUnreadableText)); continue; }
             var mine = localFiles.FirstOrDefault(f => f.FileId == r.FileId && !claimed.Contains(f.Name));
             if (mine is not null)
             {
@@ -473,7 +508,15 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                     claimed.Add(clash.Name);
                     if (clash.InUse) { actions.Add(new(SyncActionKind.Skipped, clash.Name, "ouvert")); continue; }
                     UploadConflictCopy(clash.Name, actions);
+                    if (ChangedSince(clash)) { actions.Add(new(SyncActionKind.Skipped, clash.Name, ChangedDuringPass)); continue; }
                     local.Remove(clash.Name);
+                }
+                else if (local.Refresh(r.Name) is { } now && !localFiles.Any(f => FolderPaths.Same(f.Name, now.Name) && f.FileId == now.FileId
+                    && f.LastWrite == now.LastWrite && f.Length == now.Length))
+                {
+                    // Créé sous ce nom depuis la lecture du dossier local : l'espace réservé l'écraserait.
+                    actions.Add(new(SyncActionKind.Skipped, r.Name, ChangedDuringPass));
+                    continue;
                 }
                 local.CreatePlaceholder(r);
                 state.Items[r.FileId] = new SyncItem { FileId = r.FileId, Name = r.Name, BaseTag = r.VersionTag, Revision = r.Revision };
@@ -596,7 +639,14 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (rd is null && Rejected(id, item.Path))
             {
                 if (ld is not null) claimed.Add(id);
-                actions.Add(new(SyncActionKind.Error, item.Path, RejectedText));
+                actions.Add(RejectedAction(id, item.Path));
+                continue;
+            }
+            if (LocallyUnreadable(item.Path) || (rd is null && UnreadableHere.Any(u => FolderPaths.IsUnder(u, item.Path))))
+            {
+                // Ni supprimé du partage (il semble manquer ici), ni effacé d'ici (il pourrait contenir une modification).
+                if (ld is not null) claimed.Add(id);
+                actions.Add(new(SyncActionKind.Skipped, item.Path, LocalUnreadableText));
                 continue;
             }
             if (rd is null && Held(id, item.Path))
@@ -637,6 +687,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         foreach (var ld in localDirs.Where(d => d.DirId is not { } i || !claimed.Contains(i)).OrderBy(d => FolderPaths.Depth(d.Path)).ToList())
         {
             if (ld.DirId is { } known && state.Directories.ContainsKey(known)) continue;
+            if (LocallyUnreadable(ld.Path)) continue; // peut-être un sous-dossier déjà connu
             if (!folder.CanWrite) { actions.Add(new(SyncActionKind.Error, ld.Path, "lecture seule : dossier non envoyé")); continue; }
             try
             {
@@ -792,6 +843,13 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         bool remoteChanged = r is null || r.VersionTag != item.BaseTag;
         bool localChanged = lf is not null && LocallyModified(item, lf);
 
+        if (lf is null && local.Refresh(item.Name) is { } back && (back.FileId is null || back.FileId == item.FileId))
+        {
+            // Absent quand le dossier a été lu, revenu depuis : une application l'enregistrait (elle retire l'original puis pose le nouveau).
+            actions.Add(new(SyncActionKind.Skipped, item.Name, ChangedDuringPass));
+            return;
+        }
+
         if (lf is null)
         {
             LocallyDeleted(item, r, remoteChanged, actions);
@@ -896,6 +954,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 : "supprimé du partage sans passer par la corbeille d'Algosafe : la copie de ce poste est remise"));
             return;
         }
+        if (ChangedSince(lf)) { actions.Add(new(SyncActionKind.Skipped, lf.Name, ChangedDuringPass)); return; }
         if (localChanged || lostElsewhere) KeepLocalCopy(lf.Name, actions); // lecture seule : la modification n'est pas effacée avec le fichier
         local.Remove(lf.Name);
         state.Items.Remove(item.FileId);
@@ -909,6 +968,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             UploadConflictCopy(lf.Name, actions);
         }
+        if (ChangedSince(lf)) { actions.Add(new(SyncActionKind.Skipped, lf.Name, ChangedDuringPass)); return; }
         EnsureLocalParents(FolderPaths.Parent(r.Name));
         local.ReplacePlaceholder(lf.Name, r);
         Reset(item, r);
@@ -922,6 +982,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         // Renommé ou déplacé localement, contenu inchangé.
         if (!folder.CanWrite)
         {
+            if (ChangedSince(lf)) { actions.Add(new(SyncActionKind.Skipped, lf.Name, ChangedDuringPass)); return; }
             local.ReplacePlaceholder(lf.Name, r);
             Reset(item, r);
             actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : renommage annulé"));
@@ -978,7 +1039,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             // Rien n'a changé : effacer la copie en clair après le délai, sauf si elle doit rester disponible hors ligne.
             var last = new[] { item.HydratedAt, item.LastSeenInUse, lf.LastWrite }.Max() ?? now;
-            if (!KeepPlain(lf) && now - last >= EffectivePurgeDelay)
+            if (!KeepPlain(lf) && now - last >= EffectivePurgeDelay && !ChangedSince(lf))
             {
                 local.Dehydrate(lf.Name);
                 item.LocalHash = null;
@@ -1070,7 +1131,34 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         return actions;
     }
 
-    /// <summary>Un fichier local diffère-t-il de la version téléchargée ? (empreinte du contenu, pas la date).</summary>
+    /// <summary>Sous-dossiers du poste illisibles à la dernière lecture (voir <see cref="ILocalView.Unreadable"/>).</summary>
+    private IReadOnlyCollection<string> UnreadableHere => local.Unreadable;
+
+    private bool LocallyUnreadable(string path) => UnreadableHere.Any(u => FolderPaths.IsUnder(path, u));
+
+    /// <summary>
+    /// Le fichier a-t-il changé (enregistré, ouvert, remplacé, effacé) depuis que le dossier local a été lu ? Un passage peut
+    /// durer longtemps (gros envois, mise hors ligne) : à vérifier juste avant d'effacer ou de remplacer un fichier du poste.
+    /// </summary>
+    private bool ChangedSince(LocalFile lf) =>
+        local.Refresh(lf.Name) is not { } now || now.InUse || now.FileId != lf.FileId || now.IsHydrated != lf.IsHydrated
+        || now.LastWrite != lf.LastWrite || now.Length != lf.Length;
+
+    private SyncAction RejectedAction(Guid id, string path) =>
+        folder.Busy.Contains(id) || state.Directories.Values.Any(d => folder.Busy.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path))
+            ? new(SyncActionKind.Skipped, path, BusyText) : new(SyncActionKind.Error, path, RejectedText);
+
+    /// <summary>Un élément connu manque-t-il sur le partage, hors corbeille, alors qu'il n'y manquait pas au passage précédent ?</summary>
+    private bool NewlyMissing(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles)
+    {
+        var present = new HashSet<Guid>(remoteFiles.Select(f => f.FileId).Concat(remoteDirs.Select(d => d.DirId)));
+        var missing = state.Items.Values.Select(i => (Id: i.FileId, Path: i.Name)).Concat(state.Directories.Values.Select(d => (Id: d.DirId, d.Path)))
+            .Where(k => !present.Contains(k.Id) && !_outsideTrash.Contains(k.Id) && !Rejected(k.Id, k.Path)).Select(k => k.Id).ToList();
+        if (missing.Count == 0) return false;
+        var trashed = folder.TrashedIds();
+        return missing.Any(id => !trashed.Contains(id));
+    }
+
     public const string RejectedText = "refusé sur le partage (fichier altéré, déplacé hors d'Algosafe, ou signé par une personne sans droit d'écriture) : la version précédente est conservée sur ce poste";
 
     private void HoldSuspiciousDeletions(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles, List<SyncAction> actions)
@@ -1120,12 +1208,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var rFiles = remoteFiles.GroupBy(f => f.FileId).ToDictionary(g => g.Key, g => g.First());
             var rDirs = remoteDirs.GroupBy(d => d.DirId).ToDictionary(g => g.Key, g => g.First());
             foreach (var item in state.Items.Values)
-                if (!localIds.Contains(item.FileId) && !localNames.Contains(item.Name)
+                if (!localIds.Contains(item.FileId) && !localNames.Contains(item.Name) && !LocallyUnreadable(item.Name)
                     && rFiles.TryGetValue(item.FileId, out var r) && r.VersionTag == item.BaseTag)
                     gone.Add(item.FileId);
             goneFiles = gone.Count;
             foreach (var d in state.Directories.Values)
-                if (!localDirIds.Contains(d.DirId) && rDirs.TryGetValue(d.DirId, out var rd)
+                if (!localDirIds.Contains(d.DirId) && !LocallyUnreadable(d.Path) && rDirs.TryGetValue(d.DirId, out var rd)
                     && rd.VersionTag == d.BaseTag && string.Equals(rd.Path, d.Path, StringComparison.Ordinal))
                     gone.Add(d.DirId);
         }
@@ -1255,14 +1343,15 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     private bool LocallyModified(SyncItem item, LocalFile lf)
     {
-        if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
         if (!lf.IsHydrated) return false;
-        if (_modifiedThisPass.TryGetValue(item.FileId, out var known)) return known;
+        if (_modifiedThisPass.TryGetValue(item.FileId, out var known) && known.Id == lf.FileId && known.LastWrite == lf.LastWrite && known.Length == lf.Length)
+            return known.Modified;
+        if (lf.FileId is null) return true; // l'application a remplacé l'espace réservé par un nouveau fichier (Office)
         if (item.LocalHash is null) ApplyHydrated(); // ouvert pendant ce passage
         if (item.LocalHash is null) return true;
         bool modified;
         using (var s = local.OpenRead(lf.Name)) modified = HashOf(s) != item.LocalHash;
-        _modifiedThisPass[item.FileId] = modified;
+        _modifiedThisPass[item.FileId] = (modified, lf.FileId, lf.LastWrite, lf.Length);
         return modified;
     }
 
@@ -1277,13 +1366,16 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         if (!folder.CanWrite) { ConfirmModifications = RevertModifications = false; return; }
         var rFiles = remoteFiles.GroupBy(f => f.FileId).ToDictionary(g => g.Key, g => g.First());
         var byId = new Dictionary<Guid, LocalFile>();
-        foreach (var f in local.Enumerate()) if (f.FileId is { } id) byId.TryAdd(id, f);
+        // Fichier sans identifiant sous un nom connu : l'espace réservé a été remplacé par un nouveau fichier (application, rançongiciel).
+        var plainByName = new Dictionary<string, LocalFile>(FolderPaths.Comparer);
+        foreach (var f in local.Enumerate())
+            if (f.FileId is { } id) byId.TryAdd(id, f); else plainByName.TryAdd(f.Name, f);
         var modified = new List<(SyncItem Item, LocalFile File, RemoteEntry Remote)>();
         foreach (var item in state.Items.Values)
         {
-            if (!byId.TryGetValue(item.FileId, out var lf) || lf.InUse || !lf.IsHydrated || IsIgnored(lf.Name)) continue;
+            if ((!byId.TryGetValue(item.FileId, out var lf) && !plainByName.TryGetValue(item.Name, out lf)) || lf.InUse || !lf.IsHydrated || IsIgnored(lf.Name)) continue;
             if (!rFiles.TryGetValue(item.FileId, out var r) || r.VersionTag != item.BaseTag) continue;
-            try { if (LocallyModified(item, lf)) modified.Add((item, lf, r)); }
+            try { if (lf.FileId is null ? ReplacedByOtherContent(item, lf) : LocallyModified(item, lf)) modified.Add((item, lf, r)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         int n = modified.Count;
@@ -1315,9 +1407,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                         using (var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
                             src.CopyTo(dst);
                     }
+                    if (ChangedSince(lf)) throw new IOException(ChangedDuringPass);
                     local.ReplacePlaceholder(lf.Name, r);
                     Reset(item, r);
-                    _modifiedThisPass[item.FileId] = false;
+                    _modifiedThisPass.Remove(item.FileId);
                     done++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1333,6 +1426,17 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         HeldModifications = n;
         actions.Add(new(SyncActionKind.Error, "", $"{n} fichier(s) ont été modifiés sur ce poste d'un coup (rançongiciel ?). "
             + "Ils ne sont pas envoyés sur le partage tant que vous n'avez pas confirmé."));
+    }
+
+    /// <summary>
+    /// Fichier ordinaire à la place d'un espace réservé : son contenu est-il un autre que celui que ce poste avait ? (Un
+    /// dossier retiré puis remis laisse des fichiers ordinaires au contenu inchangé : rien de suspect.)
+    /// </summary>
+    private bool ReplacedByOtherContent(SyncItem item, LocalFile lf)
+    {
+        if (item.LocalHash is null) return true;
+        using var s = local.OpenRead(lf.Name);
+        return HashOf(s) != item.LocalHash;
     }
 
     private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)
