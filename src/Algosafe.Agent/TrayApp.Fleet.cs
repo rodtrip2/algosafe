@@ -343,6 +343,7 @@ internal sealed partial class TrayApp
     /// </summary>
     private void OfferCertificationCode()
     {
+        _certificationPending = false;
         try
         {
             var fleet = Algosafe.Agent.FleetService.Load(_config);
@@ -380,9 +381,18 @@ internal sealed partial class TrayApp
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
                                        or ArgumentException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
         {
+            _certificationPending = ex is IOException or UnauthorizedAccessException; // annuaire injoignable ou pas encore ouvert à ce compte
             _log("[Certification] Code non affiché : " + ex.Message);
         }
     }
+
+    private bool _certificationPending;
+
+    /// <summary>
+    /// Inscription dans l'annuaire refusée faute de droits (0.52.0) : réessayée toutes les heures, pour que le poste
+    /// apparaisse chez l'installateur dès que l'annuaire est ouvert à tous, sans attendre la prochaine ouverture de session.
+    /// </summary>
+    private void RetryCertificationCode() => _ui.Post(_ => { if (_certificationPending) OfferCertificationCode(); }, null);
 
     private void ShowMyFingerprint()
     {

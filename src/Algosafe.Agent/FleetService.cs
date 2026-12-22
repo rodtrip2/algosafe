@@ -83,10 +83,17 @@ internal static class FleetService
     public static int OlderThan(FleetSurvey survey, Version min) =>
         survey.Versions.Where(v => !Version.TryParse(v.Key, out var ver) || ver < min).Sum(v => int.TryParse(v.Value, out var n) ? n : 0);
 
-    /// <summary>Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter).</summary>
+    /// <summary>
+    /// Annuaire à côté du premier dossier (identité de la personne, installateurs à ajouter). Sans dossier relié : l'annuaire
+    /// retenu (0.20.0), sinon celui du parc suivi (0.52.0), pour qu'un poste qui vient d'être installé s'y inscrive.
+    /// </summary>
     public static IdentityStore? Identities(AgentConfig c) =>
         c.Folders.FirstOrDefault()?.SharePath is { } share ? ShareLayout.Identities(c, share)
-        : (c.Directory ?? c.LastDirectory) is { } d ? new IdentityStore(d) : null; // sans dossier relié : l'annuaire retenu (0.20.0)
+        : (c.Directory ?? c.LastDirectory ?? FleetIdentitiesPath(c.Fleet ?? c.LastFleet)) is { } d ? new IdentityStore(d) : null;
+
+    /// <summary>Annuaire placé à côté des réglages du parc <paramref name="fleetPath"/>.</summary>
+    public static string? FleetIdentitiesPath(string? fleetPath) =>
+        fleetPath is null ? null : Path.Combine(ShareLayout.Parent(fleetPath), Core.Files.TechnicalFolders.Directory);
 
     /// <summary>Identifiant de la personne : identité sans domaine de ce poste, sinon compte Windows.</summary>
     public static string CurrentSid(AgentConfig c) =>

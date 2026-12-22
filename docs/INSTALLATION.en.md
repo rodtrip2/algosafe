@@ -41,6 +41,15 @@ directory, `--empreinte` = fingerprint, `--sortie` = output); the tool's message
 Signatures protect the content even when the share's permissions are too broad. These permissions further limit what
 a malicious account can **erase, replace or block**. They are optional: for the server administrator to set, if they can.
 
+**Opening the directory to everyone from Algosafe** (0.52.0): if these folders are in a location reserved for some
+people, other people's PCs do not appear for the installer. "Manage the fleet…", "PCs and fleets",
+**"Open the directory to everyone…"** lets every authenticated account read the `.algosafe-annuaire`, `.algosafe-postes`,
+`.algosafe-parc` and `.algosafe-services` folders located beside the fleet settings, and add their own record to the first
+two. Existing permissions are kept and encrypted folders do not change. You must own these folders (have created them) or
+be allowed to change their permissions; otherwise Algosafe offers the `icacls` commands to send to the owner or the server
+administrator. The **permissions of the share itself** (set on the server) cannot be changed by Algosafe. The
+`algosafe\mises-a-jour` folder is not included: read access to it must be given separately.
+
 | Location | Recommended permissions | Why |
 |---|---|---|
 | `.algosafe-annuaire\` | Users: read, and **create files** on this folder only; CREATOR OWNER: full control on files | Everyone drops their own record without being able to rewrite a colleague's. The agent already removes others' right to modify the record it creates, but only if it is allowed to change permissions. |
@@ -237,6 +246,9 @@ folders: agent version, fleet followed (or none) and fleets seen on these shares
 nor a PC name (masked identifier). Algosafe only sees the shares in use: without a server, it does not scan the whole
 domain.
 
+- A PC installed with the installation program but with no linked folder registers in the directory located beside the
+  fleet settings (0.52.0): it appears under "Identities", ready to be certified. If access is denied, it tries again
+  every hour.
 - An installer is told (notification) when their agent finds another fleet. "Manage the fleet…" shows how many PCs
   follow their fleet (and with which version), how many follow none, and the other fleets found (location,
   fingerprint, installers, number of PCs). `algosafe parc postes` gives the same.
