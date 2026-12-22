@@ -358,6 +358,7 @@ internal sealed partial class TrayApp
                 bool restored;
                 (record, restored) = store.CreateOrRestore(protector);
                 _log((restored ? "Clé de signature de ce compte remise (copie du poste) dans " : "Clé de signature créée dans ") + store.Directory);
+                Algosafe.Agent.FleetService.RegisterInFleet(_config, fleet, _log); // sans attendre le prochain passage
             }
             // Comme « Mon empreinte » : la clé montrée est celle que ce poste sait ouvrir, pas seulement celle de l'annuaire.
             if (!OffDomainIdentity.IsKeyId(record.Sid)) { using var mine = store.OpenOwn(protector); }

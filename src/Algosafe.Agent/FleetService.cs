@@ -95,6 +95,46 @@ internal static class FleetService
     public static string? FleetIdentitiesPath(string? fleetPath) =>
         fleetPath is null ? null : Path.Combine(ShareLayout.Parent(fleetPath), Core.Files.TechnicalFolders.Directory);
 
+    private static string? _lastRegistration; // dernier échec noté, pour ne pas le répéter toutes les heures
+
+    /// <summary>
+    /// Inscrit la personne dans l'annuaire du parc suivi quand ses dossiers utilisent un autre annuaire (0.52.2) : même clé,
+    /// jamais une nouvelle. L'installateur la voit ainsi dans « Identités » où que soient ses dossiers. Rien n'est fait tant
+    /// qu'elle n'a pas de fiche ; un refus (droits, partage injoignable) est réessayé au passage suivant.
+    /// </summary>
+    public static void RegisterInFleet(AgentConfig c, FleetDirectory? fleet, Action<string> log)
+    {
+        if (fleet is null || Identities(c) is not { } main) return;
+        var target = new IdentityStore(FleetIdentitiesPath(fleet.Path)!);
+        try
+        {
+            if (FleetRules.SamePath(main.Directory, target.Directory)) return;
+            if (!PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined()) return;
+            if (PcIdentity.OwnPublic is { } offDomain)
+            {
+                if (target.Find(offDomain.Sid) is not null) return;
+                target.PublishOffDomain(offDomain);
+            }
+            else
+            {
+                var protector = PcIdentity.For(main);
+                if (main.Find(protector.CurrentUserSid) is not { } own) return;
+                // La clé de l'annuaire habituel est ouverte (et comparée à celle que ce poste a mémorisée) avant d'être recopiée.
+                if (target.Find(own.Sid) is null) { using var mine = main.OpenOwn(protector); }
+                if (!target.PublishCopy(own)) return;
+            }
+            _lastRegistration = null;
+            log($"[Parc] Identité inscrite aussi dans l'annuaire du parc ({target.Directory}).");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException
+                                       or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            if (_lastRegistration == ex.Message) return;
+            _lastRegistration = ex.Message;
+            log("[Parc] Identité pas encore inscrite dans l'annuaire du parc : " + ex.Message);
+        }
+    }
+
     /// <summary>Identifiant de la personne : identité sans domaine de ce poste, sinon compte Windows.</summary>
     public static string CurrentSid(AgentConfig c) =>
         Identities(c) is { } store ? PcIdentity.For(store).CurrentUserSid
@@ -122,6 +162,7 @@ internal static class FleetService
                 c.Save();
             }
             PublishPresence(c, fleet, log);
+            RegisterInFleet(c, fleet, log);
             LicenceService.Check(c, fleet, log);
             People.SetShared("parc", fleet?.Current.SharedAccounts() ?? []);
             var sid = CurrentSid(c);
