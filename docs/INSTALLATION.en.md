@@ -48,7 +48,7 @@ people, other people's PCs do not appear for the installer. "Manage the fleet…
 two. Existing permissions are kept and encrypted folders do not change. You must own these folders (have created them) or
 be allowed to change their permissions; otherwise Algosafe offers the `icacls` commands to send to the owner or the server
 administrator. The **permissions of the share itself** (set on the server) cannot be changed by Algosafe. The
-`algosafe\mises-a-jour` folder is not included: read access to it must be given separately.
+`algosafe\mises-a-jour` folder where the installer puts versions is opened too, read-only (0.52.1).
 
 | Location | Recommended permissions | Why |
 |---|---|---|
@@ -293,7 +293,8 @@ Until then, the agent says "published but not signed by the publisher yet": noth
 afterwards. The installer who approves it puts the publisher's signature on the share with the version.
 
 Every hour, each agent checks the `algosafe\mises-a-jour` folder, installs the new version in
-`%LOCALAPPDATA%\Algosafe\programme` and restarts.
+`%LOCALAPPDATA%\Algosafe\programme` and restarts. It looks for this folder beside its first linked folder; if there is
+none there, it uses the one beside the fleet settings (0.52.1).
 
 ### Licence (optional)
 

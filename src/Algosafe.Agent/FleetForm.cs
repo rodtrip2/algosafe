@@ -147,6 +147,16 @@ internal sealed class FleetForm : SectionForm
     /// <summary>Dossier du partage où sont les réglages du parc, l'annuaire et les fiches de présence.</summary>
     private string FleetParent => ShareLayout.Parent(_fleet.Path);
 
+    /// <summary>Dossiers techniques à ouvrir à tous, avec celui où cet installateur dépose les mises à jour.</summary>
+    private IReadOnlyList<string> SharedFolders => SharedDirectoryAccess.Folders(FleetParent, UpdateService.DirFor(_config));
+
+    /// <summary>Chemin à partir du dossier du parc, ou chemin complet s'il est ailleurs.</summary>
+    private string ShortName(string path)
+    {
+        var relative = Path.GetRelativePath(FleetParent, path);
+        return relative.StartsWith("..", StringComparison.Ordinal) ? path : relative;
+    }
+
     /// <summary>
     /// Annuaires où chercher les personnes : celui du premier dossier de l'installateur, puis celui du parc (0.52.0), où
     /// s'inscrivent les postes qui n'ont encore aucun dossier relié.
@@ -161,7 +171,7 @@ internal sealed class FleetForm : SectionForm
     /// <summary>L'annuaire et les dossiers du parc sont-ils accessibles à tous les comptes ?</summary>
     private void ShowAccess()
     {
-        var closed = SharedDirectoryAccess.Folders(FleetParent).Where(p => SharedDirectoryAccess.StateOf(p) != SharedAccess.Open).Select(Path.GetFileName).ToList();
+        var closed = SharedFolders.Where(p => SharedDirectoryAccess.StateOf(p) != SharedAccess.Open).Select(ShortName).ToList();
         _access.ForeColor = closed.Count == 0 ? Theme.Ok : Theme.Warning;
         _access.Text = closed.Count == 0
             ? T("Annuaire et dossiers du parc : accessibles à tous les utilisateurs.", "Directory and fleet folders: accessible to all users.")
@@ -172,20 +182,20 @@ internal sealed class FleetForm : SectionForm
     /// <summary>Donne à tous les comptes l'accès à l'annuaire et aux dossiers techniques du parc, dans la limite des droits de l'installateur.</summary>
     private void OpenToEveryone()
     {
-        var names = string.Join("\n", SharedDirectoryAccess.Folders(FleetParent).Select(p => "• " + Path.GetFileName(p)));
+        var names = string.Join("\n", SharedFolders.Select(p => "• " + ShortName(p)));
         if (MessageBox.Show(this,
                 T($"Donner accès à tous les utilisateurs du réseau à ces dossiers de {FleetParent} ?\n\n{names}\n\n" +
-                  "Chacun pourra les lire et déposer sa propre fiche dans l'annuaire et dans la liste des postes, sans pouvoir modifier celles des autres. " +
+                  "Chacun pourra les lire (les mises à jour en lecture seule) et déposer sa propre fiche dans l'annuaire et dans la liste des postes, sans pouvoir modifier celles des autres. " +
                   "Les noms des personnes sans domaine et les identifiants des comptes inscrits seront visibles de tous. " +
                   "Les droits déjà en place sont gardés ; vos dossiers chiffrés ne sont pas modifiés.",
                   $"Give all network users access to these folders in {FleetParent}?\n\n{names}\n\n" +
-                  "Everyone will be able to read them and to add their own record to the directory and to the list of PCs, without being able to change other people's. " +
+                  "Everyone will be able to read them (updates are read-only) and to add their own record to the directory and to the list of PCs, without being able to change other people's. " +
                   "The names of no-domain people and the identifiers of registered accounts will be visible to everyone. " +
                   "Existing permissions are kept; your encrypted folders are not changed."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         UseWaitCursor = true;
         IReadOnlyList<SharedAccessResult> results;
-        try { results = SharedDirectoryAccess.Open(FleetParent); }
+        try { results = SharedDirectoryAccess.Open(FleetParent, UpdateService.DirFor(_config)); }
         finally { UseWaitCursor = false; }
         foreach (var r in results) Program.Log($"[Parc] Accès à tous, {r.Path} : {r.State}" + (r.Error is null ? "" : $" ({r.Error})"));
         ShowAccess();
@@ -198,7 +208,7 @@ internal sealed class FleetForm : SectionForm
         SetStatus(T("Certains droits n'ont pas pu être modifiés.", "Some permissions could not be changed."), error: true);
         if (MessageBox.Show(this,
                 T("Votre compte n'a pas pu ouvrir ces dossiers :\n\n", "Your account could not open these folders:\n\n")
-                + string.Join("\n", failed.Select(r => $"• {Path.GetFileName(r.Path)} : {r.Error ?? T("dossier absent", "folder missing")}"))
+                + string.Join("\n", failed.Select(r => $"• {ShortName(r.Path)} : {r.Error ?? T("dossier absent", "folder missing")}"))
                 + T("\n\nSeul leur propriétaire (la personne dont le poste les a créés) ou l'administrateur du serveur peut le faire. Copier les commandes à lui transmettre ?",
                     "\n\nOnly their owner (the person whose PC created them) or the server administrator can do it. Copy the commands to send them?"),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)

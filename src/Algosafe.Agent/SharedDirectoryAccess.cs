@@ -30,12 +30,15 @@ internal static class SharedDirectoryAccess
     private static bool IsDeposit(string path) =>
         Path.GetFileName(path) is TechnicalFolders.Directory or Presence.DirectoryName;
 
-    /// <summary>Dossiers concernés dans <paramref name="parent"/> (la liste des services seulement si elle s'y trouve).</summary>
-    public static IReadOnlyList<string> Folders(string parent)
+    /// <summary>
+    /// Dossiers concernés dans <paramref name="parent"/> (la liste des services seulement si elle s'y trouve), et le dossier
+    /// des mises à jour <paramref name="updates"/> où l'installateur dépose les versions (0.52.1), en lecture seule pour tous.
+    /// </summary>
+    public static IReadOnlyList<string> Folders(string parent, string updates)
     {
         var services = Path.Combine(parent, ServiceDirectory.DefaultName);
         return [Path.Combine(parent, TechnicalFolders.Directory), Path.Combine(parent, Presence.DirectoryName),
-                Path.Combine(parent, FleetDirectory.DefaultName), .. Directory.Exists(services) ? new[] { services } : []];
+                Path.Combine(parent, FleetDirectory.DefaultName), .. updates == "" ? [] : new[] { updates }, .. Directory.Exists(services) ? new[] { services } : []];
     }
 
     public static SharedAccess StateOf(string path)
@@ -76,19 +79,20 @@ internal static class SharedDirectoryAccess
     }
 
     /// <summary>
-    /// Ouvre à tous les dossiers techniques de <paramref name="parent"/>. L'annuaire et le dossier des fiches sont créés s'ils
-    /// manquent. Un dossier déjà ouvert n'est pas modifié ; l'échec de l'un n'empêche pas les autres.
+    /// Ouvre à tous les dossiers techniques de <paramref name="parent"/>. L'annuaire, le dossier des fiches et celui des mises
+    /// à jour sont créés s'ils manquent. Un dossier déjà ouvert n'est pas modifié ; l'échec de l'un n'empêche pas les autres.
     /// </summary>
-    public static IReadOnlyList<SharedAccessResult> Open(string parent) => Folders(parent).Select(OpenOne).ToList();
+    public static IReadOnlyList<SharedAccessResult> Open(string parent, string updates) =>
+        Folders(parent, updates).Select(p => OpenOne(p, create: IsDeposit(p) || p == updates)).ToList();
 
-    private static SharedAccessResult OpenOne(string path)
+    private static SharedAccessResult OpenOne(string path, bool create)
     {
         try
         {
             var dir = new DirectoryInfo(path);
             if (!dir.Exists)
             {
-                if (!IsDeposit(path)) return new(path, SharedAccess.Missing, null);
+                if (!create) return new(path, SharedAccess.Missing, null);
                 dir.Create();
                 dir.Refresh();
             }

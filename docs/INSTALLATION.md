@@ -46,8 +46,8 @@ personnes, les postes des autres n'apparaissent pas chez l'installateur. « Gér
 propre fiche dans les deux premiers. Les droits déjà en place sont gardés et les dossiers chiffrés ne changent pas. Il faut
 être propriétaire de ces dossiers (les avoir créés) ou pouvoir changer leurs autorisations ; sinon Algosafe propose les
 commandes `icacls` à transmettre au propriétaire ou à l'administrateur du serveur. Les **autorisations du partage**
-lui-même (réglées sur le serveur) ne peuvent pas être changées par Algosafe. Le dossier `algosafe\mises-a-jour`
-n'est pas concerné : ses droits de lecture restent à donner à part.
+lui-même (réglées sur le serveur) ne peuvent pas être changées par Algosafe. Le dossier
+`algosafe\mises-a-jour` où l'installateur dépose les versions est ouvert aussi, en lecture seule (0.52.1).
 
 | Emplacement | Droits conseillés | Pourquoi |
 |---|---|---|
@@ -291,7 +291,8 @@ signature. Avant sa signature, l'agent indique « publiée mais pas encore sign�
 sera proposée ensuite. L'installateur qui la valide dépose la signature de l'éditeur sur le partage avec la version.
 
 Chaque agent vérifie toutes les heures le dossier `algosafe\mises-a-jour`, installe la nouvelle version dans
-`%LOCALAPPDATA%\Algosafe\programme` et redémarre.
+`%LOCALAPPDATA%\Algosafe\programme` et redémarre. Il cherche ce dossier à côté de son premier dossier relié ; s'il n'y en a
+pas là, il prend celui placé à côté des réglages du parc (0.52.1).
 
 ### Licence (facultative)
 
