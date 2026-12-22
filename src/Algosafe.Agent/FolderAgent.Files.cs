@@ -94,7 +94,7 @@ internal sealed partial class FolderAgent
         _log($"Dossier remis au {plan.At.ToLocalTime():dd/MM/yyyy HH:mm} : {plan.Versions.Count} version(s), {plan.FromTrash.Count} élément(s) de la corbeille.");
         var problems = FolderRollback.Apply(folder, plan);
         foreach (var p in problems) _log("  problème : " + p);
-        Run();
+        SyncNow(); // attend un passage en cours : deux passages à la fois se gêneraient
         return problems;
     }
 

@@ -52,7 +52,7 @@ public sealed record FolderLink(string SharePath, string LocalName)
         var statePath = Path.Combine(AgentConfig.AppData, "etat", id + ".json");
         try
         {
-            if (!File.Exists(statePath)) return 0;
+            if (!File.Exists(statePath) && !File.Exists(statePath + ".bak")) return 0;
             var state = SyncState.Load(statePath);
             int n = state.ForgetMissing(localPath);
             if (n > 0) state.Save(statePath);

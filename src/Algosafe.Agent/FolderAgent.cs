@@ -353,7 +353,10 @@ internal sealed partial class FolderAgent : IDisposable
     private void SyncFromTimer()
     {
         if (!Monitor.TryEnter(_syncLock)) return;
-        try { Run(); } finally { Monitor.Exit(_syncLock); }
+        try { Run(); }
+        // Une exception sortie d'une minuterie arrêterait l'agent : elle est notée, le passage suivant réessaie.
+        catch (Exception ex) { _log("Passage interrompu : " + ex); }
+        finally { Monitor.Exit(_syncLock); }
     }
 
     /// <summary>Passage demandé explicitement : attend la fin d'un passage en cours.</summary>
@@ -620,7 +623,8 @@ internal sealed partial class FolderAgent : IDisposable
         try { PurgePlainCopiesNow("arrêt de l'agent"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         _root.Dispose();
         CloseMirror();
-        try { if (_engine is not null) _engine.SaveState(_statePath); else _state.Save(_statePath); } catch (IOException) { }
+        try { if (_engine is not null) _engine.SaveState(_statePath); else _state.Save(_statePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("État de synchronisation non enregistré : " + ex.Message); }
         _folder?.Dispose();
     }
 }
