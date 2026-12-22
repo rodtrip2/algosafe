@@ -194,6 +194,11 @@ internal static class ExplorerMenu
         // Le jeton est libéré par la tâche d'écoute elle-même, une fois sortie de la boucle : l'arrêt ne fait que l'annuler,
         // et peut être appelé plusieurs fois (la fermeture de l'agent libère la zone de notification deux fois).
         var stop = new CancellationTokenSource();
+        // Le canal existe dès le retour de cette méthode : la tâche d'écoute peut mettre plusieurs secondes à démarrer sur un
+        // poste chargé, et un clic droit fait pendant ce temps ne trouverait aucun agent.
+        NamedPipeServerStream? first = null;
+        try { first = OpenPipe(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log("Canal du clic droit : " + ex.Message); }
         Task.Run(async () =>
         {
             try
@@ -202,8 +207,7 @@ internal static class ExplorerMenu
                 {
                     try
                     {
-                        await using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
-                            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                        await using var server = Interlocked.Exchange(ref first, null) ?? OpenPipe();
                         await server.WaitForConnectionAsync(stop.Token);
                         using var reader = new StreamReader(server);
                         var line = await reader.ReadLineAsync(stop.Token);
@@ -217,10 +221,17 @@ internal static class ExplorerMenu
                     }
                 }
             }
-            finally { stop.Dispose(); }
+            finally
+            {
+                Interlocked.Exchange(ref first, null)?.Dispose(); // arrêté avant même d'avoir commencé
+                stop.Dispose();
+            }
         });
         return new Stopper(stop);
     }
+
+    private static NamedPipeServerStream OpenPipe() =>
+        new(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     /// <summary>Arrête l'écoute. Sans effet après le premier appel.</summary>
     internal sealed class Stopper(CancellationTokenSource cts) : IDisposable

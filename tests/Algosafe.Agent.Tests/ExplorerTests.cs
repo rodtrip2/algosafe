@@ -146,8 +146,9 @@ public class ExplorerTests
         // (« The CancellationTokenSource has been disposed » à la fermeture).
         if (!OperatingSystem.IsWindows()) return;
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var listener = ExplorerMenu.Listen(p => received.TrySetResult(p), _ => { });
-        Assert.True(ExplorerMenu.SendToRunningAgent(@"C:\essai\dossier", TimeSpan.FromSeconds(10)));
+        var logged = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var listener = ExplorerMenu.Listen(p => received.TrySetResult(p), logged.Enqueue);
+        Assert.True(ExplorerMenu.SendToRunningAgent(@"C:\essai\dossier", TimeSpan.FromSeconds(10)), "aucun agent à l'écoute : " + string.Join(" ; ", logged));
         Assert.Equal(@"C:\essai\dossier", await received.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         listener.Dispose();
         listener.Dispose();
