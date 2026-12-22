@@ -61,7 +61,7 @@ internal sealed partial class TrayApp : IDisposable
         NavigationPane.Refresh(_config.Root, _log);
         _explorer = ExplorerMenu.Listen(p => _ui.Post(_ => AddFromExplorer(p), null), _log);
         ApplyFleet(refreshMenu: false);
-        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); PublishSoon(); RemindCodes(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+        _fleetTimer = new System.Threading.Timer(_ => { ApplyFleet(); RetryCertificationCode(); PublishSoon(); RemindCodes(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Refresh();
