@@ -20,6 +20,7 @@ internal sealed class FleetForm : SectionForm
     private Label _status => Status;
     private readonly Label _version = Theme.Label("");
     private readonly Label _posts = Theme.Label("");
+    private readonly Label _access = Theme.Label("");
     private readonly ListBox _others;
     private readonly List<(SeenFleet Fleet, FleetDirectory? Loaded)> _otherFleets = [];
     private readonly FleetSurvey _survey;
@@ -47,7 +48,7 @@ internal sealed class FleetForm : SectionForm
         _fleet = fleet;
         _store = store;
         _survey = survey;
-        People.Learn(store);
+        foreach (var s in Stores()) People.Learn(s);
         _exceptions = Theme.List(S(30));
         _installers = Theme.List(S(30));
         _others = Theme.List(S(30));
@@ -118,15 +119,19 @@ internal sealed class FleetForm : SectionForm
             Actions = () => [Theme.Button(T("Certifier…", "Certify…"), CertifySelected, primary: true), Theme.Button(T("Autre personne…", "Another person…"), CertifyOther), Theme.Button(T("Actualiser", "Refresh"), ShowPeople)],
         });
 
-        var posts = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, BackColor = Theme.Surface };
+        var posts = new TableLayoutPanel { ColumnCount = 1, RowCount = 5, BackColor = Theme.Surface };
+        posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         posts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         posts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         posts.Controls.Add(_posts, 0, 0);
-        posts.Controls.Add(Theme.Label(T("Autres parcs repérés :", "Other fleets found:"), font: Theme.Section), 0, 1);
+        posts.Controls.Add(_access, 0, 1);
+        posts.Controls.Add(Theme.Row(Theme.Button(T("Ouvrir l'annuaire à tous…", "Open the directory to everyone…"), OpenToEveryone)), 0, 2);
+        posts.Controls.Add(Theme.Label(T("Autres parcs repérés :", "Other fleets found:"), font: Theme.Section), 0, 3);
         _others.Dock = DockStyle.Fill;
-        posts.Controls.Add(_others, 0, 2);
-        posts.SizeChanged += (_, _) => _posts.MaximumSize = new Size(Math.Max(S(200), posts.Width - S(10)), 0);
+        posts.Controls.Add(_others, 0, 4);
+        posts.SizeChanged += (_, _) => _posts.MaximumSize = _access.MaximumSize = new Size(Math.Max(S(200), posts.Width - S(10)), 0);
         AddSection(new Section("posts", Theme.Icon.Devices, T("Postes et parcs", "PCs and fleets"), T("Postes et autres parcs", "PCs and other fleets"), () => posts)
         {
             Subtitle = T("D'après les fiches de présence des partages (indicatif).", "From the presence records on the shares (indicative)."), Fill = true,
@@ -135,7 +140,79 @@ internal sealed class FleetForm : SectionForm
 
         Show(fleet.Current);
         ShowPeople();
+        ShowAccess();
         Select(0);
+    }
+
+    /// <summary>Dossier du partage où sont les réglages du parc, l'annuaire et les fiches de présence.</summary>
+    private string FleetParent => ShareLayout.Parent(_fleet.Path);
+
+    /// <summary>Dossiers techniques à ouvrir à tous, avec celui où cet installateur dépose les mises à jour.</summary>
+    private IReadOnlyList<string> SharedFolders => SharedDirectoryAccess.Folders(FleetParent, UpdateService.DirFor(_config));
+
+    /// <summary>Chemin à partir du dossier du parc, ou chemin complet s'il est ailleurs.</summary>
+    private string ShortName(string path)
+    {
+        var relative = Path.GetRelativePath(FleetParent, path);
+        return relative.StartsWith("..", StringComparison.Ordinal) ? path : relative;
+    }
+
+    /// <summary>
+    /// Annuaires où chercher les personnes : celui du premier dossier de l'installateur, puis celui du parc (0.52.0), où
+    /// s'inscrivent les postes qui n'ont encore aucun dossier relié.
+    /// </summary>
+    private IEnumerable<IdentityStore> Stores()
+    {
+        yield return _store;
+        var beside = FleetService.FleetIdentitiesPath(_fleet.Path)!;
+        if (!FleetRules.SamePath(beside, _store.Directory)) yield return new IdentityStore(beside);
+    }
+
+    /// <summary>L'annuaire et les dossiers du parc sont-ils accessibles à tous les comptes ?</summary>
+    private void ShowAccess()
+    {
+        var closed = SharedFolders.Where(p => SharedDirectoryAccess.StateOf(p) != SharedAccess.Open).Select(ShortName).ToList();
+        _access.ForeColor = closed.Count == 0 ? Theme.Ok : Theme.Warning;
+        _access.Text = closed.Count == 0
+            ? T("Annuaire et dossiers du parc : accessibles à tous les utilisateurs.", "Directory and fleet folders: accessible to all users.")
+            : T($"Peut-être pas accessibles à tous : {string.Join(", ", closed)}. Les postes des personnes qui n'y ont pas accès n'apparaissent pas ici.",
+                $"Possibly not accessible to everyone: {string.Join(", ", closed)}. PCs of people without access do not appear here.");
+    }
+
+    /// <summary>Donne à tous les comptes l'accès à l'annuaire et aux dossiers techniques du parc, dans la limite des droits de l'installateur.</summary>
+    private void OpenToEveryone()
+    {
+        var names = string.Join("\n", SharedFolders.Select(p => "• " + ShortName(p)));
+        if (MessageBox.Show(this,
+                T($"Donner accès à tous les utilisateurs du réseau à ces dossiers de {FleetParent} ?\n\n{names}\n\n" +
+                  "Chacun pourra les lire (les mises à jour en lecture seule) et déposer sa propre fiche dans l'annuaire et dans la liste des postes, sans pouvoir modifier celles des autres. " +
+                  "Les noms des personnes sans domaine et les identifiants des comptes inscrits seront visibles de tous. " +
+                  "Les droits déjà en place sont gardés ; vos dossiers chiffrés ne sont pas modifiés.",
+                  $"Give all network users access to these folders in {FleetParent}?\n\n{names}\n\n" +
+                  "Everyone will be able to read them (updates are read-only) and to add their own record to the directory and to the list of PCs, without being able to change other people's. " +
+                  "The names of no-domain people and the identifiers of registered accounts will be visible to everyone. " +
+                  "Existing permissions are kept; your encrypted folders are not changed."),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        UseWaitCursor = true;
+        IReadOnlyList<SharedAccessResult> results;
+        try { results = SharedDirectoryAccess.Open(FleetParent, UpdateService.DirFor(_config)); }
+        finally { UseWaitCursor = false; }
+        foreach (var r in results) Program.Log($"[Parc] Accès à tous, {r.Path} : {r.State}" + (r.Error is null ? "" : $" ({r.Error})"));
+        ShowAccess();
+        var failed = results.Where(r => r.State != SharedAccess.Open).ToList();
+        if (failed.Count == 0)
+        {
+            SetStatus(T("Annuaire ouvert à tous. Les postes installés apparaîtront dans l'heure, ou à leur prochain démarrage.", "Directory open to everyone. Installed PCs will appear within the hour, or the next time they start."));
+            return;
+        }
+        SetStatus(T("Certains droits n'ont pas pu être modifiés.", "Some permissions could not be changed."), error: true);
+        if (MessageBox.Show(this,
+                T("Votre compte n'a pas pu ouvrir ces dossiers :\n\n", "Your account could not open these folders:\n\n")
+                + string.Join("\n", failed.Select(r => $"• {ShortName(r.Path)} : {r.Error ?? T("dossier absent", "folder missing")}"))
+                + T("\n\nSeul leur propriétaire (la personne dont le poste les a créés) ou l'administrateur du serveur peut le faire. Copier les commandes à lui transmettre ?",
+                    "\n\nOnly their owner (the person whose PC created them) or the server administrator can do it. Copy the commands to send them?"),
+                "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            Clipboard.SetText(SharedDirectoryAccess.Commands(failed.Select(r => r.Path)));
     }
 
     private CertificationTrust Trust => new(_fleet.Current, _services);
@@ -148,12 +225,12 @@ internal sealed class FleetForm : SectionForm
         try
         {
             var trust = Trust;
-            var certificates = CertificateStore.For(_store);
             var rows = new List<(string Sid, string Text, bool Done)>();
-            foreach (var sid in _store.ListDomainSids().Concat(_store.ListOffDomain().Select(r => r.Sid)).Distinct())
+            foreach (var (store, sid) in Stores().SelectMany(s => s.ListDomainSids().Concat(s.ListOffDomain().Select(r => r.Sid)).Select(sid => (Store: s, Sid: sid))).DistinctBy(x => x.Sid))
             {
+                var certificates = CertificateStore.For(store);
                 byte[]? key;
-                try { key = _store.Find(sid)?.PublicKey; }
+                try { key = store.Find(sid)?.PublicKey; }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { continue; }
                 if (key is null) continue;
                 var cert = certificates.Valid(sid, key, trust);
@@ -197,7 +274,7 @@ internal sealed class FleetForm : SectionForm
         _status.ForeColor = SystemColors.ControlText;
         try
         {
-            var record = _store.Find(sid) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."));
+            var record = Stores().Select(s => s.Find(sid)).FirstOrDefault(r => r is not null) ?? throw new InvalidOperationException(T("Cette personne n'a pas encore de clé Algosafe.", "This person has no Algosafe key yet."));
             if (OffDomainIdentity.IsKeyId(sid)) OffDomainIdentity.Verify(record);
             if (!FolderAccess.FingerprintMatches(record.PublicKey, code, FolderAccess.MinTrustedLength))
                 throw new UnauthorizedAccessException(T("Le code ne correspond pas à la clé de cette personne (32 caractères au moins) : ne la certifiez pas et vérifiez avec elle.",
@@ -206,7 +283,9 @@ internal sealed class FleetForm : SectionForm
             using var key = installerKey;
             if (!Trust.CanCertify(mySid, key.PublicKey, sid))
                 throw new UnauthorizedAccessException(T("Vous ne pouvez pas certifier cette personne (installateur seulement, et pas soi-même).", "You cannot certify this person (installers only, and not yourself)."));
-            CertificateStore.For(_store).Certify(sid, record.PublicKey, key, mySid, DateTimeOffset.UtcNow);
+            // Même clé dans l'autre annuaire : certifiée là aussi, pour les dossiers qui s'en servent.
+            foreach (var s in Stores().Where(s => s.Find(sid) is { } r && r.PublicKey.AsSpan().SequenceEqual(record.PublicKey)))
+                CertificateStore.For(s).Certify(sid, record.PublicKey, key, mySid, DateTimeOffset.UtcNow);
             Program.Log($"[Parc] Identité certifiée : {sid}");
             ShowPeople();
             _status.Text = T($"{People.Name(sid)} est certifiée : les membres du parc pourront lui partager des dossiers sans lui demander son empreinte.",

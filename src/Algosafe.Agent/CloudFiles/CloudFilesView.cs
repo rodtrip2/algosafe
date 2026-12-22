@@ -28,13 +28,14 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
     public Func<bool> NoContentIndex { get; init; } = () => false;
     /// <summary>« Toujours conserver sur cet appareil » (Explorateur, attrib +P).</summary>
     private const FileAttributes Pinned = (FileAttributes)0x00080000;
-    private static readonly EnumerationOptions Listing = new() { AttributesToSkip = 0, IgnoreInaccessible = true, RecurseSubdirectories = false };
+    private static readonly EnumerationOptions Listing = new() { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false };
 
     /// <summary>Chemin Windows d'un chemin relatif « a/b.txt ».</summary>
     private string Full(string rel) => rel.Length == 0 ? root : Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>Sous-dossiers, parents d'abord (parcours manuel : les dossiers de la racine sont des points d'analyse).</summary>
-    private IEnumerable<string> AllDirectories()
+    /// <param name="unreadable">Reçoit les sous-dossiers dont le contenu n'a pas pu être lu.</param>
+    private IEnumerable<string> AllDirectories(HashSet<string>? unreadable = null)
     {
         var queue = new Queue<string>([""]);
         while (queue.Count > 0)
@@ -43,55 +44,72 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
             if (rel.Length > 0) yield return rel;
             IEnumerable<string> subs;
             try { subs = Directory.EnumerateDirectories(Full(rel), "*", Listing).ToList(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            catch (DirectoryNotFoundException) when (rel.Length > 0) { continue; } // supprimé pendant le parcours
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unreadable?.Add(rel); continue; }
             foreach (var sub in subs) queue.Enqueue(FolderPaths.Combine(rel, Path.GetFileName(sub)));
         }
     }
 
+    private HashSet<string> _unreadableDirectories = [], _unreadableFiles = [];
+
+    public IReadOnlyCollection<string> Unreadable => [.. _unreadableDirectories, .. _unreadableFiles];
+
     public IReadOnlyList<LocalDirectory> EnumerateDirectories()
     {
         var result = new List<LocalDirectory>();
-        foreach (var rel in AllDirectories())
+        var unreadable = new HashSet<string>(FolderPaths.Comparer);
+        foreach (var rel in AllDirectories(unreadable))
         {
             var (kind, id, _) = PlaceholderInfo(Full(rel));
             if (kind == Kind.Gone) continue;
+            if (kind == Kind.Unknown) unreadable.Add(rel); // surtout pas un dossier supprimé puis recréé
             result.Add(new LocalDirectory(rel, kind == Kind.Placeholder ? id : null));
         }
+        _unreadableDirectories = unreadable;
         return result;
     }
 
     public IReadOnlyList<LocalFile> Enumerate()
     {
         var result = new List<LocalFile>();
-        foreach (var dir in AllDirectories().Prepend(""))
+        var unreadable = new HashSet<string>(FolderPaths.Comparer);
+        foreach (var dir in AllDirectories(unreadable).Prepend(""))
         {
             IEnumerable<string> files;
             try { files = Directory.EnumerateFiles(Full(dir), "*", Listing).ToList(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            catch (DirectoryNotFoundException) when (dir.Length > 0) { continue; } // supprimé pendant le parcours
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unreadable.Add(dir); continue; }
             foreach (var path in files)
-            {
-                try
-                {
-                    var fi = new FileInfo(path);
-                    var rel = FolderPaths.Combine(dir, fi.Name);
-                    var (kind, id, onDisk) = PlaceholderInfo(path);
-                    if (kind == Kind.Gone) continue;
-                    if (kind == Kind.Unknown)
-                    {
-                        // Impossible de savoir si c'est un espace réservé (fichier verrouillé par l'antivirus, l'indexation…) :
-                        // surtout ne pas le lire, ce qui le ferait télécharger. On le traite comme ouvert : repris au passage suivant.
-                        result.Add(new LocalFile(rel, null, true, fi.LastWriteTimeUtc, fi.Length, InUse: true));
-                        continue;
-                    }
-                    // Fichier ordinaire : forcément présent. Espace réservé : présent si tout son contenu est sur le disque.
-                    bool hydrated = kind == Kind.Plain || (fi.Length > 0 && onDisk >= fi.Length);
-                    bool inUse = hydrated && IsInUse(path);
-                    result.Add(new LocalFile(rel, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse, (fi.Attributes & Pinned) != 0));
-                }
-                catch (FileNotFoundException) { } // supprimé pendant l'énumération
-            }
+                if (Describe(path, dir) is { } file) result.Add(file);
         }
+        _unreadableFiles = unreadable;
         return result;
+    }
+
+    public LocalFile? Refresh(string name)
+    {
+        var path = Full(name);
+        return File.Exists(path) ? Describe(path, FolderPaths.Parent(name)) : null;
+    }
+
+    /// <summary>État d'un fichier du sous-dossier <paramref name="dir"/>, sans faire venir son contenu (null s'il a disparu).</summary>
+    private LocalFile? Describe(string path, string dir)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            var rel = FolderPaths.Combine(dir, fi.Name);
+            var (kind, id, onDisk) = PlaceholderInfo(path);
+            if (kind == Kind.Gone) return null;
+            // Impossible de savoir si c'est un espace réservé (fichier verrouillé par l'antivirus, l'indexation…) :
+            // surtout ne pas le lire, ce qui le ferait télécharger. On le traite comme ouvert : repris au passage suivant.
+            if (kind == Kind.Unknown) return new LocalFile(rel, null, true, fi.LastWriteTimeUtc, fi.Length, InUse: true);
+            // Fichier ordinaire : forcément présent. Espace réservé : présent si tout son contenu est sur le disque.
+            bool hydrated = kind == Kind.Plain || (fi.Length > 0 && onDisk >= fi.Length);
+            bool inUse = hydrated && IsInUse(path);
+            return new LocalFile(rel, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse, (fi.Attributes & Pinned) != 0);
+        }
+        catch (FileNotFoundException) { return null; } // supprimé entre-temps
     }
 
     public void CreatePlaceholder(RemoteEntry entry) =>

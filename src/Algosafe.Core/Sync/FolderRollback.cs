@@ -38,8 +38,10 @@ public static class FolderRollback
     {
         var problems = new List<string>();
         int total = plan.Versions.Count + plan.FromTrash.Count, done = 0;
-        // Sous-dossiers d'abord, pour que les fichiers retrouvent leur place.
-        foreach (var t in plan.FromTrash.OrderByDescending(t => t.IsDirectory).ThenBy(t => t.DeletedAt))
+        // Sous-dossiers d'abord, pour que les fichiers retrouvent leur place ; parmi eux, le dernier supprimé en premier : un
+        // sous-dossier supprimé avant son parent a besoin de lui pour revenir au bon endroit.
+        foreach (var t in plan.FromTrash.Where(t => t.IsDirectory).OrderByDescending(t => t.DeletedAt)
+                     .Concat(plan.FromTrash.Where(t => !t.IsDirectory).OrderBy(t => t.DeletedAt)))
         {
             try { folder.RestoreFromTrash(t); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException || SecureFolder.IsReadError(ex))

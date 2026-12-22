@@ -13,7 +13,6 @@ namespace Algosafe.Agent;
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
-    private readonly string _updatesDir;
     private readonly EditorKeys? _editor;
     private readonly AgentConfig _config;
     private readonly Action<string> _log;
@@ -33,13 +32,25 @@ internal sealed class UpdateService : IDisposable
         _installed = installed;
         _config = config;
         _editor = Editor;
-        var firstShare = config.Folders.FirstOrDefault()?.SharePath;
-        _updatesDir = config.Updates
-            ?? (firstShare is null ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(firstShare))!, "algosafe", "mises-a-jour"));
         _timer = new System.Threading.Timer(_ => CheckNow(), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(1));
     }
 
-    public string UpdatesDir => _updatesDir;
+    public string UpdatesDir => DirFor(_config);
+
+    /// <summary>
+    /// Dossier des mises à jour de ce poste : le réglage, sinon à côté du premier dossier relié. S'il n'y en a pas là (ou
+    /// aucun dossier relié), celui placé à côté des réglages du parc suivi (0.52.1). L'emplacement ne donne aucune confiance :
+    /// seules les signatures comptent. Chaîne vide : aucun emplacement connu.
+    /// </summary>
+    public static string DirFor(AgentConfig c)
+    {
+        if (c.Updates is not null) return c.Updates;
+        static string Beside(string path) => Path.Combine(ShareLayout.Parent(path), "algosafe", "mises-a-jour");
+        var own = c.Folders.FirstOrDefault()?.SharePath is { } share ? Beside(share) : null;
+        var fleet = (c.Fleet ?? c.LastFleet) is { } f ? Beside(f) : null;
+        if (own is null) return fleet ?? "";
+        return fleet is not null && !Directory.Exists(own) && Directory.Exists(fleet) ? fleet : own;
+    }
 
     /// <summary>
     /// Clés admises pour signer une version : les installateurs des réglages du parc épinglés sur ce poste, qui valident
@@ -93,27 +104,28 @@ internal sealed class UpdateService : IDisposable
     /// </summary>
     public string CheckNow()
     {
-        if (_updatesDir == "") return T("Partage : aucun dossier des mises à jour (aucun dossier Algosafe sur un partage).", "Share: no updates folder (no Algosafe folder on a share).");
+        var updatesDir = UpdatesDir;
+        if (updatesDir == "") return T("Partage : aucun dossier des mises à jour (aucun dossier Algosafe sur un partage).", "Share: no updates folder (no Algosafe folder on a share).");
         if (Interlocked.Exchange(ref _running, 1) == 1) return T("Partage : une vérification est déjà en cours.", "Share: a check is already running.");
         try
         {
             if (Algosafe.Core.Fleet.FleetCache.Read().AutoUpdate == false) // désactivé par l'installateur pour ce poste
                 return T("Partage : les mises à jour automatiques de ce poste sont désactivées par l'installateur du parc.", "Share: automatic updates for this PC are turned off by the fleet installer.");
-            if (!Directory.Exists(_updatesDir)) return MissingUpdatesDir();
+            if (!Directory.Exists(updatesDir)) return MissingUpdatesDir(updatesDir);
             var installDir = Path.GetDirectoryName(Environment.ProcessPath)!;
             string? refused = null;
-            var manifest = Updater.Check(_updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _editor);
+            var manifest = Updater.Check(updatesDir, Trusted(), Installed, m => { refused = m; _log(m); }, _editor);
             if (manifest is null)
                 return refused is not null
                     ? T("Partage : ", "Share: ") + refused
-                    : T($"Partage : aucune version plus récente dans {_updatesDir}.", $"Share: no newer version in {_updatesDir}.");
+                    : T($"Partage : aucune version plus récente dans {updatesDir}.", $"Share: no newer version in {updatesDir}.");
             if (!IsUserWritable(installDir))
             {
                 _log($"Version {manifest.Version} disponible, mais l'agent est installé hors du profil ({installDir}) : mise à jour manuelle.");
                 return T($"Partage : version {manifest.Version} disponible, mais l'agent est installé hors du profil ({installDir}) : mise à jour manuelle.", $"Share: version {manifest.Version} available, but the agent is installed outside the profile ({installDir}): manual update.");
             }
             _log($"Version {manifest.Version} disponible : vérification des fichiers.");
-            var staged = Updater.Stage(_updatesDir, manifest, LocalStaging);
+            var staged = Updater.Stage(updatesDir, manifest, LocalStaging);
             InstallStaged(staged, manifest);
             return T($"Partage : version {manifest.Version} installée, l'agent redémarre.", $"Share: version {manifest.Version} installed, the agent restarts.");
         }
@@ -129,17 +141,17 @@ internal sealed class UpdateService : IDisposable
     /// Dossier des mises à jour absent : il n'est créé qu'au premier dépôt d'une version validée par l'installateur du parc.
     /// Sans réglages du parc, ce poste prend ses versions sur la page GitHub et n'en a pas besoin.
     /// </summary>
-    private string MissingUpdatesDir()
+    private string MissingUpdatesDir(string updatesDir)
     {
-        var share = Path.GetDirectoryName(Path.GetDirectoryName(_updatesDir.TrimEnd('\\', '/')));
+        var share = Path.GetDirectoryName(Path.GetDirectoryName(updatesDir.TrimEnd('\\', '/')));
         if (share is not null && !Directory.Exists(share))
             return T($"Partage : injoignable ({share}).", $"Share: unreachable ({share}).");
         bool fleet;
         try { fleet = FleetService.Load(_config) is not null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { fleet = false; }
         return fleet
-            ? T($"Partage : pas encore de dossier des mises à jour. Il sera créé quand l'installateur du parc validera une version ({_updatesDir}).",
-                $"Share: no updates folder yet. It will be created when the fleet installer approves a version ({_updatesDir}).")
+            ? T($"Partage : pas encore de dossier des mises à jour. Il sera créé quand l'installateur du parc validera une version ({updatesDir}).",
+                $"Share: no updates folder yet. It will be created when the fleet installer approves a version ({updatesDir}).")
             : T("Partage : non utilisé, ce poste n'a pas de réglages du parc. Il prend ses versions sur la page GitHub (ci-dessous).",
                 "Share: not used, this PC has no fleet settings. It gets its versions from the GitHub page (below).");
     }

@@ -59,6 +59,44 @@ public class LocalCopiesTests
     }
 
     [Fact]
+    public void OwnRecordIsAlsoRegisteredInTheFleetDirectoryWithTheSameKey()
+    {
+        var dir = TestData.TempDir();
+        var guard = new OwnIdentityGuard(new PinStore(Path.Combine(dir, "epingles")));
+        var user = new InsecureSimulationProtector("S-1-5-21-9-9-9-714");
+        var main = new IdentityStore(Path.Combine(dir, "service", ".algosafe-annuaire")) { OwnGuard = guard };
+        var fleet = new IdentityStore(Path.Combine(dir, "commun", ".algosafe-annuaire")) { OwnGuard = guard };
+        var own = main.Create(user);
+
+        Assert.Throws<IOException>(() => fleet.PublishCopy(own)); // partage du parc injoignable : rien n'est créé
+        Assert.False(Directory.Exists(Path.Combine(dir, "commun")));
+        Directory.CreateDirectory(Path.Combine(dir, "commun"));
+        Assert.True(fleet.PublishCopy(own));
+        Assert.False(fleet.PublishCopy(own)); // déjà inscrite
+        using (var key = fleet.OpenOwn(user)) Assert.Equal(own.PublicKey, key.PublicKey);
+        using (var key = main.OpenOwn(user)) Assert.Equal(own.PublicKey, key.PublicKey); // l'annuaire habituel reste reconnu
+
+        // Clé post-quantique ajoutée ensuite : reportée aussi.
+        using (var signing = main.OpenOwn(user)) main.PublishPostQuantum(DomainPostQuantum.Create(own, signing, new FakeLocalProtection(), TestData.FastArgon).Record);
+        var updated = main.Find(own.Sid)!;
+        Assert.True(fleet.PublishCopy(updated));
+        Assert.Equal(DomainPostQuantum.VerifiedPublicKey(updated), DomainPostQuantum.VerifiedPublicKey(fleet.Find(own.Sid)!));
+        Assert.False(fleet.PublishCopy(updated));
+    }
+
+    [Fact]
+    public void AnotherKeyAlreadyInTheFleetDirectoryIsKept()
+    {
+        var dir = TestData.TempDir();
+        var user = new InsecureSimulationProtector("S-1-5-21-9-9-9-715");
+        var own = new IdentityStore(Path.Combine(dir, "a")) { OwnGuard = null }.Create(user);
+        var fleet = new IdentityStore(Path.Combine(dir, "b")) { OwnGuard = null };
+        var other = fleet.Create(user);
+        Assert.Throws<InvalidOperationException>(() => fleet.PublishCopy(own));
+        Assert.Equal(other.PublicKey, fleet.Find(own.Sid)!.PublicKey);
+    }
+
+    [Fact]
     public void InstalledAndBrokenStagingCopiesAreRemovedNewerOnesKept()
     {
         var root = TestData.TempDir();

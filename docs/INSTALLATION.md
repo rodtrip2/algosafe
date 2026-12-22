@@ -39,6 +39,16 @@ Les signatures protègent le contenu même si les droits du partage sont trop la
 qu'un compte malveillant peut **effacer, remplacer ou bloquer**. Ils sont facultatifs : à poser par l'administrateur
 du serveur, s'il le peut.
 
+**Ouvrir l'annuaire à tous depuis Algosafe** (0.52.0) : si ces dossiers sont dans un emplacement réservé à certaines
+personnes, les postes des autres n'apparaissent pas chez l'installateur. « Gérer le parc… », « Postes et parcs »,
+**« Ouvrir l'annuaire à tous… »** donne à tous les comptes authentifiés la lecture de `.algosafe-annuaire`,
+`.algosafe-postes`, `.algosafe-parc` et `.algosafe-services` placés à côté des réglages du parc, et le dépôt de leur
+propre fiche dans les deux premiers. Les droits déjà en place sont gardés et les dossiers chiffrés ne changent pas. Il faut
+être propriétaire de ces dossiers (les avoir créés) ou pouvoir changer leurs autorisations ; sinon Algosafe propose les
+commandes `icacls` à transmettre au propriétaire ou à l'administrateur du serveur. Les **autorisations du partage**
+lui-même (réglées sur le serveur) ne peuvent pas être changées par Algosafe. Le dossier
+`algosafe\mises-a-jour` où l'installateur dépose les versions est ouvert aussi, en lecture seule (0.52.1).
+
 | Emplacement | Droits conseillés | Pourquoi |
 |---|---|---|
 | `.algosafe-annuaire\` | Utilisateurs : lire, et **créer des fichiers** sur ce dossier seulement ; CREATOR OWNER : contrôle total sur les fichiers | Chacun dépose sa fiche sans pouvoir réécrire celle d'un collègue. L'agent retire déjà aux autres le droit de modifier la fiche qu'il crée, mais seulement s'il a le droit de changer les autorisations. |
@@ -234,6 +244,14 @@ dossiers : version de l'agent, parc suivi (ou aucun) et parcs vus sur ces partag
 ni nom de poste (identifiant masqué). Algosafe ne voit que les partages utilisés : sans serveur, il ne parcourt pas tout
 le domaine.
 
+- Un poste installé avec le programme d'installation, mais sans aucun dossier relié, s'inscrit dans l'annuaire placé à
+  côté des réglages du parc (0.52.0) : il apparaît dans « Identités », prêt à être certifié. Si l'accès lui est refusé,
+  il réessaie toutes les heures.
+- Un poste dont les dossiers utilisent un autre annuaire s'inscrit **aussi** dans celui du parc, avec la même clé (0.52.2).
+  Une autre clé déjà inscrite au même nom n'est pas remplacée (le journal du poste le signale).
+- **Mettre à jour des postes déjà installés avec la clé USB** : recréer d'abord le programme d'installation depuis un poste
+  à jour (il contient la version de ce poste), puis le lancer dans la session de chaque personne. L'identité, les clés,
+  les dossiers reliés et les réglages sont conservés.
 - Un installateur est prévenu (bulle) quand son agent repère un autre parc. « Gérer le parc… » montre combien de postes
   suivent son parc (et avec quelle version), combien n'en suivent aucun, et les autres parcs repérés (emplacement,
   empreinte, installateurs, nombre de postes). `algosafe parc postes` donne la même chose.
@@ -278,7 +296,8 @@ signature. Avant sa signature, l'agent indique « publiée mais pas encore sign�
 sera proposée ensuite. L'installateur qui la valide dépose la signature de l'éditeur sur le partage avec la version.
 
 Chaque agent vérifie toutes les heures le dossier `algosafe\mises-a-jour`, installe la nouvelle version dans
-`%LOCALAPPDATA%\Algosafe\programme` et redémarre.
+`%LOCALAPPDATA%\Algosafe\programme` et redémarre. Il cherche ce dossier à côté de son premier dossier relié ; s'il n'y en a
+pas là, il prend celui placé à côté des réglages du parc (0.52.1).
 
 ### Licence (facultative)
 

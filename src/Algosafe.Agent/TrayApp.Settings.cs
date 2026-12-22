@@ -179,13 +179,17 @@ internal sealed partial class TrayApp
                     File.Delete(PcIdentity.DefaultFile);
                     PcIdentity.Forget();
                 }
-                bool erased = store?.DeleteOwn(sid) == true;
+                // Même fiche inscrite aussi dans l'annuaire du parc (0.52.2) : effacée avec elle, sinon la nouvelle clé y serait refusée.
+                bool erased = false;
+                if (fleet is not null && store?.Find(sid) is { } mine && new IdentityStore(Algosafe.Agent.FleetService.FleetIdentitiesPath(fleet.Path)!) is var beside
+                    && beside.Find(sid) is { } copy && copy.PublicKey.AsSpan().SequenceEqual(mine.PublicKey)) erased = beside.DeleteOwn(sid);
+                erased |= store?.DeleteOwn(sid) == true; // souvent le même annuaire : la fiche vient alors d'être effacée
                 new OwnIdentityGuard(PinStore.Default()).Forget(sid);
                 done.Add(erased ? T("Votre clé de signature est effacée : une nouvelle sera créée.", "Your signing key is erased: a new one will be created.")
                                 : T("Copies de votre clé effacées sur ce poste (aucune fiche trouvée dans l'annuaire).", "Copies of your key erased on this PC (no record found in the directory)."));
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
         {
             _log("[Réinitialisation] " + ex);
             MessageBox.Show(owner, T("Réinitialisation interrompue : ", "Reset interrupted: ") + ex.Message + (done.Count > 0 ? "\n\n" + T("Déjà fait :\n", "Already done:\n") + string.Join("\n", done) : ""),
