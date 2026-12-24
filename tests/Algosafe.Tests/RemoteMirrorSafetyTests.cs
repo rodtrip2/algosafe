@@ -214,4 +214,16 @@ public class RemoteMirrorSafetyTests
         await dav.UploadAsync("gros.sec", new SlowStream(TimeSpan.FromMilliseconds(200), 8), null); // 1,6 s en tout, jamais 1 s sans rien
         await Assert.ThrowsAsync<IOException>(() => dav.ListAsync("sous"));
     }
+
+    [Fact]
+    public async Task ConflictOnASubfolderNameLeavesNoStrayCopy()
+    {
+        Directory.CreateDirectory(L(Id));
+        Write($"{Id}/.algosafe-dossier", "nom 1");
+        await _mirror.SyncAsync();
+        Write($"{Id}/.algosafe-dossier", "nom d'ici");
+        _remote.Put($"{Id}/.algosafe-dossier", "nom d'ailleurs");
+        await _mirror.SyncAsync();
+        Assert.Equal("nom d'ailleurs", File.ReadAllText(Assert.Single(Directory.GetFiles(L(Id)))));
+    }
 }

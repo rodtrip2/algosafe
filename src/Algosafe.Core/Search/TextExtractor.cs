@@ -41,7 +41,7 @@ public static partial class TextExtractor
             }
             if (OfficeParts(ext) is { } parts) return FromZip(content, parts);
         }
-        catch (Exception ex) when (ex is InvalidDataException or XmlException or IOException or DecoderFallbackException) { }
+        catch (Exception ex) when (ex is InvalidDataException or XmlException or IOException or DecoderFallbackException or NotSupportedException) { }
         return null;
     }
 
@@ -66,12 +66,21 @@ public static partial class TextExtractor
             if (entry.Length > MaxZipEntry) continue;
             using var part = entry.Open();
             XmlText(part, text);
+            text.Append(' ');
             if (text.Length >= MaxChars) break;
         }
         return text.ToString();
     }
 
-    /// <summary>Contenu textuel d'un document XML, un espace entre deux éléments (sinon les mots de deux cellules se colleraient).</summary>
+    /// <summary>
+    /// Éléments qui séparent deux mots : paragraphe, titre, cellule, tabulation, saut de ligne. Les autres (morceaux de
+    /// texte d'une même ligne, <c>w:r</c>, <c>text:span</c>…) peuvent couper un mot en deux : ils n'ajoutent pas d'espace.
+    /// </summary>
+    private static readonly HashSet<string> Separators = new(StringComparer.Ordinal)
+        { "p", "h", "tab", "ptab", "br", "cr", "line-break", "tc", "tr", "table-cell", "table-row", "c", "v", "f", "si", "s",
+          "footnote", "endnote", "note", "note-citation", "annotation", "noBreakHyphen", "drawing", "pict", "instrText", "delText", "rPh" };
+
+    /// <summary>Contenu textuel d'un document XML, un espace entre deux paragraphes ou cellules (sinon leurs mots se colleraient).</summary>
     private static void XmlText(Stream xml, StringBuilder text)
     {
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true };
@@ -84,7 +93,7 @@ public static partial class TextExtractor
                     text.Append(reader.Value);
                     break;
                 case XmlNodeType.Element or XmlNodeType.EndElement:
-                    if (text.Length > 0 && text[^1] != ' ') text.Append(' ');
+                    if (Separators.Contains(reader.LocalName) && text.Length > 0 && text[^1] != ' ') text.Append(' ');
                     break;
             }
         }
@@ -99,6 +108,10 @@ public static partial class TextExtractor
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return Encoding.Unicode.GetString(bytes[2..]);
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(bytes[2..]);
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) bytes = bytes[3..];
+        // Texte plus long que la limite : un caractère coupé en deux à la fin ne doit pas faire prendre tout le texte pour du Latin-1.
+        if (buffer.Length > MaxChars)
+            for (int back = 1; back <= 3 && back < bytes.Length; back++)
+                if ((bytes[^back] & 0xC0) == 0xC0) { bytes = bytes[..^back]; break; }
         try { return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes); }
         catch (DecoderFallbackException) { return Encoding.Latin1.GetString(bytes); }
     }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Algosafe.Core.Updates;
@@ -45,8 +46,8 @@ public sealed record LicenceTerms(
         ["licensee"] = Licensee,
         ["kind"] = Kind,
         ["seats"] = Seats,
-        ["issued"] = Issued.ToString("yyyy-MM-dd"),
-        ["expires"] = Expires?.ToString("yyyy-MM-dd"),
+        ["issued"] = Day(Issued),
+        ["expires"] = Expires is { } end ? Day(end) : null,
         ["apps"] = Apps,
         ["note"] = Note,
     });
@@ -70,8 +71,8 @@ public sealed record LicenceTerms(
                 r.GetProperty("id").GetString() ?? "",
                 r.GetProperty("licensee").GetString() ?? "",
                 kind, seats,
-                DateOnly.ParseExact(r.GetProperty("issued").GetString() ?? "", "yyyy-MM-dd"),
-                expires.ValueKind == JsonValueKind.Null ? null : DateOnly.ParseExact(expires.GetString() ?? "", "yyyy-MM-dd"),
+                ParseDay(r.GetProperty("issued").GetString()),
+                expires.ValueKind == JsonValueKind.Null ? null : ParseDay(expires.GetString()),
                 apps,
                 r.TryGetProperty("note", out var note) ? note.GetString() ?? "" : "");
         }
@@ -80,6 +81,10 @@ public sealed record LicenceTerms(
             throw new InvalidDataException(T("Licence illisible.", "Unreadable licence."), ex);
         }
     }
+
+    /// <summary>Date « aaaa-mm-jj » du calendrier grégorien, quels que soient les réglages régionaux de Windows.</summary>
+    internal static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    internal static DateOnly ParseDay(string? text) => DateOnly.ParseExact(text ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>Phrase courte : « Établissement X — gratuite, 20 postes, jusqu'au 31/12/2027 ».</summary>
     public string Describe()
@@ -228,9 +233,10 @@ public static class Licences
 
     /// <summary>
     /// Cherche la meilleure licence : fichiers <c>*.algosafe-licence</c> du dossier local et des dossiers donnés (racine du
-    /// partage, dossier de la liste des services…). Une licence valide l'emporte, puis la plus lointaine date de fin.
+    /// partage, dossier de la liste des services…). Une licence valide l'emporte, puis celle du titulaire
+    /// <paramref name="licensee"/> exigé par le parc, la plus lointaine date de fin et le plus grand nombre de postes.
     /// </summary>
-    public static LicenceStatus Find(EditorKeys? keys, string app, DateOnly today, IEnumerable<string?> folders)
+    public static LicenceStatus Find(EditorKeys? keys, string app, DateOnly today, IEnumerable<string?> folders, string? licensee = null)
     {
         var results = new List<LicenceStatus>();
         foreach (var folder in folders.Prepend(LocalFolder).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -247,7 +253,9 @@ public static class Licences
         }
         return results
             .OrderByDescending(r => r.Valid)
+            .ThenByDescending(r => licensee is not null && r.Terms?.IsFor(licensee) == true)
             .ThenByDescending(r => r.Terms is null ? DateOnly.MinValue : r.Terms.Expires ?? DateOnly.MaxValue)
+            .ThenByDescending(r => r.Terms?.Seats switch { null => -1, 0 => int.MaxValue, var n => n })
             .FirstOrDefault() ?? LicenceStatus.None;
     }
 

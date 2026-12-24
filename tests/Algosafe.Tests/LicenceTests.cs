@@ -132,6 +132,37 @@ public class LicenceTests
     }
 
     [Fact]
+    public void FindPrefersTheLicenseeRequiredByTheFleetThenTheMostSeats()
+    {
+        using var key = new FakeKey();
+        var dir = Directory.CreateTempSubdirectory("licences").FullName;
+        try
+        {
+            File.WriteAllBytes(Path.Combine(dir, "a" + LicenceFile.Extension), key.Sign((Terms() with { Licensee = "Autre" }).ToJson())); // sans fin
+            File.WriteAllBytes(Path.Combine(dir, "b" + LicenceFile.Extension), key.Sign(Terms(expires: Today.AddYears(1)).ToJson()));
+            File.WriteAllBytes(Path.Combine(dir, "c" + LicenceFile.Extension), key.Sign((Terms(expires: Today.AddYears(1)) with { Seats = 0 }).ToJson()));
+            Assert.Equal("Autre", Licences.Find(key.Keys, LicenceTerms.Windows, Today, [dir]).Terms!.Licensee);
+            var required = Licences.Find(key.Keys, LicenceTerms.Windows, Today, [dir], "établissement d'essai").Terms!;
+            Assert.Equal(("Établissement d'essai", 0), (required.Licensee, required.Seats));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void DatesDoNotDependOnTheRegionalCalendar()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("th-TH"); // calendrier bouddhique
+            var t = Terms(expires: new DateOnly(2027, 12, 31));
+            Assert.Contains("2027-12-31", Encoding.UTF8.GetString(t.ToJson()));
+            Assert.Equal(t.Expires, LicenceTerms.Parse(t.ToJson()).Expires);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+    }
+
+    [Fact]
     public void LicenseeMatchIgnoresCaseAndSpaces()
     {
         Assert.True(Terms().IsFor("  établissement D'ESSAI "));
@@ -201,6 +232,23 @@ public class SeatTests
             Assert.True(Seats.Check(null, "X", [root], Now, Path.Combine(root, "a.txt")).Admitted);
             Assert.True(Seats.Check(Terms(0), "X", [root], Now, Path.Combine(root, "a.txt")).Admitted);
             Assert.Equal("", Seats.Check(Terms(0), "X", [root], Now, Path.Combine(root, "a.txt")).Describe());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void NobodyIsAdmittedWhileTheShareIsUnreachable()
+    {
+        var root = Directory.CreateTempSubdirectory("places").FullName;
+        var admissions = Path.Combine(root, "places.txt");
+        try
+        {
+            Seen(root, "POSTE-A", Now);
+            var offline = Seats.Check(Terms(1), "POSTE-B", [Path.Combine(root, "absent")], Now, admissions);
+            Assert.False(offline.Known);
+            Assert.False(offline.Blocked);
+            Assert.False(File.Exists(admissions)); // rien de noté
+            Assert.True(Seats.Check(Terms(1), "POSTE-B", [root], Now, admissions).Blocked);
         }
         finally { Directory.Delete(root, true); }
     }

@@ -114,6 +114,7 @@ public sealed class SecureFolder : IDisposable
     private readonly object _indexGate = new();
     private Dictionary<Guid, string> _files = [];
     private Dictionary<Guid, RemoteDirectory> _dirs = [];
+    private bool _scanned;
     private HashSet<Guid> _unreadable = [];
 
     /// <summary>
@@ -580,6 +581,7 @@ public sealed class SecureFolder : IDisposable
             foreach (var id in _replacing.Where(id => !fileIndex.ContainsKey(id))) { unreadable.Add(id); busy.Add(id); }
             _files = fileIndex;
             _dirs = dirs.ToDictionary(d => d.DirId);
+            _scanned = true;
             _unreadable = unreadable;
             _busy = busy;
         }
@@ -882,6 +884,7 @@ public sealed class SecureFolder : IDisposable
     public RemoteDirectory CreateDirectory(string path)
     {
         RequireWrite();
+        if (!_scanned) Scan(); // dossier ouvert sans avoir été lu : l'existant n'est pas encore connu
         var existing = FindDirectory(path);
         if (existing is not null) return existing;
         var leaf = FolderPaths.Leaf(path);

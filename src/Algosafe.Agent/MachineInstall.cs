@@ -63,10 +63,10 @@ internal static class MachineInstall
         var source = Path.GetDirectoryName(Environment.ProcessPath)!;
         var version = new Version(Program.Version);
         if (!string.Equals(Path.GetFullPath(Environment.ProcessPath!), Path.GetFullPath(Agent), StringComparison.OrdinalIgnoreCase))
-            File.Copy(Environment.ProcessPath!, Agent, overwrite: true);
+            Core.Text.ProgressCopy.CopyFile(Environment.ProcessPath!, Agent, null);
         var cli = Path.Combine(source, Installer.CliExe);
         if (File.Exists(cli) && Installer.FileVersion(cli) == version && !string.Equals(Path.GetFullPath(cli), Path.Combine(Dir, Installer.CliExe), StringComparison.OrdinalIgnoreCase))
-            File.Copy(cli, Path.Combine(Dir, Installer.CliExe), overwrite: true);
+            Core.Text.ProgressCopy.CopyFile(cli, Path.Combine(Dir, Installer.CliExe), null);
         File.WriteAllLines(OptionsFile, options);
         say(T($"Programme copié pour tous les comptes : {Dir}", $"Program copied for all accounts: {Dir}"));
         using (var run = Registry.LocalMachine.CreateSubKey(RunKey)) run.SetValue(RunValue, $"\"{Agent}\" {SessionArgument}");

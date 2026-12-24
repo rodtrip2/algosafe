@@ -107,7 +107,11 @@ internal sealed class InviteDialog : Form
                 Filter = T("Invitation Algosafe", "Algosafe invitation") + $" (*{InvitationRules.Extension})|*{InvitationRules.Extension}",
             };
             if (save.ShowDialog(this) != DialogResult.OK) return;
-            File.WriteAllBytes(save.FileName, _invitation!.ToJson());
+            try { File.WriteAllBytes(save.FileName, _invitation!.ToJson()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
     }
 }
@@ -160,7 +164,7 @@ internal sealed class OpenInvitationDialog : Form
                 throw new UnauthorizedAccessException(T("Ce dossier n'est pas celui de l'invitation.", "This folder is not the one of the invitation."));
             var target = InvitationRules.ResponsePath(pick.SelectedPath, _invitation.Id);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.WriteAllBytes(target, Answer().ToJson());
+            AtomicFile.Write(target, Answer().ToJson());
             Done(T("Réponse déposée. Vous serez ajouté(e) au prochain passage de l'agent de la personne qui vous invite ; ajoutez ensuite ce dossier avec « Ajouter un dossier existant… ».",
                    "Answer dropped. You will be added the next time the inviting person's agent runs; then add this folder with \"Add an existing folder…\"."));
         });

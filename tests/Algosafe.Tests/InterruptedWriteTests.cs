@@ -93,4 +93,11 @@ public partial class SyncEngineTests
         claire.Reconcile();
         Assert.DoesNotContain(_claireFolder.List(), e => e.FileId == b);
     }
+
+    [Fact]
+    public void SubfolderIsNotCreatedTwiceInAFolderNotReadYet()
+    {
+        var id = _claireFolder.CreateDirectory("Notes").DirId;
+        Assert.Equal(id, _marcFolder.CreateDirectory("Notes").DirId); // jamais parcouru par Marc
+    }
 }

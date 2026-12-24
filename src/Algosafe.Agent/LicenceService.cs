@@ -49,13 +49,18 @@ internal static class LicenceService
         return FleetService.Parents(c, fleet).FirstOrDefault(Directory.Exists);
     }
 
+    /// <summary>Un parc est suivi, mais le dossier de ses réglages ne répond pas (différent d'un parc supprimé ou jamais suivi).</summary>
+    private static bool FleetUnreachable(AgentConfig c) =>
+        FleetService.PathFor(c) is { } path && Path.GetDirectoryName(path) is { Length: > 0 } dir && !Directory.Exists(dir);
+
     public static (LicenceStatus Licence, SeatStatus Seats) Check(AgentConfig c, FleetDirectory? fleet, Action<string>? log = null)
     {
         LicenceStatus licence;
+        var required = fleet?.Current.RequiredLicence;
         SeatStatus seats = SeatStatus.Unlimited;
         try
         {
-            licence = Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), Places(c, fleet));
+            licence = Licences.Find(EditorKeys.Pinned, LicenceTerms.Windows, DateOnly.FromDateTime(DateTime.Today), Places(c, fleet), required);
             Licences.KeepLocalCopy(licence); // licence de l'établissement trouvée sur le partage : reconnue aussi hors réseau
             if (licence.Valid)
                 seats = Seats.Check(licence.Terms, Presence.IdFor(FleetService.CurrentSid(c), Environment.MachineName),
@@ -65,7 +70,9 @@ internal static class LicenceService
         {
             return Last; // partage injoignable : on garde le dernier état connu (et le blocage éventuel)
         }
-        var required = fleet?.Current.RequiredLicence;
+        // Parc suivi mais illisible pour l'instant (partage injoignable), ou postes impossibles à compter : un blocage déjà
+        // décidé reste, couper le réseau ne le lève pas.
+        if (SecureFolder.WriteBlocked is not null && (!seats.Known || (fleet is null && FleetUnreachable(c)))) return Last = (licence, seats);
         var blocked = required is not null && !(licence.Valid && licence.Terms!.IsFor(required))
             ? T($"Votre parc exige une licence « {required} » valide, introuvable sur ce poste ({licence.Problem ?? T("autre titulaire", "other licensee")}) : ce poste est en lecture seule. Prévenez votre installateur.",
                 $"Your fleet requires a valid \"{required}\" licence, not found on this device ({licence.Problem ?? "other licensee"}): this device is read-only. Tell your installer.")

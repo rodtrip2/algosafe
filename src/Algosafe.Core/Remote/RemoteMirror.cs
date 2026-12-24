@@ -225,7 +225,7 @@ public sealed class RemoteMirror(IRemoteStore store, string localRoot, string st
             {
                 if (SameContent(tmp, Local(path))) { Remember(state, path, etag, seen.Value); return false; }
                 // Le nom d'un sous-dossier n'a pas de copie à garder : la version du stockage l'emporte, rien d'autre n'y est écrit.
-                if (path[(path.LastIndexOf('/') + 1)..] != SecureFolder.DirectoryMetaFile) File.Move(Local(path), Local(ConflictName(path)));
+                if (path[(path.LastIndexOf('/') + 1)..] != Sync.SecureFolder.DirectoryMetaFile) File.Move(Local(path), Local(ConflictName(path)));
             }
             var fi = new FileInfo(tmp);
             var installed = (fi.Length, fi.LastWriteTimeUtc.Ticks);

@@ -124,6 +124,30 @@ public static class InvitationRules
         return response.Identity;
     }
 
+    /// <summary>Âge en dessous duquel un fichier incomplet peut encore être en cours d'écriture ou de copie.</summary>
+    private static readonly TimeSpan StillArriving = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Lit et vérifie une réponse déposée dans le dossier partagé. <c>Response</c> : authentique. <c>Refusal</c> : à écarter
+    /// (raison). Ni l'un ni l'autre : pas encore lisible (en cours de copie, partage momentanément inaccessible), à reprendre.
+    /// </summary>
+    public static (InvitationResponse? Response, string? Refusal) ReadDropped(string path, Invitation invitation, string code, DateTimeOffset now)
+    {
+        try
+        {
+            var response = InvitationResponse.FromJson(Files.ShareLimits.ReadAllBytes(path, Files.ShareLimits.IdentityRecord + 16 * 1024));
+            try { Accept(invitation, code, response, now); }
+            catch (UnauthorizedAccessException ex) { return (null, ex.Message); }
+            return (response, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, null); }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException or CryptographicException or ArgumentException or FormatException)
+        {
+            bool arriving = ex is JsonException && now - File.GetLastWriteTimeUtc(path) < StillArriving;
+            return (null, arriving ? null : ex.Message);
+        }
+    }
+
     // ---------- Invité ----------
 
     /// <summary>Ouvre une invitation avec le code reçu à part ; erreur si le code ne correspond pas, si elle est altérée ou expirée.</summary>

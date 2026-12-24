@@ -111,7 +111,7 @@ public static partial class Program
                 throw new UnauthorizedAccessException(T("Ce dossier n'est pas celui de l'invitation.", "This folder is not the one of the invitation."));
             var target = Algosafe.Core.Invitations.InvitationRules.ResponsePath(shared, invitation.Id);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.WriteAllBytes(target, answer);
+            Algosafe.Core.Files.AtomicFile.Write(target, answer);
             Console.WriteLine(T($"Réponse déposée : {target}", $"Answer dropped: {target}"));
         }
         else

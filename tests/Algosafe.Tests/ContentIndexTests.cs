@@ -121,4 +121,44 @@ public sealed class ContentIndexTests : IDisposable
         index.Update([.. files, down], Open, long.MaxValue);
         Assert.Single(index.Search("plusloin"));
     }
+
+    [Fact]
+    public void WordsSplitByFormattingAreFound()
+    {
+        var index = ContentIndex.Open(IndexPath, _folder, _claire);
+        var docx = Add("a.docx", Docx("Bon</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>jour</w:t></w:r><w:r><w:tab/><w:t>suite"));
+        index.Update([docx], Open, long.MaxValue);
+        Assert.Single(index.Search("bonjour suite"));
+        Assert.Empty(index.Search("jour"));
+        Assert.Empty(index.Search("suitefin"));
+    }
+
+    [Fact]
+    public void InvalidUnicodeDoesNotStopTheIndex()
+    {
+        var index = ContentIndex.Open(IndexPath, _folder, _claire);
+        var bad = Add("a.txt", [0xFF, 0xFE, 0x41, 0x00, 0x00, 0xD8, 0x42, 0x00, 0xFE, 0xFF]);
+        var alsoBad = Add("b.txt", Encoding.UTF8.GetBytes("abc \uFFFE def"));
+        var r = index.Update([bad, alsoBad, Add("c.txt", "normal"u8.ToArray())], Open, long.MaxValue);
+        Assert.Equal(0, r.Remaining);
+        Assert.Single(index.Search("normal"));
+    }
+
+    [Fact]
+    public void LongUtf8TextCutInTheMiddleOfACharacterKeepsItsAccents()
+    {
+        var text = "xété " + new string('é', 3 << 20); // caractère de 2 octets coupé à 4 Mio
+        Assert.Contains("ete", TextExtractor.Extract("a.txt", new MemoryStream(Encoding.UTF8.GetBytes(text)))!.Normalize(NormalizationForm.FormD).Replace("\u0301", ""));
+        Assert.DoesNotContain("Ã", TextExtractor.Extract("a.txt", new MemoryStream(Encoding.UTF8.GetBytes(text))));
+    }
+
+    [Fact]
+    public void BigFilesThatAreNotReadCostNothing()
+    {
+        var index = ContentIndex.Open(IndexPath, _folder, _claire);
+        var down = Add("absent.txt", "x"u8.ToArray());
+        var video = new ContentIndex.Source(Guid.NewGuid(), "film.mp4", "v1", 5L << 30);
+        var r = index.Update([down, video], _ => throw new IOException("injoignable"), 1000);
+        Assert.Equal((1, 1), (r.Indexed, r.Remaining));
+    }
 }

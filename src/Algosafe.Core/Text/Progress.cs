@@ -246,7 +246,7 @@ public static class ProgressCopy
                 }
                 output.Flush(flushToDisk: true); // clé USB : les données sont vraiment écrites quand la barre arrive au bout
             }
-            File.Move(tmp, to, overwrite: true);
+            Files.BusyFile.Retry(() => File.Move(tmp, to, overwrite: true)); // antivirus qui relit la copie
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }

@@ -198,7 +198,7 @@ internal sealed class InstallKitDialog : SimpleDialog
     internal static string BuildScript(string fleetPath, string fleetFingerprint, string? servicesPath, string? servicesFingerprint,
                                        bool desktop, string version, DateTime when, string author)
     {
-        string Q(string path) => "\"" + path.Replace("\"", "") + "\"";
+        string Q(string path) => "\"" + path.Replace("\"", "").Replace("%", "%%") + "\""; // « % » : début d'une variable dans un script cmd
         var args = $"installer --parc {Q(fleetPath)} --parc-empreinte {fleetFingerprint}";
         if (servicesPath is not null && servicesFingerprint is not null) args += $" --services {Q(servicesPath)} --empreinte {servicesFingerprint}";
         if (desktop) args += " --bureau oui";
