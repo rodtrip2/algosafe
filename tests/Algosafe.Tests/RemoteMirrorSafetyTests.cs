@@ -116,7 +116,13 @@ public class RemoteMirrorSafetyTests
     public async Task VersionSavedDuringTheUploadIsSentNext()
     {
         Write($"{Id}.sec", "v1");
-        _store.During = p => { _store.During = null; Write(p + ".nouveau", "version 2"); File.Move(L(p + ".nouveau"), L(p), true); };
+        _store.During = p =>
+        {
+            _store.During = null;
+            // Comme SecureFolder : l'ancienne version est rangée, puis la nouvelle posée (Windows refuse d'écraser un fichier en cours de lecture).
+            File.Move(L(p), Path.Combine(TestData.TempDir(), "ancienne"));
+            Write(p, "version 2");
+        };
         await _mirror.SyncAsync();
         Assert.Equal("v1", _remote.Text($"{Id}.sec"));
         Assert.Equal(1, (await _mirror.SyncAsync()).Uploaded);
