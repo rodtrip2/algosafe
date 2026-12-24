@@ -76,7 +76,11 @@ internal sealed partial class FolderAgent
         var index = LoadIndex();
         if (index is null) return;
         List<Algosafe.Core.Search.ContentIndex.Source> files;
-        lock (_syncLock) files = folder.List().Select(e => new Algosafe.Core.Search.ContentIndex.Source(e.FileId, e.Name, e.VersionTag, e.Length)).ToList();
+        lock (_syncLock)
+        {
+            if (_folder != folder) return; // dossier rouvert ou fermé entre-temps
+            files = folder.List().Select(e => new Algosafe.Core.Search.ContentIndex.Source(e.FileId, e.Name, e.VersionTag, e.Length)).ToList();
+        }
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
         try
         {

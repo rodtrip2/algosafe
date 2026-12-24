@@ -122,7 +122,7 @@ public static class ReleaseRelay
         {
             PublisherKey = responsible.PublicKey,
             Signature = null,
-            Notes = (manifest.Notes.Length > 2000 ? manifest.Notes[..2000] : manifest.Notes) + $"\n\nValidée le {DateTimeOffset.Now:dd/MM/yyyy} par {validatedBy}.",
+            Notes = ((manifest.Notes ?? "") is { Length: > 2000 } n ? n[..2000] : manifest.Notes) + $"\n\nValidée le {DateTimeOffset.Now:dd/MM/yyyy} par {validatedBy}.",
             Timestamp = DateTimeOffset.UtcNow,
         };
         return endorsed with { Signature = responsible.Sign(endorsed.SignedBytes()) };
@@ -175,7 +175,11 @@ public static class ReleaseRelay
         if (Updater.Problem(manifest, trusted) is { } problem) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + problem);
         if (editor is not null && proof is null) throw new InvalidDataException(T("Version refusée : version non signée par l'éditeur.", "Version refused: version not signed by the publisher."));
         if (editor is not null && proof!.Problem(editor, manifest) is { } unsigned) throw new InvalidDataException(T("Version refusée : ", "Version refused: ") + unsigned);
-        if (Publisher.TryReadLatest(updatesDir) is { } latest && latest.ParsedVersion >= manifest.ParsedVersion)
+        // Un « derniere.json » illisible ou signé par un inconnu n'est suivi par aucun agent : il ne doit pas bloquer les dépôts.
+        UpdateManifest? latest = null;
+        try { latest = Publisher.TryReadLatest(updatesDir); }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException) { }
+        if (latest is not null && Updater.Problem(latest, trusted) is null && latest.ParsedVersion >= manifest.ParsedVersion)
             throw new InvalidOperationException(T($"La version {latest.Version} est déjà déployée sur ce partage.", $"Version {latest.Version} is already deployed on this share."));
         var target = Path.Combine(updatesDir, manifest.Version);
         var staging = target + ".envoi";

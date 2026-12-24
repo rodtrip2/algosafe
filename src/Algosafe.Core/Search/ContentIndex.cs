@@ -16,7 +16,7 @@ namespace Algosafe.Core.Search;
 public sealed class ContentIndex
 {
     private static readonly byte[] Magic = "ASIX"u8.ToArray();
-    private const byte FormatVersion = 1;
+    private const byte FormatVersion = 2; // 2 : mots coupés par la mise en forme recollés (index local, reconstruit tout seul)
 
     /// <summary>Un fichier de l'index. <paramref name="Terms"/> : mots triés (ordre ordinal), pour chercher par préfixe.</summary>
     public sealed record Entry(Guid FileId, string Name, string Tag, string[] Terms);
@@ -140,10 +140,10 @@ public sealed class ContentIndex
         foreach (var f in todo.OrderBy(f => f.Length))
         {
             ct.ThrowIfCancellationRequested();
-            if (spent > 0 && spent + f.Length > byteBudget) break;
             string[] terms = [];
-            if (TextExtractor.Supports(f.Name) && f.Length <= TextExtractor.MaxFileSize)
+            if (TextExtractor.Supports(f.Name) && f.Length <= TextExtractor.MaxFileSize) // les autres ne sont pas lus : ils ne coûtent rien
             {
+                if (spent > 0 && spent + f.Length > byteBudget) continue;
                 spent += f.Length;
                 try
                 {
@@ -156,8 +156,8 @@ public sealed class ContentIndex
                 }
                 // Partage injoignable, fichier en cours d'écriture : réessayé au passage suivant.
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-                // Fichier altéré ou signature refusée : noté sans mots, réessayé quand il change.
-                catch (Exception ex) when (ex is InvalidDataException or CryptographicException) { }
+                // Fichier altéré, signature refusée ou texte impossible à lire : noté sans mots, réessayé quand il change.
+                catch (Exception ex) when (ex is InvalidDataException or CryptographicException or ArgumentException or NotSupportedException) { }
             }
             lock (_gate) _entries[f.FileId] = new Entry(f.FileId, f.Name, f.Tag, terms);
             indexed++;

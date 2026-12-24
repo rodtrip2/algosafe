@@ -78,7 +78,7 @@ public sealed record LicenceRequest(
         ["format"] = Format,
         ["type"] = Type,
         ["id"] = Id,
-        ["date"] = Date.ToString("yyyy-MM-dd"),
+        ["date"] = LicenceTerms.Day(Date),
         ["licensee"] = Licensee,
         ["contact"] = Contact,
         ["email"] = Email,
@@ -142,7 +142,7 @@ public sealed record LicenceRequest(
             if (r.GetProperty("type").GetString() != Type) throw new InvalidDataException(T("Ce n'est pas une demande de licence Algosafe.", "This is not an Algosafe licence request."));
             if (r.GetProperty("format").GetInt32() != Format) throw new InvalidDataException(T("Demande de licence : format inconnu.", "Licence request: unknown format."));
             string S(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            var request = new LicenceRequest(S("id"), DateOnly.ParseExact(S("date"), "yyyy-MM-dd"), S("licensee"), S("contact"), S("email"),
+            var request = new LicenceRequest(S("id"), LicenceTerms.ParseDay(S("date")), S("licensee"), S("contact"), S("email"),
                 S("status"), r.GetProperty("seats").GetInt32(), r.GetProperty("windows").GetBoolean(), r.GetProperty("android").GetBoolean(),
                 S("kind"), S("message"), S("source"));
             request.Validate();

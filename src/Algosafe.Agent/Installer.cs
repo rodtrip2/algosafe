@@ -52,7 +52,45 @@ internal static class Installer
 
         if (MachineInstall.Refused) MachineInstall.Refused = false; // réinstallé exprès par ce compte
         step?.Invoke(T("Arrêt de l'agent déjà lancé…", "Stopping the running agent…"));
-        StopOtherAgents(say);
+        bool stopped = StopOtherAgents(say);
+        try { CopyProgram(source, incoming, say, progress, step); }
+        catch when (stopped && File.Exists(InstalledAgent))
+        {
+            // Copie impossible (disque plein, clé USB retirée) : la version en place est entière, elle repart.
+            try { using var again = Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true }); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { say(ex.Message); }
+            say(T("Installation interrompue : l'agent déjà installé a été relancé.", "Installation interrupted: the agent already installed was started again."));
+            throw;
+        }
+        step?.Invoke(T("Démarrage automatique, raccourcis et menu de l'Explorateur…", "Automatic start, shortcuts and Explorer menu…"));
+        Startup.ApplyAutoStart(InstalledAgent);
+        say(Startup.AutoStartEnabled ? T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on.")
+            : T("Lancement automatique à l'ouverture de session : désactivé.", "Automatic start at sign-in: off."));
+        try
+        {
+            Startup.CreateShortcuts(desktopShortcut);
+            say(desktopShortcut ? T("Raccourcis Algosafe : menu Démarrer et Bureau.", "Algosafe shortcuts: Start menu and Desktop.")
+                : T("Raccourci Algosafe : menu Démarrer.", "Algosafe shortcut: Start menu."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        { say(T("Raccourci non créé : ", "Shortcut not created: ") + ex.Message); }
+        RegisterUninstall(incoming);
+        say(T("Ajouté à « Applications installées » de Windows (désinstallation en un clic).", "Added to Windows \"Installed apps\" (one-click uninstall)."));
+        try
+        {
+            ExplorerMenu.Register(InstalledAgent);
+            FolderIcon.EnsureIconFile();
+            say(T("Clic droit de l'Explorateur : « Ajouter à Algosafe… » (sous Windows 11 : « Afficher plus d'options »).", "Explorer right-click: \"Add to Algosafe…\" (on Windows 11: \"Show more options\")."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { say(T("Entrée du clic droit non créée : ", "Right-click entry not created: ") + ex.Message); }
+        Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
+        say(T($"Agent {incoming} installé et démarré (icône près de l'horloge).", $"Agent {incoming} installed and started (icon next to the clock)."));
+        return 0;
+    }
+
+    private static void CopyProgram(string source, Version incoming, Action<string> say, IProgress<Core.Text.WorkProgress>? progress, Action<string>? step)
+    {
         Directory.CreateDirectory(InstallDir);
         // Copie par blocs avec avancement : l'agent autonome fait plus de 100 Mo, long depuis une clé USB ou un partage.
         var sizes = new[] { AgentExe, CliExe }.Select(n => n == AgentExe ? Environment.ProcessPath! : Path.Combine(source, n))
@@ -85,31 +123,6 @@ internal static class Installer
             Unblock(to);
             say(T($"Copié : {to}", $"Copied: {to}"));
         }
-        step?.Invoke(T("Démarrage automatique, raccourcis et menu de l'Explorateur…", "Automatic start, shortcuts and Explorer menu…"));
-        Startup.ApplyAutoStart(InstalledAgent);
-        say(Startup.AutoStartEnabled ? T("Lancement automatique à l'ouverture de session : activé.", "Automatic start at sign-in: on.")
-            : T("Lancement automatique à l'ouverture de session : désactivé.", "Automatic start at sign-in: off."));
-        try
-        {
-            Startup.CreateShortcuts(desktopShortcut);
-            say(desktopShortcut ? T("Raccourcis Algosafe : menu Démarrer et Bureau.", "Algosafe shortcuts: Start menu and Desktop.")
-                : T("Raccourci Algosafe : menu Démarrer.", "Algosafe shortcut: Start menu."));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
-        { say(T("Raccourci non créé : ", "Shortcut not created: ") + ex.Message); }
-        RegisterUninstall(incoming);
-        say(T("Ajouté à « Applications installées » de Windows (désinstallation en un clic).", "Added to Windows \"Installed apps\" (one-click uninstall)."));
-        try
-        {
-            ExplorerMenu.Register(InstalledAgent);
-            FolderIcon.EnsureIconFile();
-            say(T("Clic droit de l'Explorateur : « Ajouter à Algosafe… » (sous Windows 11 : « Afficher plus d'options »).", "Explorer right-click: \"Add to Algosafe…\" (on Windows 11: \"Show more options\")."));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        { say(T("Entrée du clic droit non créée : ", "Right-click entry not created: ") + ex.Message); }
-        Process.Start(new ProcessStartInfo(InstalledAgent) { UseShellExecute = true });
-        say(T($"Agent {incoming} installé et démarré (icône près de l'horloge).", $"Agent {incoming} installed and started (icon next to the clock)."));
-        return 0;
     }
 
     public static int Uninstall(AgentConfig config, Action<string> say)
@@ -230,17 +243,20 @@ internal static class Installer
     internal static Version? FileVersion(string path) =>
         Version.TryParse(FileVersionInfo.GetVersionInfo(path).FileVersion, out var parsed) ? parsed : null;
 
-    private static void StopOtherAgents(Action<string> say)
+    /// <summary>Arrête les autres agents ; vrai si l'un d'eux tournait.</summary>
+    private static bool StopOtherAgents(Action<string> say)
     {
+        bool any = false;
         foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(AgentExe)))
         {
             using (p)
             {
                 if (p.Id == Environment.ProcessId) continue;
-                try { p.Kill(); p.WaitForExit(10_000); say(T($"Agent en cours arrêté (processus {p.Id}).", $"Running agent stopped (process {p.Id}).")); }
+                try { p.Kill(); p.WaitForExit(10_000); any = true; say(T($"Agent en cours arrêté (processus {p.Id}).", $"Running agent stopped (process {p.Id}).")); }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
         }
+        return any;
     }
 
     /// <summary>Retire la marque « provient d'Internet » (sinon SmartScreen peut bloquer le lancement silencieux).</summary>

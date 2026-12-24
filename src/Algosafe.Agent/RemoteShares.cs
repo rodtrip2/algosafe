@@ -60,14 +60,21 @@ internal static class RemoteShares
     public static string Add(Uri url, string user, string appPassword)
     {
         using (var test = new WebDavStore(url, user, appPassword))
-            test.ListAsync("").GetAwaiter().GetResult(); // identifiants refusés : UnauthorizedAccessException
+        {
+            // Identifiants refusés : UnauthorizedAccessException. Adresse mal saisie : dit tout de suite, pas à chaque envoi.
+            if (!test.ExistsAsync().GetAwaiter().GetResult())
+                throw new IOException(T("Aucun dossier à cette adresse WebDAV : vérifiez-la, ou créez d'abord le dossier chez le fournisseur.",
+                    "No folder at this WebDAV address: check it, or create the folder at the provider first."));
+            test.ListAsync("").GetAwaiter().GetResult();
+        }
         var entry = new Entry(IdFor(url, user), url.AbsoluteUri, user);
         lock (Gate)
         {
             Directory.CreateDirectory(Path.Combine(Dir, entry.Id));
             File.WriteAllBytes(Path.Combine(Dir, entry.Id, "mot-de-passe.bin"), Protection.Protect(Encoding.UTF8.GetBytes(appPassword)));
             var list = All().Where(e => e.Id != entry.Id).Append(entry).ToList();
-            File.WriteAllBytes(ListPath, JsonSerializer.SerializeToUtf8Bytes(list));
+            File.WriteAllBytes(ListPath + ".tmp", JsonSerializer.SerializeToUtf8Bytes(list));
+            File.Move(ListPath + ".tmp", ListPath, overwrite: true); // une liste à moitié écrite ferait oublier tous les stockages
         }
         Sync(entry, force: true, log: Program.Log);
         return MirrorOf(entry);
@@ -102,6 +109,8 @@ internal static class RemoteShares
                 return r.Downloaded + r.DeletedHere + r.Conflicts > 0;
             }
             catch (HttpRequestException ex) { throw new IOException(T($"Stockage WebDAV injoignable : {ex.Message}", $"WebDAV storage unreachable: {ex.Message}"), ex); }
+            // Mot de passe d'application révoqué : l'accès au stockage manque, pas l'accès au dossier chiffré.
+            catch (UnauthorizedAccessException ex) { throw new IOException(ex.Message, ex); }
             catch (TaskCanceledException ex) { throw new IOException(T("Stockage WebDAV : délai dépassé.", "WebDAV storage: timed out."), ex); }
         }
     }

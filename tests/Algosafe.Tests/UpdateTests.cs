@@ -106,4 +106,57 @@ public class UpdateTests
         Publisher.Publish(updates, "0.3.0", Files(TestData.TempDir(), "a"), "", key);
         Assert.Throws<InvalidOperationException>(() => Publisher.Publish(updates, "0.2.9", Files(TestData.TempDir(), "b"), "", key));
     }
+
+    [Fact]
+    public void FailedInstallKeepsTheAgentInPlace()
+    {
+        using var pub = SigningKey.Generate();
+        var updates = TestData.TempDir();
+        var src = TestData.TempDir();
+        File.WriteAllText(Path.Combine(src, "algosafe.exe"), "nouvel outil");
+        Publisher.Publish(updates, "0.3.0", [.. Files(src, "nouvel agent"), Path.Combine(src, "algosafe.exe")], "", pub);
+        var m = Updater.Check(updates, pub.PublicKey, new Version(0, 2, 0))!;
+        var install = TestData.TempDir();
+        File.WriteAllText(Path.Combine(install, "algosafe-agent.exe"), "ancien agent");
+
+        // Copie impossible du second fichier : rien n'est échangé.
+        var staged = Updater.Stage(updates, m, TestData.TempDir());
+        File.Delete(Path.Combine(staged, "algosafe.exe"));
+        Assert.ThrowsAny<IOException>(() => Updater.Install(staged, m, install));
+        Assert.Equal("ancien agent", File.ReadAllText(Assert.Single(Directory.GetFiles(install))));
+
+        // Échange impossible du second fichier (un dossier porte son nom) : le premier est remis.
+        staged = Updater.Stage(updates, m, TestData.TempDir());
+        Directory.CreateDirectory(Path.Combine(install, "algosafe.exe"));
+        Assert.ThrowsAny<Exception>(() => Updater.Install(staged, m, install));
+        Assert.Equal("ancien agent", File.ReadAllText(Assert.Single(Directory.GetFiles(install))));
+    }
+
+    [Theory]
+    [InlineData("""{"Format":1,"Product":"algosafe","Version":"99.0.0"}""")]
+    [InlineData("""{"Format":1,"Product":"algosafe","Version":"99.0.0","Files":[null]}""")]
+    [InlineData("""{"Format":1,"Product":"algosafe","Version":"99.0.0","Files":[{"Name":"a.exe","Size":1}]}""")]
+    public void IncompleteManifestIsRefusedWithoutCrashing(string json)
+    {
+        var updates = TestData.TempDir();
+        File.WriteAllText(Path.Combine(updates, Publisher.LatestFile), json);
+        var log = new List<string>();
+        Assert.Null(Updater.Check(updates, _ => true, new Version(0, 1), log.Add));
+        Assert.Single(log);
+    }
+
+    [Theory]
+    [InlineData("illisible")]
+    [InlineData("""{"Format":1,"Product":"algosafe","Version":"99.0.0"}""")]
+    public void JunkLatestFileDoesNotBlockDeployments(string junk)
+    {
+        using var pub = SigningKey.Generate();
+        var from = TestData.TempDir();
+        Publisher.Publish(from, "0.3.0", Files(TestData.TempDir(), "agent"), "", pub);
+        var m = Updater.Check(from, pub.PublicKey, new Version(0, 2))!;
+        var updates = TestData.TempDir();
+        File.WriteAllText(Path.Combine(updates, Publisher.LatestFile), junk);
+        ReleaseRelay.Deploy(Updater.Stage(from, m, TestData.TempDir()), m, k => k.AsSpan().SequenceEqual(pub.PublicKey), updates);
+        Assert.Equal("0.3.0", Updater.Check(updates, pub.PublicKey, new Version(0, 2))!.Version);
+    }
 }

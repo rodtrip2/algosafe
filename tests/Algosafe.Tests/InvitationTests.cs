@@ -119,4 +119,25 @@ public class InvitationTests
         Assert.Empty(pending.All(Now.AddDays(8)));
         Assert.Empty(Directory.GetFiles(dir));
     }
+
+    [Fact]
+    public void DroppedAnswerStillBeingCopiedIsNotRefused()
+    {
+        var s = NewFolder();
+        var (alice, _, _) = OffDomainIdentity.Create("Alice", _alicePc, TestData.FastArgon, TestData.Hybrid);
+        var (invitation, code) = s.Access.Invite("claire", Role.Reader, "Compta", null, Now);
+        var answer = InvitationRules.Respond(invitation, code, alice, Now).ToJson();
+        var path = Path.Combine(TestData.TempDir(), "reponse");
+
+        Assert.Equal((null, null), InvitationRules.ReadDropped(path, invitation, code, Now)); // pas encore là
+        File.WriteAllBytes(path, answer[..(answer.Length / 2)]);
+        File.SetLastWriteTimeUtc(path, Now.UtcDateTime);
+        Assert.Equal((null, null), InvitationRules.ReadDropped(path, invitation, code, Now.AddSeconds(20)));
+        Assert.NotNull(InvitationRules.ReadDropped(path, invitation, code, Now.AddMinutes(10)).Refusal); // jamais terminé
+
+        Algosafe.Core.Files.AtomicFile.Write(path, answer);
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+        Assert.Equal(alice.Sid, InvitationRules.ReadDropped(path, invitation, code, Now).Response!.Identity.Sid);
+        Assert.NotNull(InvitationRules.ReadDropped(path, invitation, InvitationRules.NewCode(), Now).Refusal);
+    }
 }

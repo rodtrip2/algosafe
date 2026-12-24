@@ -114,6 +114,7 @@ public sealed class SecureFolder : IDisposable
     private readonly object _indexGate = new();
     private Dictionary<Guid, string> _files = [];
     private Dictionary<Guid, RemoteDirectory> _dirs = [];
+    private bool _scanned;
     private HashSet<Guid> _unreadable = [];
 
     /// <summary>
@@ -577,8 +578,10 @@ public sealed class SecureFolder : IDisposable
         }
         lock (_indexGate)
         {
+            foreach (var id in _replacing.Where(id => !fileIndex.ContainsKey(id))) { unreadable.Add(id); busy.Add(id); }
             _files = fileIndex;
             _dirs = dirs.ToDictionary(d => d.DirId);
+            _scanned = true;
             _unreadable = unreadable;
             _busy = busy;
         }
@@ -637,7 +640,7 @@ public sealed class SecureFolder : IDisposable
         FolderPaths.CheckLeaf(leaf);
         var parentId = ResolveDirectory(FolderPaths.Parent(path));
         var id = fileId ?? Guid.NewGuid();
-        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
+        var tmp = PendingPath(id);
         try
         {
             using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
@@ -651,6 +654,7 @@ public sealed class SecureFolder : IDisposable
                 }
                 var revision = NextRevision(id, fileId is null ? null : Locate(id));
                 EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty, Revision: revision), _ring.Current, _ring.CurrentVersion, _me!, id);
+                output.Flush(flushToDisk: true); // coupure de courant : la version mise en place est vraiment écrite
             }
             return Commit(tmp, path, parentId, id, fileId is not null, expectedTag);
         }
@@ -698,7 +702,8 @@ public sealed class SecureFolder : IDisposable
         else if (expectedTag is not null)
             throw new RemoteChangedException(T($"« {leaf} » a été supprimé du partage entre-temps.", $"\"{leaf}\" was deleted from the share in the meantime."));
         // Rien entre le rangement de l'ancienne version et la mise en place de la nouvelle : le fichier n'est absent du
-        // partage qu'un instant. Si la seconde échoue, l'ancienne version reprend sa place.
+        // partage qu'un instant. Si la seconde échoue, l'ancienne version reprend sa place. Poste éteint juste entre les
+        // deux : un autre passage termine le remplacement (voir FinishInterruptedWrites).
         try { File.Move(tmp, sec, overwrite: true); }
         catch when (archived is not null)
         {
@@ -711,6 +716,94 @@ public sealed class SecureFolder : IDisposable
         if (renamedFrom is not null && existing is not null && !FolderPaths.Same(renamedFrom, path)) Activity(ActivityKind.Moved, id, path, renamedFrom);
         else Activity(existing is null ? ActivityKind.Created : ActivityKind.Modified, id, path);
         return Read(sec, FolderPaths.Parent(path), parentId);
+    }
+
+    /// <summary>Fichier chiffré en préparation : son nom porte l'identifiant du fichier qu'il va remplacer.</summary>
+    private string PendingPath(Guid id) => System.IO.Path.Combine(MetaDir("tmp"), $"{id}.{Guid.NewGuid():N}.tmp");
+
+    /// <summary>
+    /// Âge à partir duquel un remplacement inachevé est terminé par un autre passage : entre le rangement de l'ancienne
+    /// version et la mise en place de la nouvelle, il ne s'écoule normalement que quelques millisecondes.
+    /// </summary>
+    public static readonly TimeSpan InterruptedWriteAge = TimeSpan.FromSeconds(30);
+
+    private HashSet<Guid> _replacing = [];
+
+    /// <summary>À appeler au début d'un passage : les remplacements inachevés seront recherchés de nouveau.</summary>
+    internal void ForgetInterruptedWrites() { lock (_indexGate) _replacing = []; }
+
+    /// <summary>
+    /// Termine les remplacements interrompus (poste éteint ou agent arrêté) entre le rangement de l'ancienne version et la
+    /// mise en place de la nouvelle : le fichier n'était plus que dans les versions précédentes. La nouvelle version,
+    /// complète dans <c>.algosafe/tmp</c>, est vérifiée puis mise à sa place. Trop récente, ou sans droit d'écriture ici, le
+    /// fichier est noté comme occupé (<see cref="Busy"/>) : il ne doit pas être pris pour supprimé.
+    /// </summary>
+    /// <param name="missing">Fichiers connus, absents du partage et de la corbeille.</param>
+    /// <returns>Le nombre de fichiers remis en place.</returns>
+    public int FinishInterruptedWrites(IReadOnlyCollection<Guid> missing, DateTimeOffset? now = null)
+    {
+        var dir = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "tmp");
+        var replacing = new HashSet<Guid>();
+        int done = 0;
+        if (missing.Count > 0 && Directory.Exists(dir))
+        {
+            var pending = new DirectoryInfo(dir).GetFiles("*.tmp")
+                .Select(f => (File: f, Id: f.Name.Length > 37 && f.Name[36] == '.' && Guid.TryParse(f.Name.AsSpan(0, 36), out var id) ? id : Guid.Empty))
+                .Where(p => p.Id != Guid.Empty && missing.Contains(p.Id))
+                .OrderByDescending(p => p.File.LastWriteTimeUtc);
+            var limit = ((now ?? DateTimeOffset.UtcNow) - InterruptedWriteAge).UtcDateTime;
+            var finished = new HashSet<Guid>();
+            foreach (var (file, id) in pending)
+            {
+                if (finished.Contains(id)) continue;
+                // Sans version rangée, ce n'est pas un remplacement commencé.
+                var versions = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "versions", id.ToString());
+                if (!Directory.Exists(versions) || !Directory.EnumerateFiles(versions, "*.sec").Any()) continue;
+                try
+                {
+                    if (CompletedTarget(file.FullName, id) is not { } target) continue;
+                    if (!CanWrite || WriteBlocked is not null || file.LastWriteTimeUtc > limit) { replacing.Add(id); continue; }
+                    File.Move(file.FullName, target); // déjà terminé par un autre poste : refusé, rien n'est écrasé
+                    lock (_indexGate) _files[id] = target;
+                    replacing.Remove(id);
+                    finished.Add(id);
+                    done++;
+                }
+                catch (FileNotFoundException) { } // terminé entre-temps
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { replacing.Add(id); } // encore tenu
+            }
+        }
+        lock (_indexGate)
+        {
+            _replacing = replacing;
+            _unreadable.UnionWith(replacing);
+            _busy.UnionWith(replacing);
+        }
+        return done;
+    }
+
+    /// <summary>
+    /// Emplacement prévu d'une version en préparation, si elle est complète et acceptable (contenu et signature vérifiés) ;
+    /// null sinon (écriture interrompue avant la fin, sous-dossier supprimé).
+    /// </summary>
+    private string? CompletedTarget(string tmp, Guid id)
+    {
+        try
+        {
+            using var s = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var tag = EncryptedFile.VersionTag(s);
+            var keyVersion = KeyVersionOf(s);
+            s.Position = 0;
+            var info = EncryptedFile.Decrypt(s, Stream.Null, _ring.ForVersion, fp => Journal.WriterKey(fp, keyVersion));
+            if (info.FileId != id) return null;
+            CheckAuthorStillAllowed(info, tag);
+            CheckNotReplayed(info);
+            Guid? parent = info.Metadata.Location is { } l && l != Guid.Empty ? l : null;
+            if (parent is { } p && DirectoryById(p) is null) return null;
+            return System.IO.Path.Combine(PhysicalDirectory(parent), $"{id}.sec");
+        }
+        catch (Exception ex) when (ex is not IOException && IsReadError(ex)) { return null; }
+        catch (EndOfStreamException) { return null; }
     }
 
     /// <summary>
@@ -791,6 +884,7 @@ public sealed class SecureFolder : IDisposable
     public RemoteDirectory CreateDirectory(string path)
     {
         RequireWrite();
+        if (!_scanned) Scan(); // dossier ouvert sans avoir été lu : l'existant n'est pas encore connu
         var existing = FindDirectory(path);
         if (existing is not null) return existing;
         var leaf = FolderPaths.Leaf(path);
@@ -1618,7 +1712,7 @@ public sealed class SecureFolder : IDisposable
     {
         keyFor ??= _ring.ForVersion;
         writerKey ??= Journal.WriterKey;
-        var tmp = System.IO.Path.Combine(MetaDir("tmp"), $"{Guid.NewGuid():N}.tmp");
+        var tmp = PendingPath(fileId);
         try
         {
             FileInfoSec head0;
@@ -1650,6 +1744,7 @@ public sealed class SecureFolder : IDisposable
             {
                 try { EncryptedFile.Encrypt(reader, output, change(meta), _ring.Current, _ring.CurrentVersion, _me!, fileId); }
                 catch (Exception ex) { encryptError = ex; }
+                if (encryptError is null) output.Flush(flushToDisk: true);
             }
             producer.GetAwaiter().GetResult(); // l'erreur d'origine d'abord (signature invalide…)
             if (encryptError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(encryptError);

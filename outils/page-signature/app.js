@@ -28,7 +28,8 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 
 let pinned = [];        // clés épinglées dans l'agent (dépôt, branche main)
 let current = null;     // { tag, raw (octets du manifeste), manifest }
-let signature = null;   // contenu de signature-editeur.json
+let signature = null;   // { tag, json (contenu de signature-editeur.json) }
+let selection = 0;      // numéro du dernier choix : une vérification dépassée par un autre choix est ignorée
 
 // ---------- Clés ----------
 
@@ -83,36 +84,49 @@ async function register() {
 
 // ---------- Versions ----------
 
+async function gh(path) {
+  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  const token = get("algosafe-jeton");
+  if (token) headers.Authorization = "Bearer " + token; // plus de requêtes permises par heure
+  const r = await fetch(API + path, { headers, cache: "no-store" });
+  if (!r.ok) throw new Error("GitHub a répondu " + r.status + " pour " + path);
+  return r.json();
+}
+
 async function loadReleases() {
   const box = $("releases");
   try {
-    const r = await fetch(API + "/releases?per_page=8", { headers: { Accept: "application/vnd.github+json" } });
-    if (!r.ok) throw new Error("GitHub a répondu " + r.status);
-    const list = await r.json();
+    const list = await gh("/releases?per_page=8");
     box.textContent = "";
-    for (const rel of list) {
+    list.forEach((rel, i) => {
       const signed = (rel.assets || []).some((a) => a.name === "signature-editeur.json");
       const marker = MARKER.exec(rel.body || "");
       const b = el("button", rel.tag_name + (signed ? " — signée" : marker ? " — à signer" : " — manifeste absent"), "release" + (signed ? " done" : ""));
       b.disabled = !marker;
-      b.onclick = () => select(rel.tag_name, marker[1], signed);
+      b.onclick = () => select(rel, list.slice(i + 1).find((x) => !x.draft) || null, marker[1], signed);
       box.append(b);
-    }
+    });
     if (!list.length) box.append(el("p", "Aucune version publiée.", "muted"));
   } catch (e) {
     box.textContent = "Impossible de lire les versions : " + e.message;
   }
 }
 
-function select(tag, base64, signed) {
+async function select(rel, previous, base64, signed) {
+  const mine = ++selection;
+  // Rien n'est signable tant que cette version-ci n'est pas vérifiée, même si l'affichage s'arrête sur une erreur.
+  current = null;
+  signature = null;
+  $("btn-sign").disabled = true;
+  $("detail").hidden = true;
+  $("result").hidden = true;
+  const tag = rel.tag_name;
   const raw = fromB64(base64);
   let manifest;
   try { manifest = JSON.parse(new TextDecoder().decode(raw)); } catch (e) { return alertBox("Manifeste illisible dans les notes de " + tag + "."); }
   if ("v" + manifest.version !== tag || manifest.product !== "algosafe" || manifest.format !== 1)
     return alertBox("Le manifeste ne correspond pas à " + tag + " : ne signez pas.");
-  current = { tag, raw, manifest };
-  signature = null;
-  $("result").hidden = true;
+  if (!Array.isArray(manifest.files) || !manifest.files.length) return alertBox("Le manifeste de " + tag + " ne liste aucun fichier : ne signez pas.");
   $("d-title").textContent = "Algosafe " + manifest.version;
   $("d-state").textContent = (signed ? "Déjà signée (une nouvelle signature remplacera l'ancienne). " : "") + "Produite par la CI le " + new Date(manifest.timestamp).toLocaleString("fr-FR") + ".";
   const body = $("d-files");
@@ -120,20 +134,98 @@ function select(tag, base64, signed) {
   for (const f of manifest.files) {
     const tr = el("tr");
     let sha;
-    try { sha = hex(fromB64(f.sha256)).slice(0, 16) + "…"; } catch (e) { sha = "illisible"; }
+    try { sha = hex(fromB64(f.sha256)).match(/.{8}/g).join(" "); } catch (e) { sha = "illisible"; }
     tr.append(el("td", f.name), el("td", (f.size / 1048576).toFixed(1) + " Mo"), el("td", sha, "mono"));
     body.append(tr);
   }
+  $("d-checks").replaceChildren(el("li", "Vérification de l'origine de la version…", "muted"));
+  $("d-commits").replaceChildren();
   $("detail").hidden = false;
   $("detail").scrollIntoView({ behavior: "smooth" });
+
+  let checks;
+  try { checks = await provenance(rel, raw, manifest); }
+  catch (e) { checks = [{ ok: false, text: "Vérification impossible : " + e.message }]; }
+  if (mine !== selection) return; // une autre version a été choisie entre-temps
+  const list = $("d-checks");
+  list.replaceChildren();
+  for (const c of checks) list.append(el("li", (c.ok ? "✓ " : "✗ ") + c.text, c.ok ? "ok" : "bad"));
+  const allOk = checks.every((c) => c.ok);
+  if (allOk) current = { tag, raw, manifest };
+  else list.append(el("li", "Ne signez pas : une vérification a échoué. Relancez la publication depuis main, ou demandez de l'aide.", "warn"));
+  $("btn-sign").disabled = !allOk;
+  await showCommits(previous, tag, checks.commit, mine);
+}
+
+/**
+ * Preuves que le manifeste des notes est bien celui que la CI a produit depuis main, avant de le signer :
+ * mêmes octets que le manifeste.json joint par la CI, mêmes empreintes que les exécutables joints (empreintes
+ * calculées par GitHub), étiquette pointant sur un commit signé de main, CI de l'étiquette réussie et fichiers
+ * joints pendant cette exécution. Les notes et les fichiers joints ne sont lisibles que par l'API (pas de CORS).
+ */
+async function provenance(rel, raw, manifest) {
+  const checks = [];
+  const add = (ok, text) => { checks.push({ ok: !!ok, text }); return ok; };
+  const BOT = "github-actions[bot]";
+  const assets = rel.assets || [];
+  const digestOf = (a) => (a && /^sha256:[0-9a-f]{64}$/.test(a.digest || "") ? a.digest.slice(7) : null);
+
+  const m = assets.find((a) => a.name === "manifeste.json");
+  add(m && m.uploader?.login === BOT && digestOf(m) === hex(await sha256(raw)),
+    "Le manifeste affiché est octet pour octet le manifeste.json joint par la CI.");
+  for (const f of manifest.files) {
+    const a = assets.find((x) => x.name === f.name);
+    let expected = null;
+    try { expected = hex(fromB64(f.sha256)); } catch (e) {}
+    add(a && a.uploader?.login === BOT && a.size === f.size && expected && digestOf(a) === expected,
+      f.name + " : fichier joint par la CI, même taille et même empreinte SHA-256 (calculée par GitHub).");
+  }
+
+  const ref = await gh("/git/ref/tags/" + encodeURIComponent(rel.tag_name));
+  let sha = ref.object.sha;
+  if (ref.object.type === "tag") sha = (await gh("/git/tags/" + sha)).object.sha;
+  checks.commit = sha;
+  const cmp = await gh("/compare/main..." + sha);
+  add(cmp.status === "identical" || cmp.status === "behind", "L'étiquette " + rel.tag_name + " désigne un commit de main (" + sha.slice(0, 12) + ").");
+  const commit = await gh("/commits/" + sha);
+  add(commit.commit?.verification?.verified === true, "Ce commit porte une signature reconnue par GitHub.");
+
+  const runs = await gh("/actions/workflows/ci.yml/runs?event=push&head_sha=" + sha + "&per_page=20");
+  const run = (runs.workflow_runs || []).find((r) => r.head_branch === rel.tag_name && r.path === ".github/workflows/ci.yml" && r.conclusion === "success");
+  const inRun = (a) => run && a && new Date(a.updated_at) >= new Date(run.created_at) && new Date(a.updated_at) <= new Date(new Date(run.updated_at).getTime() + 60000);
+  add(run && [m, ...manifest.files.map((f) => assets.find((x) => x.name === f.name))].every(inRun),
+    "Les fichiers ont été joints pendant l'exécution réussie de la CI sur l'étiquette" + (run ? " (exécution " + run.id + ")." : "."));
+  return checks;
+}
+
+/** Ce qui entre dans la version : la liste des commits depuis la version précédente. */
+async function showCommits(previous, tag, sha, mine) {
+  const box = $("d-commits");
+  if (!previous) { box.append(el("p", "Première version : pas de version précédente à comparer.", "muted small")); return; }
+  try {
+    const cmp = await gh("/compare/" + encodeURIComponent(previous.tag_name) + "..." + (sha || encodeURIComponent(tag)));
+    if (mine !== selection) return;
+    box.append(el("p", cmp.total_commits + " commit(s) depuis " + previous.tag_name + " :", "small"));
+    const ul = el("ul", null, "small");
+    for (const c of (cmp.commits || []).slice(-30).reverse())
+      ul.append(el("li", c.sha.slice(0, 7) + " " + c.commit.message.split("\n")[0] + (c.commit.verification?.verified ? "" : " (non signé)")));
+    box.append(ul);
+    const a = el("a", "Voir toutes les modifications sur GitHub");
+    a.href = "https://github.com/" + REPO + "/compare/" + encodeURIComponent(previous.tag_name) + "..." + encodeURIComponent(tag);
+    a.rel = "noreferrer";
+    box.append(a);
+  } catch (e) {
+    if (mine === selection) box.append(el("p", "Liste des modifications illisible : " + e.message, "muted small"));
+  }
 }
 
 async function sign() {
-  if (!current) return;
+  const version = current; // ce qui est affiché au moment du clic, jusqu'à la fin de la signature
+  if (!version) return;
   const allow = pinned.concat(localKeys());
   if (!allow.length) return alertBox("Aucune clé enregistrée : enregistrez d'abord votre clé de sécurité.");
-  const data = new Uint8Array(DOMAIN.length + current.raw.length);
-  data.set(DOMAIN); data.set(current.raw, DOMAIN.length);
+  const data = new Uint8Array(DOMAIN.length + version.raw.length);
+  data.set(DOMAIN); data.set(version.raw, DOMAIN.length);
   try {
     const cred = await navigator.credentials.get({ publicKey: {
       challenge: await sha256(data),
@@ -142,18 +234,19 @@ async function sign() {
       userVerification: "required",
       timeout: 120000,
     } });
+    if (version !== current) return alertBox("Une autre version a été choisie pendant la signature : recommencez.");
     const id = b64u(cred.rawId);
-    signature = JSON.stringify({
+    signature = { tag: version.tag, json: JSON.stringify({
       format: 1,
-      version: current.manifest.version,
+      version: version.manifest.version,
       credentialId: id,
       authenticatorData: b64u(cred.response.authenticatorData),
       clientDataJSON: b64u(cred.response.clientDataJSON),
       signature: b64u(cred.response.signature),
-    }, null, 2);
+    }, null, 2) };
     const key = allow.find((k) => k.credentialId === id);
     const isPinned = pinned.some((k) => k.credentialId === id);
-    $("r-msg").textContent = "Version " + current.manifest.version + " signée avec « " + (key ? key.name : "clé inconnue") + " »."
+    $("r-msg").textContent = "Version " + version.manifest.version + " signée avec « " + (key ? key.name : "clé inconnue") + " »."
       + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée dans l'agent, la signature sera refusée.");
     $("btn-send").disabled = !get("algosafe-jeton");
     $("result").hidden = false;
@@ -164,16 +257,18 @@ async function sign() {
 
 async function send() {
   const token = get("algosafe-jeton");
-  if (!token || !signature) return;
+  const signed = signature;
+  if (!token || !signed) return;
   $("btn-send").disabled = true;
   try {
     const r = await fetch(API + "/actions/workflows/" + WORKFLOW + "/dispatches", {
       method: "POST",
       headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" },
-      body: JSON.stringify({ ref: "main", inputs: { tag: current.tag, signature } }),
+      body: JSON.stringify({ ref: "main", inputs: { tag: signed.tag, signature: signed.json } }),
     });
     if (r.status !== 204) throw new Error("GitHub a répondu " + r.status + " " + (await r.text()).slice(0, 200));
-    $("r-msg").textContent = "Envoyée. GitHub vérifie la signature et la joint à " + current.tag + " (environ une minute).";
+    if (signed !== signature) return alertBox("Signature de " + signed.tag + " envoyée.");
+    $("r-msg").textContent = "Envoyée. GitHub vérifie la signature et la joint à " + signed.tag + " (environ une minute).";
     const a = el("a", "Suivre la vérification sur GitHub");
     a.href = "https://github.com/" + REPO + "/actions/workflows/" + WORKFLOW;
     a.rel = "noreferrer";
@@ -187,7 +282,7 @@ async function send() {
 function download() {
   if (!signature) return;
   const a = el("a");
-  a.href = URL.createObjectURL(new Blob([signature], { type: "application/json" }));
+  a.href = URL.createObjectURL(new Blob([signature.json], { type: "application/json" }));
   a.download = "signature-editeur.json";
   a.click();
 }
@@ -200,8 +295,27 @@ const STATUS = { particulier: "Particulier", entreprise: "Entreprise", "organism
 const STATE = { new: "À traiter", accepted: "Acceptée", refused: "Refusée" };
 let answering = null;   // demande acceptée en cours de signature
 
-function requests() { try { return JSON.parse(localStorage.getItem("algosafe-demandes") || "[]"); } catch (e) { return []; } }
+function requests() {
+  try {
+    const list = JSON.parse(localStorage.getItem("algosafe-demandes") || "[]");
+    return Array.isArray(list) ? list.filter((x) => x?.request?.id) : [];
+  } catch (e) { return []; }
+}
 function saveRequests(list) { try { localStorage.setItem("algosafe-demandes", JSON.stringify(list)); } catch (e) { alertBox("Impossible d'enregistrer la liste dans ce navigateur : " + e.message); } }
+
+/** Demande reçue ramenée aux champs attendus, du bon type : elle vient d'un e-mail, n'importe qui peut l'écrire. */
+function cleanRequest(r) {
+  if (r?.type !== "algosafe-demande-licence" || r.format !== 1) throw new Error("ce n'est pas une demande de licence Algosafe");
+  const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const c = {
+    type: r.type, format: 1, id: text(r.id, 80), date: text(r.date, 10), licensee: text(r.licensee, 120), contact: text(r.contact, 120),
+    email: text(r.email, 200), status: text(r.status, 40), seats: Number.isSafeInteger(r.seats) && r.seats > 0 ? r.seats : null,
+    windows: r.windows === true, android: r.android === true, kind: r.kind === "payante" ? "payante" : "gratuite",
+    message: text(r.message, 4000), source: text(r.source, 120),
+  };
+  if (!c.id || !c.licensee || !c.email) throw new Error("demande incomplète");
+  return c;
+}
 
 /** Toutes les demandes trouvées dans un texte collé (plusieurs e-mails possibles). */
 function parseRequests(text) {
@@ -217,9 +331,7 @@ function parseRequests(text) {
     let r;
     try { r = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64u(b))); }
     catch (e) { throw new Error("bloc illisible (abîmé par la messagerie ?)"); }
-    if (r.type !== "algosafe-demande-licence" || r.format !== 1) throw new Error("ce n'est pas une demande de licence Algosafe");
-    if (!r.id || !r.licensee || !r.email) throw new Error("demande incomplète");
-    found.push(r);
+    found.push(cleanRequest(r));
   }
   if (!found.length) throw new Error("aucun bloc « DEMANDE DE LICENCE ALGOSAFE » dans le texte");
   return found;
@@ -241,7 +353,15 @@ function addRequests() {
   showRequests();
 }
 
+/** La licence en préparation ne répond plus à cette demande (refusée, supprimée, remise à traiter). */
+function stopAnswering(id) {
+  if (answering !== id) return;
+  answering = null;
+  $("lic-from").hidden = true;
+}
+
 function setState(id, state, extra) {
+  stopAnswering(id);
   const list = requests();
   const item = list.find((x) => x.request.id === id);
   if (!item) return;
@@ -265,7 +385,7 @@ function accept(item) {
   answering = r.id;
   $("lic-name").value = r.licensee;
   $("lic-kind").value = r.kind === "payante" ? "payante" : "gratuite";
-  $("lic-seats").value = String(r.seats || 0);
+  $("lic-seats").value = r.seats ? String(r.seats) : "";
   $("lic-end").value = "";
   $("lic-windows").checked = !!r.windows;
   $("lic-android").checked = !!r.android;
@@ -286,7 +406,7 @@ function showRequests() {
     const r = item.request;
     const card = el("div", null, "request " + item.state);
     card.append(el("h3", r.licensee + " — " + (STATE[item.state] || item.state) + (item.decided ? " le " + item.decided : "")));
-    card.append(el("p", (STATUS[r.status] || r.status) + " · " + r.seats + " poste(s) · " + [r.windows ? "Windows" : "", r.android ? "Android" : ""].filter(Boolean).join(" + ")
+    card.append(el("p", (STATUS[r.status] || r.status) + " · " + (r.seats || "nombre inconnu de") + " poste(s) · " + [r.windows ? "Windows" : "", r.android ? "Android" : ""].filter(Boolean).join(" + ")
       + " · licence " + r.kind + " demandée"));
     card.append(el("p", (r.contact ? r.contact + " · " : "") + r.email, "small"));
     card.append(el("p", "Demande du " + r.date + " (" + (r.source || "?") + ")" + (item.licenceId ? " · licence " + item.licenceId.slice(0, 8) : ""), "muted small"));
@@ -308,6 +428,7 @@ function showRequests() {
          "", "Cordialement,", "", "(Pensez à joindre le fichier téléchargé depuis la page de signature.)"]));
     b("Supprimer", () => {
       if (!confirmDelete(card)) return;
+      stopAnswering(r.id);
       saveRequests(requests().filter((x) => x.request.id !== r.id));
       showRequests();
     });
@@ -338,11 +459,13 @@ async function importRequests(ev) {
     const incoming = JSON.parse(await f.text());
     if (!Array.isArray(incoming)) throw new Error("fichier inattendu");
     const list = requests();
+    const text = (v) => (typeof v === "string" ? v.slice(0, 80) : null);
     let added = 0;
     for (const item of incoming) {
-      if (!item?.request?.id || item.request.type !== "algosafe-demande-licence") continue;
-      if (list.some((x) => x.request.id === item.request.id)) continue;
-      list.push({ request: item.request, state: STATE[item.state] ? item.state : "new", received: item.received || null, decided: item.decided || null, licenceId: item.licenceId || null });
+      let request;
+      try { request = cleanRequest(item?.request); } catch (e) { continue; }
+      if (list.some((x) => x.request.id === request.id)) continue;
+      list.push({ request, state: Object.hasOwn(STATE, item.state) ? item.state : "new", received: text(item.received), decided: text(item.decided), licenceId: text(item.licenceId) });
       added++;
     }
     saveRequests(list);
@@ -362,7 +485,14 @@ async function issueLicence() {
   if ($("lic-windows").checked) apps.push("windows");
   if ($("lic-android").checked) apps.push("android");
   if (!apps.length) return alertBox("Cochez au moins une application.");
-  const seats = Math.max(0, parseInt($("lic-seats").value || "0", 10) || 0);
+  // Zéro veut dire « sans limite » : une case vide ou mal remplie ne doit pas le donner sans le dire.
+  const typed = $("lic-seats").value.trim();
+  if (!/^\d{1,6}$/.test(typed)) return alertBox("Indiquez le nombre de postes (un nombre entier ; 0 = sans limite).");
+  const seats = Number(typed);
+  const end = $("lic-end");
+  if (end.validity?.badInput) return alertBox("Date de fin incomplète.");
+  if (end.value && end.value < new Date().toISOString().slice(0, 10)) return alertBox("La date de fin est déjà passée.");
+  const request = answering;
   const allow = pinned.concat(localKeys());
   if (!allow.length) return alertBox("Aucune clé enregistrée : enregistrez d'abord votre clé de sécurité.");
   const terms = {
@@ -373,7 +503,7 @@ async function issueLicence() {
     kind: $("lic-kind").value,
     seats,
     issued: new Date().toISOString().slice(0, 10),
-    expires: $("lic-end").value || null,
+    expires: end.value || null,
     apps,
     note: $("lic-note").value.trim(),
   };
@@ -405,12 +535,8 @@ async function issueLicence() {
     $("lic-msg").textContent = "Licence signée et téléchargée (" + terms.kind + ", " + (seats ? seats + " poste(s)" : "postes sans limite") + ", "
       + (terms.expires ? "jusqu'au " + terms.expires : "sans fin") + ")."
       + (isPinned ? "" : " Attention : cette clé n'est pas encore épinglée, la licence sera refusée.")
-      + (answering ? " Demande passée en « Acceptée » : envoyez la licence depuis la liste des demandes." : "");
-    if (answering) {
-      setState(answering, "accepted", { licenceId: terms.id });
-      answering = null;
-      $("lic-from").hidden = true;
-    }
+      + (request ? " Demande passée en « Acceptée » : envoyez la licence depuis la liste des demandes." : "");
+    if (request) setState(request, "accepted", { licenceId: terms.id });
   } catch (e) {
     alertBox("Signature annulée ou refusée : " + e.message);
   }

@@ -83,10 +83,21 @@ internal sealed partial class FolderAgent
             if (!File.Exists(path)) continue;
             try
             {
-                var response = AgentInvitations.ReadResponse(path);
-                Access().AcceptInvitation(p.Invitation, p.Code, response, now);
+                var (response, refusal) = Algosafe.Core.Invitations.InvitationRules.ReadDropped(path, p.Invitation, p.Code, now);
+                if (refusal is not null)
+                {
+                    _log("Réponse d'invitation refusée : " + refusal);
+                    DiscardAnswer(path);
+                    Notify?.Invoke(T("Réponse d'invitation refusée", "Invitation answer refused"), $"{Name} ({p.Person}) : {refusal}");
+                    continue;
+                }
+                if (response is null) continue; // en cours de copie : au passage suivant
+                var access = Access();
+                bool already = access.Current.Member(response.Identity.Sid) is not null; // ajouté juste avant une coupure
+                if (!already) access.AcceptInvitation(p.Invitation, p.Code, response, now);
                 AgentInvitations.Store.Remove(p.Invitation.Id);
-                File.Delete(path);
+                DiscardAnswer(path);
+                if (already) continue;
                 _log($"Invitation acceptée : {response.Identity.Sid} ({p.Person}), {p.Invitation.Role}");
                 Notify?.Invoke(T("Invitation acceptée", "Invitation accepted"),
                     T($"{Name} : {response.Identity.Name} ({p.Person}) a rejoint le dossier comme {p.Invitation.Role.ToDisplay()}.",
@@ -94,14 +105,21 @@ internal sealed partial class FolderAgent
                 RefreshIfJournalChanged();
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException or InvalidOperationException
-                                           or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+                                           or IOException or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
             {
-                _log("Réponse d'invitation refusée : " + ex.Message);
-                try { File.Delete(path); } catch (IOException) { }
-                Notify?.Invoke(T("Réponse d'invitation refusée", "Invitation answer refused"), $"{Name} ({p.Person}) : {ex.Message}");
+                // La réponse est bonne, c'est l'ajout qui n'a pas pu se faire (droits, partage) : elle reste pour le passage suivant.
+                if (_answerDelayed != ex.Message) _log("Réponse d'invitation différée : " + ex.Message);
+                _answerDelayed = ex.Message;
             }
-            catch (IOException ex) { _log("Réponse d'invitation différée : " + ex.Message); }
         }
+    }
+
+    private string? _answerDelayed; // dernier échec noté, pour ne pas le répéter à chaque passage
+
+    private void DiscardAnswer(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("Réponse d'invitation non effacée : " + ex.Message); }
     }
 
     private DateOnly _domainWarned;

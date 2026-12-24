@@ -20,6 +20,8 @@ public class InstallKitTests
         var withoutServices = InstallKitDialog.BuildScript(@"\\s\p\.algosafe-parc", "AB", null, null, desktop: false, "0.5.0.0", DateTime.Now, "essai");
         Assert.DoesNotContain("--services", withoutServices);
         Assert.DoesNotContain("--bureau", withoutServices);
+        // Un « % » dans un chemin serait lu comme une variable par cmd.
+        Assert.Contains("--parc \"\\\\s\\100%% soins\\.algosafe-parc\"", InstallKitDialog.BuildScript(@"\\s\100% soins\.algosafe-parc", "AB", null, null, false, "0.5.0.0", DateTime.Now, "essai"));
     }
 
     [Fact]

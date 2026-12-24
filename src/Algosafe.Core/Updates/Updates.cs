@@ -177,7 +177,8 @@ public static class Updater
 
     /// <summary>Même produit, même numéro et mêmes fichiers (noms, tailles, empreintes) : seules les signatures et les notes diffèrent.</summary>
     public static bool SameContent(UpdateManifest a, UpdateManifest b) =>
-        a.Product == b.Product && a.Format == b.Format && a.ParsedVersion == b.ParsedVersion && a.Files.Count == b.Files.Count
+        ContentProblem(a) is null && ContentProblem(b) is null
+        && a.Product == b.Product && a.Format == b.Format && a.ParsedVersion == b.ParsedVersion && a.Files.Count == b.Files.Count
         && a.Files.All(f => b.Files.Any(g => string.Equals(f.Name, g.Name, StringComparison.OrdinalIgnoreCase) && f.Size == g.Size && f.Sha256.AsSpan().SequenceEqual(g.Sha256)));
 
     public static string? Problem(UpdateManifest m, byte[] pinnedPublisherKey) => Problem(m, k => k.AsSpan().SequenceEqual(pinnedPublisherKey));
@@ -195,6 +196,8 @@ public static class Updater
     {
         if (m.Format != Publisher.CurrentFormat || m.Product != Publisher.Product) return T("format ou produit inconnu", "unknown format or product");
         if (!System.Version.TryParse(m.Version, out _)) return T("numéro de version invalide", "invalid version number");
+        // Le fichier vient du partage ou d'Internet : rien ne garantit que ses champs soient là.
+        if (m.Files is null || m.Files.Any(f => f is not { Name: not null, Sha256.Length: 32, Size: >= 0 })) return T("liste de fichiers invalide", "invalid file list");
         try { foreach (var f in m.Files) CheckName(f.Name); } catch (InvalidDataException ex) { return ex.Message; }
         if (m.Files.Count == 0 || m.Files.Select(f => f.Name.ToUpperInvariant()).Distinct().Count() != m.Files.Count) return T("liste de fichiers invalide", "invalid file list");
         return null;
@@ -220,18 +223,57 @@ public static class Updater
     /// <summary>
     /// Installe les fichiers vérifiés dans le dossier de l'agent. Un exécutable en cours d'utilisation ne peut pas être
     /// remplacé mais peut être renommé : l'ancien devient « .ancien », effacé au redémarrage (<see cref="ClearReplaced"/>).
+    /// Tout est d'abord copié à côté (« .nouveau ») : disque plein ou copie refusée ne laissent jamais le poste sans agent, et
+    /// un échange qui échoue en route remet les anciens fichiers.
     /// </summary>
     public static void Install(string stagedDir, UpdateManifest manifest, string installDir)
     {
-        foreach (var f in manifest.Files)
+        var swapped = new List<(string Dest, string? Old)>();
+        try
         {
-            var dest = Path.Combine(installDir, f.Name);
-            var old = dest + ReplacedSuffix;
-            if (File.Exists(old)) BusyFile.Retry(() => File.Delete(old));
-            if (File.Exists(dest)) BusyFile.Retry(() => File.Move(dest, old));
-            BusyFile.Retry(() => File.Copy(Path.Combine(stagedDir, f.Name), dest));
+            foreach (var f in manifest.Files)
+            {
+                var incoming = Path.Combine(installDir, f.Name) + IncomingSuffix;
+                BusyFile.Retry(() => Text.ProgressCopy.CopyFile(Path.Combine(stagedDir, f.Name), incoming, null));
+                if (!BusyFile.Retry(() => Publisher.Hash(incoming)).AsSpan().SequenceEqual(f.Sha256))
+                    throw new IOException(T($"{f.Name} altéré pendant la copie.", $"{f.Name} altered during the copy."));
+            }
+            foreach (var f in manifest.Files)
+            {
+                var dest = Path.Combine(installDir, f.Name);
+                var old = dest + ReplacedSuffix;
+                bool replaced = File.Exists(dest);
+                if (replaced)
+                {
+                    if (File.Exists(old)) BusyFile.Retry(() => File.Delete(old));
+                    BusyFile.Retry(() => File.Move(dest, old));
+                }
+                swapped.Add((dest, replaced ? old : null));
+                BusyFile.Retry(() => File.Move(dest + IncomingSuffix, dest));
+            }
+        }
+        catch
+        {
+            foreach (var (dest, old) in Enumerable.Reverse(swapped))
+            {
+                try
+                {
+                    if (old is not null) BusyFile.Retry(() => File.Move(old, dest, overwrite: true));
+                    else File.Delete(dest);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            foreach (var f in manifest.Files)
+            {
+                try { File.Delete(Path.Combine(installDir, f.Name) + IncomingSuffix); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            throw;
         }
     }
+
+    /// <summary>Suffixe des fichiers d'une mise à jour copiés à côté de l'agent, avant l'échange.</summary>
+    private const string IncomingSuffix = ".nouveau";
 
     /// <summary>Suffixe des exécutables remplacés par <see cref="Install"/> (tenus par l'agent en cours au moment de la mise à jour).</summary>
     public const string ReplacedSuffix = ".ancien";

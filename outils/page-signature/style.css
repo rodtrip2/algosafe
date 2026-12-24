@@ -31,3 +31,6 @@ a { color: var(--accent); }
 .request a.button { display: inline-block; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); margin: 4px 4px 4px 0; text-decoration: none; }
 label.filebtn { display: inline-block; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); margin: 4px 0; cursor: pointer; }
 label.filebtn input { display: none; }
+.checks { list-style: none; padding-left: 0; }
+.checks li.ok { color: var(--ok); }
+.checks li.bad { color: var(--warn); font-weight: 600; }
