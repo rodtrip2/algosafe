@@ -26,12 +26,39 @@ public sealed class WebDavStore : IRemoteStore, IDisposable
         _base = baseUri.AbsoluteUri.EndsWith('/') ? baseUri : new Uri(baseUri.AbsoluteUri + "/");
         _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         _ownsClient = true;
-        _http.Timeout = TimeSpan.FromMinutes(10);
+        _http.Timeout = Timeout.InfiniteTimeSpan; // délai d'inactivité par requête, voir Within : un gros fichier peut prendre des heures
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
             Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{appPassword}")));
     }
 
     public Uri BaseUri => _base;
+
+    /// <summary>
+    /// Durée sans aucun octet échangé au-delà de laquelle une requête est abandonnée. Un délai sur la requête entière
+    /// empêchait d'envoyer un gros fichier par une connexion lente, et arrêtait chaque fois tout le reste.
+    /// </summary>
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Exécute une requête, abandonnée (IOException) après <see cref="IdleTimeout"/> sans appel à « alive ».</summary>
+    private async Task<T> Within<T>(string path, Func<CancellationToken, Action, Task<T>> request, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(IdleTimeout);
+        try { return await request(idle.Token, () => idle.CancelAfter(IdleTimeout)).ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        { throw new IOException(Text.Lang.T($"WebDAV : le serveur ne répond plus (« {path} »).", $"WebDAV: the server stopped responding (\"{path}\")."), ex); }
+    }
+
+    /// <summary>Le dossier de l'adresse de base existe-t-il chez le fournisseur ?</summary>
+    public Task<bool> ExistsAsync(CancellationToken ct = default) => Within("", async (token, _) =>
+    {
+        using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), _base);
+        req.Headers.Add("Depth", "0");
+        using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return false;
+        Ensure(resp, _base.AbsolutePath);
+        return true;
+    }, ct);
 
     private Uri UriOf(string path, bool directory = false)
     {
@@ -40,7 +67,7 @@ public sealed class WebDavStore : IRemoteStore, IDisposable
         return new Uri(_base, escaped);
     }
 
-    public async Task<IReadOnlyList<RemoteItem>> ListAsync(string directory, CancellationToken ct = default)
+    public Task<IReadOnlyList<RemoteItem>> ListAsync(string directory, CancellationToken ct = default) => Within<IReadOnlyList<RemoteItem>>(directory, async (token, _) =>
     {
         var dirUri = UriOf(directory, directory.Length > 0);
         using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), dirUri)
@@ -49,17 +76,23 @@ public sealed class WebDavStore : IRemoteStore, IDisposable
                 Encoding.UTF8, "application/xml"),
         };
         req.Headers.Add("Depth", "1");
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
         if (resp.StatusCode == HttpStatusCode.NotFound) return [];
         Ensure(resp, directory);
-        var xml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var xml = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
         return ParseMultistatus(xml, _base, dirUri);
-    }
+    }, ct);
 
     /// <summary>Lit une réponse PROPFIND : éléments directement sous <paramref name="dirUri"/>, chemins relatifs à <paramref name="baseUri"/>.</summary>
+    /// <exception cref="IOException">Réponse illisible (page de connexion d'un proxy…) ou incomplète.</exception>
     public static IReadOnlyList<RemoteItem> ParseMultistatus(string xml, Uri baseUri, Uri dirUri)
     {
-        var doc = XDocument.Parse(xml);
+        XDocument doc;
+        try { doc = XDocument.Parse(xml); }
+        catch (System.Xml.XmlException ex)
+        { throw new IOException(Text.Lang.T("WebDAV : réponse illisible du serveur (page de connexion ou adresse qui n'est pas WebDAV ?).", "WebDAV: unreadable server response (sign-in page, or not a WebDAV address?)."), ex); }
+        if (doc.Root?.Name != Dav + "multistatus")
+            throw new IOException(Text.Lang.T("WebDAV : l'adresse n'a pas répondu comme un stockage WebDAV.", "WebDAV: the address did not answer like a WebDAV storage."));
         var basePath = Uri.UnescapeDataString(baseUri.AbsolutePath).TrimEnd('/');
         var dirPath = Uri.UnescapeDataString(dirUri.AbsolutePath).TrimEnd('/');
         var items = new List<RemoteItem>();
@@ -73,53 +106,91 @@ public sealed class WebDavStore : IRemoteStore, IDisposable
             var prop = r.Elements(Dav + "propstat")
                 .Where(p => (p.Element(Dav + "status")?.Value ?? "").Contains(" 200", StringComparison.Ordinal))
                 .Select(p => p.Element(Dav + "prop")).FirstOrDefault(p => p is not null);
-            bool isDir = prop?.Element(Dav + "resourcetype")?.Element(Dav + "collection") is not null;
-            long.TryParse(prop?.Element(Dav + "getcontentlength")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var length);
-            DateTimeOffset? modified = DateTimeOffset.TryParse(prop?.Element(Dav + "getlastmodified")?.Value, CultureInfo.InvariantCulture,
+            if (prop is null)
+            {
+                // Élément listé sans ses propriétés (erreur passagère du serveur) : on ne sait même pas si c'est un dossier.
+                // L'ignorer ferait prendre tout son contenu pour supprimé.
+                if ((r.Element(Dav + "status")?.Value ?? "").Contains(" 404", StringComparison.Ordinal)) continue;
+                throw new IOException(Text.Lang.T($"WebDAV : réponse incomplète du serveur pour « {rel} ».", $"WebDAV: incomplete server response for \"{rel}\"."));
+            }
+            bool isDir = prop.Element(Dav + "resourcetype")?.Element(Dav + "collection") is not null;
+            long.TryParse(prop.Element(Dav + "getcontentlength")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var length);
+            DateTimeOffset? modified = DateTimeOffset.TryParse(prop.Element(Dav + "getlastmodified")?.Value, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var m) ? m : null;
-            var etag = prop?.Element(Dav + "getetag")?.Value;
+            var etag = prop.Element(Dav + "getetag")?.Value;
             items.Add(new RemoteItem(rel, isDir, string.IsNullOrEmpty(etag) ? null : etag, length, modified));
         }
         return items;
     }
 
-    public async Task<string?> DownloadAsync(string path, Stream destination, CancellationToken ct = default)
+    public Task<string?> DownloadAsync(string path, Stream destination, CancellationToken ct = default) => Within(path, async (token, alive) =>
     {
-        using var resp = await _http.GetAsync(UriOf(path), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using var resp = await _http.GetAsync(UriOf(path), HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         Ensure(resp, path);
-        await resp.Content.CopyToAsync(destination, ct).ConfigureAwait(false);
+        await using var body = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        var buffer = new byte[1 << 16];
+        int n;
+        while ((n = await body.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+        {
+            alive();
+            await destination.WriteAsync(buffer.AsMemory(0, n), token).ConfigureAwait(false);
+        }
         return resp.Headers.ETag?.ToString();
-    }
+    }, ct);
 
-    public async Task<string?> UploadAsync(string path, Stream content, string? expectedETag, CancellationToken ct = default)
+    public Task<string?> UploadAsync(string path, Stream content, string? expectedETag, CancellationToken ct = default) => Within(path, async (token, alive) =>
     {
-        using var req = new HttpRequestMessage(HttpMethod.Put, UriOf(path)) { Content = new StreamContent(content) };
+        using var req = new HttpRequestMessage(HttpMethod.Put, UriOf(path)) { Content = new WatchedContent(content, alive) };
         req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         if (expectedETag is null) req.Headers.TryAddWithoutValidation("If-None-Match", "*");
         else if (expectedETag.Length > 0) req.Headers.TryAddWithoutValidation("If-Match", expectedETag);
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
         if (resp.StatusCode == HttpStatusCode.PreconditionFailed) throw new RemoteConflictException(path);
         Ensure(resp, path);
         return resp.Headers.ETag?.ToString();
+    }, ct);
+
+    /// <summary>Corps d'un envoi, qui signale chaque bloc parti.</summary>
+    private sealed class WatchedContent(Stream content, Action alive) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken ct)
+        {
+            var buffer = new byte[1 << 16];
+            int n;
+            while ((n = await content.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await stream.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+                alive();
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = content.CanSeek ? content.Length - content.Position : 0;
+            return content.CanSeek;
+        }
     }
 
-    public async Task CreateDirectoryAsync(string path, CancellationToken ct = default)
+    public Task CreateDirectoryAsync(string path, CancellationToken ct = default) => Within(path, async (token, _) =>
     {
         using var req = new HttpRequestMessage(new HttpMethod("MKCOL"), UriOf(path, true));
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        if (resp.StatusCode == HttpStatusCode.MethodNotAllowed) return; // existe déjà
-        Ensure(resp, path);
-    }
+        using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
+        if (resp.StatusCode != HttpStatusCode.MethodNotAllowed) Ensure(resp, path); // 405 : existe déjà
+        return true;
+    }, ct);
 
-    public async Task DeleteAsync(string path, string? expectedETag, CancellationToken ct = default)
+    public Task DeleteAsync(string path, string? expectedETag, CancellationToken ct = default) => Within(path, async (token, _) =>
     {
         using var req = new HttpRequestMessage(HttpMethod.Delete, UriOf(path, expectedETag is null));
         if (!string.IsNullOrEmpty(expectedETag)) req.Headers.TryAddWithoutValidation("If-Match", expectedETag);
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        if (resp.StatusCode == HttpStatusCode.NotFound) return;
+        using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return true;
         if (resp.StatusCode == HttpStatusCode.PreconditionFailed) throw new RemoteConflictException(path);
         Ensure(resp, path);
-    }
+        return true;
+    }, ct);
 
     private static void Ensure(HttpResponseMessage resp, string path)
     {

@@ -35,7 +35,8 @@ public sealed record SmbLocation(string Server, string Share, string BasePath)
 /// Partage réseau Windows (SMB 2/3) atteint sans Windows (0.28.0), par exemple depuis l'application Android en Wi-Fi
 /// interne ou par VPN. Connexion avec un compte du domaine (ou un compte local du serveur) et son mot de passe ; les
 /// fichiers restent chiffrés par Algosafe. Étiquette de version = date d'écriture et taille. Une création se fait en
-/// « création seulement » (refusée si le fichier existe), un remplacement après vérification de la version.
+/// « création seulement » (refusée si le fichier existe), un remplacement après vérification de la version, toujours par
+/// renommage d'un fichier complet.
 /// </summary>
 public sealed class SmbStore : IRemoteStore, IDisposable
 {
@@ -68,6 +69,9 @@ public sealed class SmbStore : IRemoteStore, IDisposable
     }
 
     public static string ETagOf(DateTime lastWrite, long length) => $"lw:{lastWrite.ToUniversalTime().Ticks}:{length}";
+
+    /// <summary>Fichier en cours d'envoi (« .tmp » : ignoré par la synchronisation et par les agents).</summary>
+    private const string PendingSuffix = ".envoi.tmp";
 
     private static void Check(NTStatus status, string path)
     {
@@ -143,22 +147,21 @@ public sealed class SmbStore : IRemoteStore, IDisposable
         lock (_gate)
         {
             var full = _location.Full(path);
-            CreateDisposition disposition;
-            if (expectedETag is null) disposition = CreateDisposition.FILE_CREATE; // refusé si le fichier existe
-            else
-            {
-                if (expectedETag.Length > 0 && CurrentETag(path) != expectedETag) throw new RemoteConflictException(path);
-                disposition = CreateDisposition.FILE_OVERWRITE_IF;
-            }
-            var status = _store.CreateFile(out var handle, out _, full, AccessMask.GENERIC_WRITE | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
-                ShareAccess.None, disposition, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_ALERT, null);
+            if (expectedETag is null) { if (CurrentETag(path) is not null) throw new RemoteConflictException(path); }
+            else if (expectedETag.Length > 0 && CurrentETag(path) != expectedETag) throw new RemoteConflictException(path);
+            // Écrit à côté puis renommé : une connexion coupée pendant l'envoi (Wi-Fi, VPN) laissait sinon un fichier tronqué
+            // à la place du bon, pour tout le monde. Même nom à chaque essai : un reste est repris, pas accumulé.
+            var pending = full + PendingSuffix;
+            var status = _store.CreateFile(out var handle, out _, pending, AccessMask.GENERIC_WRITE | AccessMask.DELETE | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
+                ShareAccess.None, CreateDisposition.FILE_OVERWRITE_IF, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_ALERT, null);
             Check(status, full);
+            long offset = 0;
+            bool placed = false;
             try
             {
                 var buffer = new byte[(int)_client.MaxWriteSize];
-                long offset = 0;
                 int n;
-                while ((n = content.Read(buffer, 0, buffer.Length)) > 0)
+                while ((n = content.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false)) > 0)
                 {
                     ct.ThrowIfCancellationRequested();
                     var chunk = n == buffer.Length ? buffer : buffer[..n];
@@ -167,9 +170,18 @@ public sealed class SmbStore : IRemoteStore, IDisposable
                     if (written != n) throw new IOException(T($"SMB : écriture incomplète de « {full} ».", $"SMB: incomplete write of \"{full}\"."));
                     offset += n;
                 }
+                // Création : le serveur refuse si le fichier est apparu entre-temps (STATUS_OBJECT_NAME_COLLISION → conflit).
+                Check(_store.SetFileInformation(handle, new FileRenameInformationType2 { ReplaceIfExists = expectedETag is not null, FileName = full }), full);
+                placed = true;
             }
-            finally { _store.CloseFile(handle); }
-            return CurrentETag(path);
+            finally
+            {
+                if (!placed) _store.SetFileInformation(handle, new FileDispositionInformation { DeletePending = true });
+                _store.CloseFile(handle);
+            }
+            // Autre taille : un autre appareil a déjà remplacé le fichier, sa version sera reçue au passage suivant.
+            var etag = CurrentETag(path);
+            return etag is not null && etag.EndsWith($":{offset}", StringComparison.Ordinal) ? etag : null;
         }
     }, ct);
 
