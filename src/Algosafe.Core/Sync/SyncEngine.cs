@@ -382,12 +382,20 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             var actions = new List<SyncAction>();
             var errors = new List<string>();
             var now = _clock.GetUtcNow();
+            folder.ForgetInterruptedWrites();
             var (remoteDirs, remoteFiles) = folder.Scan(errors);
-            if (NewlyMissing(remoteDirs, remoteFiles))
+            if (NewlyMissing(remoteDirs, remoteFiles).Count > 0)
             {
                 RecheckWait();
                 errors.Clear();
                 (remoteDirs, remoteFiles) = folder.Scan(errors);
+                // Toujours absent : peut-être un remplacement interrompu par une coupure, à terminer.
+                if (NewlyMissing(remoteDirs, remoteFiles) is { Count: > 0 } missing && folder.FinishInterruptedWrites(missing, now) is > 0 and var finished)
+                {
+                    errors.Clear();
+                    (remoteDirs, remoteFiles) = folder.Scan(errors);
+                    actions.Add(new(SyncActionKind.Skipped, "", $"{finished} enregistrement(s) interrompu(s) par une coupure, terminé(s)"));
+                }
             }
             state.LastOnline = now;
             HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
@@ -966,6 +974,19 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         if (localChanged)
         {
+            if (SameContent(lf, r) is { } hash)
+            {
+                // Déjà envoyé, mais l'agent a été arrêté avant de le noter (coupure pendant un passage) : ce n'est pas un conflit.
+                if (ChangedSince(lf)) { actions.Add(new(SyncActionKind.Skipped, lf.Name, ChangedDuringPass)); return; }
+                local.MarkInSync(lf.Name, r);
+                item.BaseTag = r.VersionTag;
+                item.Saw(r);
+                item.ContentTag = null;
+                item.LocalHash = hash;
+                item.HydratedAt = _clock.GetUtcNow();
+                actions.Add(new(SyncActionKind.Skipped, lf.Name, "même contenu des deux côtés"));
+                return;
+            }
             UploadConflictCopy(lf.Name, actions);
         }
         if (ChangedSince(lf)) { actions.Add(new(SyncActionKind.Skipped, lf.Name, ChangedDuringPass)); return; }
@@ -974,6 +995,21 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         Reset(item, r);
         actions.Add(new(SyncActionKind.PlaceholderUpdated, r.Name));
         if (KeepOffline && !Paranoid) HydrateForOffline(r.Name, actions);
+    }
+
+    /// <summary>Empreinte du contenu si le fichier du poste et la version du partage sont identiques (même nom compris) ; null sinon.</summary>
+    private string? SameContent(LocalFile lf, RemoteEntry r)
+    {
+        if (!lf.IsHydrated || lf.Length != r.Length || !string.Equals(lf.Name, r.Name, StringComparison.Ordinal)) return null;
+        try
+        {
+            string mine;
+            using (var s = local.OpenRead(lf.Name)) mine = HashOf(s);
+            using var sink = new HashingStream(Stream.Null);
+            folder.DecryptTo(r.FileId, sink);
+            return sink.Hash() == mine ? mine : null;
+        }
+        catch (Exception ex) when (SecureFolder.IsReadError(ex)) { return null; }
     }
 
     /// <summary>Renommé ou déplacé sur ce poste, contenu inchangé : renommage envoyé (annulé en lecture seule).</summary>
@@ -1148,15 +1184,15 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         folder.Busy.Contains(id) || state.Directories.Values.Any(d => folder.Busy.Contains(d.DirId) && FolderPaths.IsUnder(path, d.Path))
             ? new(SyncActionKind.Skipped, path, BusyText) : new(SyncActionKind.Error, path, RejectedText);
 
-    /// <summary>Un élément connu manque-t-il sur le partage, hors corbeille, alors qu'il n'y manquait pas au passage précédent ?</summary>
-    private bool NewlyMissing(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles)
+    /// <summary>Éléments connus qui manquent sur le partage, hors corbeille, alors qu'ils n'y manquaient pas au passage précédent.</summary>
+    private HashSet<Guid> NewlyMissing(List<RemoteDirectory> remoteDirs, List<RemoteEntry> remoteFiles)
     {
         var present = new HashSet<Guid>(remoteFiles.Select(f => f.FileId).Concat(remoteDirs.Select(d => d.DirId)));
         var missing = state.Items.Values.Select(i => (Id: i.FileId, Path: i.Name)).Concat(state.Directories.Values.Select(d => (Id: d.DirId, d.Path)))
             .Where(k => !present.Contains(k.Id) && !_outsideTrash.Contains(k.Id) && !Rejected(k.Id, k.Path)).Select(k => k.Id).ToList();
-        if (missing.Count == 0) return false;
+        if (missing.Count == 0) return [];
         var trashed = folder.TrashedIds();
-        return missing.Any(id => !trashed.Contains(id));
+        return missing.Where(id => !trashed.Contains(id)).ToHashSet();
     }
 
     public const string RejectedText = "refusé sur le partage (fichier altéré, déplacé hors d'Algosafe, ou signé par une personne sans droit d'écriture) : la version précédente est conservée sur ce poste";
