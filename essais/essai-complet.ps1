@@ -111,6 +111,7 @@ $commun = @("-SansPause"); if ($Partage -ne "") { $commun += @("-Partage", $Part
 Section "1. Essai global (fonctions de base, sauvegarde, agent, corbeille, versions, parano...)"
 $argv = $commun; if (-not $domaine) { $argv += "-HorsDomaine" }
 Sous-Essai "Essai global" "essai-global.ps1" $argv "resultats-global.txt"
+try { Remettre-Reglages } catch { Out-Line ("  reglages non remis entre deux essais : " + $_.Exception.Message) }   # oublie la liste des services fictive
 
 # ---------------------------------------------------------------------------------------------
 Section "2. Protection post-quantique d'un compte du domaine"

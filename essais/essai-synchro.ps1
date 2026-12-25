@@ -137,9 +137,15 @@ Out-Line "3. Travail hors ligne, puis retour du reseau"
 Arreter-Agent
 $null = Run $agent @("hors-ligne", $nom, "oui")
 Demarrer-Agent
-$tousPresents = WaitFor { @(Get-ChildItem -LiteralPath $local -Filter "Fiche *.txt" | Where-Object { A-Attribut $_.FullName $recall }).Count -eq 0 } 120
-Check "hors ligne : toutes les fiches sont sur le poste" $tousPresents
-Check "marquees « Toujours conserver » (coche pleine)" (WaitFor { A-Attribut (Join-Path $local "Fiche 05.txt") $epingle })
+# Sans BitLocker, l'agent ne garde rien en clair : le hors ligne se fait par une copie chiffree, et les icones restent des nuages.
+$null = WaitFor { (Journal-Agent) -match "Copie chiffr.e hors ligne :|T.l.charg. pour le hors ligne|Downloaded" }
+if ((Journal-Agent) -match "copies hors ligne en mode parano") {
+    Out-Line "      (disque sans BitLocker : hors ligne par copie chiffree)"
+    Check "hors ligne : copie chiffree de toutes les fiches" ((Journal-Agent) -match "Copie chiffr.e hors ligne : (1[4-9]|[2-9]\d) fichier")
+} else {
+    Check "hors ligne : toutes les fiches sont sur le poste" (WaitFor { @(Get-ChildItem -LiteralPath $local -Filter "Fiche *.txt" | Where-Object { A-Attribut $_.FullName $recall }).Count -eq 0 } 120)
+    Check "marquees « Toujours conserver » (coche pleine)" (WaitFor { A-Attribut (Join-Path $local "Fiche 05.txt") $epingle })
+}
 $avant = Lignes-Journal
 Check "reseau coupe" (Debrancher)
 $lu = ""; try { $lu = (Get-Content -LiteralPath (Join-Path $local "Fiche 05.txt") -Raw -Encoding UTF8 -ErrorAction Stop).Trim() } catch { Out-Line ("      lecture : " + $_.Exception.Message) }
@@ -153,7 +159,12 @@ Check "fichier cree hors ligne envoye au retour" (WaitFor { (Contenu "Creee hors
 Check "aucun conflit, aucun doublon, rien a la corbeille" (((Lister) -notmatch "conflit") -and ((Exemplaires "Fiche 03.txt") -eq 1) -and ((Corbeille) -notmatch "Fiche|Creee"))
 
 # ---------------------------------------------------------------------------------------------
-Out-Line "4. Un fichier efface directement sur le serveur"
+Out-Line "4. Un fichier efface directement sur le serveur, deja ouvert sur ce poste"
+Arreter-Agent
+$null = Run $agent @("hors-ligne", $nom, "non")
+Demarrer-Agent
+$null = WaitFor { try { (Get-Content -LiteralPath (Join-Path $local "Fiche 06.txt") -Raw -ErrorAction Stop) -match "Fiche 6" } catch { $false } }
+Start-Sleep -Seconds 5
 $sec = if ((Lister) -match "(?m)^Fiche 06\.txt .*\(([0-9a-fA-F-]{36}\.sec)\)") { Join-Path $dossier $Matches[1] } else { "" }
 if ($sec -and (Test-Path -LiteralPath $sec)) {
     Remove-Item -LiteralPath $sec -Force
