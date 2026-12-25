@@ -592,8 +592,7 @@ public sealed class FleetDirectory
 /// </summary>
 public static class FleetCache
 {
-    public static string DefaultFile { get; } = System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "parc.json");
+    public static string DefaultFile => System.IO.Path.Combine(LocalData.Root, "parc.json");
 
     public static FleetSettings Read(string? path = null)
     {

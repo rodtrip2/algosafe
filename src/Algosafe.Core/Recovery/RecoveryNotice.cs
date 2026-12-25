@@ -121,8 +121,7 @@ public static class RecoveryNotices
 
     private sealed record Pending(string Folder, RecoveryNotice Notice);
 
-    public static string DefaultQueue => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "avis-en-attente");
+    public static string DefaultQueue => Path.Combine(LocalData.Root, "avis-en-attente");
 
     /// <summary>Dépose l'avis, ou le met en attente sur le poste si le dossier est injoignable. Renvoie vrai s'il est déposé.</summary>
     public static bool Deliver(string folder, RecoveryNotice notice, string? queue = null)

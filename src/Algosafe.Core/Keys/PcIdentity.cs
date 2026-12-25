@@ -47,12 +47,10 @@ public sealed record PcIdentityFile(LocalIdentity Local, IdentityRecord Public)
 public static class PcIdentity
 {
     /// <summary>%LOCALAPPDATA%\Algosafe\identite-sans-domaine.json (jamais sur le partage).</summary>
-    public static string DefaultFile { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "identite-sans-domaine.json");
+    public static string DefaultFile => Path.Combine(LocalData.Root, "identite-sans-domaine.json");
 
     /// <summary>%LOCALAPPDATA%\Algosafe\cle-post-quantique.json : clé post-quantique du compte du domaine (jamais sur le partage).</summary>
-    public static string PostQuantumFile { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "cle-post-quantique.json");
+    public static string PostQuantumFile => Path.Combine(LocalData.Root, "cle-post-quantique.json");
 
     private static readonly object Gate = new();
     private static OpenedIdentity? _own;

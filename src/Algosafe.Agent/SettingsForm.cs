@@ -26,11 +26,11 @@ internal sealed class SettingsActions
 }
 
 /// <summary>
-/// « Réglages… » : les réglages de ce poste rangés en quatre sections (général, dossiers et Explorateur, sauvegarde,
-/// organisation), comme les Paramètres de Windows. Chaque changement s'applique tout de suite ; ceux qui demandent de
+/// « Réglages… » : les réglages de ce poste rangés en cinq sections (général, dossiers et Explorateur, sauvegarde,
+/// organisation, options pour les développeurs), comme les Paramètres de Windows. Chaque changement s'applique tout de suite ; ceux qui demandent de
 /// relancer l'agent le disent. L'installation garde son assistant (<see cref="SetupDialog"/>).
 /// </summary>
-internal sealed class SettingsForm : SectionForm
+internal sealed partial class SettingsForm : SectionForm
 {
     private readonly AgentConfig _config;
     private readonly SettingsActions _actions;
@@ -50,6 +50,9 @@ internal sealed class SettingsForm : SectionForm
             { Dynamic = true, Subtitle = T("Une copie chiffrée et datée de vos dossiers sur un disque à vous.", "An encrypted, dated copy of your folders on a disk of yours.") });
         AddSection(new Section("organisation", Theme.Icon.People, T("Organisation", "Organisation"), T("Organisation", "Organisation"), Organisation)
             { Dynamic = true, Subtitle = T("Liens avec votre organisation. Facultatif : ces réglages sont souvent donnés par l'installateur.", "Links with your organisation. Optional: these settings are often given by the installer.") });
+        AddSection(new Section("developer", Theme.Icon.Developer, T("Options pour les développeurs", "Developer options"), T("Options pour les développeurs", "Developer options"), Developer)
+            { Dynamic = true, Subtitle = T("Vérifier qu'Algosafe fonctionne bien sur ce poste.", "Check that Algosafe works properly on this PC.") });
+        _selfTest.Changed += SelfTestChanged;
         NavFooter = $"Algosafe {Program.ShortVersion}";
         Select(section);
     }

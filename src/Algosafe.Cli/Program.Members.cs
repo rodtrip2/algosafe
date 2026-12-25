@@ -50,7 +50,7 @@ public static partial class Program
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException(T("Invitations : Windows seulement.", "Invitations: Windows only."));
         var protection = new WindowsAccountKeyProtection();
-        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "invitations"), b => OperatingSystem.IsWindows() ? protection.Protect(b) : throw new PlatformNotSupportedException(), protection.Unprotect);
+        return new(Path.Combine(Algosafe.Core.LocalData.Root, "invitations"), b => OperatingSystem.IsWindows() ? protection.Protect(b) : throw new PlatformNotSupportedException(), protection.Unprotect);
     }
 
     private static FolderAccess FolderAccessFor(Args a, string folder)
