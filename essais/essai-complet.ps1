@@ -1,11 +1,12 @@
-# Essai complet Algosafe, tout en un (0.47.0) : enchaine tout ce qui se verifie sans intervention, sur un seul compte,
+﻿# Essai complet Algosafe, tout en un (0.52.4) : enchaine tout ce qui se verifie sans intervention, sur un seul compte,
 # avec des fichiers fictifs, en session ordinaire sans droits administrateur.
 #
-#   1. essai-global.ps1 (environ 72 verifications ; sans domaine si ce PC n'est pas dans un domaine)
+#   1. essai-global.ps1 (environ 70 verifications ; sans domaine si ce PC n'est pas dans un domaine)
 #   2. essai-post-quantique.ps1 (poste du domaine seulement)
 #   3. nouveautes 0.37 a 0.47 : nom signe, regle « qui peut renommer ou deplacer », verification complete
 #   4. protection de l'identite sans domaine par la puce TPM (ECDH P-256), puis retour a la protection d'origine
 #   5. avec -AvecYubiKey : identite protegee par la YubiKey (PIV 9d, P-256) et cle de recuperation YubiKey (FIDO2)
+#   6. essai-synchro.ps1 (0.47.1 a 0.52.4) : enregistrer, renommer, hors ligne, garde-fous, retrait et retour d'un dossier
 #
 # Placez ce script a cote de algosafe.exe, algosafe-agent.exe et des autres scripts d'essai (zip de la CI), puis :
 #
@@ -13,6 +14,8 @@
 #
 # Options : -Partage "\\serveur\partage\essai-algosafe" (vrai dossier reseau), -AvecYubiKey (YubiKey branchee : Windows
 # demandera son code PIN et de la toucher), -SansTpm (ne touche pas a la protection de l'identite), -SansPause.
+# Vos reglages (dossiers relies, liste des services, parc, epingles) sont copies avant l'essai et remis a la fin ; l'agent
+# installe est relance. Vos vrais dossiers restent relies pendant l'essai : fermez-en les fichiers avant de commencer.
 # Pendant l'essai global, l'agent affiche une fenetre « cle de recuperation utilisee » : c'est attendu, cliquez OK.
 # Ce qui demande deux comptes, un deuxieme PC, un telephone ou un regard humain est dans le guide des essais.
 # Envoyez le fichier resultats-complet.txt indique a la fin (les codes papier y sont masques).
@@ -72,6 +75,34 @@ Out-Line ("===== Essai complet " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " 
 foreach ($f in @($cli, $agent)) { if (-not (Test-Path $f)) { Out-Line ("Introuvable : " + $f); if (-not $SansPause) { Read-Host "Entree pour fermer" }; exit 1 } }
 Get-ChildItem -Path (Join-Path $PSScriptRoot "*") -Include *.exe, *.ps1 -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 Out-Line ("Programmes testes : " + $PSScriptRoot + " | algosafe " + (Get-Item -LiteralPath $cli).VersionInfo.ProductVersion + " | agent " + (Get-Item -LiteralPath $agent).VersionInfo.ProductVersion)
+
+# Reglages du compte : l'essai relie des dossiers et epingle une liste des services fictifs, que l'agent retiendrait ensuite.
+$donnees = Join-Path $env:LOCALAPPDATA "Algosafe"
+$copieReglages = Join-Path $base "reglages-avant-$stamp"
+$agentAvant = Get-Process algosafe-agent -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+function Arreter-Agent() {
+    Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+    foreach ($i in 1..20) { if (-not (Get-Process algosafe-agent -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 500 }
+}
+function Copier-Reglages() {
+    New-Item -ItemType Directory -Force -Path $copieReglages | Out-Null
+    foreach ($n in @("agent.json", "parc.json", "epingles")) {
+        $de = Join-Path $donnees $n
+        if (Test-Path -LiteralPath $de) { Copy-Item -LiteralPath $de -Destination $copieReglages -Recurse -Force -ErrorAction Stop }
+    }
+}
+function Remettre-Reglages() {
+    Arreter-Agent
+    foreach ($n in @("agent.json", "parc.json", "epingles")) {
+        $copie = Join-Path $copieReglages $n; $vers = Join-Path $donnees $n
+        if (Test-Path -LiteralPath $vers) { Remove-Item -LiteralPath $vers -Recurse -Force -ErrorAction Stop }
+        if (Test-Path -LiteralPath $copie) { Copy-Item -LiteralPath $copie -Destination $donnees -Recurse -Force -ErrorAction Stop }
+    }
+}
+Arreter-Agent
+try { Copier-Reglages } catch { Out-Line ("Copie de vos reglages impossible, essai non lance : " + $_.Exception.Message); if (-not $SansPause) { Read-Host "Entree pour fermer" }; exit 1 }
+
+try {
 $domaine = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).PartOfDomain -eq $true
 Out-Line ("Poste : " + $(if ($domaine) { "membre d'un domaine" } else { "hors domaine" }) + " | Windows " + [Environment]::OSVersion.Version)
 $commun = @("-SansPause"); if ($Partage -ne "") { $commun += @("-Partage", $Partage) }
@@ -157,6 +188,19 @@ else {
     Ajoute-Bilan "YubiKey" ($script:ok - $ok0) ($script:ko - $ko0)
 }
 
+Section "6. Synchronisation, hors ligne et garde-fous (0.47.1 a 0.52.4)"
+$argv = $commun; if (-not $domaine) { $argv += "-HorsDomaine" }
+Sous-Essai "Synchronisation" "essai-synchro.ps1" $argv "resultats-synchro.txt"
+}
+finally {
+    Section "Vos reglages"
+    try {
+        Remettre-Reglages
+        Out-Line "  remis comme avant l'essai"
+        if ($agentAvant -and (Test-Path -LiteralPath $agentAvant)) { Start-Process $agentAvant -ArgumentList "demarrer"; Out-Line "  agent relance" }
+    } catch { Out-Line ("  NON REMIS : " + $_.Exception.Message + " ; copie gardee dans " + $copieReglages); $script:bilan += [pscustomobject]@{ Partie = "Reglages remis"; OK = 0; Echecs = 1; Note = "voir ci-dessus" } }
+}
+
 # ---------------------------------------------------------------------------------------------
 Out-Line ""
 Out-Line "===== BILAN DE L'ESSAI COMPLET"
@@ -164,6 +208,6 @@ $script:bilan | ForEach-Object { Out-Line ("  {0,-28} {1,4} OK {2,4} ECHEC  {3}"
 $totOk = ($script:bilan | Measure-Object OK -Sum).Sum; $totKo = ($script:bilan | Measure-Object Echecs -Sum).Sum
 Out-Line ("TOTAL : $totOk OK, $totKo ECHEC")
 Out-Line "A faire a la main ensuite (voir le guide des essais) : deux comptes, deuxieme PC, certification a l'installation,"
-Out-Line "invitation post-quantique d'un ancien parc, deplacement sur le partage, telephone Android, fenetres en anglais."
+Out-Line "poste d'un autre service, codes de recuperation, deplacement sur le partage, telephone Android, fenetres en anglais."
 Out-Line ("Resultats : " + $log)
 if (-not $SansPause) { Read-Host "Entree pour fermer" }

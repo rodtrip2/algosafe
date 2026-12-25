@@ -1,5 +1,5 @@
 ﻿# Essai global Algosafe (PR #5 a #36) : avis de recuperation, services et cadres, dossier personnel,
-# sauvegarde, mises a jour signees, agent, garde-fou, rapport de diagnostic, installation, gros fichiers, corbeille, versions, emplacement signe, mode parano, rechiffrement, fichiers ouverts ailleurs, acces temporaire, journal d'activite, gros fichiers renommes en flux, verification complete. Vrai DPAPI-NG, fichiers fictifs, session ordinaire sans droits administrateur.
+# sauvegarde, agent, garde-fou, rapport de diagnostic, installation, gros fichiers, corbeille, versions, emplacement signe, mode parano, rechiffrement, fichiers ouverts ailleurs, acces temporaire, journal d'activite, gros fichiers renommes en flux, verification complete. Vrai DPAPI-NG, fichiers fictifs, session ordinaire sans droits administrateur.
 # Placez ce script a cote de algosafe.exe et algosafe-agent.exe (artefact de la PR #36, la derniere de la pile), puis :
 #
 #   powershell -ExecutionPolicy Bypass -File .\essai-global.ps1
@@ -172,21 +172,16 @@ $null = Run $cli @("dossier", "en-clair", $dossier, "--chiffrer", "oui")
 Check "chiffre et retire du partage" (($script:rc -eq 0) -and -not (Test-Path (Join-Path $dossier "Liste fictive en clair.txt")) -and ((Quiet $cli @("lister", $dossier)) -match "Liste fictive en clair"))
 
 # ---------------------------------------------------------------------------------------------
-Out-Line "7. Mises a jour signees (cle et fichier fictifs, rien n'est installe)"
-$env:ALGOSAFE_PHRASE = "phrase fictive pour l'essai $stamp"
-$pubDir = Join-Path $base "publication-$stamp"
-$maj = Join-Path $base "mises-a-jour-$stamp"
-$null = Run $cli @("publication", "cle", "--nom", "Essai", "--sortie", $pubDir)
-$null = Run $cli @("publier", $maj, "--version", "9.9.9", "--cle", (Join-Path $pubDir "publication.prive.json"), "--notes", "essai", (Fictif "programme-fictif.txt" "rien"))
-Check "version publiee avec manifeste signe" (($script:rc -eq 0) -and (Test-Path (Join-Path $maj "9.9.9\manifeste.json")) -and (Test-Path (Join-Path $maj "derniere.json")))
-$null = Run $cli @("publier", $maj, "--version", "9.9.8", "--cle", (Join-Path $pubDir "publication.prive.json"), (Fictif "programme-fictif.txt" "rien"))
-Check "numero inferieur refuse" ($script:rc -ne 0)
-Remove-Item Env:\ALGOSAFE_PHRASE
+# (Ancienne etape 7, publication avec une cle a phrase secrete : retiree de l'outil en 0.16.0. La signature des versions se
+# verifie avec la mise a jour proposee par l'agent, voir le guide des essais.)
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8. Agent : avis, re-emballage automatique, liste d'acces relue"
 $nom = "Global $stamp"
-$local = Join-Path $env:USERPROFILE "Algosafe\$nom"
+$racineLocale = Join-Path $env:USERPROFILE "Algosafe"   # ou le dossier local choisi a l'installation
+$config = Join-Path $env:LOCALAPPDATA "Algosafe\agent.json"
+if (Test-Path $config) { $r = (Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json).LocalRoot; if ($r) { $racineLocale = $r } }
+$local = Join-Path $racineLocale $nom
 $null = Run $agent @("ajouter", $dossier, $nom)
 Check "dossier relie a l'agent" ($script:rc -eq 0)
 $p = Start-Process $agent -ArgumentList "demarrer" -PassThru

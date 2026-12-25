@@ -1,0 +1,22 @@
+name: Essai temporaire
+on: { pull_request: }
+permissions: { contents: read }
+jobs:
+  essai:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Essai avec les exe publiés
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          New-Item -ItemType Directory C:\essais | Out-Null
+          gh release download v0.52.4 -R rodtrip2/algosafe -D C:\essais -p '*.exe'
+          Copy-Item essais\*.ps1 C:\essais
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\Algosafe" -Force | Out-Null
+          '{"PurgeMinutes":61}' | Set-Content "$env:LOCALAPPDATA\Algosafe\agent.json"
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\essais\essai-complet.ps1 -SansPause -SansTpm
+          Write-Host "agent.json apres :"; Get-Content "$env:LOCALAPPDATA\Algosafe\agent.json"
+          foreach ($f in 'global','synchro','complet') { Write-Host "######## $f"; Get-Content "$env:LOCALAPPDATA\essai-algosafe\resultats-$f.txt" -Encoding UTF8 }
