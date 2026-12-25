@@ -357,6 +357,5 @@ public sealed class PinStore(string directory)
         $" Si le partage a été restauré depuis une sauvegarde, vérifiez la liste d'accès puis supprimez {markFile} sur ce poste.",
         $" If the share was restored from a backup, check the access list, then delete {markFile} on this PC.");
 
-    public static PinStore Default() => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "epingles"));
+    public static PinStore Default() => new(Path.Combine(LocalData.Root, "epingles"));
 }

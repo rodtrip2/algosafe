@@ -206,8 +206,7 @@ public sealed record LicenceStatus(string? Path, LicenceTerms? Terms, string? Pr
 public static class Licences
 {
     /// <summary>Dossier local des licences ajoutées à la main sur ce poste.</summary>
-    public static string LocalFolder => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "licences");
+    public static string LocalFolder => System.IO.Path.Combine(LocalData.Root, "licences");
 
     /// <summary>Vérifie un fichier de licence (octets) pour <paramref name="app"/> au jour <paramref name="today"/>.</summary>
     public static LicenceStatus Check(EditorKeys? keys, byte[] fileBytes, string app, DateOnly today, string? path = null)

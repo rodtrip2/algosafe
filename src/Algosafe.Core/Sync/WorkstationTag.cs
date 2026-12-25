@@ -19,7 +19,7 @@ public static class WorkstationTag
 
     private static string Load()
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "poste.id");
+        var path = Path.Combine(LocalData.Root, "poste.id");
         try
         {
             if (File.Exists(path) && File.ReadAllText(path).Trim() is var known && IsValid(known)) return known;

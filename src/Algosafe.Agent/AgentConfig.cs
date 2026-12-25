@@ -58,7 +58,7 @@ public sealed class AgentConfig
     /// </summary>
     public string? RoamingOffered { get; set; }
 
-    public static string AppData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe");
+    public static string AppData => Algosafe.Core.LocalData.Root;
     public static string ConfigPath => Path.Combine(AppData, "agent.json");
     public string Root => LocalRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Algosafe");
 

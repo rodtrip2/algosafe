@@ -30,11 +30,12 @@ namespace Algosafe.Agent;
 ///   algosafe-agent liste
 ///   algosafe-agent sauvegarde E:\ | non               disque de sauvegarde quotidienne
 ///   algosafe-agent rapport [dossier]                rapport de diagnostic masqué (zip, Bureau par défaut)
+///   algosafe-agent essais [dossier] [--partage <dossier>]  batterie d'essais sur des fichiers fictifs, résultats dans un .txt (Bureau par défaut)
 ///   algosafe-agent diagnostic                       ouvre chaque dossier, synchronise une fois et affiche le détail
 /// </summary>
 internal static class Program
 {
-    private static readonly string LogPath = Path.Combine(AgentConfig.AppData, "agent.log");
+    private static string LogPath => Path.Combine(AgentConfig.AppData, "agent.log");
     internal static string LogFile => LogPath;
     private static readonly object LogGate = new();
 
@@ -49,6 +50,8 @@ internal static class Program
             try { using var old = Process.GetProcessById(pid); old.WaitForExit(30_000); } catch (ArgumentException) { }
             args = [];
         }
+        if (args is [SelfTest.CopyCommand, var copyFrom, var copyTo]) return SelfTest.Copy(copyFrom, copyTo);
+        if (args is [SelfTest.Command, ..]) return SelfTest.Run(args);
         bool setup = args.Length == 0 && !Installer.IsInstalledCopy;
         if (args is ["demarrer"]) args = [];
         // Raccourci du menu Démarrer ou du Bureau : si l'agent tourne déjà, on le signale au lieu de ne rien faire.
@@ -279,7 +282,7 @@ internal static class Program
                     if (config.Folders.Count == 0) Console.WriteLine(T("Aucun dossier. Utilisez : algosafe-agent ajouter <dossier du partage>", "No folder. Use: algosafe-agent ajouter <share folder>"));
                     return 0;
                 default:
-                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | emplacement <nom local> <nouveau chemin> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | partage-transparent oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier]]");
+                    Console.WriteLine("Usage : algosafe-agent [installer [--services <liste> --empreinte <hex>] [--parc <dossier> --parc-empreinte <hex>] [--demarrage-auto oui|non] [--bureau oui] [--forcer] | desinstaller | ajouter <dossier du partage> [nom local] [--hors-ligne] | retirer <nom local> | emplacement <nom local> <nouveau chemin> | hors-ligne <nom local> oui|non | parano <nom local> oui|non | icone-partage oui|non | partage-transparent oui|non | sauvegarde <disque>|non | liste | diagnostic | rapport [dossier] | essais [dossier] [--partage <dossier>]]");
                     return 2;
             }
         }

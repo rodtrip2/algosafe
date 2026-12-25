@@ -19,8 +19,7 @@ public sealed class KnownVersions
 
     public KnownVersions(string path) => _path = path;
 
-    public static KnownVersions For(Guid folderId) => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Algosafe", "versions-connues", folderId + ".txt"));
+    public static KnownVersions For(Guid folderId) => new(Path.Combine(LocalData.Root, "versions-connues", folderId + ".txt"));
 
     private static string Key(Guid id, string tag) => id.ToString("N") + " " + tag;
 

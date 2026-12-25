@@ -167,7 +167,7 @@ public class WindowTests
     }
 
     [Fact]
-    public void SettingsWindowShowsItsFourSectionsAndFitsTheScreen()
+    public void SettingsWindowShowsItsFiveSectionsAndFitsTheScreen()
     {
         if (!OperatingSystem.IsWindows()) return;
         RunSta(() =>
@@ -182,7 +182,7 @@ public class WindowTests
             Application.DoEvents();
             var area = Screen.FromControl(form).WorkingArea;
             Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
-            Assert.Equal(4, form.SectionCount);
+            Assert.Equal(5, form.SectionCount);
             for (int i = 0; i < form.SectionCount; i++)
             {
                 form.ShowSectionAt(i);
