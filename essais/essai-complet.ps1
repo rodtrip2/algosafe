@@ -1,4 +1,4 @@
-﻿# Essai complet Algosafe, tout en un (0.52.4) : enchaine tout ce qui se verifie sans intervention, sur un seul compte,
+﻿# Essai complet Algosafe, tout en un (0.53.0) : enchaine tout ce qui se verifie sans intervention, sur un seul compte,
 # avec des fichiers fictifs, en session ordinaire sans droits administrateur.
 #
 #   1. essai-global.ps1 (environ 70 verifications ; sans domaine si ce PC n'est pas dans un domaine)
@@ -6,7 +6,7 @@
 #   3. nouveautes 0.37 a 0.47 : nom signe, regle « qui peut renommer ou deplacer », verification complete
 #   4. protection de l'identite sans domaine par la puce TPM (ECDH P-256), puis retour a la protection d'origine
 #   5. avec -AvecYubiKey : identite protegee par la YubiKey (PIV 9d, P-256) et cle de recuperation YubiKey (FIDO2)
-#   6. essai-synchro.ps1 (0.47.1 a 0.52.4) : enregistrer, renommer, hors ligne, garde-fous, retrait et retour d'un dossier
+#   6. essai-synchro.ps1 (0.47.1 a 0.53.0) : enregistrer, renommer, hors ligne, garde-fous, retrait et retour d'un dossier
 #
 # Placez ce script a cote de algosafe.exe, algosafe-agent.exe et des autres scripts d'essai (zip de la CI), puis :
 #
@@ -188,7 +188,7 @@ else {
     Ajoute-Bilan "YubiKey" ($script:ok - $ok0) ($script:ko - $ko0)
 }
 
-Section "6. Synchronisation, hors ligne et garde-fous (0.47.1 a 0.52.4)"
+Section "6. Synchronisation, hors ligne et garde-fous (0.47.1 a 0.53.0)"
 $argv = $commun; if (-not $domaine) { $argv += "-HorsDomaine" }
 Sous-Essai "Synchronisation" "essai-synchro.ps1" $argv "resultats-synchro.txt"
 }

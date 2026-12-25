@@ -4,19 +4,25 @@ permissions: { contents: read }
 jobs:
   essai:
     runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { quoi: [synchro, global, complet] } }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Essai avec les exe publiés
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: '10.0.x' }
+      - name: Essai avec les exe de main
         shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           New-Item -ItemType Directory C:\essais | Out-Null
-          gh release download v0.52.4 -R rodtrip2/algosafe -D C:\essais -p '*.exe'
+          $ErrorActionPreference = 'Stop'
+          dotnet publish src/Algosafe.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o C:\essais
+          dotnet publish src/Algosafe.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o C:\essais
+          $ErrorActionPreference = 'Continue'
           Copy-Item essais\*.ps1 C:\essais
           New-Item -ItemType Directory "$env:LOCALAPPDATA\Algosafe" -Force | Out-Null
           '{"PurgeMinutes":61}' | Set-Content "$env:LOCALAPPDATA\Algosafe\agent.json"
-          powershell -NoProfile -ExecutionPolicy Bypass -File C:\essais\essai-complet.ps1 -SansPause -SansTpm
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\essais\essai-${{ matrix.quoi }}.ps1 -SansPause ${{ matrix.quoi == 'complet' && '-SansTpm' || '-HorsDomaine' }}
           Write-Host "agent.json apres :"; Get-Content "$env:LOCALAPPDATA\Algosafe\agent.json"
-          foreach ($f in 'global','synchro','complet') { Write-Host "######## $f"; Get-Content "$env:LOCALAPPDATA\essai-algosafe\resultats-$f.txt" -Encoding UTF8 }
+          foreach ($f in 'global','synchro','complet') { Write-Host "######## $f"; Get-Content "$env:LOCALAPPDATA\essai-algosafe\resultats-$f.txt" -Encoding UTF8 -ErrorAction SilentlyContinue }

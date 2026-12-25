@@ -1,4 +1,4 @@
-﻿# Essai de la synchronisation (nouveautes 0.47.1 a 0.52.4) : enregistrement a la maniere de Word, travail hors ligne puis
+﻿# Essai de la synchronisation (nouveautes 0.47.1 a 0.53.0) : enregistrement a la maniere de Word, travail hors ligne puis
 # retour, fichier efface directement sur le serveur, suppressions et modifications en masse retenues, dossier retire puis
 # remis, versions precedentes, dossier Algosafe range dans un autre, fichier en clair protege en ecriture.
 # Fichiers fictifs, un seul compte, session ordinaire sans droits administrateur, environ 10 minutes.
