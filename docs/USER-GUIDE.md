@@ -198,6 +198,12 @@ is checked, without changing anything, and the list of damaged files is shown.
 When in doubt, icon menu, "Create a diagnostic report": a zip file is left on the Desktop.
 It contains no file names, no content and no key, and can be sent to the person who provides support.
 
+**Test battery** (0.53.0): "Settings…" > "Developer options" > "Run the tests" checks on this PC the keys, encryption,
+sharing between two people, recovery, backup and the folder in Explorer, then leaves an `algosafe-essais-<date>.txt` file on
+the Desktop (PC, account and server names masked). Everything uses fictitious files and a fictitious identity, in a
+temporary folder erased at the end: your folders, keys and settings are not touched. "Test on a real share…" runs the same
+tests in a network folder. From the command line: `algosafe-agent essais [results folder] [--partage <folder>]`.
+
 ### Your paper code (personal folder)
 
 When a personal folder is created, a paper code is shown **only once**. Write it down and lock it

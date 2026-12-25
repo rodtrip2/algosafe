@@ -201,6 +201,13 @@ sont contrôlées, sans rien modifier, et la liste des fichiers abîmés s'affic
 En cas de doute, menu de l'icône, « Créer un rapport de diagnostic » : un fichier zip est déposé sur le Bureau.
 Il ne contient ni noms de fichiers, ni contenu, ni clé, et peut être envoyé à la personne qui assure le support.
 
+**Batterie d'essais** (0.53.0) : « Réglages… » > « Options pour les développeurs » > « Lancer les essais » vérifie sur ce poste
+les clés, le chiffrement, le partage entre deux personnes, la récupération, la sauvegarde et le dossier dans l'Explorateur,
+puis dépose un fichier `algosafe-essais-<date>.txt` sur le Bureau (noms du poste, du compte et du serveur masqués). Tout se
+passe sur des fichiers et une identité fictifs, dans un dossier temporaire effacé à la fin : vos dossiers, vos clés et vos
+réglages ne sont pas touchés. « Essayer sur un vrai partage… » fait les mêmes essais dans un dossier du réseau. En ligne de
+commande : `algosafe-agent essais [dossier des résultats] [--partage <dossier>]`.
+
 ### Votre code papier (dossier personnel)
 
 À la création d'un dossier personnel, un code papier s'affiche **une seule fois**. Recopiez-le et rangez-le
