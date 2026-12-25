@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Algosafe.Core;
 using Algosafe.Core.Diagnostics;
 using Xunit.Abstractions;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent.Tests;
 
@@ -50,7 +51,7 @@ public class SelfTestTests(ITestOutputHelper output)
         launcher.Start(null, results, Agent);
         Wait(launcher);
         Assert.Null(launcher.Error);
-        Assert.Contains("arrêté avant la fin", File.ReadAllText(launcher.ResultFile!));
+        Assert.Contains(T("arrêté avant la fin", "stopped before the end"), File.ReadAllText(launcher.ResultFile!));
         Assert.DoesNotContain(Directory.GetDirectories(Path.GetTempPath()), SelfTest.IsOurs);
     }
 

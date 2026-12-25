@@ -30,8 +30,15 @@ public class SelfTestTests
         var run = new SelfTestRun();
         new CoreSelfTest(run, work, share, protector, store, new PinStore(Path.Combine(work, "epingles"))).Run();
         Assert.True(run.Failed == 0 && run.Skipped == 0 && run.Passed >= 18, run.Report("essai"));
-        Directory.Delete(work, recursive: true);
-        Directory.Delete(share, recursive: true);
+        Delete(work);
+        Delete(share);
+    }
+
+    /// <summary>L'avis « ! Fichiers chiffrés par Algosafe.txt » est en lecture seule : Windows refuse de l'effacer tel quel.</summary>
+    private static void Delete(string directory)
+    {
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(directory, recursive: true);
     }
 
     [Fact]
