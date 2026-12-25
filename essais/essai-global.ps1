@@ -1,5 +1,5 @@
 ﻿# Essai global Algosafe (PR #5 a #36) : avis de recuperation, services et cadres, dossier personnel,
-# sauvegarde, mises a jour signees, agent, garde-fou, rapport de diagnostic, installation, gros fichiers, corbeille, versions, emplacement signe, mode parano, rechiffrement, fichiers ouverts ailleurs, acces temporaire, journal d'activite, gros fichiers renommes en flux, verification complete. Vrai DPAPI-NG, fichiers fictifs, session ordinaire sans droits administrateur.
+# sauvegarde, agent, garde-fou, rapport de diagnostic, installation, gros fichiers, corbeille, versions, emplacement signe, mode parano, rechiffrement, fichiers ouverts ailleurs, acces temporaire, journal d'activite, gros fichiers renommes en flux, verification complete. Vrai DPAPI-NG, fichiers fictifs, session ordinaire sans droits administrateur.
 # Placez ce script a cote de algosafe.exe et algosafe-agent.exe (artefact de la PR #36, la derniere de la pile), puis :
 #
 #   powershell -ExecutionPolicy Bypass -File .\essai-global.ps1
@@ -172,21 +172,16 @@ $null = Run $cli @("dossier", "en-clair", $dossier, "--chiffrer", "oui")
 Check "chiffre et retire du partage" (($script:rc -eq 0) -and -not (Test-Path (Join-Path $dossier "Liste fictive en clair.txt")) -and ((Quiet $cli @("lister", $dossier)) -match "Liste fictive en clair"))
 
 # ---------------------------------------------------------------------------------------------
-Out-Line "7. Mises a jour signees (cle et fichier fictifs, rien n'est installe)"
-$env:ALGOSAFE_PHRASE = "phrase fictive pour l'essai $stamp"
-$pubDir = Join-Path $base "publication-$stamp"
-$maj = Join-Path $base "mises-a-jour-$stamp"
-$null = Run $cli @("publication", "cle", "--nom", "Essai", "--sortie", $pubDir)
-$null = Run $cli @("publier", $maj, "--version", "9.9.9", "--cle", (Join-Path $pubDir "publication.prive.json"), "--notes", "essai", (Fictif "programme-fictif.txt" "rien"))
-Check "version publiee avec manifeste signe" (($script:rc -eq 0) -and (Test-Path (Join-Path $maj "9.9.9\manifeste.json")) -and (Test-Path (Join-Path $maj "derniere.json")))
-$null = Run $cli @("publier", $maj, "--version", "9.9.8", "--cle", (Join-Path $pubDir "publication.prive.json"), (Fictif "programme-fictif.txt" "rien"))
-Check "numero inferieur refuse" ($script:rc -ne 0)
-Remove-Item Env:\ALGOSAFE_PHRASE
+# (Ancienne etape 7, publication avec une cle a phrase secrete : retiree de l'outil en 0.16.0. La signature des versions se
+# verifie avec la mise a jour proposee par l'agent, voir le guide des essais.)
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8. Agent : avis, re-emballage automatique, liste d'acces relue"
 $nom = "Global $stamp"
-$local = Join-Path $env:USERPROFILE "Algosafe\$nom"
+$racineLocale = Join-Path $env:USERPROFILE "Algosafe"   # ou le dossier local choisi a l'installation
+$config = Join-Path $env:LOCALAPPDATA "Algosafe\agent.json"
+if (Test-Path $config) { $r = (Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json).LocalRoot; if ($r) { $racineLocale = $r } }
+$local = Join-Path $racineLocale $nom
 $null = Run $agent @("ajouter", $dossier, $nom)
 Check "dossier relie a l'agent" ($script:rc -eq 0)
 $p = Start-Process $agent -ArgumentList "demarrer" -PassThru
@@ -195,11 +190,14 @@ if ($p.HasExited) { Out-Line ("      l'agent s'est arrete tout seul, code de sor
 Check "le fichier apparait dans l'Explorateur" (WaitFor { Test-Path -LiteralPath (Join-Path $local "Compte rendu fictif.txt") } 40)
 Check "l'agent signale l'avis de recuperation (administrateur)" (WaitFor { (AgentLogSince "Global $stamp") -match "AVIS DE R.CUP.RATION" } 60)
 $null = Run $cli @("services", "cadre", "--services", $services, "--nom", "Essai", "--cadre", $sid, "--empreinte", $empreinte, "--recuperation", (Pub "Cadre 3"))
-Check "nouveau cadre : l'agent re-emballe tout seul" (WaitFor { (Quiet $cli @("dossier", "afficher", $dossier)) -match "Cadre 3" } 150)
+# Depuis la 0.44.2, l'agent attend qu'un administrateur confirme (menu du dossier) ; ici, la commande vaut confirmation.
+Check "nouveau cadre : l'agent demande confirmation, sans changer les cles" ((WaitFor { (AgentLogSince "Global $stamp") -match "cl.s de r.cup.ration en attente de confirmation" } 150) -and ((Quiet $cli @("dossier", "afficher", $dossier)) -notmatch "Cadre 3"))
+$null = Run $cli @("dossier", "service", $dossier)
+Check "changement confirme : cles du dossier re-emballees" (($script:rc -eq 0) -and ((Quiet $cli @("dossier", "afficher", $dossier)) -match "Cadre 3"))
 Set-Content -LiteralPath (Join-Path $local "Apres changement.txt") -Value "Ecrit apres le changement de cadre." -Encoding UTF8
 Check "l'ecriture continue apres le changement de cle" (WaitFor { (Quiet $cli @("lister", $dossier)) -match "Apres changement" } 60)
 $journalAgent = AgentLogSince "Global $stamp"
-Check "le journal de l'agent montre le changement de cles" ($journalAgent -match "Liste d'acc.s modifi.e|Cl.s de r.cup.ration mises . jour")
+Check "le journal de l'agent montre le changement de cles" ((WaitFor { (AgentLogSince "Global $stamp") -match "Liste d'acc.s modifi.e" } 90) -or $journalAgent -match "Liste d'acc.s modifi.e|Cl.s de r.cup.ration mises . jour")
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8 a. Corbeille : supprime dans l'Explorateur, restaure"
@@ -223,7 +221,7 @@ if ($secRel -and $sousRel) {
     Move-Item -LiteralPath $depuis -Destination $vers   # deplacement sans Algosafe
     $l = Quiet $cli @("lister", $dossier)
     Check "refuse a son nouvel emplacement" (($l -notmatch "Sous-dossier fictif/Deplace") -and ($l -match "emplacement non sign"))
-    Check "l'agent le signale sans l'effacer du poste" ((WaitFor { (AgentLogSince "Global $stamp") -match "emplacement non sign" } 90) -and (Test-Path -LiteralPath (Join-Path $local "Deplace fictif.txt")) -and -not (Test-Path -LiteralPath (Join-Path $local "Sous-dossier fictif\Deplace fictif.txt")))
+    Check "l'agent le signale sans l'effacer du poste" ((WaitFor { (AgentLogSince "Global $stamp") -match "refus. sur le partage" } 90) -and (Test-Path -LiteralPath (Join-Path $local "Deplace fictif.txt")) -and -not (Test-Path -LiteralPath (Join-Path $local "Sous-dossier fictif\Deplace fictif.txt")))
     Move-Item -LiteralPath $vers -Destination $depuis   # remis a sa place
 } else { Check "fichier et sous-dossier retrouves sur le partage" $false }
 Move-Item -LiteralPath (Join-Path $local "Deplace fictif.txt") -Destination (Join-Path $local "Sous-dossier fictif\Deplace fictif.txt")
@@ -256,10 +254,11 @@ if ($renomme) {
     Rename-Item -LiteralPath $cache -NewName (Split-Path $dossier -Leaf)
 }
 $null = Run $agent @("parano", $nom, "non")
+$null = Run $agent @("hors-ligne", $nom, "non")   # sans BitLocker, le hors ligne garde de toute facon une copie chiffree
 Get-Process algosafe-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 $p = Start-Process $agent -ArgumentList "demarrer" -PassThru
-Check "mode parano desactive : copie chiffree effacee" (WaitFor { @(Get-ChildItem -LiteralPath $copie -Recurse -Filter *.sec -ErrorAction SilentlyContinue).Count -eq 0 } 90)
+Check "mode parano et hors ligne desactives : copie chiffree effacee" (WaitFor { @(Get-ChildItem -LiteralPath $copie -Recurse -Filter *.sec -ErrorAction SilentlyContinue).Count -eq 0 } 90)
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8 d. Rechiffrement apres le changement de cadre (l'ancienne cle de recuperation n'ouvre plus rien)"
@@ -267,7 +266,7 @@ function Versions-Cle() { [regex]::Matches((Quiet $cli @("lister", $dossier)), "
 Check "l'agent rechiffre tout avec la derniere cle" (WaitFor { @(Versions-Cle).Count -eq 1 } 120) ("versions de cle vues : " + ((Versions-Cle) -join ", "))
 $o = Run $cli @("dossier", "rechiffrer", $dossier)
 Check "plus rien a rechiffrer (fichiers, versions, corbeille)" (($script:rc -eq 0) -and ($o -match "0 restant|Aucun acc"))
-Check "le journal de l'agent montre le rechiffrement" ((AgentLogSince "Global $stamp") -match "Rechiffrement apr.s un retrait")
+Check "le journal de l'agent montre le rechiffrement" ((AgentLogSince "Global $stamp") -match "Rechiffrement \((retrait|passage)")
 
 # ---------------------------------------------------------------------------------------------
 Out-Line "8 e. Fichier ouvert : marque visible des autres postes"
