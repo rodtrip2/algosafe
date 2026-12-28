@@ -7,7 +7,9 @@ public class TemporaryAccessTests
     private readonly User _claire = new("S-1-5-21-1-1-1-1001");
     private readonly User _marc = new("S-1-5-21-1-1-1-1002");
     private readonly User _lea = new("S-1-5-21-1-1-1-1003");
-    private static readonly DateTimeOffset Now = new(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
+    // Date du jour, pas une date écrite : FolderKeys.Unlock compare la fin d'accès à l'horloge du poste. Une date fixe a fait
+    // échouer cet essai, donc la publication de la 0.54.0, le jour où elle a été dépassée (28/12/2026).
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     private (FolderJournal Journal, FolderKeyRing Ring) NewFolder()
     {
