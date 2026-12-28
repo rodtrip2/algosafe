@@ -119,6 +119,64 @@ internal static class SharedDirectoryAccess
         catch (Exception e) when (IsAccessError(e)) { return new(path, SharedAccess.Closed, e.Message); }
     }
 
+    /// <summary>
+    /// Déplacement de l'annuaire et du parc (0.54.0) : les comptes qui pouvaient écrire dans la liste des services, les réglages
+    /// du parc et les mises à jour (responsables, autres installateurs) le peuvent aussi dans la copie, dont l'installateur
+    /// est propriétaire. L'annuaire n'est pas concerné : chacun n'y écrit que sa fiche. Renvoie les dossiers non réglés.
+    /// </summary>
+    public static IReadOnlyList<string> KeepWriters(string oldParent, string newParent)
+    {
+        var failed = new List<string>();
+        foreach (var name in FleetMove.Folders(oldParent).Where(n => n != TechnicalFolders.Directory))
+        {
+            try
+            {
+                var from = new DirectoryInfo(Path.Combine(oldParent, name)).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+                var to = new DirectoryInfo(Path.Combine(newParent, name));
+                var security = to.GetAccessControl(AccessControlSections.Access);
+                foreach (var rule in from.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>())
+                    if (!(rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly) && rule.InheritanceFlags == InheritanceFlags.None))
+                        security.AddAccessRule(new FileSystemAccessRule(rule.IdentityReference, Specific(rule.FileSystemRights), rule.InheritanceFlags, rule.PropagationFlags, rule.AccessControlType));
+                if (from.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && owner.IsAccountSid())
+                    security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.Modify, Everything, PropagationFlags.None, AccessControlType.Allow));
+                to.SetAccessControl(security);
+            }
+            catch (Exception e) when (IsAccessError(e) || e is PrivilegeNotHeldException) { failed.Add(name); }
+        }
+        return failed;
+    }
+
+    /// <summary>Droits « génériques » hérités de certains dossiers, que .NET refuse de réécrire tels quels.</summary>
+    private static FileSystemRights Specific(FileSystemRights rights)
+    {
+        uint bits = (uint)rights;
+        if ((bits & 0x10000000) != 0) return FileSystemRights.FullControl;
+        var specific = (FileSystemRights)(bits & (uint)FileSystemRights.FullControl);
+        if ((bits & 0x40000000) != 0) specific |= FileSystemRights.Write;
+        if ((bits & 0xA0000000) != 0) specific |= FileSystemRights.ReadAndExecute;
+        return specific;
+    }
+
+    /// <summary>
+    /// Fiche ou réglages personnels copiés dans l'annuaire déplacé : leur titulaire (le compte nommé par le fichier, sinon le
+    /// propriétaire de l'original) peut les remplacer, alors que la copie appartient à l'installateur.
+    /// </summary>
+    public static void GrantHolder(string original, string copy)
+    {
+        if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(copy)), TechnicalFolders.Directory, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            var name = Path.GetFileNameWithoutExtension(copy);
+            var holder = name.StartsWith("S-1-", StringComparison.Ordinal) ? name : IdentityFileAcl.OwnerOf(original);
+            if (holder is null || new SecurityIdentifier(holder) is not { } sid || !sid.IsAccountSid()) return;
+            var file = new FileInfo(copy);
+            var security = file.GetAccessControl(AccessControlSections.Access);
+            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.Modify, AccessControlType.Allow));
+            file.SetAccessControl(security);
+        }
+        catch (Exception e) when (IsAccessError(e) || e is PrivilegeNotHeldException) { Program.Log($"[Parc] Droits du titulaire non posés sur {copy} : {e.Message}"); }
+    }
+
     /// <summary>Commandes équivalentes, à transmettre au propriétaire du dossier ou à l'administrateur du serveur.</summary>
     public static string Commands(IEnumerable<string> paths) => string.Join(Environment.NewLine, paths.Select(p =>
         $"icacls \"{p}\" /grant \"*{AuthenticatedUsers}:(OI)(CI)(RX)\""

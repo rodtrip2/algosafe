@@ -3,6 +3,7 @@ using System.Security.Principal;
 using Algosafe.Core.Files;
 using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
+using Algosafe.Core.Signing;
 
 namespace Algosafe.Agent.Tests;
 
@@ -117,6 +118,65 @@ public class SharedDirectoryAccessTests
         Assert.Equal(Updates(common), UpdateService.DirFor(config));
         Directory.CreateDirectory(Updates(service));
         Assert.Equal(Updates(service), UpdateService.DirFor(config)); // celui du dossier passe d'abord
+        Directory.Delete(root, recursive: true);
+    }
+
+    /// <summary>0.54.0 : annuaire et parc déplacés par l'installateur, puis suivis par un poste.</summary>
+    [Fact]
+    public void AMovedFleetKeepsItsWritersAndIsFollowedByAPc()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        const string installer = "S-1-5-21-7-7-7-810", manager = "S-1-5-21-7-7-7-811", member = "S-1-5-21-7-7-7-812";
+        var root = Path.Combine(Path.GetTempPath(), "algosafe-deplace-" + Guid.NewGuid().ToString("N")[..8]);
+        string from = Path.Combine(root, "Service"), to = Path.Combine(root, "Commun");
+        Directory.CreateDirectory(to);
+        using var key = SigningKey.Generate();
+        var pins = new PinStore(Path.Combine(root, "epingles"));
+        var fleet = FleetDirectory.Create(Path.Combine(from, FleetDirectory.DefaultName), FleetRules.Create(key, installer, "Installateur"), pins);
+        var annuaire = Directory.CreateDirectory(Path.Combine(from, TechnicalFolders.Directory)).FullName;
+        File.WriteAllText(Path.Combine(annuaire, member + ".json"), "{}");
+        Directory.CreateDirectory(Updates(from));
+        var parc = new DirectoryInfo(fleet.Path);
+        var security = parc.GetAccessControl();
+        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(manager), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        parc.SetAccessControl(security);
+
+        var failed = new List<string>();
+        FleetMove.Run(fleet, to, key, installer, (a, b) =>
+        {
+            failed.AddRange(SharedDirectoryAccess.KeepWriters(a, b));
+            failed.AddRange(SharedDirectoryAccess.Open(b, Updates(b)).Where(r => r.State != SharedAccess.Open).Select(r => r.Path));
+        }, SharedDirectoryAccess.GrantHolder);
+        Assert.Empty(failed);
+        bool CanModify(FileSystemSecurity s, string sid) => s.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Any(r => r.IdentityReference.Value == sid && r.FileSystemRights.HasFlag(FileSystemRights.Modify));
+        Assert.True(CanModify(new DirectoryInfo(Path.Combine(to, FleetDirectory.DefaultName)).GetAccessControl(), manager));
+        Assert.True(CanModify(new FileInfo(Path.Combine(to, TechnicalFolders.Directory, member + ".json")).GetAccessControl(), member));
+
+        // Poste avec un dossier relié resté près de l'ancien emplacement : tout suit, sauf le dossier lui-même.
+        var link = new FolderLink(Path.Combine(from, "Dossier"), "Dossier") { Directory = annuaire };
+        var config = new AgentConfig { Folders = [link], Fleet = fleet.Path, LastDirectory = annuaire };
+        var log = new List<string>();
+        Assert.True(FleetService.FollowMove(config, log.Add, pins), string.Join("\n", log));
+        Assert.Equal(Path.Combine(to, TechnicalFolders.Directory), link.Directory);
+        Assert.Equal(link.Directory, config.LastDirectory);
+        Assert.Equal(Path.Combine(to, FleetDirectory.DefaultName), config.Fleet);
+        Assert.Equal(Updates(to), UpdateService.DirFor(config));
+        Assert.Equal(from, config.FleetMovedFrom);
+        Assert.Equal(Path.Combine(from, "Dossier"), link.SharePath);
+        Assert.False(FleetService.FollowMove(config, log.Add, pins)); // plus rien à suivre
+
+        // Installation pour tous les comptes : l'emplacement suivi n'est pas remis à l'ancien.
+        Assert.Empty(MachineInstall.CheckPins(config, pins, ["--parc", fleet.Path, "--parc-empreinte", fleet.Fingerprint], log.Add));
+        Assert.Equal(Path.Combine(to, FleetDirectory.DefaultName), config.Fleet);
+
+        // Un poste resté à l'ancien endroit est compté, puis disparaît du compte une fois passé.
+        var late = new PresenceRecord(1, Presence.IdFor(member, "PC1"), "0.54.0", fleet.Fingerprint, [], DateTimeOffset.UtcNow);
+        var moved = FleetDirectory.LoadPinned(config.Fleet!, pins)!;
+        Presence.Publish(from, late);
+        Assert.Equal(1, FleetService.NotMovedYet(config, moved));
+        Presence.Publish(to, late);
+        Assert.Equal(0, FleetService.NotMovedYet(config, moved));
         Directory.Delete(root, recursive: true);
     }
 

@@ -49,6 +49,17 @@ commandes `icacls` à transmettre au propriétaire ou à l'administrateur du ser
 lui-même (réglées sur le serveur) ne peuvent pas être changées par Algosafe. Le dossier
 `algosafe\mises-a-jour` où l'installateur dépose les versions est ouvert aussi, en lecture seule (0.52.1).
 
+**Déplacer l'annuaire et le parc** (0.54.0, installateur) : « Gérer le parc… », « Postes et parcs »,
+**« Déplacer l'annuaire et le parc… »**, puis choisissez un dossier du réseau. Algosafe y copie l'annuaire, les réglages du
+parc, la liste des services, les mises à jour et la licence placés à côté du parc, relit la copie et la compare, l'ouvre à
+tous, puis laisse à l'ancien endroit un renvoi signé de votre clé. Chaque poste du parc le suit seul, dans l'heure ou à son
+prochain démarrage ; les dossiers chiffrés ne bougent pas. En cas d'échec pendant la copie, rien ne change.
+Mettez d'abord tous les postes en 0.54.0 : une version plus ancienne ne suit pas le renvoi et garde l'ancien emplacement,
+sans les nouveaux réglages ni les mises à jour. Rien n'est supprimé à l'ancien endroit : gardez-le tant que « Postes et
+parcs » annonce des postes pas encore passés, et recréez la clé USB d'installation. Un poste qui ne suit pas ce parc garde
+l'ancien emplacement. Une personne qui ouvre Algosafe pour la première fois sur un autre poste doit d'abord l'avoir ouvert
+une fois, après le déplacement, sur son poste habituel.
+
 | Emplacement | Droits conseillés | Pourquoi |
 |---|---|---|
 | `.algosafe-annuaire\` | Utilisateurs : lire, et **créer des fichiers** sur ce dossier seulement ; CREATOR OWNER : contrôle total sur les fichiers | Chacun dépose sa fiche sans pouvoir réécrire celle d'un collègue. L'agent retire déjà aux autres le droit de modifier la fiche qu'il crée, mais seulement s'il a le droit de changer les autorisations. |

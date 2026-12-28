@@ -190,6 +190,27 @@ public sealed class IdentityStore(string directory)
         return true;
     }
 
+    /// <summary>
+    /// Annuaire déplacé (0.54.0) : la fiche de ce compte y a été copiée par l'installateur, qui en est donc propriétaire. Elle
+    /// est réécrite à l'identique par son titulaire, une fois sa clé ouverte et vérifiée : ses autres postes l'acceptent
+    /// alors dès la première ouverture. Renvoie vrai si elle a été réécrite.
+    /// </summary>
+    public bool TakeBackOwn(IMemberKeyProtector protector)
+    {
+        var sid = protector.CurrentUserSid;
+        if (OffDomainIdentity.IsKeyId(sid) || OwnGuard is not { } guard || Find(sid) is not { } record) return false;
+        var path = PathFor(sid);
+        if (!guard.OwnedByAnother(sid, path)) return false;
+        using (var key = OpenOwn(protector))
+            if (!key.PublicKey.AsSpan().SequenceEqual(record.PublicKey)) return false;
+        var json = JsonSerializer.Serialize(record, Json.Options);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, path, overwrite: true);
+        guard.Created(sid, path, record, json);
+        return true;
+    }
+
     /// <summary>Remet la fiche de ce compte depuis la copie du poste que ce compte sait ouvrir ; null si aucune.</summary>
     private IdentityRecord? RestoreFromCopy(IMemberKeyProtector protector, string sid)
     {
@@ -344,6 +365,15 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
     /// <summary>Levé à chaque fiche adoptée dont le propriétaire est le groupe des administrateurs (chemin de la fiche).</summary>
     public event Action<string>? AdministratorsOwned;
 
+    /// <summary>La fiche appartient-elle à un autre compte, d'après son propriétaire NTFS (inconnu : non) ?</summary>
+    public bool OwnedByAnother(string sid, string path) => Owner(path) is { } owner && owner != sid;
+
+    private string? Owner(string path)
+    {
+        try { return ownerOf?.Invoke(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { return null; }
+    }
+
     /// <summary>Fiche créée par ce poste : sa clé est mémorisée, et la fiche protégée sur le partage.</summary>
     public void Created(string sid, string path, IdentityRecord record, string json)
     {
@@ -398,9 +428,10 @@ public sealed class OwnIdentityGuard(PinStore pins, Func<string, string?>? owner
                 $"Your identity record in the directory ({path}) no longer matches the key remembered by this PC: someone may have replaced it. " +
                 $"Algosafe no longer signs anything with it. Tell the department manager; a copy of your original record is kept in {pins.PathOf(PinName(sid, path) + ".json")}."));
         }
-        string? owner = null;
-        try { owner = ownerOf?.Invoke(path); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
+        // Annuaire déplacé (0.54.0) : la fiche copiée par l'installateur a changé de propriétaire, mais ce poste connaît déjà
+        // cette clé publique par un autre annuaire. L'ouverture vérifie ensuite que la clé privée est bien la sienne.
+        bool sameKey = SavedCopies(sid).Any(c => c.Record.PublicKey.AsSpan().SequenceEqual(record.PublicKey));
+        var owner = sameKey ? null : Owner(path);
         // Propriétaire inconnu : pas de contrôle. Groupe des administrateurs (fichiers copiés par le service informatique) :
         // adoptée, mais un administrateur du poste ou du serveur a pu la fabriquer : l'agent demande de vérifier l'empreinte.
         if (owner == AdministratorsSid)

@@ -497,7 +497,7 @@ public sealed class FleetDirectory
     /// </summary>
     public FleetDirectory FollowMerges(PinStore pins, Action<string>? log = null)
     {
-        var d = this;
+        var d = FollowMoves(pins, log);
         for (int hops = 0; hops < 5 && d.Current.MergedInto is { } m; hops++)
         {
             try
@@ -507,11 +507,41 @@ public sealed class FleetDirectory
                 if (pins.GetNamed(PinName(m.Path)) is { } already && !already.AsSpan().SequenceEqual(target.Versions[0].Hash()))
                 { log?.Invoke($"Un autre parc est déjà épinglé à {m.Path} : rattachement ignoré."); return d; }
                 pins.SetNamed(PinName(m.Path), target.Versions[0].Hash());
-                d = target;
+                d = target.FollowMoves(pins, log);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
             {
                 log?.Invoke($"Parc cible {m.Path} injoignable ou invalide ({e.Message}) : réglages du parc rattaché gardés.");
+                return d;
+            }
+        }
+        return d;
+    }
+
+    /// <summary>
+    /// Suit les renvois signés laissés par « Déplacer l'annuaire et le parc… » (0.54.0, <see cref="FleetMove"/>) : même parc,
+    /// ailleurs. Renvoi refusé, ou nouvel emplacement injoignable, différent ou en retard : on reste au dernier endroit valable.
+    /// </summary>
+    public FleetDirectory FollowMoves(PinStore pins, Action<string>? log = null)
+    {
+        var d = this;
+        for (int hops = 0; hops < 5; hops++)
+        {
+            try
+            {
+                if (FleetMove.Target(d) is not { } parent) return d;
+                var path = System.IO.Path.Combine(parent, DefaultName);
+                if (!Exists(path)) { log?.Invoke($"Nouvel emplacement du parc injoignable ({parent}) : ancien emplacement gardé."); return d; }
+                // Même première version exigée avant toute épingle, et jamais moins de versions qu'à l'ancien endroit.
+                var target = Load(path);
+                if (target.Fingerprint != d.Fingerprint || target.Versions.Count < d.Versions.Count)
+                { log?.Invoke($"Nouvel emplacement du parc ({parent}) : réglages différents ou incomplets, ancien emplacement gardé."); return d; }
+                if (LoadPinned(path, pins) is not { } pinned) return d;
+                d = pinned;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
+            {
+                log?.Invoke($"Nouvel emplacement du parc pas suivi : {e.Message}");
                 return d;
             }
         }
@@ -572,6 +602,7 @@ public sealed class FleetDirectory
 
     public void Append(FleetRecord next)
     {
+        FleetMove.RequireNotMoved(Path);
         FleetRules.VerifySuccessor(Current, next);
         Write(Path, next);
         _versions.Add(next);

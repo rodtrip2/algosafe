@@ -50,6 +50,16 @@ be allowed to change their permissions; otherwise Algosafe offers the `icacls` c
 administrator. The **permissions of the share itself** (set on the server) cannot be changed by Algosafe. The
 `algosafe\mises-a-jour` folder where the installer puts versions is opened too, read-only (0.52.1).
 
+**Moving the directory and the fleet** (0.54.0, installer): "Manage the fleet…", "PCs and fleets",
+**"Move the directory and the fleet…"**, then choose a network folder. Algosafe copies there the directory, the fleet
+settings, the department list, the updates and the licence located beside the fleet, reads the copy back and compares it,
+opens it to everyone, then leaves at the old place a pointer signed with your key. Each PC of the fleet follows it by itself,
+within the hour or the next time it starts; encrypted folders do not move. If the copy fails, nothing changes.
+Update all PCs to 0.54.0 first: an older version does not follow the pointer and keeps the old location, without the new
+settings or updates. Nothing is deleted at the old place: keep it as long as "PCs and fleets" reports PCs that have not
+switched, and create the installation USB drive again. A PC that does not follow this fleet keeps the old location. Someone
+opening Algosafe for the first time on another PC must first have opened it once, after the move, on their usual PC.
+
 | Location | Recommended permissions | Why |
 |---|---|---|
 | `.algosafe-annuaire\` | Users: read, and **create files** on this folder only; CREATOR OWNER: full control on files | Everyone drops their own record without being able to rewrite a colleague's. The agent already removes others' right to modify the record it creates, but only if it is allowed to change permissions. |

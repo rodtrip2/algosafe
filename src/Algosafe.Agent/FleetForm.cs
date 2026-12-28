@@ -127,7 +127,8 @@ internal sealed class FleetForm : SectionForm
         posts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         posts.Controls.Add(_posts, 0, 0);
         posts.Controls.Add(_access, 0, 1);
-        posts.Controls.Add(Theme.Row(Theme.Button(T("Ouvrir l'annuaire à tous…", "Open the directory to everyone…"), OpenToEveryone)), 0, 2);
+        posts.Controls.Add(Theme.Row(Theme.Button(T("Ouvrir l'annuaire à tous…", "Open the directory to everyone…"), OpenToEveryone),
+            Theme.Button(T("Déplacer l'annuaire et le parc…", "Move the directory and the fleet…"), MoveElsewhere)), 0, 2);
         posts.Controls.Add(Theme.Label(T("Autres parcs repérés :", "Other fleets found:"), font: Theme.Section), 0, 3);
         _others.Dock = DockStyle.Fill;
         posts.Controls.Add(_others, 0, 4);
@@ -213,6 +214,73 @@ internal sealed class FleetForm : SectionForm
                     "\n\nOnly their owner (the person whose PC created them) or the server administrator can do it. Copy the commands to send them?"),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             Clipboard.SetText(SharedDirectoryAccess.Commands(failed.Select(r => r.Path)));
+    }
+
+    /// <summary>
+    /// Copie l'annuaire, le parc et ce qui est à côté dans un autre dossier du réseau, et laisse un renvoi signé que les postes
+    /// suivent seuls (0.54.0). Rien n'est supprimé à l'ancien endroit.
+    /// </summary>
+    private async void MoveElsewhere()
+    {
+        using var pick = new FolderBrowserDialog
+        {
+            Description = T("Où déplacer l'annuaire et le parc ? Choisissez un dossier du réseau accessible à tous.", "Where to move the directory and the fleet? Choose a network folder accessible to everyone."),
+            UseDescriptionForTitle = true, ShowNewFolderButton = true, InitialDirectory = FleetParent,
+        };
+        if (pick.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            // Les autres postes doivent pouvoir suivre le même chemin : ni lettre de lecteur, ni dossier de ce PC.
+            var to = InstallKitDialog.UncPath(pick.SelectedPath).TrimEnd('\\');
+            if (!to.StartsWith(@"\\", StringComparison.Ordinal))
+                throw new InvalidOperationException(T("Choisissez un dossier du réseau (\\\\serveur\\partage\\…) : les autres postes n'ont pas accès à un dossier de cet ordinateur.", "Choose a network folder (\\\\server\\share\\…): other PCs cannot reach a folder on this computer."));
+            FleetMove.Check(_fleet, to);
+            var from = FleetParent;
+            var names = string.Join("\n", FleetMove.Folders(from).Select(n => "• " + n));
+            int old = FleetService.OlderThan(_survey, FleetMove.MinVersion);
+            var warnings = (old == 0 ? "" : T($"\n\nAttention : {old} poste(s) ont une version antérieure à la {FleetMove.MinVersion} et ne suivront pas. Ils garderont l'ancien emplacement, sans vos nouveaux réglages ni les prochaines mises à jour. Mettez-les à jour avant de déplacer.",
+                    $"\n\nWarning: {old} PC(s) have a version older than {FleetMove.MinVersion} and will not follow. They will keep the old location, without your new settings or the next updates. Update them before moving."))
+                + (FleetRules.SamePath(_store.Directory, FleetService.FleetIdentitiesPath(_fleet.Path)!) ? "" : T($"\n\nVotre premier dossier utilise un autre annuaire ({_store.Directory}), qui ne sera pas déplacé.", $"\n\nYour first folder uses another directory ({_store.Directory}), which will not be moved."));
+            if (MessageBox.Show(this,
+                    T($"Déplacer ces dossiers ?\n\nDe : {from}\nVers : {to}\n\n{names}\n\n" +
+                      "Ils sont copiés, la copie est vérifiée et ouverte à tous les utilisateurs du réseau, puis chaque poste passe seul au nouvel emplacement, dans l'heure ou à son prochain démarrage. " +
+                      "Vos dossiers chiffrés ne bougent pas. Rien n'est supprimé à l'ancien emplacement : gardez-le jusqu'à ce que tous les postes soient passés.",
+                      $"Move these folders?\n\nFrom: {from}\nTo: {to}\n\n{names}\n\n" +
+                      "They are copied, the copy is checked and opened to all network users, then each PC switches to the new location by itself, within the hour or the next time it starts. " +
+                      "Your encrypted folders do not move. Nothing is deleted at the old location: keep it until all PCs have switched.") + warnings,
+                    "Algosafe", MessageBoxButtons.YesNo, old == 0 ? MessageBoxIcon.Question : MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            var (installerKey, sid) = _openKey(_fleet.Current);
+            using var key = installerKey;
+            SetStatus(T("Copie et vérification en cours…", "Copying and checking…"));
+            Enabled = false;
+            UseWaitCursor = true;
+            var problems = new List<string>();
+            try
+            {
+                await Task.Run(() => FleetMove.Run(_fleet, to, key, sid, (a, b) =>
+                {
+                    problems.AddRange(SharedDirectoryAccess.KeepWriters(a, b));
+                    problems.AddRange(SharedDirectoryAccess.Open(b, Directory.Exists(FleetMove.UpdatesIn(b)) ? FleetMove.UpdatesIn(b) : "")
+                        .Where(r => r.State != SharedAccess.Open).Select(r => Path.GetFileName(r.Path)));
+                }, SharedDirectoryAccess.GrantHolder));
+            }
+            finally { Enabled = true; UseWaitCursor = false; }
+            Program.Log($"[Parc] Annuaire et parc déplacés : {from} → {to}" + (problems.Count == 0 ? "" : $" (droits à vérifier : {string.Join(", ", problems.Distinct())})"));
+            MessageBox.Show(this,
+                T($"L'annuaire et le parc sont copiés et vérifiés dans {to}.\n\nLes postes y passeront seuls. « Postes et parcs » indique ceux qui restent. Recréez votre clé USB d'installation.",
+                  $"The directory and the fleet are copied and checked in {to}.\n\nThe PCs will switch by themselves. \"PCs and fleets\" shows how many remain. Create your installation USB drive again.")
+                + (problems.Count == 0 ? "" : T($"\n\nDroits à vérifier sur : {string.Join(", ", problems.Distinct())}. Rouvrez « Gérer le parc… » et utilisez « Ouvrir l'annuaire à tous… ».",
+                    $"\n\nPermissions to check on: {string.Join(", ", problems.Distinct())}. Reopen \"Manage the fleet…\" and use \"Open the directory to everyone…\".")),
+                "Algosafe", MessageBoxButtons.OK, problems.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            Close(); // la fenêtre montrait l'ancien emplacement ; ce poste suit le renvoi dès sa fermeture
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException
+                                       or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+        {
+            Program.Log("[Parc] Déplacement non fait : " + ex);
+            SetStatus(ex.Message, error: true);
+        }
     }
 
     private CertificationTrust Trust => new(_fleet.Current, _services);
@@ -377,6 +445,12 @@ internal sealed class FleetForm : SectionForm
                       + $", {_survey.WithoutFleet} sans parc. Autres parcs repérés : {_survey.Others.Count}.",
                       $"{_survey.Following} PC(s) follow this fleet" + (versions.Length > 0 ? $" (versions: {versions})" : "")
                       + $", {_survey.WithoutFleet} without a fleet. Other fleets found: {_survey.Others.Count}.");
+        if (FleetService.NotMovedYet(_config, _fleet) is { } late)
+            _posts.Text += "\n" + (late == 0
+                ? T($"Parc déplacé : tous les postes connus sont passés au nouvel emplacement. L'ancien ({_config.FleetMovedFrom}) ne sert plus qu'aux postes éteints depuis longtemps.",
+                    $"Fleet moved: all known PCs have switched to the new location. The old one ({_config.FleetMovedFrom}) is now only useful to PCs that have been off for a long time.")
+                : T($"Parc déplacé : {late} poste(s) pas encore passé(s) au nouvel emplacement. Gardez les dossiers de l'ancien ({_config.FleetMovedFrom}).",
+                    $"Fleet moved: {late} PC(s) have not switched to the new location yet. Keep the folders at the old one ({_config.FleetMovedFrom})."));
         _others.Items.Clear();
         _otherFleets.Clear();
         foreach (var (f, posts) in _survey.Others)

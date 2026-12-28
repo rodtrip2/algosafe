@@ -21,6 +21,28 @@ internal sealed partial class TrayApp
             _ui.Post(_ => _icon.ShowBalloonTip(20000, T("Algosafe — épingle remise", "Algosafe — pin put back"), a, ToolTipIcon.Warning), null);
     }
 
+    /// <summary>Annuaire et liste des services retenus pour chaque dossier relié.</summary>
+    private List<(string?, string?)> RetainedPlaces() => _config.Folders.ToList().Select(f => (f.Directory, f.Services)).ToList();
+
+    /// <summary>Annuaire déplacé (0.54.0) : les dossiers ouverts sont rouverts pour utiliser le nouvel emplacement.</summary>
+    private void ReopenFolders()
+    {
+        List<FolderAgent> agents;
+        lock (_agents) agents = _agents.ToList();
+        foreach (var a in agents)
+        {
+            lock (_agents) if (!_agents.Remove(a)) continue;
+            try { a.Dispose(); } catch (Exception ex) { _log("Arrêt avant réouverture : " + ex.Message); }
+            try { StartAgent(a.Link); }
+            catch (Exception ex)
+            {
+                _log($"[{a.Link.LocalName}] Réouverture après le déplacement de l'annuaire impossible : {ex}");
+                _icon.ShowBalloonTip(10000, "Algosafe", T($"« {a.Link.LocalName} » ne s'est pas rouvert : {ex.Message}", $"\"{a.Link.LocalName}\" did not reopen: {ex.Message}"), ToolTipIcon.Warning);
+            }
+        }
+        Refresh();
+    }
+
     /// <summary>
     /// Relit les réglages du parc (au démarrage, puis toutes les heures) et les applique aux dossiers ouverts :
     /// hors ligne interdit, mode parano imposé ou interdit, durée hors ligne maximale.
@@ -34,7 +56,9 @@ internal sealed partial class TrayApp
             Algosafe.Agent.LicenceService.Restore();
             CheckInstallPins();
             var blockedBefore = Algosafe.Core.Sync.SecureFolder.WriteBlocked;
+            var movedFrom = RetainedPlaces();
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
+            if (!movedFrom.SequenceEqual(RetainedPlaces())) _ui.Post(_ => ReopenFolders(), null);
             if (Algosafe.Core.Sync.SecureFolder.WriteBlocked is { } blockedNow && blockedNow != blockedBefore)
                 _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — lecture seule", "Algosafe — read-only"), blockedNow, ToolTipIcon.Warning), null);
             _fleet = s;
