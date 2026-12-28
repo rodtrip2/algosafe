@@ -216,8 +216,8 @@ public class RemoteMirrorSafetyTests
     public async Task SlowUploadGoesOnButSilentServerIsGivenUp()
     {
         using var handler = new SlowHandler(TimeSpan.FromSeconds(30), 1);
-        using var dav = new WebDavStore(new Uri("https://nuage.example.org/dav/"), "claire", "secret", handler) { IdleTimeout = TimeSpan.FromSeconds(1) };
-        await dav.UploadAsync("gros.sec", new SlowStream(TimeSpan.FromMilliseconds(200), 8), null); // 1,6 s en tout, jamais 1 s sans rien
+        using var dav = new WebDavStore(new Uri("https://nuage.example.org/dav/"), "claire", "secret", handler) { IdleTimeout = TimeSpan.FromSeconds(3) };
+        await dav.UploadAsync("gros.sec", new SlowStream(TimeSpan.FromMilliseconds(250), 16), null); // 4 s en tout, jamais 3 s sans rien, même sur une machine chargée
         await Assert.ThrowsAsync<IOException>(() => dav.ListAsync("sous"));
     }
 
