@@ -135,6 +135,98 @@ internal static class FleetService
         }
     }
 
+    /// <summary>
+    /// Annuaire et parc déplacés (0.54.0) : les chemins de ce poste passent au nouvel emplacement indiqué par le renvoi signé
+    /// (annuaire et liste des services de chaque dossier relié, réglages du parc, mises à jour). Vérifié à chaque passage : un
+    /// dossier relié plus tard près de l'ancien emplacement suit aussi. Renvoie vrai si un chemin a changé (à enregistrer).
+    /// </summary>
+    public static bool FollowMove(AgentConfig c, Action<string> log, PinStore? pinStore = null)
+    {
+        var pins = pinStore ?? PinStore.Default();
+        var known = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        string? To(string? path)
+        {
+            if (path is null) return null;
+            if (!known.TryGetValue(path, out var to)) known[path] = to = FleetMove.Resolve(path, pins, m => log("[Parc] " + m));
+            return to;
+        }
+        string? ServicesTo(string? path) => To(path) is { } to && Core.Services.ServiceDirectory.IsPinned(to, pins) ? to : null;
+
+        // Emplacements réellement utilisés, calculés avant tout changement : les uns servent à trouver les autres.
+        var links = c.Folders.Select(f => (Link: f, Directory: To(ShareLayout.IdentitiesPath(c, f.SharePath)), Services: ServicesTo(ShareLayout.ServicesPath(c, f.SharePath)))).ToList();
+        string? directory = To(c.Directory), lastDirectory = To(c.LastDirectory), services = ServicesTo(c.Services), lastServices = ServicesTo(c.LastServices);
+        string? updates = To(UpdateService.DirFor(c)), fleet = To(PathFor(c));
+        if (known.Values.All(v => v is null)) return false;
+
+        // Sa fiche d'abord : tant qu'elle n'est pas utilisable au nouvel endroit, ce poste garde l'ancien.
+        foreach (var (from, to) in known.Where(k => k.Value is not null && Path.GetFileName(k.Key) == Core.Files.TechnicalFolders.Directory))
+            if (!MoveOwnRecord(from, to!, log)) return false;
+
+        foreach (var (link, d, s) in links)
+        {
+            if (d is not null) link.Directory = d;
+            if (s is not null) link.Services = s;
+        }
+        c.Directory = directory ?? c.Directory;
+        c.LastDirectory = lastDirectory ?? c.LastDirectory;
+        c.Services = services ?? c.Services;
+        c.LastServices = lastServices ?? c.LastServices;
+        c.Updates = updates ?? c.Updates;
+        if (fleet is not null)
+        {
+            c.FleetMovedFrom = ShareLayout.Parent(PathFor(c)!);
+            c.Fleet = c.LastFleet = fleet;
+        }
+        foreach (var (from, to) in known.Where(k => k.Value is not null)) log($"[Parc] Déplacé par un installateur : {from} → {to}");
+        return true;
+    }
+
+    /// <summary>
+    /// Vérifie que la fiche de cette personne est utilisable dans l'annuaire déplacé (la même clé), et la reprend à son nom :
+    /// l'installateur l'a copiée, elle appartient donc à son compte. Personne sans fiche : rien à faire.
+    /// </summary>
+    private static bool MoveOwnRecord(string from, string to, Action<string> log)
+    {
+        try
+        {
+            if (!PcIdentity.HasOffDomainIdentity && !PcIdentity.IsDomainJoined()) return true;
+            var target = new IdentityStore(to);
+            if (PcIdentity.OwnPublic is { } offDomain)
+            {
+                if (target.Find(offDomain.Sid) is null) target.PublishOffDomain(offDomain);
+                return true;
+            }
+            var source = new IdentityStore(from);
+            var protector = PcIdentity.For(source);
+            if (source.Find(protector.CurrentUserSid) is not { } own) return true;
+            using (source.OpenOwn(protector)) { } // comparée à la clé mémorisée par ce poste, et mémorisée s'il ne la connaissait pas
+            target.PublishCopy(own);
+            try { target.TakeBackOwn(protector); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log("[Parc] Fiche pas encore reprise dans le nouvel annuaire : " + ex.Message); }
+            using (target.OpenOwn(protector)) { }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException
+                                       or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            log($"[Parc] Annuaire déplacé vers {to}, pas encore suivi : {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Postes du parc vus à l'ancien emplacement et pas encore au nouveau (null : pas de déplacement suivi, ou ancien dossier supprimé).</summary>
+    public static int? NotMovedYet(AgentConfig c, FleetDirectory fleet)
+    {
+        if (c.FleetMovedFrom is not { } old || !FleetMove.HasNotice(old)) return null;
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var here = Presence.List(ShareLayout.Parent(fleet.Path), now).Select(r => r.Id).ToHashSet();
+            return Presence.List(old, now).Count(r => r.FleetFingerprint == fleet.Fingerprint && !here.Contains(r.Id));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>Identifiant de la personne : identité sans domaine de ce poste, sinon compte Windows.</summary>
     public static string CurrentSid(AgentConfig c) =>
         Identities(c) is { } store ? PcIdentity.For(store).CurrentUserSid
@@ -149,6 +241,7 @@ internal static class FleetService
         var before = FleetCache.Read();
         try
         {
+            if (FollowMove(c, log)) c.Save();
             var fleet = Load(c, m => log("[Parc] " + m));
             if (fleet is not null && !string.Equals(c.LastFleet, fleet.Path, StringComparison.OrdinalIgnoreCase))
             {
@@ -157,7 +250,8 @@ internal static class FleetService
             }
             if (fleet is not null && PathFor(c) is { } usual && !FleetRules.SamePath(usual, fleet.Path))
             {
-                log($"[Parc] Ce poste suit maintenant le parc de {fleet.Path} (rattachement signé par un installateur).");
+                log($"[Parc] Ce poste suit maintenant le parc de {fleet.Path} (rattachement ou déplacement signé par un installateur).");
+                if (FleetMove.HasNotice(ShareLayout.Parent(usual))) c.FleetMovedFrom = ShareLayout.Parent(usual);
                 c.Fleet = fleet.Path;
                 c.Save();
             }

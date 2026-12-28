@@ -29,6 +29,8 @@ public sealed class AgentConfig
     public string? LastDirectory { get; set; }
     /// <summary>Derniers réglages du parc suivis par ce poste (0.20.0) : retrouvés même sans dossier relié.</summary>
     public string? LastFleet { get; set; }
+    /// <summary>Ancien dossier du parc après un déplacement suivi (0.54.0) : l'installateur y voit les postes pas encore passés au nouveau.</summary>
+    public string? FleetMovedFrom { get; set; }
     /// <summary>Empreinte dont le code de certification a déjà été montré à l'ouverture (0.44.0) : une fois par clé.</summary>
     public string? CertificationCodeShown { get; set; }
     /// <summary>Ancienne protection de clé de sécurité déjà signalée (0.45.0, revue du 12/12 F1) : une fois par protection.</summary>

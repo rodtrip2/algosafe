@@ -152,7 +152,8 @@ internal static class MachineInstall
                 pins.RemoveNamed(name);
                 Repin(() => Core.Services.ServiceDirectory.PinAtInstall(services, pins, servicesFp), log);
             }
-            if (c.Services is { } chosen && !SamePath(chosen, services))
+            // Liste déplacée avec le parc (0.54.0) : le renvoi signé par un installateur mène à l'emplacement retenu.
+            if (c.Services is { } chosen && !SamePath(chosen, services) && !(FleetMove.Resolve(services, pins) is { } moved && SamePath(moved, chosen)))
             {
                 alerts.Add(T("L'emplacement de la liste des services avait été changé sur ce poste : celui de l'installation est remis.",
                              "The department list location had been changed on this PC: the one from the installation is put back."));

@@ -643,6 +643,7 @@ public sealed class ServiceDirectory
 
     public void Append(ServiceListRecord next)
     {
+        Fleet.FleetMove.RequireNotMoved(Path);
         ServiceRules.VerifySuccessor(Current, next);
         Write(Path, next);
         _versions.Add(next);
