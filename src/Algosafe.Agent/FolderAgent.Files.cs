@@ -160,7 +160,7 @@ internal sealed partial class FolderAgent
         var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
         if (fresh.Count == 0) return;
         foreach (var p in fresh) _log("Fichier en clair sur le partage : " + Names.Of(p.PhysicalPath));
-        Notify?.Invoke(T("Fichier en clair sur le partage", "Unencrypted file on the share"),
+        Notify?.Invoke(NoticeTarget.PlainFiles, T("Fichier en clair sur le partage", "Unencrypted file on the share"),
             $"{Name}: {string.Join(", ", fresh.Take(3).Select(p => p.LogicalPath))}{(fresh.Count > 3 ? T($" et {fresh.Count - 3} autre(s)", $" and {fresh.Count - 3} more") : "")}. "
             + (CanWrite ? T("Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", "Algosafe menu > folder > \"Unencrypted files\" to encrypt them.") : T("Prévenez un rédacteur du dossier.", "Tell an editor of the folder.")));
     }
@@ -177,7 +177,7 @@ internal sealed partial class FolderAgent
         if (NestedFolders.Count == 0 || _nestedNotified) return;
         _nestedNotified = true;
         foreach (var n in NestedFolders) _log($"Dossier Algosafe chiffré par erreur dans celui-ci : {Names.Of(n.LogicalPath)} ({n.Files} fichier(s)).");
-        Notify?.Invoke(T("Dossier Algosafe à remettre en place", "Algosafe folder to put back"),
+        Notify?.Invoke(NoticeTarget.Nested, T("Dossier Algosafe à remettre en place", "Algosafe folder to put back"),
             T($"{Name} : « {NestedFolders[0].LogicalPath} » a été chiffré une seconde fois avec ce dossier. Rien n'est perdu : menu Algosafe > dossier > « Remettre en place » pour le rendre de nouveau joignable.",
               $"{Name}: \"{NestedFolders[0].LogicalPath}\" was encrypted a second time with this folder. Nothing is lost: Algosafe menu > folder > \"Put back\" to make it reachable again."));
     }

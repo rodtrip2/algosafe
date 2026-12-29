@@ -34,13 +34,13 @@ internal sealed partial class FolderAgent
             if (foreign.Count > 0 && _foreignCertWarned.Add(string.Join(",", foreign)))
             {
                 _log("[Garde-fou] Certificat d'une autre clé à votre nom, déposé par " + string.Join(", ", foreign));
-                Notify?.Invoke(T("Fausse identité certifiée à votre nom ?", "Fake identity certified in your name?"),
+                Notify?.Invoke(NoticeTarget.Fingerprint, T("Fausse identité certifiée à votre nom ?", "Fake identity certified in your name?"),
                     T($"Une clé qui n'est pas la vôtre a été certifiée à votre nom par {string.Join(", ", foreign.Select(People.Name))}. Prévenez l'installateur du parc tout de suite.",
                       $"A key that is not yours was certified in your name by {string.Join(", ", foreign.Select(People.Name))}. Tell the fleet installer right away."));
             }
             if (!access.OwnKeyMismatch(key.PublicKey)) return;
             _log("[Garde-fou] La clé de signature notée pour ce compte dans la liste d'accès n'est pas la sienne.");
-            Notify?.Invoke(T("Clé inattendue à votre nom", "Unexpected key in your name"),
+            Notify?.Invoke(NoticeTarget.Members, T("Clé inattendue à votre nom", "Unexpected key in your name"),
                 T($"Dans « {Name} », la clé notée pour vous n'est pas la vôtre. Prévenez l'administrateur du dossier : quelqu'un a peut-être ajouté une fausse clé à votre nom.",
                   $"In \"{Name}\", the key recorded for you is not yours. Tell the folder's administrator: someone may have added a fake key in your name."));
         }
@@ -56,7 +56,7 @@ internal sealed partial class FolderAgent
         var days = (int)(DateTimeOffset.UtcNow - last).TotalDays;
         if (days < 7) return;
         _lastBackupWarning = DateTimeOffset.UtcNow;
-        Notify?.Invoke(T("Dossier non sauvegardé", "Folder not backed up"), T($"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.", $"\"{Name}\" has not been backed up by anyone for {days} days. Plug in your backup disk or ask a member."));
+        Notify?.Invoke(NoticeTarget.Backup, T("Dossier non sauvegardé", "Folder not backed up"), T($"« {Name} » n'a été sauvegardé par personne depuis {days} jours. Branchez votre disque de sauvegarde ou demandez à un membre.", $"\"{Name}\" has not been backed up by anyone for {days} days. Plug in your backup disk or ask a member."));
     }
 
     /// <summary>
@@ -111,7 +111,7 @@ internal sealed partial class FolderAgent
         if (found is null) { _shortcutWarned.Clear(); return; }
         _log("Dossier transparent : " + found);
         if (_shortcutWarned.Add(found))
-            Notify?.Invoke(T("Dossier du partage modifié", "Share folder changed"), $"{Name} : {found}");
+            Notify?.Invoke(NoticeTarget.Folder, T("Dossier du partage modifié", "Share folder changed"), $"{Name} : {found}");
     }
 
     private bool _intranetChecked;
@@ -128,7 +128,7 @@ internal sealed partial class FolderAgent
         if (_intranetChecked) return;
         _intranetChecked = true;
         if (ShareRedirect.CheckIntranet(_link.SharePath, _log) is { } message)
-            Notify?.Invoke(T("Ouverture du dossier sans avertissement de Windows", "Opening the folder without a Windows warning"), $"{Name} : {message}");
+            Notify?.Invoke(NoticeTarget.Folder, T("Ouverture du dossier sans avertissement de Windows", "Opening the folder without a Windows warning"), $"{Name} : {message}");
     }
 
     private bool _accessLost;
@@ -150,7 +150,7 @@ internal sealed partial class FolderAgent
         if (_accessLost) return;
         _accessLost = true;
         int kept = _view.Enumerate().Count(f => f.IsHydrated);
-        Notify?.Invoke(T("Accès au dossier terminé", "Folder access ended"), T($"{why} Les copies de « {Name} » sur ce poste ont été effacées."
+        Notify?.Invoke(NoticeTarget.Explorer, T("Accès au dossier terminé", "Folder access ended"), T($"{why} Les copies de « {Name} » sur ce poste ont été effacées."
             + (kept > 0 ? $" {kept} fichier(s) modifié(s) ou ouvert(s) restent dans le dossier : enregistrez-les ailleurs si besoin, ils ne seront plus synchronisés." : ""),
             $"{why} The copies of \"{Name}\" on this PC have been erased."
             + (kept > 0 ? $" {kept} modified or open file(s) remain in the folder: save them elsewhere if needed, they will no longer be synchronised." : "")));
@@ -184,7 +184,7 @@ internal sealed partial class FolderAgent
                 var key = $"{m.FileId}|{m.Sid}|{m.Pc}";
                 current.Add(key);
                 if (!_togetherSeen.Contains(key))
-                    Notify?.Invoke(T("Fichier ouvert sur un autre poste", "File open on another PC"),
+                    Notify?.Invoke(NoticeTarget.OpenElsewhere, T("Fichier ouvert sur un autre poste", "File open on another PC"),
                         T($"« {name} » est aussi ouvert par {Who(m)} (depuis {m.At.ToLocalTime():HH:mm}). Si vous l'enregistrez tous les deux, "
                         + "votre version sera gardée en copie « (conflit …) » : rien n'est perdu, mais il faudra choisir.",
                         $"\"{name}\" is also open by {Who(m)} (since {m.At.ToLocalTime():HH:mm}). If you both save it, "

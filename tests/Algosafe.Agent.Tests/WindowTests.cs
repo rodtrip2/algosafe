@@ -1,6 +1,9 @@
 using Algosafe.Core.Fleet;
 using Algosafe.Core.Keys;
+using Algosafe.Core.Notifications;
 using Algosafe.Core.Signing;
+using Algosafe.Core.Sync;
+using static Algosafe.Core.Text.Lang;
 
 namespace Algosafe.Agent.Tests;
 
@@ -346,6 +349,69 @@ public class WindowTests
             Assert.Equal("disque plein", ex.Message);
         });
     }
+
+    [Fact]
+    public void TrayPanelListsFoldersAndNoticesAndOpensTheClickedOne()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            Notice? opened = null;
+            var center = new NoticeCenter();
+            var activity = new SyncActivity(Running: true, Total: 40, Done: 12, Name: "Comptes rendus\\réunion.docx", Transfer: SyncTransfer.Sending, ItemDone: 6 << 20, ItemSize: 10 << 20, Files: 1240);
+            var folders = new List<PanelFolder>
+            {
+                new("Cardiologie", FolderAgent.UpToDate, false, activity, () => { }),
+                new("Équipe R&D", "partage injoignable", true, new SyncActivity(Files: 25, Waiting: 2), () => { }),
+            };
+            for (int i = 0; i < 12; i++)
+                center.Add($"Fichier en clair sur le partage {i}", "Cardiologie : budget.xlsx, planning.docx et 3 autre(s). Menu Algosafe > dossier > « Fichiers en clair » pour les chiffrer.", i % 2 == 0, () => { });
+            TrayPanel Open() => new(() => folders, center, n => opened = n, [("Tableau de bord", () => { }), ("Synchroniser maintenant", () => { }), ("Réglages…", () => { })],
+                new Point(Screen.PrimaryScreen!.WorkingArea.Right - 100, Screen.PrimaryScreen.WorkingArea.Bottom)) { StayOpen = true };
+
+            using (var panel = Open())
+            {
+                panel.Show();
+                Application.DoEvents();
+                Assert.True(Screen.FromControl(panel).WorkingArea.Contains(panel.Bounds), panel.Bounds.ToString());
+                Assert.False(center.Pending); // liste sous les yeux : pas de bulle en plus
+                var texts = All(panel).Select(c => c.Text).ToList();
+                Assert.Contains(T("Synchronisation : 12 fichier(s) sur 40", "Syncing: 12 of 40 file(s)"), texts);
+                Assert.Contains(T("12 fichier(s) sur 40, 28 restant(s)", "12 of 40 file(s), 28 left"), texts);
+                Assert.Contains(texts, t => t.StartsWith(T("Envoi : ", "Sending: ")) && t.Contains("60 %"));
+                Assert.Contains(T("23 synchronisé(s), 2 à synchroniser", "23 synced, 2 to sync") + " · partage injoignable", texts);
+                Capture(panel, "panneau-synchronisation");
+
+                // Synchronisation terminée : les textes suivent sans reconstruire la liste.
+                folders[0] = folders[0] with { Activity = new SyncActivity(Files: 1240) };
+                panel.RefreshContent();
+                Assert.Contains(T("1 dossier(s) avec un problème", "1 folder(s) with a problem"), All(panel).Select(c => c.Text));
+
+                // Croix d'une notification, puis clic sur une autre : elle s'ouvre et le panneau se ferme.
+                var first = center.All[0];
+                All(panel).OfType<Button>().First(b => b.AccessibleName == T("Effacer : ", "Dismiss: ") + first.Title).PerformClick();
+                panel.RefreshContent();
+                Assert.DoesNotContain(first, center.All);
+                var wanted = center.All[0];
+                var title = All(panel).OfType<Label>().First(l => l.Text == wanted.Title);
+                typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(title, [EventArgs.Empty]);
+                Assert.Same(wanted, opened);
+                Assert.True(panel.IsDisposed);
+            }
+
+            center.Clear();
+            folders.RemoveAt(1);
+            using var calm = Open();
+            calm.Show();
+            Application.DoEvents();
+            Assert.Contains(T("Tout est synchronisé", "Everything is synced"), All(calm).Select(c => c.Text));
+            Assert.Contains(T("Aucune notification.", "No notifications."), All(calm).Select(c => c.Text));
+            Capture(calm, "panneau-vide");
+            calm.Close();
+        });
+    }
+
+    private static IEnumerable<Control> All(Control parent) => parent.Controls.Cast<Control>().SelectMany(c => All(c).Prepend(c));
 
     [Fact]
     public void ServerNameWindowExplainsAndLeavesTheChoice()

@@ -32,7 +32,7 @@ internal sealed partial class TrayApp : IDisposable
         _config = config;
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _icon = new NotifyIcon { Icon = AppIcons.TrayMain, Text = $"Algosafe {Program.ShortVersion}", Visible = true };
-        _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowDashboard(); };
+        SetUpPanel();
         WatchAdministratorsOwnedRecords();
         _ui.Post(_ => NoticeIdentityProtection(), null);
         var failed = new List<string>();
@@ -54,7 +54,8 @@ internal sealed partial class TrayApp : IDisposable
         UpdateService.CleanUpAfterStart(log); // copies des versions installées et anciens exécutables
         _releases = new ReleaseWatcher(config, log, (r, m, role) => _ui.Post(_ => AnnounceRelease(r, m, role), null));
         _backup = new BackupService(config, () => { lock (_agents) return _agents.ToList(); }, log,
-            (title, text, icon) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, icon), null));
+            (title, text, icon) => _ui.Post(_ => Announce(title, text, icon,
+                icon == ToolTipIcon.Warning ? OpenBackup : () => ShowSettings("backup")), null));
         Startup.EnsureStartMenuShortcut(_log);
         Installer.RefreshUninstallEntry(_log);
         ExplorerMenu.Refresh(_log, _config.Root);
@@ -83,7 +84,8 @@ internal sealed partial class TrayApp : IDisposable
     {
         var agent = new FolderAgent(link, _config, null, _log);
         agent.StatusChanged += () => _ui.Post(_ => Refresh(), null);
-        agent.Notify += (title, text) => _ui.Post(_ => _icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning), null);
+        agent.Notify += (target, title, text) => _ui.Post(_ => Announce(title, text, ToolTipIcon.Warning,
+            () => OpenTarget(agent, target), now: target == NoticeTarget.OpenElsewhere), null);
         agent.NoticeRaised += (a, fresh) => _ui.Post(_ => ShowNotices(a, fresh, isNew: true), null);
         agent.Decrypted += (a, mark) => _ui.Post(_ => OnDecrypted(a, mark), null);
         agent.RelocationNeeded += (a, r) => _ui.Post(_ => Relocate(a, r), null);
@@ -144,10 +146,10 @@ internal sealed partial class TrayApp : IDisposable
         if (current is null || !HardwareProtection.IsLegacy(current) || current == TpmKeyProtection.KindName || _config.LegacyProtectionNoticeShown == current) return;
         _config.LegacyProtectionNoticeShown = current;
         SaveConfig();
-        _icon.ShowBalloonTip(20000, T("Algosafe — clé de sécurité", "Algosafe — security key"),
+        Announce(T("Algosafe — clé de sécurité", "Algosafe — security key"),
             T("Votre identité est protégée par un ancien chiffrement de votre clé de sécurité (RSA PKCS#1 v1.5). Ouvrez « Protection de mon identité… » et cliquez sur « Appliquer » pour la moderniser.",
               "Your identity is protected by an old encryption of your security key (RSA PKCS#1 v1.5). Open \"Protect my identity…\" and click \"Apply\" to modernize it."),
-            ToolTipIcon.Info);
+            ToolTipIcon.Info, ChangeProtection);
     }
 
     private void WatchAdministratorsOwnedRecords()
@@ -161,11 +163,11 @@ internal sealed partial class TrayApp : IDisposable
     {
         lock (_adminOwnedWarned) if (!_adminOwnedWarned.Add(path)) return;
         _log($"Fiche d'identité adoptée, déposée par le groupe Administrateurs : {path}");
-        _icon.ShowBalloonTip(20000, T("Vérifiez votre empreinte", "Check your fingerprint"),
+        Announce(T("Vérifiez votre empreinte", "Check your fingerprint"),
             T("Votre fiche d'identité dans l'annuaire a été déposée par un administrateur (copie par le service informatique ?). "
               + "Comparez « Mon empreinte… » avec celle que voit votre responsable de service : si elles diffèrent, prévenez-le.",
               "Your identity record in the directory was placed by an administrator (copied by IT?). "
-              + "Compare \"My fingerprint…\" with the one your department manager sees: if they differ, tell them."), ToolTipIcon.Warning);
+              + "Compare \"My fingerprint…\" with the one your department manager sees: if they differ, tell them."), ToolTipIcon.Warning, ShowMyFingerprint);
     }
 
     private void Refresh()
@@ -174,6 +176,7 @@ internal sealed partial class TrayApp : IDisposable
         Theme.Apply(menu);
         menu.Items.Add(new ToolStripMenuItem($"Algosafe {Program.ShortVersion}") { Enabled = false });
         menu.Items.Add(new ToolStripMenuItem(T("Ouvrir le tableau de bord", "Open the dashboard"), null, (_, _) => ShowDashboard()) { Font = Theme.Bold });
+        menu.Items.Add(new ToolStripMenuItem(T("Notifications et synchronisation", "Notifications and sync"), null, (_, _) => ShowPanel()));
         menu.Items.Add(new ToolStripMenuItem(T("Rechercher dans Algosafe…", "Search in Algosafe…"), null, (_, _) => ShowSearch()));
         menu.Items.Add(new ToolStripSeparator());
         foreach (var a in _agents)
@@ -186,9 +189,7 @@ internal sealed partial class TrayApp : IDisposable
         old?.Dispose();
         // Icône d'alerte dès qu'un dossier a un problème (partage injoignable, fichier refusé…).
         _icon.Icon = _agents.Any(a => a.HasProblem) ? AppIcons.TrayWarning : AppIcons.TrayMain;
-        var status = _agents.Count == 0 ? T("aucun dossier", "no folder") : string.Join(", ", _agents.Select(a => $"{a.Name} : {a.LastStatus}"));
-        var tip = $"Algosafe {Program.ShortVersion} — {status}";
-        _icon.Text = tip[..Math.Min(127, tip.Length)];
+        UpdateTip();
         RefreshDashboard();
     }
 
@@ -318,12 +319,7 @@ internal sealed partial class TrayApp : IDisposable
             : T($"Sauvegarder maintenant sur {_config.Backup}", $"Back up now to {_config.Backup}") + (last is null ? "" : T($" (dernière : {last.Value.ToLocalTime():dd/MM HH:mm})", $" (last: {last.Value.ToLocalTime():dd/MM HH:mm})")),
             null, (_, _) => BackupNow());
         if (_backup.Blocked)
-            menu.Items.Add(T("Sauvegarder quand même (garde-fou rançongiciel)", "Back up anyway (ransomware safeguard)"), null, (_, _) =>
-            {
-                if (MessageBox.Show(T("Plus de 20 % des fichiers ont changé depuis la dernière sauvegarde. Si les fichiers s'ouvrent normalement, continuer ?", "More than 20% of the files changed since the last backup. If the files open normally, continue?"),
-                        "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    BackupNow(force: true);
-            });
+            menu.Items.Add(T("Sauvegarder quand même (garde-fou rançongiciel)", "Back up anyway (ransomware safeguard)"), null, (_, _) => ConfirmBlockedBackup());
         menu.Items.Add(T("Rechercher une mise à jour", "Check for updates"), null, (_, _) => CheckForUpdates());
         menu.Items.Add(T("Ouvrir le journal", "Open the log"), null, (_, _) => Program.OpenLog());
         menu.Items.Add(T("Créer un rapport de diagnostic", "Create a diagnostic report"), null, (_, _) => CreateReport());
@@ -398,6 +394,8 @@ internal sealed partial class TrayApp : IDisposable
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();
         _dashboard?.Close();
+        _panel?.Close();
+        _bubbleTimer.Dispose();
         _icon.Visible = false;
         _icon.Dispose();
     }

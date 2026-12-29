@@ -181,7 +181,7 @@ internal sealed partial class FolderAgent
             pins.SaveText(file, head);
             if (known is null) return;
             _log($"Responsable des services changé : {known} -> {head}.");
-            Notify?.Invoke(T("Nouveau responsable des services", "New head of departments"),
+            Notify?.Invoke(NoticeTarget.Services, T("Nouveau responsable des services", "New head of departments"),
                 T($"La liste des services désigne maintenant {People.Name(head)} comme responsable des services, à la place de {People.Name(known)}. Si ce n'était pas prévu, prévenez la direction.",
                   $"The department list now names {People.Name(head)} as head of departments, instead of {People.Name(known)}. If this was not planned, tell the management."));
         }
@@ -250,7 +250,7 @@ internal sealed partial class FolderAgent
             if (fresh)
             {
                 _log("Changement des clés de récupération en attente de confirmation : " + text);
-                Notify?.Invoke(T("Clés de récupération à confirmer", "Recovery keys to confirm"),
+                Notify?.Invoke(NoticeTarget.Recovery, T("Clés de récupération à confirmer", "Recovery keys to confirm"),
                     T($"{Name} : {text} Vérifiez-le auprès du responsable, puis menu Algosafe > ce dossier > « Clés de récupération à confirmer ».",
                       $"{Name}: {text} Check it with the manager, then Algosafe menu > this folder > \"Recovery keys to confirm\"."));
                 StatusChanged?.Invoke();
@@ -269,7 +269,7 @@ internal sealed partial class FolderAgent
             PendingRecovery = null;
             var text = $"Récupération par {string.Join(", ", expected.Select(r => r.Label))} (liste des services v{list.Sequence}).";
             _log("Clés de récupération mises à jour : " + text);
-            Notify?.Invoke(T("Clés de récupération mises à jour", "Recovery keys updated"),
+            Notify?.Invoke(NoticeTarget.Folder, T("Clés de récupération mises à jour", "Recovery keys updated"),
                 T($"{Name} : {text}", $"{Name}: recovery by {string.Join(", ", expected.Select(r => r.Label))} (service list v{list.Sequence})."));
             RefreshIfJournalChanged();
         }

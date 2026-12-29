@@ -110,7 +110,7 @@ internal sealed partial class TrayApp
             MessageBox.Show(owner, T("Windows n'a pas remplacé entièrement ces dossiers de l'Accès rapide (l'ancien y est resté) :\n\n", "Windows did not fully replace these Quick access folders (the old one is still there):\n\n")
                 + string.Join("\n", failed.Select(p => "• " + p)), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         else
-            _icon.ShowBalloonTip(5000, "Algosafe", T($"Adresse IP remplacée par le nom du serveur : {done} emplacement(s).", $"IP address replaced with the server's name: {done} location(s)."), ToolTipIcon.Info);
+            Toast("Algosafe", T($"Adresse IP remplacée par le nom du serveur : {done} emplacement(s).", $"IP address replaced with the server's name: {done} location(s)."), ToolTipIcon.Info);
     }
 }
 

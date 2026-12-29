@@ -21,6 +21,12 @@ pas lancé : ouvrez « Algosafe » dans le menu Démarrer (ou sur le Bureau), ou
 Le démarrage à l'ouverture de session se règle dans « Réglages… ». La version de l'agent est affichée en tête du
 menu de l'icône (et quand on survole l'icône).
 
+**Notifications et synchronisation** (0.55.0) : un clic gauche sur l'icône ouvre un panneau, un autre clic (ou un clic
+ailleurs, Échap, la croix) le ferme. Il montre combien de fichiers sont synchronisés et combien il en reste, le fichier en
+cours d'envoi ou de réception, puis la liste des notifications. Cliquez sur une notification pour ouvrir le problème détaillé
+ou l'action demandée ; sa croix l'efface, « Tout effacer » vide la liste. Au démarrage, les notifications sont
+annoncées par une seule bulle. La liste repart de zéro à chaque démarrage d'Algosafe : un problème non réglé y revient.
+
 L'icône est par défaut un cadenas jaune. « Réglages… » propose trois autres dessins (tuile « A » sarcelle, disque
 vert et serrure, dossier jaune et cadenas) et la forme de l'alerte quand un dossier a un problème (partage
 injoignable, fichier refusé…) : une pastille orange sur l'icône (par défaut), ou toute l'icône en rouge.

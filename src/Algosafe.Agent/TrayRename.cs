@@ -81,9 +81,9 @@ internal sealed partial class TrayApp
         }
         Refresh();
         if (problems.Count > 0)
-            _icon.ShowBalloonTip(10000, T("Renommage incomplet", "Rename incomplete"), string.Join("\n", problems), ToolTipIcon.Warning);
+            Announce(T("Renommage incomplet", "Rename incomplete"), string.Join("\n", problems), ToolTipIcon.Warning, () => ShowDashboard("folder:" + moved.LocalName));
         else if (localChanges)
-            _icon.ShowBalloonTip(5000, "Algosafe", T($"Le dossier s'appelle maintenant « {moved.LocalName} ».", $"The folder is now called \"{moved.LocalName}\"."), ToolTipIcon.Info);
+            Announce(T("Dossier renommé", "Folder renamed"), T($"Le dossier s'appelle maintenant « {moved.LocalName} ».", $"The folder is now called \"{moved.LocalName}\"."), ToolTipIcon.Info, () => ShowDashboard("folder:" + moved.LocalName));
     }
 
     private static bool SamePath(string a, string b) => FolderRelocation.SamePath(a, b);

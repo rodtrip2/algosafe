@@ -107,7 +107,11 @@ internal sealed partial class FolderAgent : IDisposable
     }
     /// <summary>Emplacement de la liste des services de ce dossier (elle peut ne pas exister).</summary>
     public string ServicesPath => _servicesPath;
-    public event Action<string, string>? Notify;
+    /// <summary>À signaler : ce qu'ouvre un clic sur la notification, titre, texte.</summary>
+    public event Action<NoticeTarget, string, string>? Notify;
+
+    /// <summary>Où en est la synchronisation des fichiers de ce dossier.</summary>
+    public SyncActivity Progress => _engine?.Activity ?? SyncActivity.None;
 
     /// <param name="protector">Null : identité de ce poste (compte du domaine ou identité sans domaine).</param>
     public FolderAgent(FolderLink link, AgentConfig config, IMemberKeyProtector? protector, Action<string> log)
@@ -263,7 +267,7 @@ internal sealed partial class FolderAgent : IDisposable
         if (_servicesWarning == message) return;
         _servicesWarning = message;
         _log(message);
-        Notify?.Invoke(T("Liste des services", "Service list"), $"{Name} : {message}");
+        Notify?.Invoke(NoticeTarget.Services, T("Liste des services", "Service list"), $"{Name} : {message}");
     }
 
     private void CreateEngine()
@@ -313,7 +317,7 @@ internal sealed partial class FolderAgent : IDisposable
                 var length = engine.Hydrate(fileId, counted, logOpened: !byAgent).Length;
                 // Hors du rappel de Windows : retrouver le nom du compte peut interroger l'annuaire.
                 if (!byAgent && engine.OpenElsewhere.TryGetValue(fileId, out var others) && others.Count > 0)
-                    Task.Run(() => Notify?.Invoke(T("Fichier déjà ouvert ailleurs", "File already open elsewhere"),
+                    Task.Run(() => Notify?.Invoke(NoticeTarget.OpenElsewhere, T("Fichier déjà ouvert ailleurs", "File already open elsewhere"),
                         T($"Ce fichier est ouvert par {string.Join(", ", others.Select(m => Who(m)))} depuis {others[0].At.ToLocalTime():HH:mm}. "
                         + "Pour éviter une copie en conflit, attendez qu'il soit fermé avant de le modifier.",
                         $"This file is open by {string.Join(", ", others.Select(m => Who(m)))} since {others[0].At.ToLocalTime():HH:mm}. "
@@ -518,13 +522,13 @@ internal sealed partial class FolderAgent : IDisposable
         foreach (var a in actions.Where(a => a.Kind != SyncActionKind.Skipped))
             _log(Line(a));
         foreach (var c in actions.Where(a => a.Kind == SyncActionKind.Conflict))
-            Notify?.Invoke(T("Conflit de modification", "Edit conflict"), $"{c.Name} : {c.Detail}");
+            Notify?.Invoke(NoticeTarget.Conflicts, T("Conflit de modification", "Edit conflict"), $"{c.Name} : {c.Detail}");
         // Version refusée (signée par un lecteur, fichier altéré) : prévenir une fois par fichier.
         foreach (var r in actions.Where(a => a.Detail == SyncEngine.RejectedText && _rejectedSeen.Add(a.Name)))
-            Notify?.Invoke(T("Version refusée", "Version refused"), T($"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste.", $"{r.Name}: a version put on the share is not valid (signed by a person without write rights, or altered). The previous version stays on this PC.")
+            Notify?.Invoke(NoticeTarget.Refused, T("Version refusée", "Version refused"), T($"{r.Name} : une version déposée sur le partage n'est pas valide (signée par une personne sans droit d'écriture, ou altérée). La version précédente reste sur ce poste.", $"{r.Name}: a version put on the share is not valid (signed by a person without write rights, or altered). The previous version stays on this PC.")
                 + (IsAdmin ? T(" Vous êtes administrateur : vérifiez qui a modifié ce fichier.", " You are an administrator: check who modified this file.") : ""));
         if (_engine!.HeldDeletions > 0 && _engine.HeldDeletions != _heldNotified)
-            Notify?.Invoke(T("Suppressions suspectes sur le partage", "Suspicious deletions on the share"),
+            Notify?.Invoke(NoticeTarget.HeldDeletions, T("Suppressions suspectes sur le partage", "Suspicious deletions on the share"),
                 T($"{_engine.HeldDeletions} élément(s) de « {Name} » ont disparu du partage sans passer par la corbeille d'Algosafe "
                 + "(suppression directe sur le serveur, droits modifiés, ou rançongiciel). Ils restent sur ce poste. "
                 + "Menu Algosafe > ce dossier > « Suppressions suspectes » pour décider.",
@@ -533,14 +537,14 @@ internal sealed partial class FolderAgent : IDisposable
                 + "Algosafe menu > this folder > \"Suspicious deletions\" to decide."));
         _heldNotified = _engine.HeldDeletions;
         if (_engine.HeldLocalDeletions > 0 && _engine.HeldLocalDeletions != _heldLocalNotified)
-            Notify?.Invoke(T("Suppressions sur ce poste", "Deletions on this PC"),
+            Notify?.Invoke(NoticeTarget.HeldLocalDeletions, T("Suppressions sur ce poste", "Deletions on this PC"),
                 T($"{_engine.HeldLocalDeletions} élément(s) de « {Name} » ont disparu de ce poste d'un coup. Ils ne sont pas supprimés "
                 + "du partage tant que vous n'avez pas confirmé. Menu Algosafe > ce dossier > « Suppressions sur ce poste » pour décider.",
                 $"{_engine.HeldLocalDeletions} item(s) of \"{Name}\" disappeared from this PC at once. They are not deleted "
                 + "from the share until you confirm. Algosafe menu > this folder > \"Deletions on this PC\" to decide."));
         _heldLocalNotified = _engine.HeldLocalDeletions;
         if (_engine.HeldModifications > 0 && _engine.HeldModifications != _heldModifiedNotified)
-            Notify?.Invoke(T("Beaucoup de fichiers modifiés d'un coup", "Many files changed at once"),
+            Notify?.Invoke(NoticeTarget.HeldModifications, T("Beaucoup de fichiers modifiés d'un coup", "Many files changed at once"),
                 T($"{_engine.HeldModifications} fichier(s) de « {Name} » ont été modifiés sur ce poste d'un coup (rançongiciel ?). Ils ne sont pas "
                 + "envoyés sur le partage tant que vous n'avez pas confirmé. Menu Algosafe > ce dossier > « Modifications en attente » pour décider.",
                 $"{_engine.HeldModifications} file(s) of \"{Name}\" were changed on this PC at once (ransomware?). They are not "
@@ -548,7 +552,7 @@ internal sealed partial class FolderAgent : IDisposable
         _heldModifiedNotified = _engine.HeldModifications;
         int replayed = _engine.ReplayedFiles.Count;
         if (replayed > 0 && replayed != _replayedNotified)
-            Notify?.Invoke(T("Anciennes versions remises sur le partage", "Old versions put back on the share"),
+            Notify?.Invoke(NoticeTarget.OlderVersions, T("Anciennes versions remises sur le partage", "Old versions put back on the share"),
                 T($"{replayed} fichier(s) de « {Name} » ont été remplacés sur le partage par une version plus ancienne que celle déjà reçue par ce poste : "
                 + "elle est refusée. Menu Algosafe > ce dossier > « Versions plus anciennes refusées » pour décider.",
                 $"{replayed} file(s) of \"{Name}\" were replaced on the share by an older version than the one this PC already received: "

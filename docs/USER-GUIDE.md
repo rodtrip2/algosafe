@@ -21,6 +21,12 @@ not running: open "Algosafe" from the Start menu (or the Desktop), or tell the p
 Starting at sign-in is set in "Settings…". The agent's version is shown at the top of the icon menu (and when
 hovering over the icon).
 
+**Notifications and sync** (0.55.0): a left click on the icon opens a panel; another click (or a click elsewhere, Esc, the
+cross) closes it. It shows how many files are synced and how many are left, the file being sent or received, then the list
+of notifications. Click a notification to open the detailed problem or the requested action; its cross dismisses it,
+"Clear all" empties the list. At startup, notifications are announced by a single balloon. The list starts afresh each time
+Algosafe starts: a problem that is not settled comes back to it.
+
 The icon is a yellow padlock by default. "Settings…" offers three other designs (teal "A" tile, green disc with a
 keyhole, yellow folder with a padlock) and how a problem with a folder (share unreachable, file refused…) is shown:
 an orange badge on the icon (default), or the whole icon turning red.

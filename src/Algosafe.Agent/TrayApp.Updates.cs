@@ -16,7 +16,7 @@ internal sealed partial class TrayApp
     internal void CheckForUpdates()
     {
         if (ShowInstallInProgress()) return;
-        _icon.ShowBalloonTip(4000, "Algosafe", T("Recherche d'une mise à jour…", "Checking for updates…"), ToolTipIcon.Info);
+        Toast("Algosafe", T("Recherche d'une mise à jour…", "Checking for updates…"), ToolTipIcon.Info);
         Task.Run(async () =>
         {
             var lines = new List<string>();
@@ -208,7 +208,7 @@ internal sealed partial class TrayApp
         if (_backupWindow is { IsDisposed: false } open) { open.Show(); open.Activate(); return; }
         if (_backup.Running)
         {
-            _icon.ShowBalloonTip(4000, T("Sauvegarde Algosafe", "Algosafe backup"), T("Une sauvegarde est déjà en cours.", "A backup is already running."), ToolTipIcon.Info);
+            Toast(T("Sauvegarde Algosafe", "Algosafe backup"), T("Une sauvegarde est déjà en cours.", "A backup is already running."), ToolTipIcon.Info);
             return;
         }
         if (!_backup.DiskReady) { Task.Run(() => _backup.RunNow(force: force)); return; } // explique pourquoi (aucun disque, disque débranché)
@@ -237,7 +237,7 @@ internal sealed partial class TrayApp
 
     private void Updated(Algosafe.Core.Updates.UpdateManifest m)
     {
-        _icon.ShowBalloonTip(10000, T("Algosafe mis à jour", "Algosafe updated"), T($"Version {m.Version} installée. {m.Notes}", $"Version {m.Version} installed. {m.Notes}").Trim(), ToolTipIcon.Info);
+        Toast(T("Algosafe mis à jour", "Algosafe updated"), T($"Version {m.Version} installée. {m.Notes}", $"Version {m.Version} installed. {m.Notes}").Trim(), ToolTipIcon.Info);
         _log($"Redémarrage sur la version {m.Version}.");
         UpdateService.Restart();
         Dispose();
@@ -250,7 +250,7 @@ internal sealed partial class TrayApp
         {
             var zip = DiagnosticReport.Create(_config, Program.LogFile);
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
-            _icon.ShowBalloonTip(8000, "Algosafe", T("Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", "Report created on the Desktop. File names, paths and accounts are masked: you can send it."), ToolTipIcon.Info);
+            Toast("Algosafe", T("Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", "Report created on the Desktop. File names, paths and accounts are masked: you can send it."), ToolTipIcon.Info);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
