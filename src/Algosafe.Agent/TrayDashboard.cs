@@ -12,17 +12,19 @@ internal sealed partial class TrayApp
 {
     private DashboardForm? _dashboard;
 
-    private void ShowDashboard()
+    private void ShowDashboard(string? section = null)
     {
         if (_dashboard is { IsDisposed: false })
         {
             if (_dashboard.WindowState == FormWindowState.Minimized) _dashboard.WindowState = FormWindowState.Normal;
+            if (section is not null) _dashboard.Show(section);
             _dashboard.Activate();
             return;
         }
         _dashboard = new DashboardForm(this);
         _dashboard.FormClosed += (_, _) => _dashboard = null; // fenêtre non modale : libérée à sa fermeture
         _dashboard.Show();
+        if (section is not null) _dashboard.Show(section);
         _dashboard.Activate();
     }
 
@@ -74,13 +76,13 @@ internal sealed partial class TrayApp
                 if (stopped)
                 {
                     if (a.KeepOffline) SetKeepOffline(a, false);
-                    _icon.ShowBalloonTip(6000, "Algosafe", T($"Mise hors ligne de « {a.Name} » arrêtée : le dossier reste en ligne.", $"Making \"{a.Name}\" available offline stopped: the folder stays online."), ToolTipIcon.Info);
+                    Announce(T("Disponible hors ligne", "Available offline"), T($"Mise hors ligne de « {a.Name} » arrêtée : le dossier reste en ligne.", $"Making \"{a.Name}\" available offline stopped: the folder stays online."), ToolTipIcon.Info, () => OpenTarget(a, NoticeTarget.Folder));
                 }
                 else if (a.KeepOffline)
-                    _icon.ShowBalloonTip(6000, "Algosafe", a.HasProblem
+                    Announce(T("Disponible hors ligne", "Available offline"), a.HasProblem
                         ? T($"« {a.Name} » : téléchargement pour le hors ligne incomplet ({a.LastStatus}). Il sera repris au prochain passage.", $"\"{a.Name}\": offline download incomplete ({a.LastStatus}). It will be resumed on the next pass.")
                         : T($"« {a.Name} » est disponible hors ligne ({downloaded} fichier(s) téléchargé(s)).", $"\"{a.Name}\" is available offline ({downloaded} file(s) downloaded)."),
-                        a.HasProblem ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                        a.HasProblem ? ToolTipIcon.Warning : ToolTipIcon.Info, () => OpenTarget(a, NoticeTarget.Folder));
                 Refresh();
             }, canStop: true);
         _offlineWindows[a] = form;
@@ -138,6 +140,9 @@ internal sealed partial class TrayApp
             Build();
             Select("overview");
         }
+
+        /// <summary>Affiche une section (« folder:Compta »), ou la vue d'ensemble si elle n'existe plus.</summary>
+        public void Show(string section) => Select(section);
 
         /// <summary>Regroupe les mises à jour rapprochées (synchronisation en cours) en une seule, après le clic en cours.</summary>
         public void Reload()

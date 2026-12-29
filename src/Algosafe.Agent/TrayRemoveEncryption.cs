@@ -46,7 +46,7 @@ internal sealed partial class TrayApp
     {
         if (_removingEncryption)
         {
-            _icon.ShowBalloonTip(5000, "Algosafe", T("Un retrait du chiffrement est déjà en cours.", "An encryption removal is already running."), ToolTipIcon.Info);
+            Toast("Algosafe", T("Un retrait du chiffrement est déjà en cours.", "An encryption removal is already running."), ToolTipIcon.Info);
             return;
         }
         _removingEncryption = true;
@@ -150,11 +150,11 @@ internal sealed partial class TrayApp
         }
         if (mine) return; // l'administrateur a déjà le compte rendu
         var who = FolderAgent.Who(mark.Sid);
-        _icon.ShowBalloonTip(15000, T($"« {a.Name} » n'est plus chiffré", $"\"{a.Name}\" is no longer encrypted"),
+        Announce(T($"« {a.Name} » n'est plus chiffré", $"\"{a.Name}\" is no longer encrypted"),
             T($"{who} a retiré le chiffrement de ce dossier. Ses fichiers sont maintenant dans {share}, sans Algosafe."
               + (kept > 0 ? $" {kept} fichier(s) modifié(s) restent dans {local} : copiez-les dans le dossier du partage." : ""),
               $"{who} removed this folder's encryption. Its files are now in {share}, without Algosafe."
               + (kept > 0 ? $" {kept} modified file(s) remain in {local}: copy them to the share folder." : "")),
-            ToolTipIcon.Info);
+            ToolTipIcon.Info, () => Process.Start(new ProcessStartInfo(share) { UseShellExecute = true }));
     }
 }

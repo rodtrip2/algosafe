@@ -18,7 +18,7 @@ internal sealed partial class TrayApp
         if (alerts.Count == 0) return;
         SaveConfig();
         foreach (var a in alerts)
-            _ui.Post(_ => _icon.ShowBalloonTip(20000, T("Algosafe — épingle remise", "Algosafe — pin put back"), a, ToolTipIcon.Warning), null);
+            _ui.Post(_ => Announce(T("Algosafe — épingle remise", "Algosafe — pin put back"), a, ToolTipIcon.Warning, Program.OpenLog), null);
     }
 
     /// <summary>Annuaire et liste des services retenus pour chaque dossier relié.</summary>
@@ -37,7 +37,7 @@ internal sealed partial class TrayApp
             catch (Exception ex)
             {
                 _log($"[{a.Link.LocalName}] Réouverture après le déplacement de l'annuaire impossible : {ex}");
-                _icon.ShowBalloonTip(10000, "Algosafe", T($"« {a.Link.LocalName} » ne s'est pas rouvert : {ex.Message}", $"\"{a.Link.LocalName}\" did not reopen: {ex.Message}"), ToolTipIcon.Warning);
+                Announce(T("Dossier non rouvert", "Folder not reopened"), T($"« {a.Link.LocalName} » ne s'est pas rouvert : {ex.Message}", $"\"{a.Link.LocalName}\" did not reopen: {ex.Message}"), ToolTipIcon.Warning, Program.OpenLog);
             }
         }
         Refresh();
@@ -60,7 +60,7 @@ internal sealed partial class TrayApp
             var s = Algosafe.Agent.FleetService.Refresh(_config, _log);
             if (!movedFrom.SequenceEqual(RetainedPlaces())) _ui.Post(_ => ReopenFolders(), null);
             if (Algosafe.Core.Sync.SecureFolder.WriteBlocked is { } blockedNow && blockedNow != blockedBefore)
-                _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — lecture seule", "Algosafe — read-only"), blockedNow, ToolTipIcon.Warning), null);
+                _ui.Post(_ => Announce(T("Algosafe — lecture seule", "Algosafe — read-only"), blockedNow, ToolTipIcon.Warning, () => ShowSettings("organisation")), null);
             _fleet = s;
             _fleetRole = ComputeFleetRole();
             if (s.PostQuantum == true) _ui.Post(_ => PostQuantumService.Ensure(_config, _log), null);
@@ -69,8 +69,8 @@ internal sealed partial class TrayApp
             RefreshShareRedirect();
             var fresh = Algosafe.Agent.FleetService.OtherFleets.Where(f => !othersBefore.Contains(f.Fingerprint)).ToList();
             if (_fleetRole == FleetRole.Installer && fresh.Count > 0)
-                _ui.Post(_ => _icon.ShowBalloonTip(15000, T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),
-                    T($"Un autre parc Algosafe a été repéré ({fresh[0].Path}). Voir « Gérer le parc… » pour le rattacher au vôtre.", $"Another Algosafe fleet was found ({fresh[0].Path}). See \"Manage the fleet…\" to merge it into yours."), ToolTipIcon.Info), null);
+                _ui.Post(_ => Announce(T("Algosafe — autre parc repéré", "Algosafe — another fleet found"),
+                    T($"Un autre parc Algosafe a été repéré ({fresh[0].Path}). Voir « Gérer le parc… » pour le rattacher au vôtre.", $"Another Algosafe fleet was found ({fresh[0].Path}). See \"Manage the fleet…\" to merge it into yours."), ToolTipIcon.Info, ManageFleet), null);
             List<FolderAgent> agents;
             lock (_agents) agents = _agents.ToList();
             bool changed = false;
@@ -93,7 +93,7 @@ internal sealed partial class TrayApp
                 foreach (var a in agents) Task.Run(a.SyncNow);
             }
             if (offDomainBefore != PcIdentity.OffDomainAllowed)
-                _ui.Post(_ => _icon.ShowBalloonTip(10000, "Algosafe", T("L'installateur a changé le mode sans domaine : il s'appliquera au prochain démarrage de l'agent.", "The installer changed the no-domain mode: it will apply the next time the agent starts."), ToolTipIcon.Info), null);
+                _ui.Post(_ => Announce(T("Mode sans domaine", "No-domain mode"), T("L'installateur a changé le mode sans domaine : il s'appliquera au prochain démarrage de l'agent.", "The installer changed the no-domain mode: it will apply the next time the agent starts."), ToolTipIcon.Info), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
@@ -176,8 +176,8 @@ internal sealed partial class TrayApp
                 fleet.Append(next);
                 _log($"[Parc] Version {next.Sequence} : {next.Change}");
             }
-            _icon.ShowBalloonTip(10000, "Algosafe", T("Protection post-quantique activée pour tout le parc. Les agents l'appliqueront dans l'heure.",
-                "Post-quantum protection turned on for the whole fleet. The agents will apply it within the hour."), ToolTipIcon.Info);
+            Announce(T("Protection post-quantique", "Post-quantum protection"), T("Protection post-quantique activée pour tout le parc. Les agents l'appliqueront dans l'heure.",
+                "Post-quantum protection turned on for the whole fleet. The agents will apply it within the hour."), ToolTipIcon.Info, ManageFleet);
             Task.Run(() => ApplyFleet());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
