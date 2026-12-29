@@ -11,8 +11,8 @@ internal sealed partial class TrayApp
     /// modification des droits, tout est vérifié de nouveau. Renvoie les éléments à laisser en clair (chemins relatifs), vide
     /// si tout est en ordre, ou null si l'opération est annulée.
     /// </summary>
-    /// <param name="items">Éléments à contrôler, appelé hors du fil de l'interface ; vrai après une modification des droits.</param>
-    private HashSet<string>? CheckWriteAccess(string name, Func<bool, IReadOnlyList<AccessItem>> items)
+    /// <param name="items">Éléments à contrôler, appelé hors du fil de l'interface ; vrai après une modification des droits ; la fenêtre montre leur recherche.</param>
+    private HashSet<string>? CheckWriteAccess(string name, Func<bool, WorkProgressForm, IReadOnlyList<AccessItem>> items)
     {
         var access = new WindowsAccess();
         var refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -23,7 +23,7 @@ internal sealed partial class TrayApp
             {
                 issues = WorkProgressForm.Run(null, T($"Vérification des droits sur « {name} »", $"Checking the rights on \"{name}\""),
                     T("Algosafe vérifie qu'il pourra remplacer chaque fichier par sa version chiffrée. Rien n'est modifié.", "Algosafe checks that it can replace each file with its encrypted version. Nothing is changed."),
-                    f => WriteCheck.Run(items(again), access, refused, f.Display, f.Token), canStop: true);
+                    f => WriteCheck.Run(items(again, f), access, refused, f.Display, f.Token), canStop: true, quick: true);
             }
             catch (OperationCanceledException) { return null; }
             if (issues.Count == 0) return new HashSet<string>();

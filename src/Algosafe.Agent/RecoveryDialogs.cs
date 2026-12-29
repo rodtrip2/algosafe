@@ -152,7 +152,8 @@ internal sealed class RecoveryFilesDialog : SimpleDialog
         _files.Columns.Add(T("Taille", "Size"), 90, HorizontalAlignment.Right);
         _files.Columns.Add(T("Modifié le", "Modified"), 130);
         var errors = new List<string>();
-        foreach (var e in opened.Folder.List(errors).OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase))
+        var entries = WorkProgressForm.Run(null, T("Lecture du dossier", "Reading the folder"), null, _ => opened.Folder.List(errors), quick: true);
+        foreach (var e in entries.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase))
             _files.Items.Add(new ListViewItem([e.Name, T($"{Math.Max(1, e.Length / 1024):N0} Ko", $"{Math.Max(1, e.Length / 1024):N0} KB"), e.Modified.ToLocalTime().ToString("dd/MM/yyyy HH:mm")]) { Tag = e });
         AddFull(new Label
         {
@@ -188,12 +189,14 @@ internal sealed class RecoveryFilesDialog : SimpleDialog
         if (dest.Length == 0 || !Path.IsPathFullyQualified(dest)) throw new ArgumentException(T("Choisissez où enregistrer les fichiers.", "Choose where to save the files."));
         Directory.CreateDirectory(dest);
         Destination = dest;
-        UseWaitCursor = true;
-        try
+        WorkProgressForm.Run(this, T("Récupération des fichiers", "Recovering the files"), null, f =>
         {
             var folderId = _opened.Folder.Journal.Current.FolderId;
-            foreach (var entry in chosen)
+            var counter = new Core.Text.ProgressCounter(f.Display, chosen.Sum(e => e.Length + 1), chosen.Count);
+            for (int i = 0; i < chosen.Count && !f.Stopped; i++)
             {
+                var entry = chosen[i];
+                counter.Begin(i, entry.Name, entry.Length, entry.Length + 1);
                 try
                 {
                     // L'avis part (ou attend sur le poste) AVANT tout déchiffrement de contenu.
@@ -204,7 +207,7 @@ internal sealed class RecoveryFilesDialog : SimpleDialog
                     var tmp = Path.Combine(Path.GetDirectoryName(target)!, $".{Guid.NewGuid():N}.tmp");
                     try
                     {
-                        using (var output = File.Create(tmp)) _opened.Folder.DecryptTo(entry.FileId, output);
+                        using (var output = File.Create(tmp)) _opened.Folder.DecryptTo(entry.FileId, new Core.Text.ProgressWriteStream(output, counter.Add));
                         File.Move(tmp, target, overwrite: true);
                     }
                     finally { if (File.Exists(tmp)) File.Delete(tmp); }
@@ -216,10 +219,13 @@ internal sealed class RecoveryFilesDialog : SimpleDialog
                     Failed.Add($"{entry.Name} : {ex.Message}");
                     Program.Log($"[Récupération] {entry.Name} : {ex}");
                 }
+                counter.End();
             }
+            int left = chosen.Count - Done - Failed.Count;
+            if (left > 0) Failed.Add(T($"{left} fichier(s) non traité(s) : arrêt demandé", $"{left} file(s) not processed: stopped"));
             Program.Log($"[Récupération] {Done} fichier(s) déchiffré(s) avec « {_opened.Label} » ({Failed.Count} échec(s)).");
-        }
-        finally { UseWaitCursor = false; }
+            return true;
+        }, canStop: true);
         return true;
     }
 

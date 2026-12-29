@@ -42,13 +42,14 @@ internal sealed class ActivityForm : Form
         _period.SelectedIndexChanged += (_, _) => Reload();
         _openings.CheckedChanged += (_, _) => Render();
         _filter.TextChanged += (_, _) => Render();
-        Load += (_, _) => Reload();
+        Shown += (_, _) => Reload();
     }
 
     private void Reload()
     {
         var rejected = new List<string>();
-        try { _entries = _agent.Activity(TimeSpan.FromDays(Periods[_period.SelectedIndex].Days), rejected); }
+        var period = TimeSpan.FromDays(Periods[_period.SelectedIndex].Days);
+        try { _entries = WorkProgressForm.Run(this, T("Lecture du journal d'activité", "Reading the activity log"), null, _ => _agent.Activity(period, rejected), quick: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _entries = []; rejected.Add(ex.Message); }
         _status.Text = rejected.Count == 0 ? "" : T($"{rejected.Count} événement(s) illisible(s) ou non signé(s) ignoré(s)", $"{rejected.Count} unreadable or unsigned event(s) ignored");
         Render();

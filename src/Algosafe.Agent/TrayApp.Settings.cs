@@ -272,7 +272,7 @@ internal sealed partial class TrayApp
         _recovering = true;
         try
         {
-            pcs ??= RoamingSettings.ReadAll(_config, _log);
+            pcs ??= WorkProgressForm.Run(null, T("Recherche de vos autres postes", "Looking for your other PCs"), null, _ => RoamingSettings.ReadAll(_config, _log), quick: true);
             using var dlg = new RoamingDialog(_config, pcs);
             if (dlg.ShowDialog() != DialogResult.OK) return;
             bool restart = dlg.Preferences is { } prefs && RoamingSettings.ApplyPreferences(_config, prefs.Preferences, _log);

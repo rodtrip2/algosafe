@@ -244,9 +244,7 @@ internal sealed class RenameFolderDialog : SimpleDialog
         var parent = Path.GetDirectoryName(_agent.Link.SharePath.TrimEnd('\\', '/'));
         if (parent is not null && !string.Equals(name, _agent.FolderName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(Path.Combine(parent, name)))
             throw new InvalidOperationException(T("Un autre dossier porte déjà ce nom sur le partage.", "Another folder already has this name on the share."));
-        Cursor = Cursors.WaitCursor;
-        try { _agent.Rename(name); }
-        finally { Cursor = Cursors.Default; }
+        WorkProgressForm.Wait(this, T("Renommage du dossier", "Renaming the folder"), () => _agent.Rename(name));
         Program.Log($"[{_agent.Name}] Dossier renommé (nom signé dans le journal).");
         return true;
     }

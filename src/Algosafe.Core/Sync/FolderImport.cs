@@ -32,7 +32,9 @@ public static class FolderImport
     /// Un dossier Algosafe rangé dedans et les dossiers techniques (annuaire, liste des services, parc, fiches de présence)
     /// ne sont ni comptés ni chiffrés : ils restent tels quels sur le partage.
     /// </summary>
-    public static Survey Inspect(string folder)
+    /// <param name="progress">Nombre de fichiers trouvés et sous-dossier en cours (total inconnu : la barre défile).</param>
+    /// <exception cref="OperationCanceledException">Arrêt demandé.</exception>
+    public static Survey Inspect(string folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         var blockers = new List<string>();
         folder = Path.GetFullPath(folder).TrimEnd('\\', '/');
@@ -48,7 +50,9 @@ public static class FolderImport
         pending.Push(folder);
         while (pending.Count > 0)
         {
+            cancel.ThrowIfCancellationRequested();
             var dir = pending.Pop();
+            progress?.Report(new WorkProgress(0, 0, Name: T($"{files:N0} fichier(s) trouvé(s)", $"{files:N0} file(s) found") + (dir == folder ? "" : " — " + Relative(folder, dir))));
             string[] inside, subs;
             try { (inside, subs) = (Directory.GetFiles(dir), Directory.GetDirectories(dir)); }
             catch (UnauthorizedAccessException) when (dir != folder) { unreadable.Add(dir); continue; }

@@ -131,14 +131,17 @@ internal sealed class RestoreBackupDialog : SimpleDialog
     {
         if (IsDisposed) return;
         var keep = _folders.Items.Cast<ListViewItem>().Where(i => !i.Checked).Select(i => (Guid)i.Tag!).ToHashSet();
+        var disks = CheckedDisks;
+        var until = Until;
         _folders.BeginUpdate();
         _folders.Items.Clear();
-        var disks = CheckedDisks;
         try
         {
-            foreach (var id in disks.SelectMany(SafeFolders).Distinct())
+            // Un disque externe en veille ou de nombreux instantanés demandent plusieurs secondes.
+            var found = WorkProgressForm.Run(IsHandleCreated ? this : null, T("Lecture des sauvegardes", "Reading the backups"), null,
+                _ => disks.SelectMany(SafeFolders).Distinct().Select(id => (Id: id, Latest: BackupStore.Latest(disks, id, until))).ToList(), quick: true);
+            foreach (var (id, latest) in found)
             {
-                var latest = BackupStore.Latest(disks, id, Until);
                 if (latest is null) continue;
                 var (disk, snap) = latest.Value;
                 _folders.Items.Add(new ListViewItem([NameOf(id, snap.Personal), snap.Taken.ToLocalTime().ToString("dd/MM/yyyy HH:mm"), disk, snap.Entries.Count.ToString("N0")])

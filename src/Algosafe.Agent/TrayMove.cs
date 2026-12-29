@@ -122,15 +122,13 @@ internal sealed partial class TrayApp
         if (pick.ShowDialog() != DialogResult.OK) return;
         try
         {
-            Cursor.Current = Cursors.WaitCursor;
-            a.MoveTo(pick.SelectedPath);
+            WorkProgressForm.Wait(null, T($"Déplacement de « {a.FolderName} »", $"Moving \"{a.FolderName}\""), () => a.MoveTo(pick.SelectedPath));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or InvalidDataException)
         {
             _log($"[{a.Name}] Déplacement refusé : {ex.Message}");
             MessageBox.Show(ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { Cursor.Current = Cursors.Default; }
     }
 
     /// <summary>Confirmer l'emplacement actuel d'un dossier déplacé sans Algosafe (personne autorisée).</summary>
@@ -207,9 +205,7 @@ internal sealed class MoveControlDialog : SimpleDialog
     {
         var control = _owner.Checked ? FolderKeys.MoveByOwner : _designated.Checked ? FolderKeys.MoveByDesignated : FolderKeys.MoveByAdmins;
         var movers = control == FolderKeys.MoveByDesignated ? _members.CheckedIndices.Cast<int>().Select(i => _sids[i]).ToList() : null;
-        Cursor = Cursors.WaitCursor;
-        try { _agent.SetMoveControl(control, movers); }
-        finally { Cursor = Cursors.Default; }
+        WorkProgressForm.Wait(this, T("Enregistrement de la règle", "Saving the rule"), () => _agent.SetMoveControl(control, movers));
         Program.Log($"[{_agent.Name}] Qui peut renommer ou déplacer : {control}{(movers is null ? "" : $" (+{movers.Count})")}.");
         return true;
     }
@@ -254,8 +250,7 @@ internal sealed class MoveShareDialog : SimpleDialog
         if (text.Length == 0) throw new ArgumentException(T("Choisissez un dossier.", "Choose a folder."));
         var path = Path.GetFullPath(InstallKitDialog.UncPath(text)).TrimEnd('\\', '/');
         if (!Directory.Exists(path)) throw new IOException(T("Dossier introuvable.", "Folder not found."));
-        Cursor = Cursors.WaitCursor;
-        try
+        WorkProgressForm.Wait(this, T("Recherche du dossier", "Looking for the folder"), () =>
         {
             if (!FolderJournal.Exists(path))
             {
@@ -268,8 +263,7 @@ internal sealed class MoveShareDialog : SimpleDialog
             }
             else if (FolderJournal.FolderIdOnDisk(path) != id)
                 throw new InvalidOperationException(T($"C'est un autre dossier Algosafe, pas « {_agent.Name} ».", $"This is another Algosafe folder, not \"{_agent.Name}\"."));
-        }
-        finally { Cursor = Cursors.Default; }
+        });
         if (FolderRelocation.SamePath(path, _agent.Link.SharePath))
             throw new InvalidOperationException(T("C'est déjà l'emplacement de ce dossier.", "This is already the folder's location."));
         NewPath = path;

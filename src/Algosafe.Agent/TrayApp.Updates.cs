@@ -248,7 +248,7 @@ internal sealed partial class TrayApp
     {
         try
         {
-            var zip = DiagnosticReport.Create(_config, Program.LogFile);
+            var zip = WorkProgressForm.Run(null, T("Rapport de diagnostic", "Diagnostic report"), null, _ => DiagnosticReport.Create(_config, Program.LogFile), quick: true);
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
             Toast("Algosafe", T("Rapport créé sur le Bureau. Noms de fichiers, chemins et comptes y sont masqués : vous pouvez l'envoyer.", "Report created on the Desktop. File names, paths and accounts are masked: you can send it."), ToolTipIcon.Info);
         }

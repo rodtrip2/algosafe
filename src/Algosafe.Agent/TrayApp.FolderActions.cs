@@ -20,7 +20,7 @@ internal sealed partial class TrayApp
         HashSet<string>? skip;
         try
         {
-            skip = CheckWriteAccess(a.Name, _ =>
+            skip = CheckWriteAccess(a.Name, (_, _) =>
                 [new AccessItem(a.Link.SharePath, "", AccessItemKind.Root), .. a.PlainFiles.Select(p => new AccessItem(p.PhysicalPath, p.LogicalPath, AccessItemKind.File))]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -226,11 +226,15 @@ internal sealed partial class TrayApp
         WorkProgressForm.Start(T($"« {a.Name} » remis à une date", $"\"{a.Name}\" put back to a date"),
             T("Les versions de cette date sont remises et les éléments supprimés depuis sortent de la corbeille. Rien n'est détruit.",
               "The versions of that date are put back and the items deleted since come out of the recycle bin. Nothing is destroyed."),
-            _ =>
+            f =>
             {
                 try
                 {
-                    var problems = a.ApplyRollback(plan);
+                    var problems = a.ApplyRollback(plan, (done, total) =>
+                    {
+                        if (done < total) f.Display.Report(new Core.Text.WorkProgress(done, total, done, total));
+                        else f.Display.Step(T("Synchronisation de ce poste…", "Synchronising this PC…"));
+                    });
                     text = FolderRollback.Describe(plan);
                     if (problems.Count > 0)
                     {

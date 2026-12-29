@@ -146,10 +146,14 @@ internal sealed class WebDavDialog : SimpleDialog
     {
         if (!Uri.TryCreate(_url.Text.Trim(), UriKind.Absolute, out var url)) throw new ArgumentException(T("Adresse WebDAV invalide.", "Invalid WebDAV address."));
         if (_user.Text.Trim().Length == 0 || _password.Text.Length == 0) throw new ArgumentException(T("Identifiant et mot de passe d'application obligatoires.", "User name and app password are required."));
-        UseWaitCursor = true;
-        try { MirrorPath = RemoteShares.Add(url, _user.Text.Trim(), _password.Text); }
+        var (user, password) = (_user.Text.Trim(), _password.Text);
+        try
+        {
+            WorkProgressForm.Run(this, T("Connexion au stockage en ligne", "Connecting to the online storage"),
+                T("La première fois, le contenu chiffré est copié sur ce poste : cela peut prendre plusieurs minutes.", "The first time, the encrypted content is copied to this PC: this can take several minutes."),
+                _ => MirrorPath = RemoteShares.Add(url, user, password));
+        }
         catch (HttpRequestException ex) { throw new IOException(T($"Stockage WebDAV injoignable : {ex.Message}", $"WebDAV storage unreachable: {ex.Message}"), ex); }
-        finally { UseWaitCursor = false; }
         return true;
     }
 }

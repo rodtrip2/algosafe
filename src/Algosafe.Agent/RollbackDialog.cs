@@ -34,10 +34,9 @@ internal sealed class RollbackDialog : SimpleDialog
 
     protected override bool Accept()
     {
-        UseWaitCursor = true;
-        RollbackPlan? plan;
-        try { plan = _agent.PlanRollback(new DateTimeOffset(_at.Value)); }
-        finally { UseWaitCursor = false; }
+        var at = new DateTimeOffset(_at.Value);
+        var plan = WorkProgressForm.Run(this, T("Recherche des versions de cette date", "Looking for the versions of that date"),
+            T("Rien n'est modifié.", "Nothing is changed."), _ => _agent.PlanRollback(at), quick: true);
         if (plan is null) throw new IOException(T("Partage injoignable : réessayez quand le dossier est relié.", "Share unreachable: try again when the folder is connected."));
         if (plan.Versions.Count == 0 && plan.FromTrash.Count == 0)
             throw new InvalidOperationException(T("Rien n'a changé depuis cette date (ou les versions de cette époque ne sont plus gardées).", "Nothing changed since that date (or the versions from that time are no longer kept)."));

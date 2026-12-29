@@ -212,6 +212,22 @@ public class FolderImportTests
         Assert.Equal("réunion", Read(reopened, "Comptes rendus/janvier.docx"));
     }
 
+    [Fact]
+    public void ListingAFolderShowsThatItMovesForwardAndCanBeStopped()
+    {
+        var share = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(share, "Sous"));
+        File.WriteAllText(Path.Combine(share, "a.txt"), "a");
+        var seen = new List<WorkProgress>();
+        FolderImport.Inspect(share, new SyncProgress(seen.Add));
+        Assert.Equal(2, seen.Count); // un signal par répertoire
+        Assert.Contains("1 ", seen[1].Name);
+        Assert.EndsWith("Sous", seen[1].Name);
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        Assert.Throws<OperationCanceledException>(() => FolderImport.Inspect(share, cancel: cancel.Token));
+    }
+
     /// <summary>Rappel synchrone (<see cref="Progress{T}"/> passe par le contexte et arriverait trop tard).</summary>
     private sealed class SyncProgress(Action<WorkProgress> report) : IProgress<WorkProgress>
     {

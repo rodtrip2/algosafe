@@ -395,7 +395,8 @@ internal sealed class CreateFolderDialog : SimpleDialog
         var folder = Path.Combine(Path.GetFullPath(_parent.Text.Trim()), name);
         if (_existing is not null)
         {
-            var survey = Core.Sync.FolderImport.Inspect(_existing);
+            var survey = WorkProgressForm.Run(this, T("Dernière vérification du dossier", "Last check of the folder"), null,
+                f => Core.Sync.FolderImport.Inspect(_existing, f.Display), quick: true);
             if (survey.Blockers.Count > 0) throw new InvalidOperationException(string.Join("\n", survey.Blockers));
         }
         else if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidOperationException(T("Un dossier non vide porte déjà ce nom.", "A non-empty folder already has this name."));
@@ -561,9 +562,7 @@ internal sealed class ChangeServiceDialog : SimpleDialog
     protected override bool Accept()
     {
         if (_service.SelectedItem is not string service) throw new ArgumentException(T("Choisissez un service.", "Choose a department."));
-        UseWaitCursor = true;
-        try { Who = _agent.ChangeService(service); }
-        finally { UseWaitCursor = false; }
+        WorkProgressForm.Wait(this, T("Changement de service", "Changing department"), () => Who = _agent.ChangeService(service));
         Chosen = service;
         return true;
     }

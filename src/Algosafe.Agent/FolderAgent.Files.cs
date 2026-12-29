@@ -86,13 +86,13 @@ internal sealed partial class FolderAgent
     }
 
     /// <summary>Remet le dossier à la date du plan ; renvoie les problèmes. À lancer hors du fil de l'interface.</summary>
-    public List<string> ApplyRollback(RollbackPlan plan)
+    public List<string> ApplyRollback(RollbackPlan plan, Action<int, int>? progress = null)
     {
         SecureFolder? folder;
         folder = CurrentFolder;
         if (folder is null) throw new IOException(T("Partage injoignable.", "Share unreachable."));
         _log($"Dossier remis au {plan.At.ToLocalTime():dd/MM/yyyy HH:mm} : {plan.Versions.Count} version(s), {plan.FromTrash.Count} élément(s) de la corbeille.");
-        var problems = FolderRollback.Apply(folder, plan);
+        var problems = FolderRollback.Apply(folder, plan, progress);
         foreach (var p in problems) _log("  problème : " + p);
         SyncNow(); // attend un passage en cours : deux passages à la fois se gêneraient
         return problems;
@@ -273,13 +273,13 @@ internal sealed partial class FolderAgent
     /// Vide toute la corbeille du dossier (administrateurs) : les éléments sont effacés définitivement du partage.
     /// Renvoie le nombre d'éléments effacés.
     /// </summary>
-    public int EmptyTrash()
+    public int EmptyTrash(Action<int, int>? progress = null)
     {
         lock (_syncLock)
         {
             if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
             if (!IsAdmin || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier vident sa corbeille.", "Only the folder's administrators can empty its recycle bin."));
-            var n = _folder.PurgeTrash(TimeSpan.Zero);
+            var n = _folder.PurgeTrash(TimeSpan.Zero, progress: progress);
             _log($"Corbeille vidée par l'utilisateur : {n} élément(s) effacé(s) définitivement.");
             return n;
         }

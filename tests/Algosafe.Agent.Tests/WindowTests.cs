@@ -358,6 +358,23 @@ public class WindowTests
     }
 
     [Fact]
+    public void AQuickTaskShowsItsWindowOnlyIfItLasts()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            Assert.Equal(0, WorkProgressForm.Run(null, "Essai", null, f => f.Opacity, quick: true));
+            var later = WorkProgressForm.Run(null, "Essai", null, f =>
+            {
+                for (int i = 0; i < 100 && f.Opacity < 1; i++) Thread.Sleep(100);
+                return f.Opacity;
+            }, quick: true);
+            Assert.Equal(1, later);
+            Assert.Throws<IOException>(() => WorkProgressForm.Wait(null, "Essai", () => throw new IOException("partage injoignable")));
+        });
+    }
+
+    [Fact]
     public void WorkRunsOffTheInterfaceThreadAndItsErrorIsRethrown()
     {
         if (!OperatingSystem.IsWindows()) return;

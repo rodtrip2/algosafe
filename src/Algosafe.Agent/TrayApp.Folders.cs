@@ -84,11 +84,14 @@ internal sealed partial class TrayApp
 
         // Dossier ordinaire : le chiffrer sur place, ou créer un dossier sécurisé dedans.
         Core.Sync.FolderImport.Survey survey;
-        var cursor = Cursor.Current;
-        Cursor.Current = Cursors.WaitCursor;
-        try { survey = Core.Sync.FolderImport.Inspect(path); }
-        finally { Cursor.Current = cursor; }
         var name = Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } leaf ? leaf : path;
+        try
+        {
+            survey = WorkProgressForm.Run(null, T($"Inventaire de « {name} »", $"Listing \"{name}\""),
+                T("Algosafe compte les fichiers du dossier. Rien n'est modifié.", "Algosafe is counting the folder's files. Nothing is changed."),
+                f => Core.Sync.FolderImport.Inspect(path, f.Display, f.Token), canStop: true, quick: true);
+        }
+        catch (OperationCanceledException) { return; }
         var encrypt = new TaskDialogCommandLinkButton(T("Chiffrer ce dossier", "Encrypt this folder"),
             survey.Blockers.Count > 0 ? string.Join("\n", survey.Blockers)
             : survey.Files == 0 && survey.Unreadable.Count == 0 ? T("Le dossier est vide. Il devient un dossier Algosafe à son emplacement actuel, dont vous êtes propriétaire.", "The folder is empty. It becomes an Algosafe folder where it is, owned by you.")
@@ -127,9 +130,9 @@ internal sealed partial class TrayApp
                   "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.\n\nContinue?"),
                 T("Chiffrer un dossier existant", "Encrypt an existing folder"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         // Avant toute modification : chaque fichier pourra-t-il être remplacé par sa version chiffrée ?
-        var skip = CheckWriteAccess(name, again =>
+        var skip = CheckWriteAccess(name, (again, f) =>
         {
-            if (again) survey = Core.Sync.FolderImport.Inspect(path); // droits changés : un sous-dossier illisible livre ses fichiers
+            if (again) survey = Core.Sync.FolderImport.Inspect(path, f.Display, f.Token); // droits changés : un sous-dossier illisible livre ses fichiers
             return Core.Sync.WriteCheck.Items(Path.GetFullPath(path).TrimEnd('\\'), survey.FilePaths, survey.Unreadable);
         });
         if (skip is null) return;

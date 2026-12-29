@@ -1116,15 +1116,17 @@ public sealed class SecureFolder : IDisposable
     }
 
     /// <summary>Vide la corbeille des éléments supprimés depuis plus de <paramref name="olderThan"/>. Renvoie leur nombre.</summary>
-    public int PurgeTrash(TimeSpan olderThan, DateTimeOffset? now = null)
+    public int PurgeTrash(TimeSpan olderThan, DateTimeOffset? now = null, Action<int, int>? progress = null)
     {
         RequireWrite();
         var limit = (now ?? DateTimeOffset.UtcNow) - olderThan;
         var trash = System.IO.Path.Combine(Path, FolderJournal.MetaDirectory, "corbeille");
         if (!Directory.Exists(trash)) return 0;
-        int count = 0;
-        foreach (var entry in Directory.GetFileSystemEntries(trash).Where(e => !e.EndsWith(OriginSuffix, StringComparison.OrdinalIgnoreCase)))
+        int count = 0, seen = 0;
+        var entries = Directory.GetFileSystemEntries(trash).Where(e => !e.EndsWith(OriginSuffix, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var entry in entries)
         {
+            progress?.Invoke(seen++, entries.Count);
             var at = ReadOrigin(entry)?.DeletedAt ?? StampOf(entry);
             if (at >= limit) continue;
             try
