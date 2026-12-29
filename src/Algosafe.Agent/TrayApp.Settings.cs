@@ -98,10 +98,10 @@ internal sealed partial class TrayApp
             bool remind = checks.RemindNow(ids, DateTimeOffset.UtcNow);
             checks.Save(path);
             if (!remind) return;
-            _ui.Post(_ => _icon.ShowBalloonTip(20000, T("Testez vos codes de récupération", "Test your recovery codes"),
+            _ui.Post(_ => Announce(T("Testez vos codes de récupération", "Test your recovery codes"),
                 T("Un code papier faux ou perdu ne se découvre que le jour où l'on en a besoin. Menu Algosafe > « Tester mes codes de récupération… » (une minute, rien n'est modifié).",
                   "A wrong or lost paper code is only discovered on the day you need it. Algosafe menu > \"Test my recovery codes…\" (one minute, nothing is changed)."),
-                ToolTipIcon.Info), null);
+                ToolTipIcon.Info, TestCodes), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log("[Codes] " + ex.Message); }
     }
@@ -255,9 +255,9 @@ internal sealed partial class TrayApp
                 _config.RoamingOffered = key;
                 SaveConfig();
                 if (dialog) RecoverFolders(pcs);
-                else _icon.ShowBalloonTip(15000, T("Dossiers de vos autres postes", "Folders from your other PCs"),
+                else Announce(T("Dossiers de vos autres postes", "Folders from your other PCs"),
                     T($"{missing.Count} dossier(s) relié(s) sur vos autres postes ne le sont pas sur celui-ci : menu de l'icône, « Retrouver mes dossiers et réglages… ».",
-                      $"{missing.Count} folder(s) linked on your other PCs are not linked on this one: icon menu, \"Recover my folders and settings…\"."), ToolTipIcon.Info);
+                      $"{missing.Count} folder(s) linked on your other PCs are not linked on this one: icon menu, \"Recover my folders and settings…\"."), ToolTipIcon.Info, RecoverFolders);
             }, null);
         });
     }

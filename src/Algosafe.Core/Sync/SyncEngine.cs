@@ -222,6 +222,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     /// <summary>Arrêt demandé : les fichiers pas encore téléchargés pour le hors ligne restent des espaces réservés.</summary>
     public CancellationToken OfflineCancel { get; set; }
 
+    private readonly SyncActivityTracker _activity = new();
+
+    /// <summary>Où en est la synchronisation (lisible à tout moment, sans attendre la fin d'un passage).</summary>
+    public SyncActivity Activity => _activity.Current;
+
     private ProgressCounter? _offlineCounter;
     private int _offlineItem, _offlineItems;
     /// <summary>
@@ -306,6 +311,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
 
     public const string ChangedDuringPass = "modifié pendant le passage : repris au passage suivant";
     public const string LocalUnreadableText = "dossier illisible pour l'instant sur ce poste : repris au passage suivant";
+    private const string SameContentText = "même contenu des deux côtés";
+    private const string AdoptedText = "fichier du poste repris (état de synchronisation reconstruit)";
     public const string BusyText = "occupé sur le partage par un autre programme : repris au passage suivant";
 
     /// <summary>Enregistre l'état sans risquer une modification simultanée par une ouverture de fichier.</summary>
@@ -341,7 +348,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         Hook();
         // Téléchargement pour le hors ligne (lecture par l'agent) : la barre avance pendant un gros fichier.
         var counter = logOpened ? null : _offlineCounter;
-        Stream counted = counter is null ? output : new ProgressWriteStream(output, counter.Add); // laisse output ouvert
+        Stream counted = logOpened ? output : new ProgressWriteStream(output, n => { counter?.Add(n); _activity.Add(n); }); // laisse output ouvert
         using var hashing = new HashingStream(counted);
         var entry = folder.DecryptTo(fileId, hashing);
         _hydrated.Enqueue((fileId, entry, hashing.Hash(), _clock.GetUtcNow()));
@@ -376,57 +383,110 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         lock (_gate)
         {
-            Hook();
-            _replayed.Clear();
-            ApplyHydrated();
-            var actions = new List<SyncAction>();
-            var errors = new List<string>();
-            var now = _clock.GetUtcNow();
-            folder.ForgetInterruptedWrites();
-            var (remoteDirs, remoteFiles) = folder.Scan(errors);
-            if (NewlyMissing(remoteDirs, remoteFiles).Count > 0)
-            {
-                RecheckWait();
-                errors.Clear();
-                (remoteDirs, remoteFiles) = folder.Scan(errors);
-                // Toujours absent : peut-être un remplacement interrompu par une coupure, à terminer.
-                if (NewlyMissing(remoteDirs, remoteFiles) is { Count: > 0 } missing && folder.FinishInterruptedWrites(missing, now) is > 0 and var finished)
-                {
-                    errors.Clear();
-                    (remoteDirs, remoteFiles) = folder.Scan(errors);
-                    actions.Add(new(SyncActionKind.Skipped, "", $"{finished} enregistrement(s) interrompu(s) par une coupure, terminé(s)"));
-                }
-            }
-            state.LastOnline = now;
-            HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
-            HoldSuspiciousLocalDeletions(remoteDirs, remoteFiles, actions);
-            _modifiedThisPass.Clear();
-            HoldMassModifications(remoteFiles, actions);
-
-            var structure = ReconcileDirectories(remoteDirs, actions);
-
-            // Les chemins des fichiers ne changent que si la structure a changé pendant ce passage : sinon, pas de second parcours.
-            var remote = (structure ? folder.List() : remoteFiles).ToDictionary(e => e.FileId);
-            _remoteNames = new HashSet<string>(remote.Values.Select(e => e.Name), FolderPaths.Comparer);
-            foreach (var e in errors) actions.Add(new(SyncActionKind.Error, e));
-            var localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
-            var claimed = new HashSet<string>(FolderPaths.Comparer);
-
-            StartOfflineCount(remote.Values, localFiles);
+            _activity.Begin();
+            int? files = null;
+            int waiting = 0;
             try
             {
-                ReconcileKnownFiles(remote, localFiles, claimed, actions, now);
-                AddNewRemoteFiles(remote, localFiles, claimed, actions);
-                UploadNewLocalFiles(localFiles, claimed, actions, now);
-                UpdateOpenMarks(localFiles, now);
+                var actions = ReconcileCore(out var localFiles);
+                (files, waiting) = Tally(actions, localFiles);
+                return actions;
             }
-            finally
-            {
-                _offlineCounter?.Finish(_offlineItems);
-                _offlineCounter = null;
-            }
-            return actions;
+            finally { _activity.End(files, waiting); }
         }
+    }
+
+    /// <summary>Bilan d'un passage : fichiers du dossier, et ceux qui attendent encore (ouverts, retenus, en erreur).</summary>
+    private (int Files, int Waiting) Tally(List<SyncAction> actions, List<LocalFile> localFiles)
+    {
+        var known = state.Items.Values.Select(i => i.Name).ToHashSet(FolderPaths.Comparer);
+        // Fichiers du poste pas encore envoyés : ils comptent aussi dans le dossier.
+        var unsent = localFiles.Where(f => f.FileId is null && !known.Contains(f.Name)).Select(f => f.Name).ToHashSet(FolderPaths.Comparer);
+        var waiting = actions.Where(a => a.Kind is SyncActionKind.Skipped or SyncActionKind.Error && a.Detail is not (SameContentText or AdoptedText))
+            .Select(a => a.Name).Where(n => known.Contains(n) || unsent.Contains(n)).ToHashSet(FolderPaths.Comparer);
+        return (known.Count + waiting.Count(unsent.Contains), waiting.Count);
+    }
+
+    /// <summary>
+    /// Fichiers qui demandent un travail pendant ce passage, pour l'affichage seulement : rien n'est lu ni comparé de plus
+    /// (les modifications locales sont celles déjà repérées par <see cref="HoldMassModifications"/>).
+    /// </summary>
+    private void PlanActivity(Dictionary<Guid, RemoteEntry> remote, List<LocalFile> localFiles)
+    {
+        var byId = new Dictionary<Guid, LocalFile>();
+        var plain = new Dictionary<string, LocalFile>(FolderPaths.Comparer);
+        foreach (var f in localFiles)
+            if (f.FileId is { } id) byId.TryAdd(id, f); else plain.TryAdd(f.Name, f);
+        var ids = new List<Guid>();
+        foreach (var item in state.Items.Values)
+        {
+            if (!byId.TryGetValue(item.FileId, out var lf)) plain.Remove(item.Name, out lf);
+            if (lf is { InUse: true } || _heldLocal.Contains(item.FileId) || _heldModified.Contains(item.FileId)) continue;
+            remote.TryGetValue(item.FileId, out var r);
+            if (r is null && Held(item.FileId, item.Name)) continue;
+            bool work = r is null || lf is null || lf.FileId is null || r.VersionTag != item.BaseTag
+                || !string.Equals(r.Name, item.Name, StringComparison.Ordinal) || !string.Equals(lf.Name, item.Name, StringComparison.Ordinal)
+                || (_modifiedThisPass.TryGetValue(item.FileId, out var m) && m.Modified) || (!lf.IsHydrated && KeepPlain(lf));
+            if (work) ids.Add(item.FileId);
+        }
+        foreach (var r in remote.Values)
+            if (!state.Items.ContainsKey(r.FileId)) { ids.Add(r.FileId); plain.Remove(r.Name); }
+        _activity.Plan(ids, folder.CanWrite ? plain.Values.Where(f => !f.InUse).Select(f => f.Name) : []);
+    }
+
+    private List<SyncAction> ReconcileCore(out List<LocalFile> localFiles)
+    {
+        Hook();
+        _replayed.Clear();
+        ApplyHydrated();
+        var actions = new List<SyncAction>();
+        var errors = new List<string>();
+        var now = _clock.GetUtcNow();
+        folder.ForgetInterruptedWrites();
+        var (remoteDirs, remoteFiles) = folder.Scan(errors);
+        if (NewlyMissing(remoteDirs, remoteFiles).Count > 0)
+        {
+            RecheckWait();
+            errors.Clear();
+            (remoteDirs, remoteFiles) = folder.Scan(errors);
+            // Toujours absent : peut-être un remplacement interrompu par une coupure, à terminer.
+            if (NewlyMissing(remoteDirs, remoteFiles) is { Count: > 0 } missing && folder.FinishInterruptedWrites(missing, now) is > 0 and var finished)
+            {
+                errors.Clear();
+                (remoteDirs, remoteFiles) = folder.Scan(errors);
+                actions.Add(new(SyncActionKind.Skipped, "", $"{finished} enregistrement(s) interrompu(s) par une coupure, terminé(s)"));
+            }
+        }
+        state.LastOnline = now;
+        HoldSuspiciousDeletions(remoteDirs, remoteFiles, actions);
+        HoldSuspiciousLocalDeletions(remoteDirs, remoteFiles, actions);
+        _modifiedThisPass.Clear();
+        HoldMassModifications(remoteFiles, actions);
+
+        var structure = ReconcileDirectories(remoteDirs, actions);
+
+        // Les chemins des fichiers ne changent que si la structure a changé pendant ce passage : sinon, pas de second parcours.
+        var remote = (structure ? folder.List() : remoteFiles).ToDictionary(e => e.FileId);
+        _remoteNames = new HashSet<string>(remote.Values.Select(e => e.Name), FolderPaths.Comparer);
+        foreach (var e in errors) actions.Add(new(SyncActionKind.Error, e));
+        localFiles = local.Enumerate().Where(f => !IsIgnored(f.Name)).ToList();
+        var claimed = new HashSet<string>(FolderPaths.Comparer);
+
+        StartOfflineCount(remote.Values, localFiles);
+        PlanActivity(remote, localFiles);
+        try
+        {
+            ReconcileKnownFiles(remote, localFiles, claimed, actions, now);
+            AddNewRemoteFiles(remote, localFiles, claimed, actions);
+            UploadNewLocalFiles(localFiles, claimed, actions, now);
+            UpdateOpenMarks(localFiles, now);
+        }
+        finally
+        {
+            _offlineCounter?.Finish(_offlineItems);
+            _offlineCounter = null;
+        }
+        return actions;
     }
 
     /// <summary>1. Fichiers déjà connus : refus, suppressions retenues, rédacteurs périmés, anciennes versions remises, puis rapprochement.</summary>
@@ -434,6 +494,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         foreach (var item in state.Items.Values.ToList())
         {
+            using var step = _activity.Start(item.FileId, item.Name);
             var lf = localFiles.FirstOrDefault(f => f.FileId == item.FileId)
                      ?? localFiles.FirstOrDefault(f => f.FileId is null && FolderPaths.Same(f.Name, item.Name));
             if (lf is not null) claimed.Add(lf.Name);
@@ -497,6 +558,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         foreach (var r in remote.Values)
         {
+            using var step = _activity.Start(r.FileId, r.Name);
             if (StaleWriter(r) is { } why) { actions.Add(new(SyncActionKind.Error, r.Name, why)); continue; }
             if (LocallyUnreadable(r.Name)) { actions.Add(new(SyncActionKind.Skipped, r.Name, LocalUnreadableText)); continue; }
             var mine = localFiles.FirstOrDefault(f => f.FileId == r.FileId && !claimed.Contains(f.Name));
@@ -558,7 +620,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             item.HydratedAt = _clock.GetUtcNow();
         }
         state.Items[r.FileId] = item;
-        actions.Add(new(SyncActionKind.Skipped, lf.Name, "fichier du poste repris (état de synchronisation reconstruit)"));
+        actions.Add(new(SyncActionKind.Skipped, lf.Name, AdoptedText));
     }
 
     /// <summary>3. Nouveaux fichiers créés par l'utilisateur : envoyés chiffrés sur le partage.</summary>
@@ -571,6 +633,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             && !state.Items.ContainsKey(id) && !unreadable.Contains(id)).ToList();
         foreach (var lf in localFiles.Where(f => f.FileId is null && !claimed.Contains(f.Name)).Concat(orphans))
         {
+            using var step = _activity.Start(null, lf.Name);
             if (lf.InUse) { actions.Add(new(SyncActionKind.Skipped, lf.Name, "ouvert")); continue; }
             if (!folder.CanWrite) { actions.Add(new(SyncActionKind.Error, lf.Name, "lecture seule : non envoyé")); continue; }
             try
@@ -984,7 +1047,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
                 item.ContentTag = null;
                 item.LocalHash = hash;
                 item.HydratedAt = _clock.GetUtcNow();
-                actions.Add(new(SyncActionKind.Skipped, lf.Name, "même contenu des deux côtés"));
+                actions.Add(new(SyncActionKind.Skipped, lf.Name, SameContentText));
                 return;
             }
             UploadConflictCopy(lf.Name, actions);
@@ -1096,6 +1159,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             if (_offlineItem >= _offlineItems) { counter.Grow(size); _offlineItems++; } // fichier arrivé pendant le passage
             counter.Begin(_offlineItem, name, size, size);
         }
+        _activity.Transfer(SyncTransfer.Receiving, name, size);
         try
         {
             local.Hydrate(name);
@@ -1118,13 +1182,14 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     {
         _offlineCounter = null;
         _offlineItem = _offlineItems = 0;
-        if (OfflineProgress is not { } sink || !KeepOffline || Paranoid) return;
+        if (Paranoid) return;
         _remoteSizes = new Dictionary<string, long>(FolderPaths.Comparer);
+        foreach (var r in remote) _remoteSizes[r.Name] = r.Length;
+        if (OfflineProgress is not { } sink || !KeepOffline) return;
         var hydrated = localFiles.Where(f => f.IsHydrated && f.FileId is not null).Select(f => f.FileId!.Value).ToHashSet();
         long total = 0;
         foreach (var r in remote)
         {
-            _remoteSizes[r.Name] = r.Length;
             if (hydrated.Contains(r.FileId)) continue;
             total += r.Length;
             _offlineItems++;
@@ -1478,7 +1543,8 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
     private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)
     {
         // Le fichier est lu une seule fois, en flux : l'empreinte se calcule pendant le chiffrement.
-        using var hashing = new Crypto.HashingReadStream(content);
+        _activity.Transfer(SyncTransfer.Sending, name, content.CanSeek ? content.Length : 0);
+        using var hashing = new Crypto.HashingReadStream(new ProgressReadStream(content, _activity.Add));
         var entry = folder.Write(name, hashing, modified, id, expectedTag);
         return (entry, Convert.ToHexString(hashing.Hash()));
     }

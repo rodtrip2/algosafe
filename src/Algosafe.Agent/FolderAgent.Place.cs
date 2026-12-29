@@ -78,7 +78,7 @@ internal sealed partial class FolderAgent
             _relocateAfter = DateTimeOffset.UtcNow.AddMinutes(15);
             LastStatus = T("déplacé sans Algosafe : remis à son emplacement", "moved without Algosafe: put back in its place");
             _log($"Dossier déplacé sans Algosafe ({here}, emplacement signé : {signed}) : remis en place.");
-            Notify?.Invoke(T("Dossier déplacé sans Algosafe", "Folder moved without Algosafe"),
+            Notify?.Invoke(NoticeTarget.Folder, T("Dossier déplacé sans Algosafe", "Folder moved without Algosafe"),
                 T($"« {Name} » a été déplacé sur le partage sans passer par Algosafe. Vous pouvez le déplacer : Algosafe le remet à sa place. Pour le déplacer, utilisez « Déplacer le dossier… ».",
                   $"\"{Name}\" was moved on the share without going through Algosafe. You can move it: Algosafe puts it back in its place. To move it, use \"Move the folder…\"."));
             RelocationNeeded?.Invoke(this, new Relocation(Places.SameFormAs(back, _link.SharePath), true, _link.LocalName, _link.LastName ?? ShareLeaf));
@@ -232,7 +232,7 @@ internal sealed partial class FolderAgent
         if (moveShare && !_renaming)
         {
             _log("Dossier du partage renommé à la main, sans signature : son nom lui est redonné.");
-            Notify?.Invoke(T("Dossier renommé à la main sur le partage", "Folder renamed by hand on the share"),
+            Notify?.Invoke(NoticeTarget.Folder, T("Dossier renommé à la main sur le partage", "Folder renamed by hand on the share"),
                 T($"« {ShareLeaf} » a été renommé sur le partage sans passer par Algosafe. Vous pouvez renommer ce dossier : Algosafe lui redonne son nom, « {name} ». Pour le renommer, utilisez « Renommer le dossier… ».",
                   $"\"{ShareLeaf}\" was renamed on the share without going through Algosafe. You can rename this folder: Algosafe gives it back its name, \"{name}\". To rename it, use \"Rename the folder…\"."));
         }

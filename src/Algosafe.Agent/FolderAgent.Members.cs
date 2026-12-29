@@ -25,7 +25,7 @@ internal sealed partial class FolderAgent
             if (Access().RemoveExpired(now) is null) return;
             var who = string.Join(", ", expired.Select(m => Who(m.Sid)));
             _log($"Accès temporaire terminé, retiré : {who}");
-            Notify?.Invoke(T("Accès temporaire terminé", "Temporary access ended"), T($"{Name} : accès retiré à {who} (date de fin passée). Les fichiers vont être rechiffrés.", $"{Name}: access removed for {who} (end date passed). The files will be re-encrypted."));
+            Notify?.Invoke(NoticeTarget.Members, T("Accès temporaire terminé", "Temporary access ended"), T($"{Name} : accès retiré à {who} (date de fin passée). Les fichiers vont être rechiffrés.", $"{Name}: access removed for {who} (end date passed). The files will be re-encrypted."));
             RefreshIfJournalChanged();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -88,7 +88,7 @@ internal sealed partial class FolderAgent
                 {
                     _log("Réponse d'invitation refusée : " + refusal);
                     DiscardAnswer(path);
-                    Notify?.Invoke(T("Réponse d'invitation refusée", "Invitation answer refused"), $"{Name} ({p.Person}) : {refusal}");
+                    Notify?.Invoke(NoticeTarget.Members, T("Réponse d'invitation refusée", "Invitation answer refused"), $"{Name} ({p.Person}) : {refusal}");
                     continue;
                 }
                 if (response is null) continue; // en cours de copie : au passage suivant
@@ -99,7 +99,7 @@ internal sealed partial class FolderAgent
                 DiscardAnswer(path);
                 if (already) continue;
                 _log($"Invitation acceptée : {response.Identity.Sid} ({p.Person}), {p.Invitation.Role}");
-                Notify?.Invoke(T("Invitation acceptée", "Invitation accepted"),
+                Notify?.Invoke(NoticeTarget.Members, T("Invitation acceptée", "Invitation accepted"),
                     T($"{Name} : {response.Identity.Name} ({p.Person}) a rejoint le dossier comme {p.Invitation.Role.ToDisplay()}.",
                       $"{Name}: {response.Identity.Name} ({p.Person}) joined the folder as {p.Invitation.Role.ToDisplay()}."));
                 RefreshIfJournalChanged();
@@ -146,7 +146,7 @@ internal sealed partial class FolderAgent
             var waiting = outside.Where(m => m.Role != Role.Owner).ToList();
             if (waiting.Count == 0 || _domainWarned == today) { _domainWarned = today; return; }
             _domainWarned = today;
-            Notify?.Invoke(T("Comptes hors domaine", "Accounts outside the domain"),
+            Notify?.Invoke(NoticeTarget.Members, T("Comptes hors domaine", "Accounts outside the domain"),
                 T($"{Name} : votre organisation n'autorise que les comptes de son domaine. Accès retiré le {rule.RemovalDate.LocalDateTime:dd/MM/yyyy} à : {string.Join(", ", waiting.Select(m => Who(m.Sid)))}.",
                   $"{Name}: your organisation only allows accounts of its domain. Access removed on {rule.RemovalDate.LocalDateTime:yyyy-MM-dd} for: {string.Join(", ", waiting.Select(m => Who(m.Sid)))}."));
             return;
@@ -157,7 +157,7 @@ internal sealed partial class FolderAgent
             if (Access().RemoveOutOfDomain(now) is null) return;
             var who = string.Join(", ", due.Select(m => Who(m.Sid)));
             _log($"Comptes hors domaine retirés (règle de la liste des services) : {who}");
-            Notify?.Invoke(T("Comptes hors domaine retirés", "Accounts outside the domain removed"),
+            Notify?.Invoke(NoticeTarget.Members, T("Comptes hors domaine retirés", "Accounts outside the domain removed"),
                 T($"{Name} : accès retiré à {who} (votre organisation n'autorise que les comptes de son domaine). Les fichiers vont être rechiffrés.",
                   $"{Name}: access removed for {who} (your organisation only allows accounts of its domain). The files will be re-encrypted."));
             RefreshIfJournalChanged();
@@ -177,7 +177,7 @@ internal sealed partial class FolderAgent
         var today = DateOnly.FromDateTime(DateTime.Now);
         if (end - DateTimeOffset.UtcNow > TimeSpan.FromDays(3) || _expiryWarned == today) return;
         _expiryWarned = today;
-        Notify?.Invoke(T("Accès temporaire", "Temporary access"), T($"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
+        Notify?.Invoke(NoticeTarget.Folder, T("Accès temporaire", "Temporary access"), T($"Votre accès à « {Name} » se termine le {end.LocalDateTime:dd/MM à HH:mm}. "
             + "Ses copies sur ce poste seront alors effacées : enregistrez votre travail ; un administrateur du dossier peut prolonger l'accès.",
             $"Your access to \"{Name}\" ends on {end.LocalDateTime:dd/MM} at {end.LocalDateTime:HH:mm}. "
             + "Its copies on this PC will then be erased: save your work; an administrator of the folder can extend the access."));

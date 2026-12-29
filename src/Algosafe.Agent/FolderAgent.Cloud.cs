@@ -45,7 +45,7 @@ internal sealed partial class FolderAgent
             if (CloudProvider is not null) n += FolderJournal.SetAsideBrokenTail(_link.SharePath);
             if (n == 0) return;
             _log($"{n} entrée(s) du journal en conflit mise(s) de côté (stockage en ligne), à réunir.");
-            Notify?.Invoke(T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
+            Notify?.Invoke(NoticeTarget.Members, T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
                 T($"{Name} : la liste d'accès a été modifiée en même temps sur deux postes. L'agent d'un administrateur va réunir les deux modifications.",
                   $"{Name}: the access list was changed on two PCs at once. An administrator's agent will merge both changes."));
         }
@@ -91,7 +91,7 @@ internal sealed partial class FolderAgent
             }
             JournalMerge.KeepReplaced(_link.SharePath, mine);
             pins.ForgetLatest(name);
-            Notify?.Invoke(T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
+            Notify?.Invoke(NoticeTarget.Members, T("Modification simultanée de la liste d'accès", "Simultaneous change to the access list"),
                 T($"{Name} : un autre administrateur a modifié la liste d'accès en même temps que vous, sur un autre poste. Les deux modifications vont être réunies automatiquement.",
                   $"{Name}: another administrator changed the access list at the same time as you, on another PC. Both changes will be merged automatically."));
             return true;
@@ -161,7 +161,7 @@ internal sealed partial class FolderAgent
                 if (plan.Changed.Count > 0) parts.Add(T("rôle ou fin d'accès de ", "role or access end of ") + string.Join(", ", plan.Changed.Select(Who)));
                 var text = string.Join(" ; ", parts);
                 _log("Modification simultanée réunie : " + text + (plan.NotReplayed.Count > 0 ? " ; non refait : " + string.Join(" ; ", plan.NotReplayed) : ""));
-                Notify?.Invoke(T("Modifications simultanées réunies", "Simultaneous changes merged"),
+                Notify?.Invoke(NoticeTarget.Members, T("Modifications simultanées réunies", "Simultaneous changes merged"),
                     T($"{Name} : modification refaite sur la liste gardée ({text}).", $"{Name}: change redone on the kept list ({text}).")
                     + (plan.NotReplayed.Count > 0 ? T(" À refaire à la main : ", " To redo by hand: ") + string.Join(" ; ", plan.NotReplayed) : ""));
                 RefreshIfJournalChanged();
@@ -182,7 +182,7 @@ internal sealed partial class FolderAgent
                 finally { foreach (var k in lost.Values) System.Security.Cryptography.CryptographicOperations.ZeroMemory(k); }
             }
             if (plan.Empty && plan.NotReplayed.Count > 0)
-                Notify?.Invoke(T("Modifications simultanées : à refaire", "Simultaneous changes: to redo"),
+                Notify?.Invoke(NoticeTarget.Members, T("Modifications simultanées : à refaire", "Simultaneous changes: to redo"),
                     T($"{Name} : à refaire à la main si c'était voulu : ", $"{Name}: to redo by hand if it was intended: ") + string.Join(" ; ", plan.NotReplayed));
             try
             {
@@ -203,7 +203,7 @@ internal sealed partial class FolderAgent
             var names = _folder.AdoptProviderCopies();
             if (names.Count == 0) return;
             _log($"Copies en conflit du fournisseur rangées dans les versions précédentes : {string.Join(", ", names)}");
-            Notify?.Invoke(T("Modification simultanée", "Simultaneous change"),
+            Notify?.Invoke(NoticeTarget.Versions, T("Modification simultanée", "Simultaneous change"),
                 T($"{Name} : {string.Join(", ", names.Take(3))}{(names.Count > 3 ? "…" : "")} modifié(s) en même temps sur deux postes. L'autre version est dans « Versions précédentes ».",
                   $"{Name}: {string.Join(", ", names.Take(3))}{(names.Count > 3 ? "…" : "")} changed at the same time on two PCs. The other version is under \"Previous versions\"."));
         }

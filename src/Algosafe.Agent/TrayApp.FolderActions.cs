@@ -26,7 +26,7 @@ internal sealed partial class TrayApp
                 var r = a.EncryptPlainFiles(f.Display, f.Token);
                 if (r.Failed.Count == 0 && r.NotDone == 0)
                 {
-                    _ui.Post(_ => _icon.ShowBalloonTip(8000, "Algosafe", T($"{r.Encrypted} fichier(s) chiffré(s) et retiré(s) du partage.", $"{r.Encrypted} file(s) encrypted and removed from the share."), ToolTipIcon.Info), null);
+                    _ui.Post(_ => Announce(T($"Fichiers en clair de « {a.Name} »", $"Unencrypted files of \"{a.Name}\""), T($"{r.Encrypted} fichier(s) chiffré(s) et retiré(s) du partage.", $"{r.Encrypted} file(s) encrypted and removed from the share."), ToolTipIcon.Info, () => OpenTarget(a, NoticeTarget.Folder)), null);
                     return;
                 }
                 var failed = string.Join("\n", r.Failed.Take(10).Select(x => $"• {x.Path} : {x.Reason}")) + (r.Failed.Count > 10 ? T($"\n… et {r.Failed.Count - 10} autre(s)", $"\n… and {r.Failed.Count - 10} more") : "");

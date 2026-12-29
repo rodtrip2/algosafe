@@ -38,7 +38,7 @@ internal sealed partial class TrayApp
     /// </summary>
     internal void AddFromExplorer(string raw)
     {
-        if (_explorerBusy) { _icon.ShowBalloonTip(5000, "Algosafe", T("Une fenêtre d'ajout est déjà ouverte.", "An add window is already open."), ToolTipIcon.Info); return; }
+        if (_explorerBusy) { Toast("Algosafe", T("Une fenêtre d'ajout est déjà ouverte.", "An add window is already open."), ToolTipIcon.Info); return; }
         _explorerBusy = true;
         try { AddFromExplorerCore(raw); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
