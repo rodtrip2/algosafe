@@ -438,6 +438,26 @@ public class WindowTests
 
     private static IEnumerable<Control> All(Control parent) => parent.Controls.Cast<Control>().SelectMany(c => All(c).Prepend(c));
 
+    [Fact]
+    public void ServerNameWindowExplainsAndLeavesTheChoice()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            const string ip = @"\\192.0.2.10\Partage\", name = @"\\SRV-FICHIERS\Partage\";
+            var plan = new ServerNamePlan(new Dictionary<string, string> { ["192.0.2.10"] = "SRV-FICHIERS" },
+                [new(ip + "Planning", name + "Planning"), new(ip + "Budget", name + "Budget")], [new(ip + "Commun", name + "Commun")], [], [@"\\192.0.2.99\Ancien"]);
+            using var form = new ServerNameDialog(plan, automatic: true) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+            form.Show();
+            Application.DoEvents();
+            Assert.True(form.ReplaceFolders);
+            Assert.False(form.ReplacePins); // à cocher par la personne
+            var area = Screen.FromControl(form).WorkingArea;
+            Assert.True(form.Width <= area.Width && form.Height <= area.Height, $"{form.Size} > {area.Size}");
+            Capture(form, "nom-du-serveur");
+        });
+    }
+
     private static void Capture(Form form, string name)
     {
         var target = Environment.GetEnvironmentVariable("ALGOSAFE_CAPTURES");

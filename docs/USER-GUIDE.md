@@ -77,13 +77,32 @@ PC turning it on is enough for everyone who has Algosafe and access to the folde
   linked folder, transparent or not, the agent adds that one server to the account's
   intranet sites (a per-user setting, removed on uninstall), asks you to sign out and back in
   (Explorer keeps zones in memory), then checks the zone Windows gives it. If it stays
-  "Internet" (zones enforced by the organisation), a notification says so: use the server's short name, or ask IT to
-  add it to the intranet sites.
+  "Internet" (zones enforced by the organisation), a notification says so: use the server's name (see "Server name instead of its IP address"), or ask IT
+  to add it to the intranet sites.
 - Unticking the option removes those two files from the folders linked to this PC.
 - Those two files are on the share: someone who can write there could change them so that the folder leads
   elsewhere. Each agent checks them on every pass, option ticked or not: a `target.lnk` that does not lead to
   `…\Algosafe\liens\<id>` is rewritten (or removed), a modified Algosafe `desktop.ini` is put back, and a `desktop.ini`
   replaced by another one that declares an Explorer handler is reported by a notification.
+
+### Server name instead of its IP address
+
+A network folder can be opened by the server's IP address (`\\192.168.1.10\Share`) or by its name (`\\SERVER\Share`). The
+name usually avoids Windows warnings, keeps working if the address changes, and lets Windows check the server's identity on
+a company network. Since 0.56.0, when a linked folder uses an IP address, Algosafe looks for the name, checks it, then
+offers the replacement in a window:
+
+- **Checked before anything is offered**: the name must lead to the same address, and each folder, opened by that name, must
+  be the same one (Algosafe folder identifier, or the folder's number on the server for other folders). Anything not
+  verified is left as it is and listed in the window.
+- **My Algosafe folders**: only the path remembered by this PC changes, along with the directory, department list and fleet
+  paths if they are on the same server. Nothing changes in the files or for the other members.
+- **Explorer's Quick access** (tick box in the same window): pinned folders, Algosafe or not, are pinned by the server's
+  name, then the old one is removed. They move to the end of the pinned list.
+- "Later" postpones the offer by seven days. At any time: "Settings…", "Folders and Explorer", "Look up and check…", or the
+  folder's menu.
+
+Some networks, especially at home, do not give server names: the IP address is then kept.
 
 ### Folder on online storage (kDrive, Google Drive, OneDrive…)
 

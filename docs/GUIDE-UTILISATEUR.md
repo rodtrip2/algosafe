@@ -76,12 +76,31 @@ qui ont Algosafe et accès au dossier.
   endommager l'ordinateur »). Pour tout dossier relié, transparent ou non, l'agent ajoute
   ce seul serveur aux sites intranet du compte (réglage de l'utilisateur, retiré à la désinstallation), et invite à rouvrir la session
   (l'Explorateur garde les zones en mémoire), puis vérifie la zone que Windows lui donne. Si elle reste « Internet » (zones imposées par l'organisation), une bulle le signale :
-  utilisez alors le nom court du serveur, ou demandez au service informatique de l'ajouter aux sites intranet.
+  utilisez alors le nom du serveur (ci-dessous), ou demandez au service informatique de l'ajouter aux sites intranet.
 - Décocher l'option retire ces deux fichiers des dossiers reliés à ce poste.
 - Ces deux fichiers sont sur le partage : quelqu'un qui peut y écrire pourrait les modifier pour que le dossier mène
   ailleurs. Chaque agent les vérifie à chaque passage, option cochée ou non : un `target.lnk` qui ne mène pas à
   `…\Algosafe\liens\<identifiant>` est réécrit (ou retiré), un `desktop.ini` d'Algosafe modifié est remis, et un
   `desktop.ini` remplacé par un autre qui déclare un gestionnaire de l'Explorateur est signalé par une bulle.
+
+### Nom du serveur au lieu de son adresse IP
+
+Un dossier réseau peut être ouvert par l'adresse IP du serveur (`\\192.168.1.10\Partage`) ou par son nom
+(`\\SERVEUR\Partage`). Le nom évite le plus souvent les avertissements de Windows, tient si l'adresse change, et permet à
+Windows de vérifier l'identité du serveur sur un réseau d'entreprise. Depuis la 0.56.0, quand un dossier relié passe par une
+adresse IP, Algosafe cherche le nom, le vérifie, puis propose le remplacement dans une fenêtre :
+
+- **Vérification avant toute proposition** : le nom doit mener à la même adresse, et chaque dossier, ouvert par ce nom,
+  doit être le même (identifiant du dossier Algosafe, numéro du dossier sur le serveur pour les autres). Ce qui n'est pas
+  vérifié est laissé tel quel et listé dans la fenêtre.
+- **Mes dossiers Algosafe** : seul le chemin retenu par ce poste change, avec celui de l'annuaire, de la liste des services
+  et du parc s'ils sont sur le même serveur. Rien ne change dans les fichiers ni pour les autres membres.
+- **Accès rapide de l'Explorateur** (case à cocher dans la même fenêtre) : les dossiers épinglés, d'Algosafe ou non, sont
+  épinglés par le nom du serveur, puis l'ancien est retiré. Ils passent à la fin de la liste épinglée.
+- « Plus tard » repousse la proposition de sept jours. À tout moment : « Réglages… », « Dossiers et Explorateur »,
+  « Chercher et vérifier… », ou le menu du dossier.
+
+Certains réseaux, surtout chez les particuliers, ne donnent pas le nom des serveurs : l'adresse IP est alors gardée.
 
 ### Dossier sur un stockage en ligne (kDrive, Google Drive, OneDrive…)
 

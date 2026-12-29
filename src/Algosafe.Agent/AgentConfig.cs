@@ -47,6 +47,10 @@ public sealed class AgentConfig
     /// est activée par défaut. Dans un parc, c'est le réglage de l'installateur qui s'applique.
     /// </summary>
     public bool PostQuantumOff { get; set; }
+    /// <summary>Remplacement de l'adresse IP d'un serveur par son nom (0.56.0) : « Ne plus me le proposer ».</summary>
+    public bool ServerNameDeclined { get; set; }
+    /// <summary>« Plus tard » : pas de nouvelle proposition avant cette date.</summary>
+    public DateTimeOffset? ServerNameAfter { get; set; }
     public int PurgeMinutes { get; set; } = 60;
     /// <summary>Dossier des mises à jour signées (par défaut « algosafe\mises-a-jour » à côté des dossiers).</summary>
     public string? Updates { get; set; }
