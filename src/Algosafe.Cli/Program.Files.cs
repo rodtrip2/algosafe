@@ -124,6 +124,7 @@ public static partial class Program
         var dest = Path.Combine(outDir, SafeFileName(info.Leaf));
         File.Move(tmp, dest, overwrite: true);
         File.SetLastWriteTimeUtc(dest, info.Modified.UtcDateTime);
+        Algosafe.Core.Files.FileMarking.Apply(dest, info.Marks);
         Console.WriteLine(T($"Déchiffré : {dest} (auteur {info.AuthorSid}, signature vérifiée)", $"Decrypted: {dest} (author {info.AuthorSid}, signature verified)"));
         return 0;
     }

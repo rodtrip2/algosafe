@@ -159,6 +159,14 @@ Si deux personnes enregistrent quand même, rien n'est perdu : la version du par
 vôtre est enregistrée à côté, sous « nom (conflit Votre nom date) ». Menu du dossier, « Conflits à résoudre » :
 garder les deux, garder la vôtre, ou garder celle du partage.
 
+### Fichiers « lecture seule » ou « cachés »
+
+Depuis la 0.58.0, un fichier marqué « Lecture seule » ou « Caché » dans ses propriétés le reste après son chiffrement, sur
+tous les postes. Cochez ou décochez ces cases comme d'habitude : le changement arrive chez les autres en quelques minutes.
+Un poste qui n'est pas à jour ouvre ces fichiers sans la marque et, s'il en modifie un, la marque est perdue pour tous.
+« Lecture seule » évite une modification par erreur, mais chaque rédacteur peut la décocher : pour empêcher une personne de
+modifier les fichiers, faites-en un lecteur du dossier. Les cases des dossiers ne sont pas transmises.
+
 ### Retrouver un fichier
 
 - **Version précédente** : menu du dossier, « Versions précédentes d'un fichier… ». Les 10 dernières versions

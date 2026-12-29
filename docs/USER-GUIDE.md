@@ -159,6 +159,14 @@ If two people save anyway, nothing is lost: the share's version keeps its name a
 saved next to it, as "name (conflit Your name date)". Folder menu, "Conflicts to resolve":
 keep both, keep yours, or keep the share's.
 
+### "Read-only" or "hidden" files
+
+Since 0.58.0, a file marked "Read-only" or "Hidden" in its properties stays so after it is encrypted, on every PC. Tick or
+untick these boxes as usual: the change reaches the others within a few minutes. A PC that is not up to date opens these
+files without the mark and, if it changes one, the mark is lost for everyone. "Read-only" prevents a change by mistake, but
+any editor can untick it: to stop a person from changing files, make them a reader of the folder. The boxes of folders are
+not passed on.
+
 ### Finding a file again
 
 - **Previous version**: folder menu, "Previous versions of a file…". The last 10 versions

@@ -18,7 +18,9 @@ namespace Algosafe.Core.Files;
 /// </param>
 /// <param name="Revision">Numéro de version signé, augmenté à chaque enregistrement (null : fichier écrit avant cette
 /// extension). Un poste refuse une version plus ancienne que la dernière qu'il a acceptée : rejeu d'une ancienne version.</param>
-public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modified, Guid? Location = null, string? ReencryptedFrom = null, long? Revision = null);
+/// <param name="Marks">Attributs « lecture seule », « caché », « système » (0.58.0). Null : jamais notés (fichier ordinaire, ou
+/// écrit par une version plus ancienne) ; <see cref="FileMarks.None"/> : retirés par quelqu'un.</param>
+public sealed record FileMetadata(string Name, long Length, DateTimeOffset Modified, Guid? Location = null, string? ReencryptedFrom = null, long? Revision = null, FileMarks? Marks = null);
 
 /// <summary>Informations lisibles d'un fichier .sec, une fois l'en-tête déchiffré.</summary>
 public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] AuthorFingerprint, FileMetadata Metadata);
@@ -53,7 +55,7 @@ public sealed record FileInfoSec(Guid FileId, uint FolderKeyVersion, byte[] Auth
 /// <para>
 /// Métadonnées en clair (avant chiffrement) : taille 8, date 8, longueur du nom 2, nom, puis extensions facultatives
 /// (marqueur, valeur), dans cet ordre : 1 = sous-dossier parent (16), 2 = « rechiffré depuis » (32), 3 = numéro de
-/// version (8, depuis l'audit du 30/11, M5). Le bourrage de zéros termine la liste ; un poste plus ancien s'arrête à la
+/// version (8, depuis l'audit du 30/11, M5), 4 = attributs Windows (1 : 1 lecture seule, 2 caché, 4 système ; 0.58.0). Le bourrage de zéros termine la liste ; un poste plus ancien s'arrête à la
 /// première extension qu'il ne connaît pas et lit le reste comme avant.
 /// </para>
 /// </summary>
@@ -313,7 +315,7 @@ public static class EncryptedFile
         return (Primitives.Concat(fixedPart, encMeta), info, fek, layout);
     }
 
-    private const byte LocationMarker = 1, ReencryptedMarker = 2, RevisionMarker = 3;
+    private const byte LocationMarker = 1, ReencryptedMarker = 2, RevisionMarker = 3, MarksMarker = 4;
 
     private static byte[] SealMetadata(byte[] fek, byte[] fixedHeader, Layout layout, FileMetadata m)
     {
@@ -322,7 +324,7 @@ public static class EncryptedFile
         byte[]? from = m.ReencryptedFrom is null ? null : Convert.FromHexString(m.ReencryptedFrom);
         if (from is { Length: not 32 }) throw new ArgumentException(T("Étiquette de version invalide.", "Invalid version tag."));
         if (m.Revision is < 1) throw new ArgumentException(T("Numéro de version invalide.", "Invalid revision number."));
-        int raw = 8 + 8 + 2 + name.Length + (m.Location is null ? 0 : 1 + 16) + (from is null ? 0 : 1 + 32) + (m.Revision is null ? 0 : 1 + 8);
+        int raw = 8 + 8 + 2 + name.Length + (m.Location is null ? 0 : 1 + 16) + (from is null ? 0 : 1 + 32) + (m.Revision is null ? 0 : 1 + 8) + (m.Marks is null ? 0 : 1 + 1);
         int padded = (raw + NamePadding - 1) / NamePadding * NamePadding;
         var plain = new byte[padded];
         BinaryPrimitives.WriteInt64BigEndian(plain.AsSpan(0), m.Length);
@@ -344,11 +346,17 @@ public static class EncryptedFile
             from.CopyTo(plain, at + 1);
             at += 33;
         }
-        // Toujours en dernier : un poste plus ancien s'arrête à la première extension qu'il ne connaît pas.
         if (m.Revision is { } rev)
         {
             plain[at] = RevisionMarker;
             BinaryPrimitives.WriteInt64BigEndian(plain.AsSpan(at + 1), rev);
+            at += 9;
+        }
+        // La plus récente toujours en dernier : un poste plus ancien s'arrête à la première extension qu'il ne connaît pas.
+        if (m.Marks is { } marks)
+        {
+            plain[at] = MarksMarker;
+            plain[at + 1] = (byte)(marks & FileMarks.All);
         }
 
         var ct = new byte[padded + Primitives.TagSize];
@@ -373,6 +381,7 @@ public static class EncryptedFile
         Guid? location = null;
         string? reencryptedFrom = null;
         long? revision = null;
+        FileMarks? marks = null;
         int ext = 18 + nameLen;
         while (ext < len)
         {
@@ -384,9 +393,10 @@ public static class EncryptedFile
                 if (revision < 1) throw new InvalidDataException(T("Numéro de version corrompu.", "Corrupted revision number."));
                 ext += 9;
             }
+            else if (plain[ext] == MarksMarker && ext + 2 <= len) { marks = (FileMarks)plain[ext + 1] & FileMarks.All; ext += 2; }
             else break; // bourrage, ou extension inconnue d'une version plus récente
         }
-        return new FileMetadata(Encoding.UTF8.GetString(plain, 18, nameLen), length, modified, location, reencryptedFrom, revision);
+        return new FileMetadata(Encoding.UTF8.GetString(plain, 18, nameLen), length, modified, location, reencryptedFrom, revision, marks);
     }
 
     // Les métadonnées sont liées à la partie fixe de l'en-tête, hors champ « taille » (écrit après).

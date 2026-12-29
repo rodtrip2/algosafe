@@ -11,7 +11,7 @@ namespace Algosafe.Core.Sync;
 /// <param name="ParentId">Sous-dossier qui le contient (null : à la racine du dossier).</param>
 public sealed record RemoteEntry(Guid FileId, string Name, long Length, DateTimeOffset Modified,
     uint KeyVersion, string? AuthorSid, string VersionTag, string SecPath, Guid? ParentId = null, string? ReencryptedFrom = null,
-    long? Revision = null)
+    long? Revision = null, FileMarks? Marks = null)
 {
     public string Leaf => FolderPaths.Leaf(Name);
 }
@@ -347,6 +347,8 @@ public sealed class SecureFolder : IDisposable
         void Undo() { if (reused) return; Delete(entry.FileId); batch?.Remove(entry); }
         var info = new FileInfo(plain.PhysicalPath);
         var (length, written) = (info.Length, info.LastWriteTimeUtc);
+        // « Lecture seule », « caché », « système » : notés avec le fichier, pour être remis sur chaque poste.
+        FileMarks? marks = FileMarking.From(info.Attributes) is var m && m != FileMarks.None ? m : null;
         // Personne ne peut écrire dans le fichier pendant qu'il est lu, haché, chiffré puis vérifié ; un fichier ouvert
         // en écriture ailleurs (un tableur ouvert) échoue ici et reste en place, pour un prochain passage.
         using (var input = new FileStream(plain.PhysicalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -362,7 +364,7 @@ public sealed class SecureFolder : IDisposable
             }
             else
             {
-                entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath, batch), source, written);
+                entry = Write(existing is null ? plain.LogicalPath : ConflictFree(plain.LogicalPath, batch), source, written, marks: marks);
                 batch?.Add(entry);
                 // Relu et déchiffré avant d'effacer l'original : la copie en clair ne disparaît qu'une fois la copie chiffrée prouvée.
                 if (!SameContent(entry.FileId, expected, progress))
@@ -640,7 +642,8 @@ public sealed class SecureFolder : IDisposable
     /// Avec <paramref name="fileId"/>, remplace ce fichier, où qu'il soit, à condition qu'il soit encore à la
     /// version <paramref name="expectedTag"/> (sinon <see cref="RemoteChangedException"/>).
     /// </summary>
-    public RemoteEntry Write(string path, Stream content, DateTimeOffset modified, Guid? fileId = null, string? expectedTag = null)
+    /// <param name="marks">Attributs Windows à noter ; null : ceux de la version remplacée sont gardés.</param>
+    public RemoteEntry Write(string path, Stream content, DateTimeOffset modified, Guid? fileId = null, string? expectedTag = null, FileMarks? marks = null)
     {
         RequireWrite();
         var leaf = FolderPaths.Leaf(path);
@@ -659,8 +662,10 @@ public sealed class SecureFolder : IDisposable
                     content.CopyTo(buffer);
                     buffer.Position = 0; content = buffer; length = buffer.Length;
                 }
-                var revision = NextRevision(id, fileId is null ? null : Locate(id));
-                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty, Revision: revision), _ring.Current, _ring.CurrentVersion, _me!, id);
+                var replaced = fileId is null ? null : Locate(id);
+                var revision = NextRevision(id, replaced);
+                if (replaced is not null) marks ??= MarksOf(replaced);
+                EncryptedFile.Encrypt(content, output, new FileMetadata(leaf, length, modified, parentId ?? Guid.Empty, Revision: revision, Marks: marks), _ring.Current, _ring.CurrentVersion, _me!, id);
                 output.Flush(flushToDisk: true); // coupure de courant : la version mise en place est vraiment écrite
             }
             return Commit(tmp, path, parentId, id, fileId is not null, expectedTag);
@@ -674,21 +679,33 @@ public sealed class SecureFolder : IDisposable
     /// si elle est invalide, rien n'est écrit. Sert à renommer un fichier et à garder sa version après un conflit.
     /// </summary>
     /// <param name="modified">Date de modification à enregistrer ; par défaut celle de la source.</param>
-    public RemoteEntry WriteFrom(Guid sourceId, string path, Guid fileId, string? expectedTag = null, DateTimeOffset? modified = null)
+    /// <param name="marks">Attributs Windows à noter ; par défaut ceux de la source.</param>
+    public RemoteEntry WriteFrom(Guid sourceId, string path, Guid fileId, string? expectedTag = null, DateTimeOffset? modified = null, FileMarks? marks = null)
     {
         RequireWrite();
         var source = Locate(sourceId) ?? throw new RemoteChangedException(T("Le fichier source a été supprimé du partage entre-temps.", "The source file was deleted from the share in the meantime."));
         var from = sourceId == fileId ? Find(fileId)?.Name : null;
-        return WriteFromSec(source, path, fileId, expectedTag, modified, from);
+        return WriteFromSec(source, path, fileId, expectedTag, modified, from, marks);
     }
 
-    private RemoteEntry WriteFromSec(string sourceSec, string path, Guid fileId, string? expectedTag, DateTimeOffset? modified, string? renamedFrom = null)
+    /// <summary>Attributs notés dans un fichier du partage (null s'il n'est pas lisible : l'écriture en cours dira pourquoi).</summary>
+    private FileMarks? MarksOf(string sec)
+    {
+        try
+        {
+            using var s = new FileStream(sec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return EncryptedFile.ReadInfo(s, _ring.ForVersion).Metadata.Marks;
+        }
+        catch (Exception ex) when (IsReadError(ex)) { return null; }
+    }
+
+    private RemoteEntry WriteFromSec(string sourceSec, string path, Guid fileId, string? expectedTag, DateTimeOffset? modified, string? renamedFrom = null, FileMarks? marks = null)
     {
         var leaf = FolderPaths.Leaf(path);
         FolderPaths.CheckLeaf(leaf);
         var parentId = ResolveDirectory(FolderPaths.Parent(path));
         var revision = NextRevision(fileId, Locate(fileId));
-        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty, Revision: revision));
+        var tmp = Reencrypt(sourceSec, fileId, m => new FileMetadata(leaf, m.Length, modified ?? m.Modified, parentId ?? Guid.Empty, Revision: revision, Marks: marks ?? m.Marks));
         try { return Commit(tmp, path, parentId, fileId, replace: true, expectedTag, renamedFrom); }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
@@ -1850,7 +1867,7 @@ public sealed class SecureFolder : IDisposable
             throw new InvalidDataException(T("auteur sans droit d'écriture dans ce dossier : refusé", "author not allowed to write in this folder: refused"));
         return new(info.FileId, FolderPaths.Combine(dirPath, info.Metadata.Name), info.Metadata.Length, info.Metadata.Modified,
             info.FolderKeyVersion, Journal.AuthorSid(info.AuthorFingerprint), tag, sec, parentId, info.Metadata.ReencryptedFrom,
-            info.Metadata.Revision);
+            info.Metadata.Revision, info.Metadata.Marks);
     }
 
     /// <summary>

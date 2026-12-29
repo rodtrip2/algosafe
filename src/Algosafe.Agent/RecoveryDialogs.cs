@@ -212,6 +212,7 @@ internal sealed class RecoveryFilesDialog : SimpleDialog
                     }
                     finally { if (File.Exists(tmp)) File.Delete(tmp); }
                     File.SetLastWriteTimeUtc(target, entry.Modified.UtcDateTime);
+                    Core.Files.FileMarking.Apply(target, entry.Marks);
                     Done++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException)
