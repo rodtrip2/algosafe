@@ -107,6 +107,37 @@ internal sealed class ExplorerSelfTest(SelfTestRun run, string work, string shar
             Require(folder.ListTrash().Any(i => i.Name == "Renommé.txt"), T("le fichier supprimé n'est pas dans la corbeille", "the deleted file is not in the recycle bin"));
             return null;
         });
+        run.Check(T("« Lecture seule » et « Caché » conservés", "\"Read-only\" and \"Hidden\" kept"), () =>
+        {
+            const string marked = "Modèle.txt";
+            const FileAttributes both = FileAttributes.ReadOnly | FileAttributes.Hidden;
+            var content = "à ne pas modifier"u8.ToArray();
+            using (var folder = Open()) folder.Write(marked, new MemoryStream(content), DateTimeOffset.UtcNow, marks: Core.Files.FileMarks.ReadOnly | Core.Files.FileMarks.Hidden);
+            Until(() => File.Exists(Local(marked)), T("le fichier n'apparaît pas", "the file does not appear"));
+            Require((File.GetAttributes(Local(marked)) & both) == both, T("attributs absents du poste", "attributes missing on the PC"));
+            // Ouvert puis refermé : sa copie en clair doit être effacée malgré la lecture seule.
+            Require(ReadElsewhere(marked).AsSpan().SequenceEqual(content), T("contenu différent", "content differs"));
+            Until(() => !Hydrated().Contains(marked), T("la copie en clair d'un fichier en lecture seule reste sur le poste", "the clear copy of a read-only file remains on the PC"));
+            Require((File.GetAttributes(Local(marked)) & both) == both, T("attributs perdus après l'effacement de la copie", "attributes lost after erasing the copy"));
+            // Décochée dans l'Explorateur : transmis, sans faire venir le contenu.
+            File.SetAttributes(Local(marked), File.GetAttributes(Local(marked)) & ~FileAttributes.ReadOnly);
+            Until(() => MarksOnShare(marked) == Core.Files.FileMarks.Hidden, T("le changement d'attribut n'arrive pas sur le partage", "the attribute change does not reach the share"));
+            Require(!Hydrated().Contains(marked), T("le changement d'attribut a déchiffré le fichier", "the attribute change decrypted the file"));
+            // Changé ailleurs : posé ici.
+            using (var folder = Open())
+            {
+                var e = folder.List().Single(x => x.Name == marked);
+                folder.WriteFrom(e.FileId, marked, e.FileId, e.VersionTag, marks: Core.Files.FileMarks.ReadOnly);
+            }
+            Until(() => (File.GetAttributes(Local(marked)) & both) == FileAttributes.ReadOnly, T("le changement fait ailleurs n'arrive pas", "the change made elsewhere does not arrive"));
+            _agent!.SyncNow();
+            Require(MarksOnShare(marked) == Core.Files.FileMarks.ReadOnly, T("l'attribut reçu a été renvoyé différent", "the received attribute was sent back different"));
+            // Nouveau fichier en lecture seule créé sur ce poste.
+            WriteElsewhere("Consigne.txt", content);
+            File.SetAttributes(Local("Consigne.txt"), FileAttributes.ReadOnly);
+            Until(() => MarksOnShare("Consigne.txt") == Core.Files.FileMarks.ReadOnly, T("un fichier créé en lecture seule n'arrive pas avec sa marque", "a file created read-only does not arrive with its mark"));
+            return null;
+        });
         run.Check(T("Copies en clair effacées du poste après fermeture", "Clear copies erased from the PC after closing"), () =>
         {
             Until(() => Hydrated().Count == 0, T("des copies en clair restent sur le poste", "clear copies remain on the PC"));
@@ -165,6 +196,12 @@ internal sealed class ExplorerSelfTest(SelfTestRun run, string work, string shar
         var output = new MemoryStream();
         folder.DecryptTo(entry.FileId, output);
         return output.ToArray();
+    }
+
+    private Core.Files.FileMarks? MarksOnShare(string file)
+    {
+        using var folder = Open();
+        return folder.List().SingleOrDefault(e => e.Name == file)?.Marks;
     }
 
     private List<string> Hydrated() => new CloudFilesView(_local, () => false).Enumerate().Where(f => f.IsHydrated).Select(f => f.Name).ToList();

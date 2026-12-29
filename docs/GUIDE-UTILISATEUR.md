@@ -133,14 +133,18 @@ Windows 11, l'entrée est dans « Afficher plus d'options » (ou Maj + clic droi
 - **Dossier ordinaire** : deux choix.
   - « Chiffrer ce dossier » : le dossier devient un dossier Algosafe, au même emplacement, dont vous êtes
     propriétaire. Chaque fichier est chiffré, relu pour vérification, puis son original en clair est effacé du partage.
-    Un fichier ouvert par quelqu'un reste en clair : Algosafe le signale ensuite (« fichiers en clair ») pour le
-    chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
+    Un fichier laissé en clair est signalé ensuite (« fichiers en clair ») pour le chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
     comme membres. Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes
     du serveur. Un dossier Algosafe déjà rangé dedans n'est pas touché : il garde sa place et sa liste d'accès.
     Avant de commencer (0.57.0), Algosafe vérifie que votre compte a le droit de modifier et de supprimer chaque fichier.
     S'il en manque, il montre la liste et propose trois choix : « Modifier les droits » (si vous êtes propriétaire des
     fichiers ou en avez le contrôle total ; seul votre compte reçoit le droit), « Ne pas chiffrer ces fichiers » (ils
-    restent en clair sur le partage) ou « Annuler ». La même vérification a lieu avant de chiffrer les « fichiers en clair ».
+    restent en clair sur le partage) ou « Annuler ».
+    Si des fichiers sont ouverts (0.58.0), Algosafe montre lesquels, avec le programme s'il est sur votre poste, ou le nom
+    de la personne quand Word, Excel, PowerPoint ou LibreOffice l'indique. « Fermer sur ce poste » demande au document de
+    se fermer, comme avec la croix : enregistrez si le programme le propose. Un fichier ouvert sur un autre poste doit être
+    fermé là-bas. Cliquez ensuite sur « Réessayer », ou choisissez « Ignorer ces fichiers » (ils restent en clair) ou
+    « Annuler ». Ces vérifications ont lieu aussi avant de chiffrer les « fichiers en clair ».
   - « Créer un dossier sécurisé à l'intérieur » : un nouveau dossier Algosafe, vide, rangé dans celui-ci.
 
 ### Partager un fichier
@@ -154,6 +158,14 @@ Si le fichier est déjà ouvert sur un autre poste, une bulle vous le dit (« d�
 Si deux personnes enregistrent quand même, rien n'est perdu : la version du partage garde son nom et la
 vôtre est enregistrée à côté, sous « nom (conflit Votre nom date) ». Menu du dossier, « Conflits à résoudre » :
 garder les deux, garder la vôtre, ou garder celle du partage.
+
+### Fichiers « lecture seule » ou « cachés »
+
+Depuis la 0.58.0, un fichier marqué « Lecture seule » ou « Caché » dans ses propriétés le reste après son chiffrement, sur
+tous les postes. Cochez ou décochez ces cases comme d'habitude : le changement arrive chez les autres en quelques minutes.
+Un poste qui n'est pas à jour ouvre ces fichiers sans la marque et, s'il en modifie un, la marque est perdue pour tous.
+« Lecture seule » évite une modification par erreur, mais chaque rédacteur peut la décocher : pour empêcher une personne de
+modifier les fichiers, faites-en un lecteur du dossier. Les cases des dossiers ne sont pas transmises.
 
 ### Retrouver un fichier
 

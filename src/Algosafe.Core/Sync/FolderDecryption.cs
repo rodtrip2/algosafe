@@ -152,6 +152,7 @@ public static class FolderDecryption
             if (!File.Exists(sec) || SecureFolder.TagOf(sec) != tag)
                 throw new IOException(T("modifié pendant le déchiffrement : relancez", "modified during decryption: try again"));
             File.Move(tmp, target, overwrite: true);
+            Files.FileMarking.Apply(target, written.Marks);
         }
         finally { try { File.Delete(tmp); } catch (IOException) { } }
         File.Delete(sec);

@@ -17,22 +17,30 @@ internal sealed class WindowsAccess : IAccessProbe
     private const uint ReadData = 0x1, WriteData = 0x2, AppendData = 0x4, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, WriteDac = 0x40000;
     private const InheritanceFlags Everything = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
 
-    public bool IsAllowed(AccessItem item)
+    private const uint ShareRead = 1, ShareAll = 7;
+
+    /// <summary>Les droits nécessaires sont-ils accordés ? Un fichier ouvert ailleurs n'est pas un défaut de droits.</summary>
+    public bool IsAllowed(AccessItem item) => Check(item) != AccessState.Denied;
+
+    public AccessState Check(AccessItem item)
     {
-        if (item.Kind == AccessItemKind.Directory) return CanOpen(item.PhysicalPath, ReadData);
+        if (item.Kind == AccessItemKind.Directory) return Open(item.PhysicalPath, ReadData, ShareAll);
         // Pour un dossier, les mêmes bits signifient : lister, créer un fichier, créer un sous-dossier.
-        if (item.Kind == AccessItemKind.Root) return CanOpen(item.PhysicalPath, ReadData | WriteData | AppendData);
+        if (item.Kind == AccessItemKind.Root) return Open(item.PhysicalPath, ReadData | WriteData | AppendData, ShareAll);
         FileAttributes attributes;
         try { attributes = File.GetAttributes(item.PhysicalPath); }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; } // disparu entre-temps
-        catch (UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return AccessState.Allowed; } // disparu entre-temps
+        catch (UnauthorizedAccessException) { return AccessState.Denied; }
         // L'attribut « lecture seule » n'est pas un défaut de droits (Algosafe le retire avant d'effacer l'original), mais
         // Windows refuse d'ouvrir un tel fichier en écriture : on demande le droit de changer ses attributs à la place.
         bool marked = (attributes & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System)) != 0;
-        return CanOpen(item.PhysicalPath, ReadData | Delete | (marked ? WriteAttributes : 0) | (attributes.HasFlag(FileAttributes.ReadOnly) ? 0 : WriteData));
+        var state = Open(item.PhysicalPath, ReadData | Delete | (marked ? WriteAttributes : 0) | (attributes.HasFlag(FileAttributes.ReadOnly) ? 0 : WriteData), ShareRead);
+        // Ouvert ailleurs : gênant seulement si le lire sans que personne n'y écrive, puis l'effacer, est refusé (ce que fait
+        // SecureFolder.EncryptPlainFile). Un programme qui laisse les autres lire et supprimer n'empêche rien.
+        return state == AccessState.InUse ? Open(item.PhysicalPath, ReadData | Delete, ShareRead) : state;
     }
 
-    public bool CanChangeRights(AccessItem item) => CanOpen(item.PhysicalPath, ReadControl | WriteDac);
+    public bool CanChangeRights(AccessItem item) => Open(item.PhysicalPath, ReadControl | WriteDac, ShareAll) != AccessState.Denied;
 
     /// <summary>
     /// Donne au compte courant, et à lui seul, le droit « Modification » sur l'élément (et le contenu d'un dossier). Les
@@ -72,19 +80,20 @@ internal sealed class WindowsAccess : IAccessProbe
     }
 
     /// <summary>
-    /// Vrai si Windows accorde ces droits. Un élément ouvert ailleurs compte comme accordé : les droits sont vérifiés avant
-    /// le partage du fichier, et son chiffrement sera repris plus tard. Une panne du réseau lève une exception.
+    /// Réponse de Windows à une ouverture avec ces droits. Les droits sont vérifiés avant le partage du fichier : « ouvert
+    /// ailleurs » veut donc dire que les droits suffisent. Une panne du réseau lève une exception.
     /// </summary>
-    private static bool CanOpen(string path, uint access)
+    private static AccessState Open(string path, uint access, uint share)
     {
-        using var handle = CreateFileW(Extended(path), access, 7 /* lecture, écriture et suppression partagées */, IntPtr.Zero, 3 /* OPEN_EXISTING */,
+        using var handle = CreateFileW(Extended(path), access, share, IntPtr.Zero, 3 /* OPEN_EXISTING */,
             0x02000000 | 0x00100000 /* FILE_FLAG_BACKUP_SEMANTICS (dossiers) | FILE_FLAG_OPEN_NO_RECALL */, IntPtr.Zero);
-        if (!handle.IsInvalid) return true;
+        if (!handle.IsInvalid) return AccessState.Allowed;
         int error = Marshal.GetLastPInvokeError();
         return error switch
         {
-            5 => false, // ERROR_ACCESS_DENIED
-            2 or 3 or 32 or 33 => true, // disparu entre-temps, ou ouvert ailleurs
+            5 => AccessState.Denied, // ERROR_ACCESS_DENIED
+            2 or 3 => AccessState.Allowed, // disparu entre-temps
+            32 or 33 => AccessState.InUse,
             _ => throw new IOException($"{path} : {new Win32Exception(error).Message}", unchecked((int)0x80070000) | error),
         };
     }

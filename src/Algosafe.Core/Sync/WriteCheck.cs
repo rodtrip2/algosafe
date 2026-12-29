@@ -20,11 +20,26 @@ public sealed record AccessItem(string PhysicalPath, string Name, AccessItemKind
 /// <param name="CanFix">La personne peut changer les droits de cet élément (propriétaire, contrôle total).</param>
 public sealed record AccessIssue(AccessItem Item, bool CanFix);
 
+/// <summary>Ce que donnerait le chiffrement d'un élément, tel que Windows le dit avant toute modification.</summary>
+public enum AccessState
+{
+    Allowed,
+    /// <summary>Les droits manquent.</summary>
+    Denied,
+    /// <summary>Les droits suffisent, mais un programme tient le fichier (sur ce poste ou un autre) : il ne pourrait pas être remplacé.</summary>
+    InUse,
+}
+
+/// <summary>Résultat du contrôle.</summary>
+/// <param name="Denied">Éléments sur lesquels les droits manquent.</param>
+/// <param name="InUse">Fichiers ouverts par un programme.</param>
+public sealed record AccessReport(List<AccessIssue> Denied, List<AccessItem> InUse);
+
 /// <summary>Droits réels du compte courant sur un élément (Windows : voir WindowsAccess dans l'agent).</summary>
 public interface IAccessProbe
 {
-    /// <summary>Les droits nécessaires sont-ils accordés ? Ne modifie rien. Un fichier ouvert ailleurs n'est pas un défaut de droits.</summary>
-    bool IsAllowed(AccessItem item);
+    /// <summary>L'élément peut-il être remplacé maintenant ? Ne modifie rien.</summary>
+    AccessState Check(AccessItem item);
 
     /// <summary>Le compte peut-il changer les autorisations de cet élément ?</summary>
     bool CanChangeRights(AccessItem item);
@@ -42,24 +57,36 @@ public static class WriteCheck
          .. unreadable.Select(d => new AccessItem(d, NameOf(folder, d), AccessItemKind.Directory)),
          .. files.Select(f => new AccessItem(f, NameOf(folder, f), AccessItemKind.File))];
 
-    /// <summary>Éléments sur lesquels les droits manquent.</summary>
+    /// <summary>
+    /// Éléments sur lesquels les droits manquent, et fichiers ouverts par un programme. Ces derniers sont revus une fois à la
+    /// fin : un antivirus ou l'indexation ne tient un fichier qu'un instant.
+    /// </summary>
     /// <param name="refused">Éléments (chemins physiques) dont la correction a déjà échoué : plus proposée.</param>
     /// <exception cref="OperationCanceledException">Arrêt demandé.</exception>
-    public static List<AccessIssue> Run(IReadOnlyList<AccessItem> items, IAccessProbe probe, IReadOnlySet<string>? refused = null,
+    public static AccessReport Run(IReadOnlyList<AccessItem> items, IAccessProbe probe, IReadOnlySet<string>? refused = null,
         IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         var issues = new List<AccessIssue>();
+        var busy = new List<AccessItem>();
         var counter = new ProgressCounter(progress, items.Count, items.Count);
         for (int i = 0; i < items.Count; i++)
         {
             cancel.ThrowIfCancellationRequested();
             counter.Begin(i, items[i].Name, 0, 1);
-            if (!probe.IsAllowed(items[i]))
+            var state = probe.Check(items[i]);
+            if (state == AccessState.Denied)
                 issues.Add(new AccessIssue(items[i], refused?.Contains(items[i].PhysicalPath) != true && probe.CanChangeRights(items[i])));
+            else if (state == AccessState.InUse) busy.Add(items[i]);
             counter.End();
         }
+        if (busy.Count > 0)
+        {
+            cancel.WaitHandle.WaitOne(Files.BusyFile.Pause);
+            cancel.ThrowIfCancellationRequested();
+            busy.RemoveAll(i => probe.Check(i) != AccessState.InUse);
+        }
         counter.Finish(items.Count);
-        return issues;
+        return new AccessReport(issues, busy);
     }
 
     internal static string NameOf(string folder, string path) => Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/');

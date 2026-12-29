@@ -23,7 +23,7 @@ public static class FolderImport
     }
 
     /// <summary>Résultat d'un passage : fichiers chiffrés, ceux restés en clair avec la raison, et ceux pas encore traités (arrêt).</summary>
-    /// <param name="Skipped">Éléments laissés en clair à la demande de la personne (droits insuffisants).</param>
+    /// <param name="Skipped">Éléments laissés en clair à la demande de la personne (droits insuffisants, fichier ouvert).</param>
     public sealed record Result(int Encrypted, long Bytes, List<(string Path, string Reason)> Failed, int NotDone = 0, int Skipped = 0);
 
     /// <summary>

@@ -133,15 +133,18 @@ entry is under "Show more options" (or Shift + right-click).
   is already linked, it opens.
 - **Ordinary folder**: two choices.
   - "Encrypt this folder": the folder becomes an Algosafe folder, in the same place, owned by you. Each file is
-    encrypted, read back to check it, then its plaintext original is erased from the share. A file someone has open
-    stays unencrypted: Algosafe then flags it ("unencrypted files") so you can encrypt it in one click. People who
+    encrypted, read back to check it, then its plaintext original is erased from the share. A file left
+    unencrypted is flagged afterwards ("unencrypted files") so you can encrypt it in one click. People who
     used to open this folder lose access until you add them as members. Old plaintext copies may remain in the
     server's "Previous versions" and backups. An Algosafe folder already inside it is left alone: it keeps its place
     and its access list.
     Before starting (0.57.0), Algosafe checks that your account may modify and delete every file. If rights are missing,
     it shows the list and offers three choices: "Change the rights" (if you own the files or have full control; only your
-    account gets the right), "Do not encrypt these files" (they stay unencrypted on the share) or "Cancel". The same check
-    runs before encrypting the "unencrypted files".
+    account gets the right), "Do not encrypt these files" (they stay unencrypted on the share) or "Cancel".
+    If files are open (0.58.0), Algosafe shows which ones, with the program if it is on your PC, or the person's name when
+    Word, Excel, PowerPoint or LibreOffice gives it. "Close on this PC" asks the document to close, as its cross does: save
+    if the program offers to. A file open on another PC must be closed there. Then click "Try again", or choose "Skip these
+    files" (they stay unencrypted) or "Cancel". These checks also run before encrypting the "unencrypted files".
   - "Create a secure folder inside": a new, empty Algosafe folder inside this one.
 
 ### Sharing a file
@@ -155,6 +158,14 @@ If the file is already open on another PC, a notification tells you ("already op
 If two people save anyway, nothing is lost: the share's version keeps its name and yours is
 saved next to it, as "name (conflit Your name date)". Folder menu, "Conflicts to resolve":
 keep both, keep yours, or keep the share's.
+
+### "Read-only" or "hidden" files
+
+Since 0.58.0, a file marked "Read-only" or "Hidden" in its properties stays so after it is encrypted, on every PC. Tick or
+untick these boxes as usual: the change reaches the others within a few minutes. A PC that is not up to date opens these
+files without the mark and, if it changes one, the mark is lost for everyone. "Read-only" prevents a change by mistake, but
+any editor can untick it: to stop a person from changing files, make them a reader of the folder. The boxes of folders are
+not passed on.
 
 ### Finding a file again
 

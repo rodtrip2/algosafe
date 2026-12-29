@@ -1,4 +1,5 @@
 using System.Text;
+using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Sync;
 using Microsoft.Extensions.Time.Testing;
@@ -8,7 +9,7 @@ namespace Algosafe.Tests;
 /// <summary>Vue locale en mémoire qui imite les espaces réservés de Cloud Files.</summary>
 public sealed class FakeLocalView : ILocalView
 {
-    public sealed class Entry { public Guid? Id; public byte[]? Content; public long Length; public DateTimeOffset LastWrite; public bool InUse; public bool Pinned; }
+    public sealed class Entry { public Guid? Id; public byte[]? Content; public long Length; public DateTimeOffset LastWrite; public bool InUse; public bool Pinned; public FileMarks Marks; }
     public Dictionary<string, Entry> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Sous-dossiers : chemin → identifiant (null si créé par l'utilisateur).</summary>
     public Dictionary<string, Guid?> Dirs { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -16,7 +17,7 @@ public sealed class FakeLocalView : ILocalView
     public SyncEngine? Engine { get; set; }
 
     public IReadOnlyList<LocalFile> Enumerate() =>
-        Files.Where(kv => !Blocked.Any(b => FolderPaths.IsUnder(kv.Key, b))).Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse, kv.Value.Pinned)).ToList();
+        Files.Where(kv => !Blocked.Any(b => FolderPaths.IsUnder(kv.Key, b))).Select(kv => new LocalFile(kv.Key, kv.Value.Id, kv.Value.Content is not null, kv.Value.LastWrite, kv.Value.Length, kv.Value.InUse, kv.Value.Pinned, kv.Value.Marks)).ToList();
     public IReadOnlyList<LocalDirectory> EnumerateDirectories() =>
         Dirs.Where(kv => !Blocked.Any(b => FolderPaths.IsUnder(kv.Key, b) && !FolderPaths.Same(kv.Key, b)))
             .OrderBy(kv => FolderPaths.Depth(kv.Key)).Select(kv => new LocalDirectory(kv.Key, Blocked.Contains(kv.Key) ? null : kv.Value)).ToList();
@@ -24,7 +25,10 @@ public sealed class FakeLocalView : ILocalView
     public HashSet<string> Blocked { get; } = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> Unreadable => Blocked;
     public LocalFile? Refresh(string name) => Enumerate().FirstOrDefault(f => FolderPaths.Same(f.Name, name));
-    public void CreatePlaceholder(RemoteEntry e) { RequireParent(e.Name); Files[e.Name] = new Entry { Id = e.FileId, Length = e.Length, LastWrite = e.Modified }; }
+    public void CreatePlaceholder(RemoteEntry e) { RequireParent(e.Name); Files[e.Name] = new Entry { Id = e.FileId, Length = e.Length, LastWrite = e.Modified, Marks = (e.Marks ?? FileMarks.None) | (ReadOnly ? FileMarks.ReadOnly : 0) }; }
+    /// <summary>Vue d'un lecteur : tout est en lecture seule.</summary>
+    public bool ReadOnly { get; set; }
+    public void SetMarks(string name, RemoteEntry e, FileMarks marks) => Files[name].Marks = marks;
     public void ReplacePlaceholder(string localName, RemoteEntry e) { Files.Remove(localName); CreatePlaceholder(e); }
     public void Remove(string name) => Files.Remove(name);
     public void Move(string from, string to) { RequireParent(to); var f = Files[from]; Files.Remove(from); Files[to] = f; }

@@ -264,6 +264,40 @@ public class WindowTests
     }
 
     [Fact]
+    public void OpenFilesOfferToCloseRetrySkipOrCancel()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            static OpenDocument Doc(string name, string? program, string? owner, params nint[] windows) =>
+                new(new AccessItem(@"\\serveur\partage\Cardiologie\" + name, name, AccessItemKind.File), program, windows, owner);
+            void Check(string capture, int closable, int click, OpenFilesChoice expected, params OpenDocument[] files)
+            {
+                var asked = new List<OpenDocument>();
+                using var dlg = new OpenFilesDialog("Cardiologie", files, asked.AddRange) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+                dlg.Show();
+                Application.DoEvents();
+                var buttons = FindAll<Button>(dlg).ToList();
+                Assert.Equal([closable > 0, true, true, true], buttons.Select(b => b.Enabled).ToArray());
+                Assert.Null(dlg.AcceptButton);
+                if (closable > 0)
+                {
+                    buttons[0].PerformClick(); // la fenêtre reste, en attendant « Réessayer »
+                    Assert.True(dlg.Visible);
+                    Assert.False(buttons[0].Enabled);
+                }
+                Assert.Equal(closable, asked.Count);
+                Capture(dlg, capture);
+                buttons[click].PerformClick();
+                Assert.Equal(expected, dlg.Choice);
+            }
+            Check("fichiers-ouverts", 1, 1, OpenFilesChoice.Retry, Doc("Planning/gardes janvier.xlsx", "Microsoft Excel", null, 42), Doc("protocole.docx", null, "Zoé Martin"), Doc("notes.txt", null, null));
+            Check("fichiers-ouverts-ailleurs", 0, 2, OpenFilesChoice.Skip, Doc("protocole.docx", null, "Zoé Martin"));
+            Check("fichiers-ouverts-annuler", 0, 3, OpenFilesChoice.Cancel, Doc("protocole.docx", null, null));
+        });
+    }
+
+    [Fact]
     public void RemovingEncryptionAsksForAnExplicitConfirmation()
     {
         if (!OperatingSystem.IsWindows()) return;

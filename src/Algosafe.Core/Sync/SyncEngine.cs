@@ -1,3 +1,4 @@
+using Algosafe.Core.Files;
 using Algosafe.Core.Keys;
 using Algosafe.Core.Text;
 using System.Security.Cryptography;
@@ -12,7 +13,9 @@ namespace Algosafe.Core.Sync;
 /// <param name="IsHydrated">Contenu présent sur le disque (sinon simple espace réservé).</param>
 /// <param name="InUse">Fichier ouvert par une application.</param>
 /// <param name="Pinned">« Toujours conserver sur cet appareil » demandé dans l'Explorateur.</param>
-public sealed record LocalFile(string Name, Guid? FileId, bool IsHydrated, DateTimeOffset LastWrite, long Length, bool InUse, bool Pinned = false)
+/// <param name="Marks">Attributs « lecture seule », « caché », « système ».</param>
+public sealed record LocalFile(string Name, Guid? FileId, bool IsHydrated, DateTimeOffset LastWrite, long Length, bool InUse, bool Pinned = false,
+    FileMarks Marks = FileMarks.None)
 {
     public string Leaf => FolderPaths.Leaf(Name);
 }
@@ -45,6 +48,8 @@ public interface ILocalView
     Stream OpenRead(string name);
     /// <summary>Transforme un fichier créé par l'utilisateur en espace réservé synchronisé.</summary>
     void MarkInSync(string name, RemoteEntry entry);
+    /// <summary>Pose ces attributs sur un fichier déjà synchronisé, qui le reste.</summary>
+    void SetMarks(string name, RemoteEntry entry, FileMarks marks);
     /// <summary>Crée le sous-dossier <c>dir.Path</c> (son parent existe), ou adopte un dossier ordinaire déjà là.</summary>
     void CreateDirectory(RemoteDirectory dir);
     /// <summary>Associe un dossier créé par l'utilisateur à son sous-dossier du partage.</summary>
@@ -82,6 +87,8 @@ public sealed class SyncItem
     public string? ContentTag { get; set; }
     /// <summary>Plus grand numéro de version accepté (null : fichier sans numéro) ; une version plus ancienne est refusée.</summary>
     public long? Revision { get; set; }
+    /// <summary>Attributs du fichier sur ce poste au dernier passage (null : pas encore regardés) : s'ils changent, c'est la personne.</summary>
+    public FileMarks? Marks { get; set; }
 
     /// <summary>Retient le numéro d'une version acceptée (jamais en baisse).</summary>
     public void Saw(RemoteEntry e)
@@ -640,10 +647,11 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             {
                 string hash;
                 RemoteEntry entry;
-                using (var s = local.OpenRead(lf.Name)) (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
+                using (var s = local.OpenRead(lf.Name)) (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null, lf.Marks == FileMarks.None ? null : lf.Marks);
                 local.MarkInSync(lf.Name, entry);
                 state.Items[entry.FileId] = new SyncItem
                 {
+                    Marks = lf.Marks,
                     FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now,
                     Revision = entry.Revision,
                 };
@@ -964,8 +972,39 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             return;
         }
 
+        if (SyncMarks(item, lf, r, actions)) return;
+
         PurgeOrKeep(item, lf, actions, now);
     }
+
+    /// <summary>
+    /// Attributs du fichier : cochés ou décochés sur ce poste, ils sont envoyés (vrai) ; sinon, ceux du partage sont posés
+    /// ici. Un fichier dont le partage ne dit rien (écrit par une version plus ancienne) garde ce qu'il a sur ce poste.
+    /// </summary>
+    private bool SyncMarks(SyncItem item, LocalFile lf, RemoteEntry r, List<SyncAction> actions)
+    {
+        if (folder.CanWrite && item.Marks is { } before && lf.Marks != before)
+        {
+            // Les attributs sont chiffrés et signés avec l'en-tête : le fichier est rechiffré en flux sur le partage, comme
+            // pour un renommage, sans faire venir son contenu ici.
+            var entry = folder.WriteFrom(item.FileId, r.Name, item.FileId, item.BaseTag, r.Modified, lf.Marks);
+            item.BaseTag = entry.VersionTag;
+            item.Saw(entry);
+            item.ContentTag = null;
+            item.Marks = lf.Marks;
+            local.MarkInSync(lf.Name, entry);
+            actions.Add(new(SyncActionKind.Uploaded, lf.Name, "attributs modifiés"));
+            return true;
+        }
+        if (r.Marks is not { } shared) { item.Marks = lf.Marks; return false; }
+        // Un lecteur voit tous les fichiers en lecture seule (voir ILocalView.CreatePlaceholder).
+        var wanted = folder.CanWrite ? shared : shared | FileMarks.ReadOnly;
+        if (lf.Marks != wanted) local.SetMarks(lf.Name, r, wanted);
+        // Relu : un attribut que le disque n'a pas gardé ne doit pas passer pour décoché par la personne.
+        item.Marks = lf.Marks == wanted ? wanted : local.Refresh(lf.Name)?.Marks;
+        return false;
+    }
+
     /// <summary>Rechiffré par un administrateur, même contenu : nouvelle version adoptée sans téléchargement.</summary>
     private void AdoptReencryption(SyncItem item, RemoteEntry? r)
     {
@@ -1016,7 +1055,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
             using (var s = local.OpenRead(lf.Name))
             {
                 EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
-                var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null);
+                var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, null, null, lf.Marks == FileMarks.None ? null : lf.Marks);
                 state.Items.Remove(item.FileId);
                 local.MarkInSync(lf.Name, entry);
                 state.Items[entry.FileId] = new SyncItem { FileId = entry.FileId, Name = entry.Name, BaseTag = entry.VersionTag, LocalHash = hash, HydratedAt = now, Revision = entry.Revision };
@@ -1115,7 +1154,10 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         {
             EnsureRemoteParents(FolderPaths.Parent(lf.Name), actions);
             using var s = local.OpenRead(lf.Name);
-            var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag);
+            // Un fichier remplacé par l'application (Office) a pu perdre ses attributs : ceux du partage sont gardés, et remis ici.
+            bool marked = lf.FileId is not null && item.Marks is { } before && lf.Marks != before;
+            var (entry, hash) = Upload(lf.Name, s, lf.LastWrite, item.FileId, item.BaseTag, marked ? lf.Marks : null);
+            item.Marks = lf.FileId is null ? null : lf.Marks;
             item.BaseTag = entry.VersionTag;
             item.Saw(entry);
             item.ContentTag = null;
@@ -1540,12 +1582,12 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         return HashOf(s) != item.LocalHash;
     }
 
-    private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag)
+    private (RemoteEntry Entry, string Hash) Upload(string name, Stream content, DateTimeOffset modified, Guid? id, string? expectedTag, FileMarks? marks = null)
     {
         // Le fichier est lu une seule fois, en flux : l'empreinte se calcule pendant le chiffrement.
         _activity.Transfer(SyncTransfer.Sending, name, content.CanSeek ? content.Length : 0);
         using var hashing = new Crypto.HashingReadStream(new ProgressReadStream(content, _activity.Add));
-        var entry = folder.Write(name, hashing, modified, id, expectedTag);
+        var entry = folder.Write(name, hashing, modified, id, expectedTag, marks);
         return (entry, Convert.ToHexString(hashing.Hash()));
     }
 
@@ -1602,6 +1644,7 @@ public sealed class SyncEngine(SecureFolder folder, ILocalView local, SyncState 
         item.ContentTag = null;
         item.LocalHash = null;
         item.HydratedAt = null;
+        item.Marks = null;
     }
 
     private static string HashOf(Stream s) => Convert.ToHexString(SHA256.HashData(s));

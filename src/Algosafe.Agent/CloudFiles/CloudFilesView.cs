@@ -1,3 +1,4 @@
+using Algosafe.Core.Files;
 using Algosafe.Core.Sync;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
@@ -107,15 +108,22 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
             // Fichier ordinaire : forcément présent. Espace réservé : présent si tout son contenu est sur le disque.
             bool hydrated = kind == Kind.Plain || (fi.Length > 0 && onDisk >= fi.Length);
             bool inUse = hydrated && IsInUse(path);
-            return new LocalFile(rel, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse, (fi.Attributes & Pinned) != 0);
+            return new LocalFile(rel, id, hydrated, fi.LastWriteTimeUtc, fi.Length, inUse, (fi.Attributes & Pinned) != 0, FileMarking.From(fi.Attributes));
         }
         catch (FileNotFoundException) { return null; } // supprimé entre-temps
     }
 
     public void CreatePlaceholder(RemoteEntry entry) =>
         CreatePlaceholderCore(FolderPaths.Parent(entry.Name), entry.Leaf, entry.FileId, entry.Length, entry.Modified,
-            readOnly() ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL,
+            AttributesFor(entry),
             CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC | CF_PLACEHOLDER_CREATE_FLAGS.CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE);
+
+    /// <summary>Attributs notés avec le fichier ; pour un lecteur, toujours « lecture seule » en plus.</summary>
+    private uint AttributesFor(RemoteEntry entry)
+    {
+        var marks = (uint)(entry.Marks ?? FileMarks.None) | (readOnly() ? FILE_ATTRIBUTE_READONLY : 0);
+        return marks == 0 ? FILE_ATTRIBUTE_NORMAL : marks;
+    }
 
     public void CreateDirectory(RemoteDirectory dir)
     {
@@ -195,7 +203,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
 
     public void Dehydrate(string name)
     {
-        using var h = File.OpenHandle(Full(name), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        using var h = OpenToChange(Full(name));
         SyncRoot.Check(PInvoke.CfDehydratePlaceholder(h, 0, -1, CF_DEHYDRATE_FLAGS.CF_DEHYDRATE_FLAG_NONE), $"CfDehydratePlaceholder({name})");
     }
 
@@ -219,6 +227,13 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
 
     public void MarkInSync(string name, RemoteEntry entry) => MarkInSyncCore(Full(name), entry.FileId, name, directory: false);
 
+    public void SetMarks(string name, RemoteEntry entry, FileMarks marks)
+    {
+        var path = Full(name);
+        File.SetAttributes(path, FileMarking.With(File.GetAttributes(path), marks)); // ne fait pas venir le contenu
+        MarkInSyncCore(path, entry.FileId, name, directory: false); // changer un attribut le marquerait sinon « à envoyer »
+    }
+
     public void MarkDirectoryInSync(string path, RemoteDirectory dir) => MarkInSyncCore(Full(path), dir.DirId, path, directory: true);
 
     private void MarkInSyncCore(string full, Guid id, string label, bool directory)
@@ -227,7 +242,7 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
         if (NoContentIndex()) SetContentIndexed(full, false);
         var identity = id.ToByteArray();
         var isPlaceholder = PlaceholderInfo(full).Kind == Kind.Placeholder;
-        using var h = OpenNoRecall(full, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FileShare.ReadWrite | FileShare.Delete);
+        using var h = OpenToChange(full);
         if (!isPlaceholder)
             SyncRoot.Check(PInvoke.CfConvertToPlaceholder(h, identity, CF_CONVERT_FLAGS.CF_CONVERT_FLAG_MARK_IN_SYNC), $"CfConvertToPlaceholder({label})");
         else
@@ -411,6 +426,20 @@ internal sealed unsafe class CloudFilesView(string root, Func<bool> readOnly, Ac
         catch (UnauthorizedAccessException) { return false; }
     }
 
+    /// <summary>
+    /// Ouvre un élément pour changer son état Cloud Files. Windows refuse d'ouvrir en écriture un fichier « lecture seule » :
+    /// Cloud Files accepte alors le droit de changer les autorisations (WRITE_DAC), que la personne a sur ses propres fichiers.
+    /// Sans cela, la copie en clair d'un tel fichier resterait sur le poste.
+    /// </summary>
+    private static SafeFileHandle OpenToChange(string path)
+    {
+        const uint attributes = FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES;
+        const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+        try { return OpenNoRecall(path, FILE_WRITE_DATA | attributes, share); }
+        catch (UnauthorizedAccessException) when (File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly)) { return OpenNoRecall(path, WRITE_DAC | attributes, share); }
+    }
+
+    private const uint WRITE_DAC = 0x00040000;
     private const uint FILE_READ_DATA = 0x0001;
     private const uint FILE_WRITE_DATA = 0x0002;
     private const uint FILE_WRITE_ATTRIBUTES = 0x0100;

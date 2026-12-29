@@ -78,7 +78,7 @@ public partial class SyncEngineTests
     {
         var key = Algosafe.Core.Crypto.Primitives.RandomKey();
         using var author = Algosafe.Core.Signing.SigningKey.Generate();
-        var m = new FileMetadata("a.txt", 1, DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000), Guid.NewGuid(), new string('B', 64), 42);
+        var m = new FileMetadata("a.txt", 1, DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000), Guid.NewGuid(), new string('B', 64), 42, FileMarks.ReadOnly | FileMarks.System);
         var ms = new MemoryStream();
         EncryptedFile.Encrypt(new MemoryStream([7]), ms, m, key, 1, author, Guid.NewGuid());
         ms.Position = 0;
