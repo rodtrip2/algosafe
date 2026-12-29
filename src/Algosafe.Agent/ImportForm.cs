@@ -17,7 +17,7 @@ internal sealed class ImportForm : Form
     public Exception? Error { get; private set; }
     public bool Stopped => _cancel.IsCancellationRequested;
 
-    /// <param name="skip">Éléments laissés en clair à la demande de la personne (droits insuffisants).</param>
+    /// <param name="skip">Éléments laissés en clair à la demande de la personne (droits insuffisants, fichier ouvert).</param>
     public ImportForm(AgentConfig config, string folder, IReadOnlySet<string>? skip = null)
     {
         Text = T("Chiffrement de « ", "Encrypting \"") + Path.GetFileName(folder) + T(" »", "\"");

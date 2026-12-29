@@ -44,7 +44,7 @@ internal sealed partial class TrayApp
                 }
                 var failed = string.Join("\n", r.Failed.Take(10).Select(x => $"• {x.Path} : {x.Reason}")) + (r.Failed.Count > 10 ? T($"\n… et {r.Failed.Count - 10} autre(s)", $"\n… and {r.Failed.Count - 10} more") : "");
                 var text = T($"{r.Encrypted} fichier(s) chiffré(s) et retiré(s) du partage.", $"{r.Encrypted} file(s) encrypted and removed from the share.")
-                    + (r.Skipped > 0 ? T($"\n{r.Skipped} laissé(s) en clair à votre demande, faute de droits.", $"\n{r.Skipped} left unencrypted at your request, for lack of rights.") : "")
+                    + (r.Skipped > 0 ? T($"\n{r.Skipped} laissé(s) en clair à votre demande (droits insuffisants ou fichier ouvert).", $"\n{r.Skipped} left unencrypted at your request (insufficient rights or open file).") : "")
                     + (r.NotDone > 0 ? T($"\n{r.NotDone} fichier(s) pas encore traité(s) (arrêt demandé) : ils restent en clair.", $"\n{r.NotDone} file(s) not processed yet (stopped): they stay unencrypted.") : "")
                     + (r.Failed.Count > 0 ? T($"\n\n{r.Failed.Count} fichier(s) restent en clair, rien n'est perdu :\n{failed}\n\nUn fichier ouvert ailleurs pourra être repris plus tard. Si le serveur refuse l'effacement, demandez au service informatique le droit de supprimer dans ce dossier, puis relancez.",
                                             $"\n\n{r.Failed.Count} file(s) stay unencrypted, nothing is lost:\n{failed}\n\nA file open elsewhere can be taken again later. If the server refuses the deletion, ask IT for the right to delete in this folder, then try again.") : "");

@@ -133,14 +133,18 @@ Windows 11, l'entrée est dans « Afficher plus d'options » (ou Maj + clic droi
 - **Dossier ordinaire** : deux choix.
   - « Chiffrer ce dossier » : le dossier devient un dossier Algosafe, au même emplacement, dont vous êtes
     propriétaire. Chaque fichier est chiffré, relu pour vérification, puis son original en clair est effacé du partage.
-    Un fichier ouvert par quelqu'un reste en clair : Algosafe le signale ensuite (« fichiers en clair ») pour le
-    chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
+    Un fichier laissé en clair est signalé ensuite (« fichiers en clair ») pour le chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
     comme membres. Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes
     du serveur. Un dossier Algosafe déjà rangé dedans n'est pas touché : il garde sa place et sa liste d'accès.
     Avant de commencer (0.57.0), Algosafe vérifie que votre compte a le droit de modifier et de supprimer chaque fichier.
     S'il en manque, il montre la liste et propose trois choix : « Modifier les droits » (si vous êtes propriétaire des
     fichiers ou en avez le contrôle total ; seul votre compte reçoit le droit), « Ne pas chiffrer ces fichiers » (ils
-    restent en clair sur le partage) ou « Annuler ». La même vérification a lieu avant de chiffrer les « fichiers en clair ».
+    restent en clair sur le partage) ou « Annuler ».
+    Si des fichiers sont ouverts (0.58.0), Algosafe montre lesquels, avec le programme s'il est sur votre poste, ou le nom
+    de la personne quand Word, Excel, PowerPoint ou LibreOffice l'indique. « Fermer sur ce poste » demande au document de
+    se fermer, comme avec la croix : enregistrez si le programme le propose. Un fichier ouvert sur un autre poste doit être
+    fermé là-bas. Cliquez ensuite sur « Réessayer », ou choisissez « Ignorer ces fichiers » (ils restent en clair) ou
+    « Annuler ». Ces vérifications ont lieu aussi avant de chiffrer les « fichiers en clair ».
   - « Créer un dossier sécurisé à l'intérieur » : un nouveau dossier Algosafe, vide, rangé dans celui-ci.
 
 ### Partager un fichier

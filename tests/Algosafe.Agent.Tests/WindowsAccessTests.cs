@@ -53,6 +53,59 @@ public class WindowsAccessTests
     }
 
     [Fact]
+    public void AFileIsInUseOnlyIfItCouldNotBeReplaced()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var file = NewFile(NewFolder(), "budget.xlsx");
+        AccessState While(FileAccess access, FileShare share)
+        {
+            using var other = new FileStream(file.PhysicalPath, FileMode.Open, access, share);
+            return Access.Check(file);
+        }
+        Assert.Equal(AccessState.Allowed, Access.Check(file));
+        Assert.Equal(AccessState.InUse, While(FileAccess.ReadWrite, FileShare.None));
+        Assert.Equal(AccessState.InUse, While(FileAccess.ReadWrite, FileShare.Read)); // un tableur ouvert
+        Assert.Equal(AccessState.InUse, While(FileAccess.Read, FileShare.Read)); // une visionneuse : l'effacement serait refusé
+        Assert.Equal(AccessState.Allowed, While(FileAccess.Read, FileShare.Read | FileShare.Delete));
+        Assert.Equal(AccessState.Allowed, Access.Check(file));
+    }
+
+    /// <summary>Un vrai programme tient le fichier, d'abord par son chemin local, puis par un chemin réseau.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheProgramHoldingAFileOnThisPcIsNamed(bool network)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var file = NewFile(NewFolder(), "tenu.txt");
+        var path = network ? @"\\localhost\" + file.PhysicalPath[0] + "$" + file.PhysicalPath[2..] : file.PhysicalPath;
+        Assert.True(File.Exists(path));
+        using var holder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+            ["-NoProfile", "-Command", $"$f = [IO.File]::Open('{path}', 'Open', 'ReadWrite', 'None'); 'ok'; [Console]::In.ReadLine(); $f.Close()"])
+            { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+        try
+        {
+            Assert.Equal("ok", holder.StandardOutput.ReadLine());
+            Assert.Equal(AccessState.InUse, Access.Check(file with { PhysicalPath = path }));
+            Assert.Contains("PowerShell", OpenDocuments.Holder(path) ?? "(inconnu)", StringComparison.OrdinalIgnoreCase);
+        }
+        finally { holder.StandardInput.Close(); if (!holder.WaitForExit(10_000)) holder.Kill(); }
+    }
+
+    [Theory]
+    [InlineData("budget.xlsx - Excel", "budget.xlsx", true, true)]
+    [InlineData("budget - Excel", "budget.xlsx", true, true)] // extensions masquées
+    [InlineData("budget  -  Lecture seule - Excel", "budget.xlsx", true, true)]
+    [InlineData("*notes.txt – Bloc-notes", "notes.txt", false, true)]
+    [InlineData(@"C:\Partage\notes.txt - Notepad++", "notes.txt", false, true)]
+    [InlineData("mon budget.xlsx - Excel", "budget.xlsx", true, false)]
+    [InlineData("budget 2027.xlsx - Excel", "budget.xlsx", true, false)]
+    [InlineData("budget - Messagerie", "budget.xlsx", false, false)]
+    [InlineData("Excel", "budget.xlsx", true, false)]
+    public void AWindowTitleDesignatesTheDocumentOrNot(string title, string file, bool office, bool expected) =>
+        Assert.Equal(expected, OpenDocuments.Shows(title, file, office));
+
+    [Fact]
     public void MissingRightsAreFoundAndGivenToThisAccountOnly()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -106,7 +159,7 @@ public class WindowsAccessTests
 
         var survey = FolderImport.Inspect(share);
         Assert.Equal(1, survey.Files);
-        var issue = Assert.Single(WriteCheck.Run(WriteCheck.Items(share, survey.FilePaths, survey.Unreadable), Access));
+        var issue = Assert.Single(WriteCheck.Run(WriteCheck.Items(share, survey.FilePaths, survey.Unreadable), Access).Denied);
         Assert.Equal((closed, true), (issue.Item, issue.CanFix));
 
         // Laissé de côté : le reste est chiffré, sans erreur.

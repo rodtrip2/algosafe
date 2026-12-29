@@ -122,11 +122,11 @@ internal sealed partial class TrayApp
         if (survey.Files + survey.Unreadable.Count > 0 && MessageBox.Show(
                 T("Avant de chiffrer :\n\n" +
                   "• Les personnes qui ouvrent aujourd'hui ce dossier ne pourront plus lire ses fichiers : ajoutez-les ensuite comme membres (menu « Partager »).\n" +
-                  "• Les fichiers ouverts ailleurs restent en clair ; Algosafe les signalera pour les chiffrer plus tard.\n" +
+                  "• Algosafe vérifie d'abord les droits et les fichiers ouverts, et vous demande quoi faire s'il y a un obstacle.\n" +
                   "• Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes du serveur.\n\nContinuer ?",
                   "Before encrypting:\n\n" +
                   "• People who open this folder today will no longer be able to read its files: add them afterwards as members (\"Share\" menu).\n" +
-                  "• Files open elsewhere stay unencrypted; Algosafe will flag them so you can encrypt them later.\n" +
+                  "• Algosafe first checks the rights and the open files, and asks you what to do if something is in the way.\n" +
                   "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.\n\nContinue?"),
                 T("Chiffrer un dossier existant", "Encrypt an existing folder"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         // Avant toute modification : chaque fichier pourra-t-il être remplacé par sa version chiffrée ?
@@ -161,7 +161,7 @@ internal sealed partial class TrayApp
                 if (result.Failed.Count > 10) lines.Add(T($"… et {result.Failed.Count - 10} autre(s) (détail dans le journal).", $"… and {result.Failed.Count - 10} more (details in the log)."));
                 foreach (var f in result.Failed) _log($"[{link2.LocalName}] Resté en clair : {f.Path} ({f.Reason})");
             }
-            if (result.Skipped > 0) lines.Add(T($"\nLaissé(s) en clair à votre demande, faute de droits : {result.Skipped}.", $"\nLeft unencrypted at your request, for lack of rights: {result.Skipped}."));
+            if (result.Skipped > 0) lines.Add(T($"\nLaissé(s) en clair à votre demande (droits insuffisants ou fichier ouvert) : {result.Skipped}.", $"\nLeft unencrypted at your request (insufficient rights or open file): {result.Skipped}."));
             if (result.NotDone > 0) lines.Add(T($"\nArrêté : {result.NotDone} fichier(s) pas encore chiffré(s).", $"\nStopped: {result.NotDone} file(s) not yet encrypted."));
             if (result.Failed.Count > 0 || result.NotDone > 0 || result.Skipped > 0)
                 lines.Add(T("\nAlgosafe les signale dans le menu de l'icône (« fichiers en clair ») : vous pourrez les chiffrer d'un clic.", "\nAlgosafe flags them in the icon menu (\"unencrypted files\"): you can encrypt them in one click."));
