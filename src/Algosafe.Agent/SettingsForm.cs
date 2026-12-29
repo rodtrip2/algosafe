@@ -17,6 +17,8 @@ internal sealed class SettingsActions
     public Action BackupNow { get; init; } = () => { };
     /// <summary>Ouvre « Services et responsables… » (création de la liste des services, rôles, membres).</summary>
     public Action Services { get; init; } = () => { };
+    /// <summary>Cherche le nom des serveurs désignés par leur adresse IP et propose le remplacement.</summary>
+    public Action<IWin32Window?> ServerNames { get; init; } = _ => { };
     /// <summary>« Réinitialiser les réglages… » ; vrai si la réinitialisation a eu lieu (la fenêtre se ferme, l'agent redémarre).</summary>
     public Func<IWin32Window, bool> Reset { get; init; } = _ => false;
     /// <summary>Dossiers reliés : chemin local et dossier du partage.</summary>
@@ -297,7 +299,13 @@ internal sealed partial class SettingsForm : SectionForm
         return Stack(root, iconCard,
             Theme.Card(T("Ouvrir depuis le partage", "Opening from the share"), CardWidth, redirect,
                 Note(T("Ouvert dans l'Explorateur, le dossier du partage affiche vos fichiers en clair (il mène à la copie de ce poste), au lieu des fichiers chiffrés.",
-                       "Opened in Explorer, the share folder shows your files in clear (it leads to this PC's copy), instead of the encrypted files."))));
+                       "Opened in Explorer, the share folder shows your files in clear (it leads to this PC's copy), instead of the encrypted files."))),
+            Theme.Card(T("Nom du serveur au lieu de son adresse IP", "Server name instead of its IP address"), CardWidth,
+                Note(T("Un dossier réseau ouvert par une adresse IP (\\\\192.168.1.10\\…) déclenche souvent un avertissement de Windows, et ne s'ouvre plus si l'adresse du serveur change. "
+                     + "Algosafe peut chercher le nom du serveur, vérifier qu'il mène aux mêmes dossiers, puis vous proposer le remplacement dans vos dossiers Algosafe et dans l'Accès rapide de l'Explorateur. Rien ne change sans votre accord.",
+                       "A network folder opened by an IP address (\\\\192.168.1.10\\…) often triggers a Windows warning, and stops opening if the server's address changes. "
+                     + "Algosafe can look for the server's name, check that it leads to the same folders, then offer the replacement in your Algosafe folders and in Explorer's Quick access. Nothing changes without your consent.")),
+                Theme.Row(Theme.Button(T("Chercher et vérifier…", "Look up and check…"), () => { _actions.ServerNames(this); Render(); }))));
     }
 
     private void ChangeRoot()

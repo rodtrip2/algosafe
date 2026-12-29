@@ -102,10 +102,12 @@ public static class PersonalSettings
     {
         static string Norm(string p) => p.Replace('/', '\\').TrimEnd('\\').ToUpperInvariant();
         var linked = linkedShares.Select(Norm).ToHashSet();
+        // Un poste relié par l'adresse IP du serveur, l'autre par son nom (0.56.0) : même dossier, rien à proposer.
+        bool Known(string p) => linked.Any(l => Sync.ServerName.SameButForServer(l, p));
         var found = new List<(RoamingFolder, PcSettings)>();
         foreach (var pc in pcs.Where(p => p.Pc != thisPc).OrderByDescending(p => p.Saved))
             foreach (var f in pc.Folders)
-                if (linked.Add(Norm(f.SharePath))) found.Add((f, pc));
+                if (!Known(Norm(f.SharePath)) && linked.Add(Norm(f.SharePath))) found.Add((f, pc));
         return found;
     }
 
