@@ -227,7 +227,8 @@ internal static class Installer
         var lines = new List<string>();
         try
         {
-            Uninstall(config, lines.Add);
+            WorkProgressForm.Run(null, T("Désinstallation d'Algosafe", "Uninstalling Algosafe"), null, f =>
+                Uninstall(config, line => { lines.Add(line); f.Display.Report(new Core.Text.WorkProgress(0, 0, Name: line)); }), sta: true);
             MessageBox.Show(T("Algosafe est désinstallé.\n\n", "Algosafe is uninstalled.\n\n") + string.Join("\n", lines), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }

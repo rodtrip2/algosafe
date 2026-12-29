@@ -46,13 +46,21 @@ internal sealed class TrashForm : Form
         _restore.Click += (_, _) => Restore();
         _empty.Click += (_, _) => Empty();
         _list.SelectedIndexChanged += (_, _) => _restore.Enabled = _agent.CanWrite && _list.SelectedItems.Count > 0;
-        Fill();
+        Shown += (_, _) => Fill(); // une fois la fenêtre affichée : une grosse corbeille est longue à lire
     }
 
     private void Fill()
     {
+        List<TrashItem> items;
+        try { items = WorkProgressForm.Run(this, T("Lecture de la corbeille", "Reading the recycle bin"), null, _ => _agent.Trash(), quick: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.Log($"[{_agent.Name}] Corbeille illisible : {ex}");
+            MessageBox.Show(this, T("Corbeille illisible : ", "Recycle bin unreadable: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         _list.Items.Clear();
-        foreach (var t in _agent.Trash())
+        foreach (var t in items)
         {
             var size = t.IsDirectory ? T($"{t.Files} fichier(s)", $"{t.Files} file(s)") : T($"{Math.Max(1, t.Length / 1024):N0} Ko", $"{Math.Max(1, t.Length / 1024):N0} KB");
             var by = t.DeletedBy is null ? "" : ShareForm.NameOf(t.DeletedBy);
@@ -73,8 +81,8 @@ internal sealed class TrashForm : Form
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         try
         {
-            UseWaitCursor = true;
-            var n = _agent.EmptyTrash();
+            var n = WorkProgressForm.Run(this, T("Vidage de la corbeille", "Emptying the recycle bin"), null,
+                f => _agent.EmptyTrash((done, total) => f.Display.Report(new Core.Text.WorkProgress(done, total, done, total))), quick: true);
             MessageBox.Show(this, T($"{n} élément(s) effacé(s) définitivement.", $"{n} item(s) permanently erased."), "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -82,7 +90,6 @@ internal sealed class TrashForm : Form
             Program.Log($"[{_agent.Name}] Corbeille non vidée : {ex}");
             MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { UseWaitCursor = false; }
         Fill();
     }
 
@@ -91,8 +98,16 @@ internal sealed class TrashForm : Form
         var done = new List<string>();
         try
         {
-            UseWaitCursor = true;
-            foreach (ListViewItem i in _list.SelectedItems) done.Add(_agent.RestoreFromTrash((TrashItem)i.Tag!));
+            var chosen = _list.SelectedItems.Cast<ListViewItem>().Select(i => (TrashItem)i.Tag!).ToList();
+            WorkProgressForm.Run(this, T("Restauration depuis la corbeille", "Restoring from the recycle bin"), null, f =>
+            {
+                for (int i = 0; i < chosen.Count && !f.Stopped; i++)
+                {
+                    f.Display.Report(new Core.Text.WorkProgress(i, chosen.Count, i, chosen.Count, chosen[i].Name));
+                    done.Add(_agent.RestoreFromTrash(chosen[i]));
+                }
+                return true;
+            }, canStop: true, quick: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                                        or System.Security.Cryptography.CryptographicException)
@@ -100,7 +115,6 @@ internal sealed class TrashForm : Form
             Program.Log($"[{_agent.Name}] Restauration depuis la corbeille : {ex}");
             MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { UseWaitCursor = false; }
         if (done.Count > 0)
             MessageBox.Show(this, T("Restauré :\n", "Restored:\n") + string.Join("\n", done.Take(10)) + (done.Count > 10 ? T($"\n… et {done.Count - 10} autre(s)", $"\n… and {done.Count - 10} more") : ""),
                 "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Information);

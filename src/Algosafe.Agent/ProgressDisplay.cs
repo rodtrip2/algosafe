@@ -170,9 +170,21 @@ internal sealed class WorkProgressForm : Form
     /// Fait <paramref name="work"/> sur un fil à part en montrant la fenêtre (modale), puis rend son résultat ou relance
     /// son exception. <paramref name="sta"/> : fil STA, pour un travail qui crée des raccourcis (COM).
     /// </summary>
-    public static T Run<T>(IWin32Window? owner, string title, string? intro, Func<WorkProgressForm, T> work, bool canStop = false, bool sta = false)
+    /// <param name="quick">
+    /// Travail souvent instantané mais parfois long (gros dossier, partage lent, passage en cours) : la fenêtre n'apparaît
+    /// qu'au bout d'une demi-seconde, pour ne pas clignoter. Les autres fenêtres restent bloquées dès le début.
+    /// </param>
+    public static T Run<T>(IWin32Window? owner, string title, string? intro, Func<WorkProgressForm, T> work, bool canStop = false, bool sta = false, bool quick = false)
     {
         using var form = new WorkProgressForm(title, intro, canStop);
+        using var appear = new System.Windows.Forms.Timer { Interval = 500 };
+        if (quick)
+        {
+            form.Opacity = 0;
+            form.ShowInTaskbar = false;
+            appear.Tick += (_, _) => { appear.Stop(); form.Opacity = 1; };
+            appear.Start();
+        }
         T result = default!;
         ExceptionDispatchInfo? error = null;
         form.Shown += (_, _) => form.StartWorker(() => result = work(form), e => error = e, () => form.DialogResult = DialogResult.OK, sta);
@@ -180,6 +192,10 @@ internal sealed class WorkProgressForm : Form
         error?.Throw();
         return result;
     }
+
+    /// <summary>Comme <see cref="Run{T}"/> en mode « quick », pour un travail sans résultat ni avancement chiffré.</summary>
+    public static void Wait(IWin32Window? owner, string title, Action work) =>
+        Run(owner, title, null, _ => { work(); return true; }, quick: true);
 
     /// <summary>
     /// Fenêtre non modale qu'on peut masquer (sauvegarde, vérification) : <paramref name="done"/> est appelé sur le fil de

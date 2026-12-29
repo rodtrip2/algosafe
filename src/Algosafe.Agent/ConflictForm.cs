@@ -64,15 +64,13 @@ internal sealed class ConflictForm : Form
         var pair = (ConflictPair)_list.SelectedItems[0].Tag!;
         try
         {
-            UseWaitCursor = true;
-            _agent.Resolve(pair, keepCopy);
+            WorkProgressForm.Wait(this, T("Résolution du conflit", "Resolving the conflict"), () => _agent.Resolve(pair, keepCopy));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
         {
             Program.Log($"[{_agent.Name}] Résolution de conflit : {ex}");
             MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { UseWaitCursor = false; }
         Fill();
         if (_list.Items.Count == 0) Close();
     }

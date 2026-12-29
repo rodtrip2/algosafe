@@ -86,13 +86,13 @@ internal sealed partial class FolderAgent
     }
 
     /// <summary>Remet le dossier à la date du plan ; renvoie les problèmes. À lancer hors du fil de l'interface.</summary>
-    public List<string> ApplyRollback(RollbackPlan plan)
+    public List<string> ApplyRollback(RollbackPlan plan, Action<int, int>? progress = null)
     {
         SecureFolder? folder;
         folder = CurrentFolder;
         if (folder is null) throw new IOException(T("Partage injoignable.", "Share unreachable."));
         _log($"Dossier remis au {plan.At.ToLocalTime():dd/MM/yyyy HH:mm} : {plan.Versions.Count} version(s), {plan.FromTrash.Count} élément(s) de la corbeille.");
-        var problems = FolderRollback.Apply(folder, plan);
+        var problems = FolderRollback.Apply(folder, plan, progress);
         foreach (var p in problems) _log("  problème : " + p);
         SyncNow(); // attend un passage en cours : deux passages à la fois se gêneraient
         return problems;
@@ -155,7 +155,9 @@ internal sealed partial class FolderAgent
     {
         if (_folder is null || DateTimeOffset.UtcNow - _lastPlainCheck < TimeSpan.FromMinutes(10)) return;
         _lastPlainCheck = DateTimeOffset.UtcNow;
-        PlainFiles = _folder.FindPlainFiles();
+        var unreadable = new List<string>();
+        PlainFiles = _folder.FindPlainFiles(unreadable); // un sous-dossier illisible n'arrête pas le contrôle des autres
+        foreach (var d in unreadable.Where(d => _plainSeen.Add(d))) _log("Sous-dossier en clair illisible avec les droits de ce compte : " + Names.Of(d));
         CheckNestedFolders();
         var fresh = PlainFiles.Where(p => _plainSeen.Add(p.PhysicalPath)).ToList();
         if (fresh.Count == 0) return;
@@ -271,13 +273,13 @@ internal sealed partial class FolderAgent
     /// Vide toute la corbeille du dossier (administrateurs) : les éléments sont effacés définitivement du partage.
     /// Renvoie le nombre d'éléments effacés.
     /// </summary>
-    public int EmptyTrash()
+    public int EmptyTrash(Action<int, int>? progress = null)
     {
         lock (_syncLock)
         {
             if (_folder is null) throw new IOException(T("Le partage est injoignable.", "The share is unreachable."));
             if (!IsAdmin || !_folder.CanWrite) throw new UnauthorizedAccessException(T("Seuls les administrateurs du dossier vident sa corbeille.", "Only the folder's administrators can empty its recycle bin."));
-            var n = _folder.PurgeTrash(TimeSpan.Zero);
+            var n = _folder.PurgeTrash(TimeSpan.Zero, progress: progress);
             _log($"Corbeille vidée par l'utilisateur : {n} élément(s) effacé(s) définitivement.");
             return n;
         }
@@ -308,21 +310,23 @@ internal sealed partial class FolderAgent
     /// les suivants sont quand même traités. Le verrou des passages est relâché entre deux fichiers, pour que l'agent
     /// continue de synchroniser et de répondre pendant un long chiffrement ; un arrêt prend effet entre deux fichiers.
     /// </summary>
-    public Algosafe.Core.Sync.FolderImport.Result EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null, CancellationToken cancel = default)
+    public Algosafe.Core.Sync.FolderImport.Result EncryptPlainFiles(IProgress<Algosafe.Core.Text.WorkProgress>? progress = null, CancellationToken cancel = default,
+        IReadOnlySet<string>? skip = null)
     {
         SecureFolder? folder;
         List<SecureFolder.PlainFile> plain;
+        List<(string Path, string Reason)> failed;
+        int skipped;
         SecureFolder.PlainBatch batch;
         lock (_syncLock)
         {
             folder = _folder;
             if (folder is null || !folder.CanWrite) throw new UnauthorizedAccessException(T("Il faut le droit d'écrire dans ce dossier.", "You need the right to write in this folder."));
-            plain = folder.FindPlainFiles();
+            (plain, failed, skipped) = Algosafe.Core.Sync.FolderImport.Sort(folder, skip);
             batch = folder.StartPlainBatch();
         }
-        int n = 0;
+        int n = 0, tried = 0;
         long bytes = 0;
-        var failed = new List<(string Path, string Reason)>();
         long Weight(SecureFolder.PlainFile p) => SecureFolder.EncryptPasses * p.Length + 256 * 1024;
         var counter = new Algosafe.Core.Text.ProgressCounter(progress, plain.Sum(Weight), plain.Count);
         for (int i = 0; i < plain.Count; i++)
@@ -333,6 +337,7 @@ internal sealed partial class FolderAgent
             lock (_syncLock)
             {
                 if (!ReferenceEquals(_folder, folder)) break; // dossier fermé ou rouvert entre-temps
+                tried++;
                 try
                 {
                     folder.EncryptPlainFile(p, counter.Add, batch);
@@ -357,6 +362,6 @@ internal sealed partial class FolderAgent
             PlainFiles = [];
             Run();
         }
-        return new Algosafe.Core.Sync.FolderImport.Result(n, bytes, failed, plain.Count - n - failed.Count);
+        return new Algosafe.Core.Sync.FolderImport.Result(n, bytes, failed, plain.Count - tried, skipped);
     }
 }

@@ -84,14 +84,17 @@ internal sealed partial class TrayApp
 
         // Dossier ordinaire : le chiffrer sur place, ou créer un dossier sécurisé dedans.
         Core.Sync.FolderImport.Survey survey;
-        var cursor = Cursor.Current;
-        Cursor.Current = Cursors.WaitCursor;
-        try { survey = Core.Sync.FolderImport.Inspect(path); }
-        finally { Cursor.Current = cursor; }
         var name = Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } leaf ? leaf : path;
+        try
+        {
+            survey = WorkProgressForm.Run(null, T($"Inventaire de « {name} »", $"Listing \"{name}\""),
+                T("Algosafe compte les fichiers du dossier. Rien n'est modifié.", "Algosafe is counting the folder's files. Nothing is changed."),
+                f => Core.Sync.FolderImport.Inspect(path, f.Display, f.Token), canStop: true, quick: true);
+        }
+        catch (OperationCanceledException) { return; }
         var encrypt = new TaskDialogCommandLinkButton(T("Chiffrer ce dossier", "Encrypt this folder"),
             survey.Blockers.Count > 0 ? string.Join("\n", survey.Blockers)
-            : survey.Files == 0 ? T("Le dossier est vide. Il devient un dossier Algosafe à son emplacement actuel, dont vous êtes propriétaire.", "The folder is empty. It becomes an Algosafe folder where it is, owned by you.")
+            : survey.Files == 0 && survey.Unreadable.Count == 0 ? T("Le dossier est vide. Il devient un dossier Algosafe à son emplacement actuel, dont vous êtes propriétaire.", "The folder is empty. It becomes an Algosafe folder where it is, owned by you.")
             : T($"Ses {survey.Files} fichier(s) ({FormatSize(survey.Bytes)}) sont chiffrés sur place. Le dossier garde son emplacement et devient un dossier Algosafe dont vous êtes propriétaire.",
                 $"Its {survey.Files} file(s) ({FormatSize(survey.Bytes)}) are encrypted in place. The folder keeps its location and becomes an Algosafe folder owned by you."))
         { Enabled = survey.Blockers.Count == 0 };
@@ -116,7 +119,7 @@ internal sealed partial class TrayApp
             return;
         }
         if (choice != encrypt) return;
-        if (survey.Files > 0 && MessageBox.Show(
+        if (survey.Files + survey.Unreadable.Count > 0 && MessageBox.Show(
                 T("Avant de chiffrer :\n\n" +
                   "• Les personnes qui ouvrent aujourd'hui ce dossier ne pourront plus lire ses fichiers : ajoutez-les ensuite comme membres (menu « Partager »).\n" +
                   "• Les fichiers ouverts ailleurs restent en clair ; Algosafe les signalera pour les chiffrer plus tard.\n" +
@@ -126,15 +129,22 @@ internal sealed partial class TrayApp
                   "• Files open elsewhere stay unencrypted; Algosafe will flag them so you can encrypt them later.\n" +
                   "• Old plaintext copies may remain in the server's \"Previous versions\" and backups.\n\nContinue?"),
                 T("Chiffrer un dossier existant", "Encrypt an existing folder"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        // Avant toute modification : chaque fichier pourra-t-il être remplacé par sa version chiffrée ?
+        var skip = CheckWriteAccess(name, (again, f) =>
+        {
+            if (again) survey = Core.Sync.FolderImport.Inspect(path, f.Display, f.Token); // droits changés : un sous-dossier illisible livre ses fichiers
+            return Core.Sync.WriteCheck.Items(Path.GetFullPath(path).TrimEnd('\\'), survey.FilePaths, survey.Unreadable);
+        });
+        if (skip is null) return;
         using var secure = new CreateFolderDialog(_config, existing: path);
         if (secure.ShowDialog() != DialogResult.OK || secure.Link is not { } link2) return;
         if (secure.PersonalCode is { } code) { using var d = new PersonalCodeDialog(code); d.ShowDialog(); }
         Core.Sync.FolderImport.Result? result = null;
         Exception? error = null;
         bool stopped = false;
-        if (survey.Files > 0)
+        if (survey.Files + survey.Unreadable.Count > 0)
         {
-            using var import = new ImportForm(_config, path);
+            using var import = new ImportForm(_config, path, skip);
             import.ShowDialog();
             (result, error, stopped) = (import.Result, import.Error, import.Stopped);
         }
@@ -151,13 +161,14 @@ internal sealed partial class TrayApp
                 if (result.Failed.Count > 10) lines.Add(T($"… et {result.Failed.Count - 10} autre(s) (détail dans le journal).", $"… and {result.Failed.Count - 10} more (details in the log)."));
                 foreach (var f in result.Failed) _log($"[{link2.LocalName}] Resté en clair : {f.Path} ({f.Reason})");
             }
+            if (result.Skipped > 0) lines.Add(T($"\nLaissé(s) en clair à votre demande, faute de droits : {result.Skipped}.", $"\nLeft unencrypted at your request, for lack of rights: {result.Skipped}."));
             if (result.NotDone > 0) lines.Add(T($"\nArrêté : {result.NotDone} fichier(s) pas encore chiffré(s).", $"\nStopped: {result.NotDone} file(s) not yet encrypted."));
-            if (result.Failed.Count > 0 || result.NotDone > 0)
+            if (result.Failed.Count > 0 || result.NotDone > 0 || result.Skipped > 0)
                 lines.Add(T("\nAlgosafe les signale dans le menu de l'icône (« fichiers en clair ») : vous pourrez les chiffrer d'un clic.", "\nAlgosafe flags them in the icon menu (\"unencrypted files\"): you can encrypt them in one click."));
         }
         if (error is not null) lines.Add(T("\nChiffrement interrompu : ", "\nEncryption interrupted: ") + error.Message);
         lines.Add(T("\nPensez à ajouter les membres du dossier (menu « Partager »).", "\nRemember to add the folder's members (\"Share\" menu)."));
-        _log($"[{link2.LocalName}] Dossier chiffré sur place : {result?.Encrypted ?? 0} fichier(s), {result?.Failed.Count ?? 0} resté(s) en clair{(stopped ? ", arrêté" : "")}.");
+        _log($"[{link2.LocalName}] Dossier chiffré sur place : {result?.Encrypted ?? 0} fichier(s), {result?.Failed.Count ?? 0} resté(s) en clair, {result?.Skipped ?? 0} laissé(s) volontairement{(stopped ? ", arrêté" : "")}.");
         MessageBox.Show(string.Join("\n", lines), T("Dossier chiffré", "Folder encrypted"), MessageBoxButtons.OK,
             (result?.Failed.Count ?? 1) > 0 || error is not null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }

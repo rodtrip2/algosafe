@@ -17,7 +17,8 @@ internal sealed class ImportForm : Form
     public Exception? Error { get; private set; }
     public bool Stopped => _cancel.IsCancellationRequested;
 
-    public ImportForm(AgentConfig config, string folder)
+    /// <param name="skip">Éléments laissés en clair à la demande de la personne (droits insuffisants).</param>
+    public ImportForm(AgentConfig config, string folder, IReadOnlySet<string>? skip = null)
     {
         Text = T("Chiffrement de « ", "Encrypting \"") + Path.GetFileName(folder) + T(" »", "\"");
         Icon = AppIcons.Main;
@@ -47,7 +48,7 @@ internal sealed class ImportForm : Form
                 Result = await Task.Run(() =>
                 {
                     using var secure = ShareLayout.Open(config, folder);
-                    return FolderImport.Run(secure, progress, _cancel.Token);
+                    return FolderImport.Run(secure, progress, _cancel.Token, skip);
                 });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException

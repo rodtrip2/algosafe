@@ -239,6 +239,31 @@ public class WindowTests
     }
 
     [Fact]
+    public void MissingRightsOfferToFixSkipOrCancel()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            static AccessIssue Issue(string name, bool mine, AccessItemKind kind = AccessItemKind.File) => new(new AccessItem(@"\\serveur\partage\Cardiologie\" + name, name, kind), mine);
+            void Check(string capture, bool fix, bool skip, params AccessIssue[] issues)
+            {
+                using var dlg = new WriteAccessDialog("Cardiologie", issues) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+                dlg.Show();
+                Application.DoEvents();
+                var buttons = FindAll<Button>(dlg).ToList();
+                Assert.Equal([fix, skip, true], buttons.Select(b => b.Enabled).ToArray());
+                Assert.Null(dlg.AcceptButton); // Entrée ne change aucun droit
+                Assert.Equal(issues.Length, FindAll<ListView>(dlg).Single().Items.Count);
+                Capture(dlg, capture);
+                buttons.Last(b => b.Enabled && b != buttons[2]).PerformClick();
+                Assert.Equal(skip ? WriteAccessChoice.Skip : WriteAccessChoice.Fix, dlg.Choice);
+            }
+            Check("droits-insuffisants", true, true, Issue("Planning/gardes janvier.xlsx", true), Issue("protocole.docx", false), Issue("Archives", true, AccessItemKind.Directory));
+            Check("droits-dossier", true, false, Issue("", true, AccessItemKind.Root));
+        });
+    }
+
+    [Fact]
     public void RemovingEncryptionAsksForAnExplicitConfirmation()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -329,6 +354,23 @@ public class WindowTests
             Assert.True(form.Display.Heading.Visible);
             Assert.Equal(ProgressBarStyle.Marquee, form.Display.Bar.Style);
             form.Close();
+        });
+    }
+
+    [Fact]
+    public void AQuickTaskShowsItsWindowOnlyIfItLasts()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            Assert.Equal(0, WorkProgressForm.Run(null, "Essai", null, f => f.Opacity, quick: true));
+            var later = WorkProgressForm.Run(null, "Essai", null, f =>
+            {
+                for (int i = 0; i < 100 && f.Opacity < 1; i++) Thread.Sleep(100);
+                return f.Opacity;
+            }, quick: true);
+            Assert.Equal(1, later);
+            Assert.Throws<IOException>(() => WorkProgressForm.Wait(null, "Essai", () => throw new IOException("partage injoignable")));
         });
     }
 

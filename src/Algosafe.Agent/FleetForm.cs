@@ -194,10 +194,8 @@ internal sealed class FleetForm : SectionForm
                   "The names of no-domain people and the identifiers of registered accounts will be visible to everyone. " +
                   "Existing permissions are kept; your encrypted folders are not changed."),
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        UseWaitCursor = true;
-        IReadOnlyList<SharedAccessResult> results;
-        try { results = SharedDirectoryAccess.Open(FleetParent, UpdateService.DirFor(_config)); }
-        finally { UseWaitCursor = false; }
+        var results = WorkProgressForm.Run(this, T("Modification des droits", "Changing the permissions"), null,
+            _ => SharedDirectoryAccess.Open(FleetParent, UpdateService.DirFor(_config)), quick: true);
         foreach (var r in results) Program.Log($"[Parc] Accès à tous, {r.Path} : {r.State}" + (r.Error is null ? "" : $" ({r.Error})"));
         ShowAccess();
         var failed = results.Where(r => r.State != SharedAccess.Open).ToList();
@@ -220,7 +218,7 @@ internal sealed class FleetForm : SectionForm
     /// Copie l'annuaire, le parc et ce qui est à côté dans un autre dossier du réseau, et laisse un renvoi signé que les postes
     /// suivent seuls (0.54.0). Rien n'est supprimé à l'ancien endroit.
     /// </summary>
-    private async void MoveElsewhere()
+    private void MoveElsewhere()
     {
         using var pick = new FolderBrowserDialog
         {
@@ -253,19 +251,24 @@ internal sealed class FleetForm : SectionForm
             var (installerKey, sid) = _openKey(_fleet.Current);
             using var key = installerKey;
             SetStatus(T("Copie et vérification en cours…", "Copying and checking…"));
-            Enabled = false;
-            UseWaitCursor = true;
             var problems = new List<string>();
-            try
+            WorkProgressForm.Run(this, T("Déplacement de l'annuaire et du parc", "Moving the directory and the fleet"),
+                T("Les fichiers sont copiés puis vérifiés. Rien n'est supprimé à l'ancien emplacement.", "The files are copied then checked. Nothing is deleted at the old location."), f =>
             {
-                await Task.Run(() => FleetMove.Run(_fleet, to, key, sid, (a, b) =>
+                int copied = 0;
+                FleetMove.Run(_fleet, to, key, sid, (a, b) =>
                 {
                     problems.AddRange(SharedDirectoryAccess.KeepWriters(a, b));
                     problems.AddRange(SharedDirectoryAccess.Open(b, Directory.Exists(FleetMove.UpdatesIn(b)) ? FleetMove.UpdatesIn(b) : "")
                         .Where(r => r.State != SharedAccess.Open).Select(r => Path.GetFileName(r.Path)));
-                }, SharedDirectoryAccess.GrantHolder));
-            }
-            finally { Enabled = true; UseWaitCursor = false; }
+                }, (original, copy) =>
+                {
+                    SharedDirectoryAccess.GrantHolder(original, copy);
+                    copied++;
+                    f.Display.Report(new Core.Text.WorkProgress(0, 0, Name: T($"{copied:N0} fichier(s) copié(s)", $"{copied:N0} file(s) copied")));
+                });
+                return true;
+            });
             Program.Log($"[Parc] Annuaire et parc déplacés : {from} → {to}" + (problems.Count == 0 ? "" : $" (droits à vérifier : {string.Join(", ", problems.Distinct())})"));
             MessageBox.Show(this,
                 T($"L'annuaire et le parc sont copiés et vérifiés dans {to}.\n\nLes postes y passeront seuls. « Postes et parcs » indique ceux qui restent. Recréez votre clé USB d'installation.",

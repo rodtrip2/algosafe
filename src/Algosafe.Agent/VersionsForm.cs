@@ -60,15 +60,13 @@ internal sealed class VersionsForm : Form
                 "Algosafe", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
-            UseWaitCursor = true;
-            _agent.RestoreVersion(_fileId, v);
+            WorkProgressForm.Wait(this, T("Remise de la version précédente", "Restoring the previous version"), () => _agent.RestoreVersion(_fileId, v));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
         {
             Program.Log($"[{_agent.Name}] Version précédente : {ex}");
             MessageBox.Show(this, T("Impossible : ", "Failed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { UseWaitCursor = false; }
         Fill();
     }
 }

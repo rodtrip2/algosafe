@@ -13,10 +13,18 @@ public static class FolderImport
 {
     /// <summary>Ce que contient le dossier, et ce qui empêche de le chiffrer sur place.</summary>
     /// <param name="Blockers">Raisons de refuser (vide : on peut y aller).</param>
-    public sealed record Survey(int Files, long Bytes, int Directories, List<string> Blockers);
+    public sealed record Survey(int Files, long Bytes, int Directories, List<string> Blockers)
+    {
+        /// <summary>Chemins des fichiers comptés, pour contrôler les droits avant de chiffrer (<see cref="WriteCheck"/>).</summary>
+        public List<string> FilePaths { get; init; } = [];
+
+        /// <summary>Sous-dossiers dont le contenu ne peut pas être listé (droits) : leurs fichiers ne sont pas comptés.</summary>
+        public List<string> Unreadable { get; init; } = [];
+    }
 
     /// <summary>Résultat d'un passage : fichiers chiffrés, ceux restés en clair avec la raison, et ceux pas encore traités (arrêt).</summary>
-    public sealed record Result(int Encrypted, long Bytes, List<(string Path, string Reason)> Failed, int NotDone = 0);
+    /// <param name="Skipped">Éléments laissés en clair à la demande de la personne (droits insuffisants).</param>
+    public sealed record Result(int Encrypted, long Bytes, List<(string Path, string Reason)> Failed, int NotDone = 0, int Skipped = 0);
 
     /// <summary>
     /// Inventaire avant import. Refuse un dossier qui est déjà un dossier Algosafe, qui est dans un dossier Algosafe,
@@ -24,7 +32,9 @@ public static class FolderImport
     /// Un dossier Algosafe rangé dedans et les dossiers techniques (annuaire, liste des services, parc, fiches de présence)
     /// ne sont ni comptés ni chiffrés : ils restent tels quels sur le partage.
     /// </summary>
-    public static Survey Inspect(string folder)
+    /// <param name="progress">Nombre de fichiers trouvés et sous-dossier en cours (total inconnu : la barre défile).</param>
+    /// <exception cref="OperationCanceledException">Arrêt demandé.</exception>
+    public static Survey Inspect(string folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
     {
         var blockers = new List<string>();
         folder = Path.GetFullPath(folder).TrimEnd('\\', '/');
@@ -35,12 +45,18 @@ public static class FolderImport
         int files = 0, dirs = 0;
         long bytes = 0;
         var reserved = new List<string>();
+        List<string> paths = [], unreadable = [];
         var pending = new Stack<string>();
         pending.Push(folder);
         while (pending.Count > 0)
         {
+            cancel.ThrowIfCancellationRequested();
             var dir = pending.Pop();
-            foreach (var f in Directory.EnumerateFiles(dir))
+            progress?.Report(new WorkProgress(0, 0, Name: T($"{files:N0} fichier(s) trouvé(s)", $"{files:N0} file(s) found") + (dir == folder ? "" : " — " + Relative(folder, dir))));
+            string[] inside, subs;
+            try { (inside, subs) = (Directory.GetFiles(dir), Directory.GetDirectories(dir)); }
+            catch (UnauthorizedAccessException) when (dir != folder) { unreadable.Add(dir); continue; }
+            foreach (var f in inside)
             {
                 var name = Path.GetFileName(f);
                 if (IsShellNoise(name)) continue;
@@ -49,9 +65,10 @@ public static class FolderImport
                 if (dir == folder && (name.Equals(SecureFolder.DirectoryMetaFile, StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase)))
                     reserved.Add(Relative(folder, f));
                 files++;
+                paths.Add(f);
                 bytes += new FileInfo(f).Length;
             }
-            foreach (var d in Directory.EnumerateDirectories(dir))
+            foreach (var d in subs)
             {
                 var name = Path.GetFileName(d);
                 // Reste d'un retrait du chiffrement (journal et marque) : effacé quand le dossier redevient un dossier Algosafe.
@@ -71,7 +88,7 @@ public static class FolderImport
         if (reserved.Count > 0)
             blockers.Add(T($"Ces éléments portent un nom réservé par Algosafe ; renommez-les d'abord : {string.Join(", ", reserved.Take(5))}{(reserved.Count > 5 ? "…" : "")}",
                            $"These items have a name reserved by Algosafe; rename them first: {string.Join(", ", reserved.Take(5))}{(reserved.Count > 5 ? "…" : "")}"));
-        return new Survey(files, bytes, dirs, blockers);
+        return new Survey(files, bytes, dirs, blockers) { FilePaths = paths, Unreadable = unreadable };
     }
 
     /// <summary>Le dossier Algosafe qui contient <paramref name="path"/> (lui compris), ou null.</summary>
@@ -98,12 +115,12 @@ public static class FolderImport
     /// Avancement en octets (pondérés par les trois passages sur chaque fichier), signalé aussi pendant un gros fichier :
     /// la barre ne reste pas figée et le temps restant peut être estimé.
     /// </param>
-    public static Result Run(SecureFolder folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default)
+    /// <param name="skip">Éléments à laisser en clair (chemins relatifs séparés par « / »), choisis par la personne.</param>
+    public static Result Run(SecureFolder folder, IProgress<WorkProgress>? progress = null, CancellationToken cancel = default, IReadOnlySet<string>? skip = null)
     {
-        var plain = folder.FindPlainFiles();
+        var (plain, failed, skipped) = Sort(folder, skip);
         var batch = folder.StartPlainBatch();
-        var failed = new List<(string, string)>();
-        int done = 0;
+        int done = 0, tried = 0;
         long bytes = 0;
         var counter = new ProgressCounter(progress, plain.Sum(Weight), plain.Count);
         for (int i = 0; i < plain.Count; i++)
@@ -111,6 +128,7 @@ public static class FolderImport
             var p = plain[i];
             counter.Begin(i, p.LogicalPath, p.Length, Weight(p));
             if (cancel.IsCancellationRequested) break; // arrêt entre deux fichiers : le reste attend un prochain passage
+            tried++;
             try
             {
                 folder.EncryptPlainFile(p, counter.Add, batch);
@@ -124,7 +142,21 @@ public static class FolderImport
             counter.End();
         }
         if (!cancel.IsCancellationRequested) counter.Finish(plain.Count);
-        return new Result(done, bytes, failed, plain.Count - done - failed.Count);
+        return new Result(done, bytes, failed, plain.Count - tried, skipped);
+    }
+
+    /// <summary>
+    /// Fichiers à chiffrer, sans ceux que la personne a choisi de laisser en clair ; un sous-dossier illisible figure
+    /// d'office parmi les échecs (son contenu est inconnu), sauf s'il a été laissé volontairement.
+    /// </summary>
+    public static (List<SecureFolder.PlainFile> Plain, List<(string Path, string Reason)> Failed, int Skipped) Sort(SecureFolder folder, IReadOnlySet<string>? skip)
+    {
+        var unreadable = new List<string>();
+        var all = folder.FindPlainFiles(unreadable);
+        bool Kept(string name) => skip?.Contains(name) == true;
+        var plain = all.Where(p => !Kept(p.LogicalPath)).ToList();
+        var failed = unreadable.Where(d => !Kept(d)).Select(d => (d, T("sous-dossier illisible avec vos droits", "subfolder not readable with your rights"))).ToList();
+        return (plain, failed, all.Count - plain.Count + unreadable.Count - failed.Count);
     }
 
     /// <summary>

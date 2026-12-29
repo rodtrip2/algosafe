@@ -95,15 +95,24 @@ internal sealed partial class TrayApp
                 }
             }
         }
-        if (dlg.ReplacePins)
-            foreach (var change in plan.Pins)
+        if (dlg.ReplacePins && plan.Pins.Count > 0)
+            WorkProgressForm.Run(owner, T("Mise à jour de l'Accès rapide", "Updating Quick access"), null, f =>
             {
-                bool ok = false;
-                try { ok = QuickAccess.Replace(change.From, change.To); }
-                catch (IOException ex) { _log("[Accès rapide] " + ex.Message); }
-                _log($"[Accès rapide] {change.From} → {change.To} : {(ok ? "remplacé" : "échec")}");
-                if (ok) done++; else failed.Add(change.From);
-            }
+                for (int i = 0; i < plan.Pins.Count; i++)
+                {
+                    f.Display.Report(new Core.Text.WorkProgress(i, plan.Pins.Count, i, plan.Pins.Count, plan.Pins[i].From));
+                    ReplacePin(plan.Pins[i]);
+                }
+                return true;
+            }, quick: true);
+        void ReplacePin(ServerChange change)
+        {
+            bool ok = false;
+            try { ok = QuickAccess.Replace(change.From, change.To); }
+            catch (IOException ex) { _log("[Accès rapide] " + ex.Message); }
+            _log($"[Accès rapide] {change.From} → {change.To} : {(ok ? "remplacé" : "échec")}");
+            if (ok) done++; else failed.Add(change.From);
+        }
         Cursor.Current = Cursors.Default;
         PublishSoon(); // les chemins suivent la personne sur ses autres postes
         if (failed.Count > 0)

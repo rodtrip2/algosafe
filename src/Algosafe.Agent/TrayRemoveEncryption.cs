@@ -57,16 +57,17 @@ internal sealed partial class TrayApp
     private void RemoveEncryptionCore(FolderAgent a)
     {
         FolderDecryption.Survey survey;
-        var cursor = Cursor.Current;
-        Cursor.Current = Cursors.WaitCursor;
-        try { survey = a.InspectRemoval(); }
+        try
+        {
+            survey = WorkProgressForm.Run(null, T($"Inventaire de « {a.Name} »", $"Listing \"{a.Name}\""),
+                T("Algosafe compte les fichiers et les versions du dossier. Rien n'est modifié.", "Algosafe is counting the folder's files and versions. Nothing is changed."), _ => a.InspectRemoval(), quick: true);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
         {
             _log($"[{a.Name}] Retrait du chiffrement impossible : {ex}");
             MessageBox.Show(T("Le chiffrement ne peut pas être retiré : ", "The encryption cannot be removed: ") + ex.Message, "Algosafe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        finally { Cursor.Current = cursor; }
         if (survey.Blockers.Count > 0)
         {
             MessageBox.Show(T("Le chiffrement ne peut pas être retiré :\n\n", "The encryption cannot be removed:\n\n") + string.Join("\n\n", survey.Blockers),
