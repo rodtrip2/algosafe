@@ -129,7 +129,7 @@ internal abstract class SimpleDialog : Form
     protected readonly Label Status = new() { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DarkRed };
     private int _row;
 
-    protected SimpleDialog(string title, string okText)
+    protected SimpleDialog(string title, string okText, string? cancelText = null)
     {
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -143,7 +143,7 @@ internal abstract class SimpleDialog : Form
         {
             AddFull(Status);
             var ok = new Button { Text = okText, AutoSize = true };
-            var cancel = new Button { Text = T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+            var cancel = new Button { Text = cancelText ?? T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
             var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
             buttons.Controls.AddRange([cancel, ok]);
             AddFull(buttons);

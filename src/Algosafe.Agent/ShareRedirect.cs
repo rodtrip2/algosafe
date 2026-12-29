@@ -294,9 +294,9 @@ internal static partial class ShareRedirect
     private static string Warning(string host, int zone) =>
         Algosafe.Core.Text.Lang.T(
             $"Windows classe le serveur {host} en zone {(zone == 3 ? "Internet" : "sites sensibles")} : il demandera confirmation à chaque ouverture du dossier. "
-            + "Ouvrez le partage par le nom court du serveur, ou demandez à votre service informatique d'ajouter ce serveur aux sites intranet.",
+            + "Utilisez le nom du serveur (Réglages, Dossiers et Explorateur, « Chercher et vérifier… »), ou demandez à votre service informatique d'ajouter ce serveur aux sites intranet.",
             $"Windows puts the server {host} in the {(zone == 3 ? "Internet" : "Restricted sites")} zone: it will ask for confirmation each time the folder is opened. "
-            + "Open the share by the server's short name, or ask your IT department to add this server to the intranet sites.");
+            + "Use the server's name (Settings, Folders and Explorer, \"Look up and check…\"), or ask your IT department to add this server to the intranet sites.");
 
     /// <summary>
     /// Les sites intranet du compte sont-ils ignorés ? Stratégie « zones de la machine seulement » (Security_HKLM_only),

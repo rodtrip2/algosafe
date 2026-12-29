@@ -69,6 +69,7 @@ internal sealed partial class TrayApp : IDisposable
         PublishSoon();
         CheckRoaming(dialog: config.Folders.Count == 0);
         _ui.Post(_ => OfferCertificationCode(), null);
+        _serverNameTimer = new System.Threading.Timer(_ => OfferServerNames(), null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1));
         // Une bulle peut passer inaperçue (mode Ne pas déranger) : un dossier qui ne s'ouvre pas mérite une fenêtre.
         if (failed.Count > 0)
             MessageBox.Show(T("Ces dossiers n'ont pas pu être ouverts :\n\n", "These folders could not be opened:\n\n") + string.Join("\n", failed) + T("\n\nDétail dans le journal (menu de l'icône).", "\n\nDetails in the log (icon menu)."),
@@ -281,6 +282,8 @@ internal sealed partial class TrayApp : IDisposable
         if (a.IsOwner)
             folder.DropDownItems.Add(T("Qui peut renommer ou déplacer…", "Who can rename or move…"), null, (_, _) => ChooseMovers(a));
         folder.DropDownItems.Add(T("Changer l'emplacement réseau…", "Change network location…"), null, (_, _) => ChangeShareLocation(a));
+        if (Core.Sync.ServerName.AddressOf(ShareRedirect.ToUnc(a.Link.SharePath)) is not null)
+            folder.DropDownItems.Add(T("Remplacer l'adresse IP par le nom du serveur…", "Replace the IP address with the server's name…"), null, (_, _) => ReplaceServerAddresses(null));
         folder.DropDownItems.Add(T("Retirer de cet ordinateur…", "Remove from this computer…"), null, (_, _) => RemoveLink(a));
         if (a.IsAdmin || a.Decryption is { Finished: false })
             folder.DropDownItems.Add(a.Decryption is { Finished: false } ? T("Reprendre le retrait du chiffrement…", "Resume removing the encryption…")
@@ -386,6 +389,7 @@ internal sealed partial class TrayApp : IDisposable
         _releases.Dispose();
         _fleetTimer.Dispose();
         _roamingTimer?.Dispose();
+        _serverNameTimer.Dispose();
         _backup.Dispose();
         foreach (var a in _agents) { try { a.Dispose(); } catch (Exception ex) { _log("Arrêt : " + ex.Message); } }
         _agents.Clear();

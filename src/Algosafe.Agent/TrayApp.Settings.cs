@@ -21,6 +21,7 @@ internal sealed partial class TrayApp
             Fleet = () => Task.Run(() => ApplyFleet()),
             BackupNow = () => BackupNow(),
             Services = ShowServices,
+            ServerNames = ReplaceServerAddresses,
             Folders = () => Agents().Select(a => (a.LocalPath, a.Link.SharePath)).ToList(),
             Protector = () => Agents().FirstOrDefault()?.Protector,
             Reset = ResetSettings,
