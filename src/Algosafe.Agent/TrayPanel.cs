@@ -30,6 +30,7 @@ internal sealed class TrayPanel : Form
     private string _shape = "\0";
     private int _version = -1;
     private bool _closing;
+    private Point? _scroll;
 
     /// <summary>Pour les essais : le panneau reste ouvert même s'il n'est plus au premier plan.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -114,14 +115,17 @@ internal sealed class TrayPanel : Form
     {
         if (IsDisposed || _closing) return;
         var folders = _folders();
-        SuspendLayout();
+        // Une seule mise en page à la fin, pas une par élément ajouté : le panneau s'ouvre sans délai.
+        Control[] parts = [this, _body, _list, _folderList, _noticeList];
+        foreach (var c in parts) c.SuspendLayout();
         var shape = string.Join("\n", folders.Select(f => f.Name));
         if (shape != _shape) { _shape = shape; BuildFolders(folders); }
         for (int i = 0; i < folders.Count; i++) ShowFolder(_rows[i], folders[i]);
         ShowSummary(folders);
         if (_version != _notices.Version) { _version = _notices.Version; BuildNotices(); }
         _notices.SkipBubble(); // déjà sous les yeux
-        ResumeLayout(true);
+        foreach (var c in parts.Reverse()) c.ResumeLayout(true);
+        if (_scroll is { } at) { _body.AutoScrollPosition = at; _scroll = null; }
         FitHeight();
     }
 
@@ -202,7 +206,7 @@ internal sealed class TrayPanel : Form
 
     private void BuildNotices()
     {
-        var scroll = _body.AutoScrollPosition;
+        _scroll = new Point(-_body.AutoScrollPosition.X, -_body.AutoScrollPosition.Y); // remis après la mise en page
         Empty(_noticeList);
         var head = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
         head.Controls.Add(Caption(_notices.All.Count == 0 ? "Notifications" : $"Notifications ({_notices.All.Count})"));
@@ -221,7 +225,6 @@ internal sealed class TrayPanel : Form
             _noticeList.Controls.Add(none);
         }
         foreach (var n in _notices.All) _noticeList.Controls.Add(Card(n));
-        _body.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
     }
 
     private TableLayoutPanel Card(Notice n)

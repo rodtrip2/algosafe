@@ -23,7 +23,7 @@ public sealed class NoticeCenter(TimeProvider? clock = null)
     public static readonly TimeSpan StartupHold = TimeSpan.FromSeconds(30), StartupMax = TimeSpan.FromSeconds(60), StartupQuiet = TimeSpan.FromSeconds(5);
     /// <summary>Ensuite : délai sans nouvelle notification, et attente maximale.</summary>
     public static readonly TimeSpan Quiet = TimeSpan.FromSeconds(2), MaxWait = TimeSpan.FromSeconds(10);
-    public const int Limit = 100;
+    public const int Limit = 50;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly DateTimeOffset _start = (clock ?? TimeProvider.System).GetUtcNow();
