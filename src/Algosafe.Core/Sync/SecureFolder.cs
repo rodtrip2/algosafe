@@ -275,20 +275,27 @@ public sealed class SecureFolder : IDisposable
     /// Fichiers en clair dans le dossier du partage (déposés directement, par exemple par l'Explorateur sur le serveur) :
     /// ils sont lisibles par quiconque a les droits du serveur. <see cref="EncryptPlainFile"/> les chiffre et les retire.
     /// </summary>
-    public List<PlainFile> FindPlainFiles()
+    /// <param name="unreadable">
+    /// Reçoit les sous-dossiers en clair dont le contenu ne peut pas être listé (chemins logiques), alors sautés ; sans
+    /// cette liste, un sous-dossier illisible lève une exception.
+    /// </param>
+    public List<PlainFile> FindPlainFiles(List<string>? unreadable = null)
     {
         var found = new List<PlainFile>();
         var (dirs, _) = Scan();
         var roots = new List<(string Phys, string Logical)> { (Path, "") };
         roots.AddRange(dirs.Select(d => (d.PhysicalPath, d.Path)));
-        foreach (var (phys, logical) in roots) Collect(phys, logical, encryptedDir: true, found);
+        foreach (var (phys, logical) in roots) Collect(phys, logical, encryptedDir: true, found, unreadable);
         return found;
     }
 
-    private static void Collect(string phys, string logical, bool encryptedDir, List<PlainFile> found)
+    private static void Collect(string phys, string logical, bool encryptedDir, List<PlainFile> found, List<string>? unreadable)
     {
         if (!Directory.Exists(phys)) return;
-        foreach (var f in Directory.GetFiles(phys))
+        string[] files, subs;
+        try { (files, subs) = (Directory.GetFiles(phys), Directory.GetDirectories(phys)); }
+        catch (UnauthorizedAccessException) when (unreadable is not null && logical.Length > 0) { unreadable.Add(logical); return; }
+        foreach (var f in files)
         {
             var name = System.IO.Path.GetFileName(f);
             if (encryptedDir && (name.EndsWith(".sec", StringComparison.OrdinalIgnoreCase) || name == DirectoryMetaFile)) continue;
@@ -299,7 +306,7 @@ public sealed class SecureFolder : IDisposable
             if (logical.Length == 0 && encryptedDir && ShareView.IsNotice(name)) continue;
             found.Add(new PlainFile(f, FolderPaths.Combine(logical, name), new FileInfo(f).Length));
         }
-        foreach (var sub in Directory.GetDirectories(phys))
+        foreach (var sub in subs)
         {
             var name = System.IO.Path.GetFileName(sub);
             if (encryptedDir && (Guid.TryParse(name, out _) || name == FolderJournal.MetaDirectory)) continue; // parcourus à part, ou métadonnées
@@ -310,7 +317,7 @@ public sealed class SecureFolder : IDisposable
             // Autre dossier Algosafe rangé ici (relié à part, avec sa propre liste d'accès) : ses fichiers sont déjà chiffrés,
             // et les déplacer dans ce dossier-ci le rendrait injoignable.
             if (FolderJournal.Exists(sub)) continue;
-            Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found);
+            Collect(sub, FolderPaths.Combine(logical, name), encryptedDir: false, found, unreadable);
         }
     }
 

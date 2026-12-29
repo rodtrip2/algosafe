@@ -118,6 +118,10 @@ Windows 11, l'entrée est dans « Afficher plus d'options » (ou Maj + clic droi
     chiffrer d'un clic. Les personnes qui ouvraient ce dossier n'y ont plus accès tant que vous ne les ajoutez pas
     comme membres. Les anciennes copies en clair peuvent rester dans les « Versions précédentes » et les sauvegardes
     du serveur. Un dossier Algosafe déjà rangé dedans n'est pas touché : il garde sa place et sa liste d'accès.
+    Avant de commencer (0.57.0), Algosafe vérifie que votre compte a le droit de modifier et de supprimer chaque fichier.
+    S'il en manque, il montre la liste et propose trois choix : « Modifier les droits » (si vous êtes propriétaire des
+    fichiers ou en avez le contrôle total ; seul votre compte reçoit le droit), « Ne pas chiffrer ces fichiers » (ils
+    restent en clair sur le partage) ou « Annuler ». La même vérification a lieu avant de chiffrer les « fichiers en clair ».
   - « Créer un dossier sécurisé à l'intérieur » : un nouveau dossier Algosafe, vide, rangé dans celui-ci.
 
 ### Partager un fichier

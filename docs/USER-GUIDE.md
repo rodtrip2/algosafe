@@ -119,6 +119,10 @@ entry is under "Show more options" (or Shift + right-click).
     used to open this folder lose access until you add them as members. Old plaintext copies may remain in the
     server's "Previous versions" and backups. An Algosafe folder already inside it is left alone: it keeps its place
     and its access list.
+    Before starting (0.57.0), Algosafe checks that your account may modify and delete every file. If rights are missing,
+    it shows the list and offers three choices: "Change the rights" (if you own the files or have full control; only your
+    account gets the right), "Do not encrypt these files" (they stay unencrypted on the share) or "Cancel". The same check
+    runs before encrypting the "unencrypted files".
   - "Create a secure folder inside": a new, empty Algosafe folder inside this one.
 
 ### Sharing a file

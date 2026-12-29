@@ -239,6 +239,31 @@ public class WindowTests
     }
 
     [Fact]
+    public void MissingRightsOfferToFixSkipOrCancel()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        RunSta(() =>
+        {
+            static AccessIssue Issue(string name, bool mine, AccessItemKind kind = AccessItemKind.File) => new(new AccessItem(@"\\serveur\partage\Cardiologie\" + name, name, kind), mine);
+            void Check(string capture, bool fix, bool skip, params AccessIssue[] issues)
+            {
+                using var dlg = new WriteAccessDialog("Cardiologie", issues) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false };
+                dlg.Show();
+                Application.DoEvents();
+                var buttons = FindAll<Button>(dlg).ToList();
+                Assert.Equal([fix, skip, true], buttons.Select(b => b.Enabled).ToArray());
+                Assert.Null(dlg.AcceptButton); // Entrée ne change aucun droit
+                Assert.Equal(issues.Length, FindAll<ListView>(dlg).Single().Items.Count);
+                Capture(dlg, capture);
+                buttons.Last(b => b.Enabled && b != buttons[2]).PerformClick();
+                Assert.Equal(skip ? WriteAccessChoice.Skip : WriteAccessChoice.Fix, dlg.Choice);
+            }
+            Check("droits-insuffisants", true, true, Issue("Planning/gardes janvier.xlsx", true), Issue("protocole.docx", false), Issue("Archives", true, AccessItemKind.Directory));
+            Check("droits-dossier", true, false, Issue("", true, AccessItemKind.Root));
+        });
+    }
+
+    [Fact]
     public void RemovingEncryptionAsksForAnExplicitConfirmation()
     {
         if (!OperatingSystem.IsWindows()) return;

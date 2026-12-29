@@ -1,0 +1,64 @@
+using Algosafe.Core.Keys;
+using Algosafe.Core.Sync;
+
+namespace Algosafe.Tests;
+
+/// <summary>Droits vérifiés avant de chiffrer, et fichiers laissés en clair à la demande de la personne.</summary>
+public class WriteCheckTests
+{
+    private sealed class FakeProbe(string[] denied, string[] mine) : IAccessProbe
+    {
+        public bool IsAllowed(AccessItem item) => !denied.Contains(item.Name);
+        public bool CanChangeRights(AccessItem item) => mine.Contains(item.Name);
+    }
+
+    private static string Tree()
+    {
+        var share = TestData.TempDir();
+        Directory.CreateDirectory(Path.Combine(share, "Sous"));
+        File.WriteAllText(Path.Combine(share, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(share, "Sous", "b.txt"), "b");
+        File.WriteAllText(Path.Combine(share, "Sous", "c.txt"), "c");
+        return share;
+    }
+
+    [Fact]
+    public void EveryFileAndTheFolderItselfAreChecked()
+    {
+        var share = Tree();
+        var survey = FolderImport.Inspect(share);
+        var items = WriteCheck.Items(share, survey.FilePaths, [Path.Combine(share, "Fermé")]);
+        Assert.Equal(["", "Fermé", "Sous/b.txt", "Sous/c.txt", "a.txt"], items.Select(i => i.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(AccessItemKind.Root, items[0].Kind);
+        Assert.Equal(AccessItemKind.Directory, items[1].Kind);
+
+        Assert.Empty(WriteCheck.Run(items, new FakeProbe([], [])));
+        var issues = WriteCheck.Run(items, new FakeProbe(["a.txt", "Sous/b.txt"], ["a.txt"]));
+        Assert.Equal([("a.txt", true), ("Sous/b.txt", false)], issues.Select(i => (i.Item.Name, i.CanFix)).ToArray());
+        // Correction déjà tentée sans succès : plus proposée.
+        Assert.False(WriteCheck.Run(items, new FakeProbe(["a.txt"], ["a.txt"]), new HashSet<string> { Path.Combine(share, "a.txt") }).Single().CanFix);
+
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        Assert.Throws<OperationCanceledException>(() => WriteCheck.Run(items, new FakeProbe([], []), cancel: cancel.Token));
+    }
+
+    [Fact]
+    public void SkippedFilesStayPlainAndTheRestIsEncrypted()
+    {
+        var share = Tree();
+        using var owner = new User("S-1-5-21-6-6-6-1001");
+        var (genesis, ring) = FolderKeys.Create(owner.Protector, owner.Key, [TestData.Recovery.Public], "Essai");
+        ring.Dispose();
+        var journal = FolderJournal.Create(share, genesis);
+        using var folder = new SecureFolder(share, journal, FolderKeys.Unlock(journal.Current, owner.Protector),
+            Algosafe.Core.Signing.SigningKey.ImportPrivate(owner.Key.ExportPrivate()), owner.Sid);
+
+        var result = FolderImport.Run(folder, skip: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Sous/b.txt" });
+
+        Assert.Equal((2, 0, 0, 1), (result.Encrypted, result.Failed.Count, result.NotDone, result.Skipped));
+        Assert.Equal("b", File.ReadAllText(Path.Combine(share, "Sous", "b.txt")));
+        Assert.Equal(["Sous/b.txt"], folder.FindPlainFiles().Select(p => p.LogicalPath).ToArray());
+        Assert.Equal(["Sous/c.txt", "a.txt"], folder.List().Select(e => e.Name).Order(StringComparer.Ordinal).ToArray());
+    }
+}
